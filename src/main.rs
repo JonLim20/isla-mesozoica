@@ -282,7 +282,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP] },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -754,7 +754,8 @@ fn window_conf() -> macroquad::conf::Conf {
 }
 
 fn soak(days: u32) {
-    let mut w = World::new(20261217);
+    // ISLA_SEED=<n> starts a different island (for testing balance across several)
+    let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
     while w.day() <= days {
         let d = w.day();
         while w.day() == d {
@@ -793,6 +794,9 @@ fn soak(days: u32) {
     for (k, v) in causes {
         println!("  {:4}  {}", v, k);
     }
+    let mins: [usize; NSP] = std::array::from_fn(|s| SPECIES[s].min_pop);
+    let names: [&str; NSP] = std::array::from_fn(|s| SPECIES[s].name);
+    print!("{}", w.history.report(&mins, &names));
     let overgrazed = w.plants.iter().filter(|p| p.vigor < 0.3).count();
     println!("plants with vigour < 0.3: {} of {}", overgrazed, w.plants.len());
     if std::env::var("ISLA_REX_DEBUG").is_ok() {
@@ -1012,6 +1016,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             Ok("history") => {
                 game.view.window = Window::History;
                 game.view.hist_tab = std::env::var("ISLA_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                game.view.hist_log = std::env::var("ISLA_LOG").is_ok();
             }
             Ok("forecast") => {
                 game.view.window = Window::Forecast;
