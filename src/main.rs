@@ -3,6 +3,7 @@
 mod noise;
 mod parts;
 mod render;
+mod history;
 mod sim;
 mod species;
 mod audio;
@@ -155,6 +156,9 @@ fn read_input(drag: &mut DragState) -> Input {
     if is_key_pressed(KeyCode::L) {
         inp.window = Some(Window::Bookmarks);
     }
+    if is_key_pressed(KeyCode::J) {
+        inp.window = Some(Window::History);
+    }
     if is_key_pressed(KeyCode::G) {
         inp.window = Some(Window::Forecast);
     }
@@ -228,9 +232,15 @@ fn read_save() -> Result<(SaveMeta, World), String> {
     if bytes.len() < 8 || &bytes[..8] != SAVE_MAGIC {
         return Err("the save file isn't an island save".into());
     }
-    let (meta, world): (SaveMeta, World) = bincode::deserialize(&bytes[8..]).map_err(|_| "the save was made by a different version of the game".to_string())?;
+    let mut body = std::io::Cursor::new(&bytes[8..]);
+    let (meta, mut world): (SaveMeta, World) = bincode::deserialize_from(&mut body).map_err(|_| "the save was made by a different version of the game".to_string())?;
     if meta.version != SAVE_VERSION {
         return Err("the save was made by a different version of the game".into());
+    }
+    // the island's history follows the world (saves from before it existed have none: it starts afresh)
+    let rest = &bytes[8 + body.position() as usize..];
+    if let Ok(h) = bincode::deserialize::<history::History>(rest) {
+        world.history = h;
     }
     Ok((meta, world))
 }
@@ -272,7 +282,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0 },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP] },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -397,6 +407,8 @@ impl Game {
         let result = bincode::serialize(&(&meta, &self.world)).map_err(|e| e.to_string()).and_then(|body| {
             let mut out = SAVE_MAGIC.to_vec();
             out.extend_from_slice(&body);
+            // the history goes after the world, where older versions of the game ignore it
+            out.extend_from_slice(&bincode::serialize(&self.world.history).map_err(|e| e.to_string())?);
             write_save_bytes(&out).map(|_| out.len())
         });
         let msg = match result {
@@ -913,6 +925,13 @@ async fn run(mode: Mode, out: String, prev: isize) {
         for _ in 0..60 {
             game.world.step(DT);
         }
+        // ISLA_DAYS=<n> runs the island n days on first (for checking the History window)
+        if let Some(n) = std::env::var("ISLA_DAYS").ok().and_then(|v| v.parse::<u32>().ok()) {
+            let end = game.world.day() + n;
+            while game.world.day() < end {
+                game.world.step(DT);
+            }
+        }
         let (sx, sy) = (game.world.stage_x, game.world.stage_y);
         let near = game.world.creatures.iter().filter(|c| c.sp == PARA).min_by(|a, b| dist(a.x, a.y, sx, sy).partial_cmp(&dist(b.x, b.y, sx, sy)).unwrap()).map(|c| c.id);
         if let Some(id) = near {
@@ -956,6 +975,21 @@ async fn run(mode: Mode, out: String, prev: isize) {
             let ok = game.load_game();
             println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals", day, n, ok, game.world.day(), game.world.creatures.len());
         }
+        // ISLA_LOADTEST=1 loads the island in ISLA_SAVE and reports what came back, history included
+        if std::env::var("ISLA_LOADTEST").is_ok() {
+            let ok = game.load_game();
+            game.world.step(DT);
+            let h = &game.world.history;
+            println!(
+                "load test: loaded={} day {} with {} animals; history from day {} with {} samples, {} deaths",
+                ok,
+                game.world.day(),
+                game.world.creatures.len(),
+                h.start_day,
+                h.points.len(),
+                (0..NSP).map(|s| h.total_deaths(s)).sum::<u32>()
+            );
+        }
         // ISLA_OVERLAY=resources|herds shows that overlay zoomed out (for checking the art)
         match std::env::var("ISLA_OVERLAY").as_deref() {
             Ok("resources") => {
@@ -971,10 +1005,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             _ => {}
         }
-        // ISLA_WINDOW=elders|bookmarks|forecast shows that window in the picture (for checking the art)
+        // ISLA_WINDOW=elders|bookmarks|forecast|history (ISLA_TAB=0-3) shows that window in the picture (for checking the art)
         match std::env::var("ISLA_WINDOW").as_deref() {
             Ok("elders") => game.view.window = Window::Elders,
             Ok("bookmarks") => game.view.window = Window::Bookmarks,
+            Ok("history") => {
+                game.view.window = Window::History;
+                game.view.hist_tab = std::env::var("ISLA_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            }
             Ok("forecast") => {
                 game.view.window = Window::Forecast;
                 game.start_forecast(10);

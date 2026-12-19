@@ -3,6 +3,7 @@
 // overgrazing vegetation; seasons, weather, wind and river depth.
 
 use serde::{Deserialize, Serialize};
+use crate::history::History;
 use crate::noise::Rng;
 use crate::species::*;
 use crate::terrain::*;
@@ -965,6 +966,9 @@ pub struct World {
     last_day: u32,
     alerts: Vec<(u32, f32, f32, Option<u32>)>,
     pub causes: HashMap<String, u32>,
+    /// The recorded past for the History window (saved separately, after the world: see history.rs).
+    #[serde(skip)]
+    pub history: History,
     /// Time spent per part of a step (plants etc., herds, animals), for the --bench report.
     #[serde(skip)]
     pub prof: [f64; 8],
@@ -1041,6 +1045,7 @@ impl World {
             last_day: 1,
             alerts: Vec::new(),
             causes: HashMap::new(),
+            history: History::default(),
             prof: [0.0; 8],
             counts: [0; NSP],
             step_count: 0,
@@ -1669,6 +1674,15 @@ impl World {
         self.creatures.iter().filter(|c| c.alive && c.sp == sp).count()
     }
 
+    /// Living animals of each species.
+    pub fn head_counts(&self) -> [u32; NSP] {
+        let mut n = [0u32; NSP];
+        for c in self.creatures.iter().filter(|c| c.alive) {
+            n[c.sp] += 1;
+        }
+        n
+    }
+
     pub fn get(&self, id: u32) -> Option<&Creature> {
         self.index.get(&id).and_then(|&i| self.creatures.get(i)).filter(|c| c.alive && c.id == id)
     }
@@ -1854,9 +1868,15 @@ impl World {
             self.foliage_per_browser = foliage / browsers.max(1.0);
         }
         let day = self.day();
+        if !self.history.started {
+            let counts = self.head_counts();
+            self.history.begin(day, counts);
+        }
         if day != self.last_day {
             self.last_day = day;
             self.new_day(day);
+            let counts = self.head_counts();
+            self.history.new_day(day, counts);
         }
         // Weather state machine (original stepSimulation L1421-1435)
         self.weather_timer -= dt;
@@ -2255,6 +2275,7 @@ impl World {
                 self.creatures.push(c);
                 self.stats.births += 1;
                 self.stats.hatched[n.sp] += 1;
+                self.history.on_birth(n.sp);
             }
             let name = SPECIES[n.sp].name;
             self.push_log(format!("{} {} hatchling(s) emerge", n.eggs, name), (180, 230, 150));
@@ -2937,6 +2958,7 @@ impl World {
                                         if killed {
                                             // (it goes on its kill record like any hunter's kill)
                                             c.kills_by[qsp] = c.kills_by[qsp].saturating_add(1);
+                                            self.history.on_kill(c.sp, qsp);
                                             let msg = format!("{} killed the {} that came for it", self.name_of(c.id, c.sp), SPECIES[qsp].name);
                                             self.push_log(msg, (235, 200, 120));
                                         }
@@ -3746,6 +3768,7 @@ impl World {
             }
             if killed {
                 self.stats.kills += 1;
+                self.history.on_kill(TREX, TREX);
                 c.kills_by[TREX] = c.kills_by[TREX].saturating_add(1);
                 c.state = State::Wandering;
                 c.irate_at = None;
@@ -5020,6 +5043,7 @@ impl World {
                 }
                 if killed {
                     self.stats.kills += 1;
+                    self.history.on_kill(c.sp, prey.sp);
                     c.kills_by[prey.sp] = c.kills_by[prey.sp].saturating_add(1);
                     remember(c, prey.x, prey.y, 3); // a good hunting ground
                     c.hunger = (c.hunger + 30.0).min(100.0); // original first gulp
@@ -5424,6 +5448,7 @@ impl World {
             self.stats.deaths += 1;
             let key = format!("{} {} {}", c.def().name, c.cause, if c.growth() < 1.0 { "juv" } else { "adult" });
             *self.causes.entry(key).or_insert(0) += 1;
+            self.history.on_death(c.sp, c.cause, c.growth() < 1.0, c.age / DAY_SECONDS, c.life_frac());
             if let Some(b) = self.bookmarks.iter_mut().find(|b| b.id == c.id) {
                 b.alive = false;
                 b.age = c.age;
