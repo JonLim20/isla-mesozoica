@@ -1,0 +1,2509 @@
+// Art and HUD: painted-map island, varied top-down dinosaurs with fight / takedown / call / courtship
+// animations, overgrazing overlay, windows for elders, bookmarks and the population forecast.
+
+use crate::sim::*;
+use crate::species::*;
+use crate::sprites::*;
+use crate::terrain::*;
+use macroquad::prelude::*;
+
+pub struct Cam {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    pub target_zoom: f32,
+    pub min_zoom: f32,
+    pub max_zoom: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
+impl Cam {
+    pub fn new() -> Cam {
+        // original camera: centre (0.52, 0.50), zoom 0.72 (0.065..2.4)
+        Cam { x: WORLD_W * 0.52, y: WORLD_H * 0.50, zoom: 0.72, target_zoom: 0.72, min_zoom: 0.065, max_zoom: 2.4, vx: 0.0, vy: 0.0 }
+    }
+    pub fn to_screen(&self, x: f32, y: f32) -> Vec2 {
+        vec2((x - self.x) * self.zoom + screen_width() * 0.5, (y - self.y) * self.zoom + screen_height() * 0.5)
+    }
+    pub fn to_world(&self, sx: f32, sy: f32) -> Vec2 {
+        vec2((sx - screen_width() * 0.5) / self.zoom + self.x, (sy - screen_height() * 0.5) / self.zoom + self.y)
+    }
+}
+
+pub fn rgb(c: (u8, u8, u8)) -> Color {
+    Color::from_rgba(c.0, c.1, c.2, 255)
+}
+fn shade(c: Color, k: f32) -> Color {
+    Color::new((c.r * k).min(1.0), (c.g * k).min(1.0), (c.b * k).min(1.0), c.a)
+}
+fn alpha(c: Color, a: f32) -> Color {
+    Color::new(c.r, c.g, c.b, a)
+}
+
+/// Shift a colour's hue (in turns) and brightness.
+fn vary(c: Color, hue: f32, light: f32) -> Color {
+    let (r, g, b) = (c.r, c.g, c.b);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let mut h = if d < 1e-5 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    let s = if max < 1e-5 { 0.0 } else { d / max };
+    let v = (max * light).min(1.0);
+    h = (h + hue).rem_euclid(1.0);
+    let i = (h * 6.0).floor();
+    let f = h * 6.0 - i;
+    let p = v * (1.0 - s);
+    let q = v * (1.0 - f * s);
+    let t = v * (1.0 - (1.0 - f) * s);
+    let (r2, g2, b2) = match i as i32 % 6 {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    Color::new(r2, g2, b2, c.a)
+}
+
+pub const VEG_CELL: f32 = 200.0;
+
+pub struct Art {
+    pub terrain: Texture2D,
+    pub veg: Texture2D,
+    veg_img: Image,
+    veg_timer: f32,
+    /// Resource areas: food plants (green), tree foliage (teal) and drinking water (blue).
+    pub res: Texture2D,
+    res_img: Image,
+    /// The person's pixel-art sprite pack (terrain tiles, trees, plants, rocks).
+    pub sprites: Sprites,
+    /// Scenery only: rocks in the highlands, mushrooms and flowers on the jungle floor and plains.
+    pub decor: Vec<Decor>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Decor {
+    pub x: f32,
+    pub y: f32,
+    pub sheet: u8, // 0 rocks, 1 plants
+    pub row: u8,
+    pub idx: u8,
+    pub size: f32,
+}
+
+/// Scatter scenery over the island (looks only; nothing interacts with it).
+fn make_decor(world: &World) -> Vec<Decor> {
+    let t = &world.terrain;
+    let mut rng = crate::noise::Rng::new(t.seed as u64 * 7 + 3);
+    let mut out = Vec::new();
+    // `rows` lists (row, first, last) ranges of sprites to choose from
+    let place = |rng: &mut crate::noise::Rng, out: &mut Vec<Decor>, n: usize, want: &dyn Fn(f32, f32) -> bool, sheet: u8, rows: &[(u8, u8, u8)], size: (f32, f32)| {
+        let mut placed = 0;
+        let mut guard = 0;
+        while placed < n && guard < n * 30 {
+            guard += 1;
+            let x = rng.range(300.0, WORLD_W - 300.0);
+            let y = rng.range(300.0, WORLD_H - 300.0);
+            if !want(x, y) {
+                continue;
+            }
+            let (row, a, b) = rows[rng.below(rows.len())];
+            let idx = a + rng.below((b - a + 1) as usize) as u8;
+            out.push(Decor { x, y, sheet, row, idx, size: rng.range(size.0, size.1) });
+            placed += 1;
+        }
+    };
+    let highland = |x: f32, y: f32| t.biome_at(x, y) == Biome::Highlands;
+    let peak = |x: f32, y: f32| t.biome_at(x, y) == Biome::Highlands && t.elev_at(x, y) > 0.68;
+    let jungle = |x: f32, y: f32| t.biome_at(x, y) == Biome::Jungle;
+    let plains = |x: f32, y: f32| t.biome_at(x, y) == Biome::Plains;
+    // small rocks and boulders on the hills, big formations on the peaks
+    // (only pebbles now: the big boulders are real obstacles in the simulation, drawn separately)
+    place(&mut rng, &mut out, 700, &highland, 0, &[(1, 0, 7), (3, 0, 8)], (20.0, 42.0));
+    let _ = peak;
+    // mushrooms and berries on the jungle floor; flowers on the plains
+    place(&mut rng, &mut out, 700, &jungle, 1, &[(3, 0, 10), (4, 0, 5), (5, 6, 10)], (18.0, 30.0));
+    place(&mut rng, &mut out, 500, &plains, 1, &[(1, 0, 10)], (20.0, 30.0));
+    out
+}
+
+impl Art {
+    pub fn new(world: &World) -> Art {
+        let (w, h, buf) = world.terrain.render_rgba();
+        let tex = Texture2D::from_rgba8(w as u16, h as u16, &buf);
+        tex.set_filter(FilterMode::Linear);
+        let vw = (WORLD_W / VEG_CELL) as u16;
+        let vh = (WORLD_H / VEG_CELL) as u16;
+        let veg_img = Image::gen_image_color(vw, vh, Color::new(0.0, 0.0, 0.0, 0.0));
+        let veg = Texture2D::from_image(&veg_img);
+        veg.set_filter(FilterMode::Linear);
+        let res_img = Image::gen_image_color(vw, vh, Color::new(0.0, 0.0, 0.0, 0.0));
+        let res = Texture2D::from_image(&res_img);
+        res.set_filter(FilterMode::Linear);
+        let sprites = Sprites::load();
+        crate::parts::init();
+        let decor = make_decor(world);
+        let mut a = Art { terrain: tex, veg, veg_img, veg_timer: 0.0, res, res_img, sprites, decor };
+        a.refresh_vegetation(world);
+        a
+    }
+
+    /// Overgrazed ground shows as bare brown patches; refreshed about once a second.
+    pub fn update(&mut self, world: &World, dt: f32) {
+        self.veg_timer -= dt;
+        if self.veg_timer <= 0.0 {
+            self.veg_timer = 1.0;
+            self.refresh_vegetation(world);
+        }
+    }
+
+    fn refresh_vegetation(&mut self, world: &World) {
+        let vw = self.veg_img.width as usize;
+        let vh = self.veg_img.height as usize;
+        let mut sum = vec![0.0f32; vw * vh];
+        let mut cnt = vec![0u16; vw * vh];
+        for p in world.plants.iter().filter(|p| p.kind < FISH) {
+            let cx = ((p.x / VEG_CELL) as usize).min(vw - 1);
+            let cy = ((p.y / VEG_CELL) as usize).min(vh - 1);
+            let health = 0.5 * (p.food / p.max) + 0.5 * p.vigor;
+            sum[cy * vw + cx] += health;
+            cnt[cy * vw + cx] += 1;
+        }
+        for i in 0..vw * vh {
+            let c = if cnt[i] == 0 {
+                Color::new(0.0, 0.0, 0.0, 0.0)
+            } else {
+                let h = sum[i] / cnt[i] as f32;
+                let t = ((0.62 - h) / 0.45).clamp(0.0, 1.0);
+                Color::new(0.50, 0.38, 0.22, t * 0.62)
+            };
+            self.veg_img.set_pixel((i % vw) as u32, (i / vw) as u32, c);
+        }
+        self.veg.update(&self.veg_img);
+
+        // resource areas
+        let mut food = vec![0.0f32; vw * vh];
+        let mut foliage = vec![0.0f32; vw * vh];
+        let mut water = vec![false; vw * vh];
+        let mut fish = vec![0.0f32; vw * vh];
+        let cell = |x: f32, y: f32| ((y / VEG_CELL) as usize).min(vh - 1) * vw + ((x / VEG_CELL) as usize).min(vw - 1);
+        for p in &world.plants {
+            if p.kind >= FISH {
+                fish[cell(p.x, p.y)] += p.food;
+            } else {
+                food[cell(p.x, p.y)] += p.food;
+            }
+        }
+        for t in &world.trees {
+            foliage[cell(t.x, t.y)] += t.foliage;
+        }
+        let ponds = world.ponds_active();
+        for wp in &world.terrain.water_points {
+            if wp.permanent || ponds {
+                water[cell(wp.x, wp.y)] = true;
+            }
+        }
+        for i in 0..vw * vh {
+            let fk = (fish[i] / 80.0).min(1.0);
+            let c = if water[i] {
+                // brighter, whiter water where fish are plentiful
+                Color::new(0.25 + 0.6 * fk, 0.62 + 0.33 * fk, 1.0, 0.6 + 0.3 * fk)
+            } else if fk > 0.05 {
+                // crabs on the shore
+                Color::new(1.0, 0.55, 0.3, 0.3 + 0.5 * fk)
+            } else {
+                let f = (food[i] / 45.0).min(1.0);
+                let g = (foliage[i] / 160.0).min(1.0);
+                let rich = f.max(g);
+                if rich < 0.03 {
+                    Color::new(0.0, 0.0, 0.0, 0.0)
+                } else {
+                    // yellow-green for ground plants, teal for tree foliage
+                    let mix = g / (f + g).max(0.001);
+                    Color::new(0.75 - 0.55 * mix - 0.2 * f, 0.85, 0.25 + 0.45 * mix, 0.12 + 0.45 * rich)
+                }
+            };
+            self.res_img.set_pixel((i % vw) as u32, (i / vw) as u32, c);
+        }
+        self.res.update(&self.res_img);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Window {
+    None,
+    Elders,
+    Bookmarks,
+    Forecast,
+}
+
+pub struct View {
+    pub show_scent: bool,
+    pub show_resources: bool,
+    pub show_herds: bool,
+    pub show_territories: bool,
+    pub selected: Option<u32>,
+    pub follow: bool,
+    pub hud_drawn: [bool; 4],
+    pub window: Window,
+    pub renaming: Option<String>,
+    pub scroll: usize,
+}
+
+#[derive(Default)]
+pub struct HudOut {
+    pub consumed: bool,
+    pub select: Option<u32>,
+    pub jump_species: Option<usize>,
+    pub jump_to: Option<Vec2>,
+    pub rename: bool,
+    pub bookmark: bool,
+    pub save: bool,
+    pub close: bool,
+    pub forecast_days: Option<u32>,
+    pub open: Option<Window>,
+    /// 0 resources, 1 scent, 2 herds, 3 territories
+    pub toggle: Option<u8>,
+    pub save_game: bool,
+    pub load_game: bool,
+}
+
+/// What the forecast window shows.
+pub struct ForecastView<'a> {
+    pub running: Option<(u32, u32)>,
+    pub runs: &'a [Vec<DaySample>],
+    pub days: u32,
+}
+
+const TILE: f32 = 110.0;
+
+/// Pixel-art ground tiles laid over the painted island when zoomed in. Each tile is a soft-edged
+/// blob, drawn larger than its grid cell, nudged off the grid and mirrored at random, so neighbours
+/// overlap and blend into one surface; tiles also fade where their neighbours are another biome,
+/// letting the painted blend shape the edges.
+fn draw_tiles(world: &World, art: &Art, cam: &Cam) {
+    let z = cam.zoom;
+    let fade = ((z - 0.22) / 0.2).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let t = &world.terrain;
+    let soft = &art.sprites.soft;
+    let a = cam.to_world(0.0, 0.0);
+    let b = cam.to_world(screen_width(), screen_height());
+    let tx0 = ((a.x / TILE).floor() as i32 - 1).max(0);
+    let ty0 = ((a.y / TILE).floor() as i32 - 1).max(0);
+    let tx1 = ((b.x / TILE).ceil() as i32 + 1).min((WORLD_W / TILE) as i32);
+    let ty1 = ((b.y / TILE).ceil() as i32 + 1).min((WORLD_H / TILE) as i32);
+    let dry = world.weather == Weather::Dry;
+    let ponds_full = world.pond_level > 0.3;
+    // what a spot looks like: 0 skip (open water keeps its painted look), 10+ a land biome
+    let class = |x: f32, y: f32| -> u8 {
+        match t.water_at(x, y) {
+            Water::Lake | Water::River => return 0,
+            // a seasonal pond is open water while it's full
+            Water::Seasonal if ponds_full => return 0,
+            _ => {}
+        }
+        match t.biome_at(x, y) {
+            Biome::Ocean | Biome::River => 0,
+            Biome::Coast => 10,
+            Biome::Plains => 11,
+            Biome::Jungle => 12,
+            Biome::Highlands => 13,
+        }
+    };
+    let size = TILE * 1.7 * z;
+    for ty in ty0..ty1 {
+        for tx in tx0..tx1 {
+            let h = hash2(tx, ty);
+            // off the grid by up to a fifth of a tile either way
+            let jx = (((h >> 3) & 255) as f32 / 255.0 - 0.5) * 0.4 * TILE;
+            let jy = (((h >> 11) & 255) as f32 / 255.0 - 0.5) * 0.4 * TILE;
+            let cx = (tx as f32 + 0.5) * TILE + jx;
+            let cy = (ty as f32 + 0.5) * TILE + jy;
+            let k = class(cx, cy);
+            if k == 0 {
+                continue;
+            }
+            let mut same = 0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if class(cx + dx as f32 * TILE * 0.6, cy + dy as f32 * TILE * 0.6) == k {
+                        same += 1;
+                    }
+                }
+            }
+            let purity = ((same as f32 / 9.0 - 0.2) / 0.8).clamp(0.0, 1.0);
+            if purity <= 0.0 {
+                continue;
+            }
+            let v = (h >> 19) as usize;
+            let e = t.elev_at(cx, cy);
+            // mostly plain tiles so the ground reads as one surface; a decorated one now and then
+            let plain = v % 7 != 0;
+            const PLAIN_GRASS: [(usize, usize); 6] = [(0, 0), (0, 1), (0, 8), (0, 9), (1, 1), (1, 9)];
+            let (rect, base) = match k {
+                10 => (soft.pick(0, 2, 0, if plain { 3 } else { 9 }, h), 0.4),
+                11 => {
+                    if dry {
+                        (soft.pick(1, 4, 0, 9, h), 0.45)
+                    } else if plain {
+                        let (r, i) = PLAIN_GRASS[v % PLAIN_GRASS.len()];
+                        (soft.pick(1, r, i, i, 0), 0.45)
+                    } else {
+                        (soft.pick(1, 1, 0, 9, h), 0.45)
+                    }
+                }
+                12 => (soft.pick(1, if plain { 2 } else { 3 }, 0, 9, h), 0.48),
+                _ => {
+                    if e > 0.78 {
+                        (soft.pick(0, 3, 0, 9, h), 0.46)
+                    } else if v % 3 == 0 {
+                        (soft.pick(0, 0, 0, 9, h), 0.42)
+                    } else {
+                        (soft.pick(0, 4, 0, 9, h), 0.42)
+                    }
+                }
+            };
+            let Some(r) = rect else { continue };
+            // a little of the painted hillshade: higher ground a touch brighter
+            let light = (0.82 + 0.3 * e).min(1.05);
+            let s = cam.to_screen(cx, cy);
+            soft.draw(r, s.x, s.y, size, (h & 1 == 1, h & 2 == 2), Color::new(light, light, light, base * fade * purity));
+        }
+    }
+}
+fn rot(v: Vec2, a: f32) -> Vec2 {
+    let (s, c) = a.sin_cos();
+    vec2(v.x * c - v.y * s, v.x * s + v.y * c)
+}
+
+pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
+    clear_background(Color::from_rgba(14, 38, 66, 255));
+    let tl = cam.to_screen(0.0, 0.0);
+    let full = vec2(GRID_W as f32 * CELL_SIZE * cam.zoom, GRID_H as f32 * CELL_SIZE * cam.zoom);
+    draw_texture_ex(&art.terrain, tl.x, tl.y, WHITE, DrawTextureParams { dest_size: Some(full), ..Default::default() });
+    draw_tiles(world, art, cam);
+    let vsize = vec2(art.veg.width() * VEG_CELL * cam.zoom, art.veg.height() * VEG_CELL * cam.zoom);
+    draw_texture_ex(&art.veg, tl.x, tl.y, WHITE, DrawTextureParams { dest_size: Some(vsize), ..Default::default() });
+    if view.show_resources {
+        draw_texture_ex(&art.res, tl.x, tl.y, WHITE, DrawTextureParams { dest_size: Some(vsize), ..Default::default() });
+    }
+    let z = cam.zoom;
+    let view_min = cam.to_world(-80.0, -80.0);
+    let view_max = cam.to_world(screen_width() + 80.0, screen_height() + 80.0);
+    let visible = |x: f32, y: f32| x > view_min.x && x < view_max.x && y > view_min.y && y < view_max.y;
+
+    for p in &world.terrain.ponds {
+        if !visible(p.x, p.y) {
+            continue;
+        }
+        let s = cam.to_screen(p.x, p.y);
+        let lvl = world.pond_level;
+        if lvl > 0.02 {
+            // soft-edged water: a damp margin, then layers that deepen towards the middle, each a
+            // little off-centre and turned so the outline isn't a perfect oval
+            let r = p.r * (0.35 + 0.75 * lvl) * z;
+            let a = lvl.sqrt();
+            let seed = p.x * 0.013 + p.y * 0.007;
+            draw_ellipse(s.x, s.y, r * 1.25, r * 1.08, seed.to_degrees() % 180.0, Color::new(0.30, 0.36, 0.22, 0.18 * a));
+            for k in 0..5 {
+                let f = 1.0 - k as f32 * 0.17;
+                let ox = (seed * 3.1 + k as f32 * 1.7).sin() * r * 0.06;
+                let oy = (seed * 2.3 + k as f32 * 2.1).cos() * r * 0.05;
+                let rot_deg = (seed * 57.0 + k as f32 * 31.0) % 180.0;
+                let depth = k as f32 / 4.0;
+                draw_ellipse(s.x + ox, s.y + oy, r * f, r * f * (0.84 + 0.04 * k as f32), rot_deg, Color::new(0.30 - 0.08 * depth, 0.55 - 0.08 * depth, 0.58, (0.3 + 0.18 * depth) * a));
+            }
+        }
+    }
+
+    // Scenery, undergrowth and plants are drawn grouped by picture sheet (shadows, then rocks, then the
+    // plant sheet, then the tree sheet, then plain shapes), so the graphics card gets a handful of
+    // large batches instead of switching pictures thousands of times a frame.
+    let sp = &art.sprites;
+    let rocks_on = z > 0.3;
+    let cover_on = z > 0.3;
+    let plants_on = z > 0.45;
+    let decor: Vec<&Decor> = if rocks_on { art.decor.iter().filter(|d| visible(d.x, d.y)).collect() } else { Vec::new() };
+    let cover: Vec<&Cover> = if cover_on { world.cover.iter().filter(|c| visible(c.x, c.y)).collect() } else { Vec::new() };
+    let plants: Vec<&Plant> = if plants_on { world.plants.iter().filter(|p| visible(p.x, p.y)).collect() } else { Vec::new() };
+    let trees: Vec<&Tree> = {
+        let mut v: Vec<&Tree> = world.trees.iter().filter(|tr| visible(tr.x, tr.y)).collect();
+        v.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
+        v
+    };
+    // the sprite for a food plant: (true = tree sheet, rect)
+    let plant_sprite = |p: &Plant| -> Option<(bool, Rect)> {
+        let h = hash2(p.x as i32, p.y as i32);
+        match p.kind {
+            0 => sp.plants.pick(0, 0, 4, h).map(|r| (false, r)),
+            1 => sp.plants.pick(0, 5, 10, h).map(|r| (false, r)),
+            2 => sp.plants.pick(2, 0, 10, h).map(|r| (false, r)),
+            3 => sp.trees.pick(4, 0, 11, h).map(|r| (true, r)),
+            _ => sp.trees.pick(2, 0, 11, h).map(|r| (true, r)),
+        }
+    };
+    let plant_tint = |p: &Plant| {
+        let v = p.vigor.clamp(0.0, 1.0);
+        Color::new(0.85 + 0.15 * v, 0.62 + 0.38 * v, 0.42 + 0.58 * v, 0.95)
+    };
+
+    // 1. ground shadows: rocks, undergrowth and trees
+    for d in decor.iter().filter(|d| d.sheet == 0) {
+        let s = cam.to_screen(d.x, d.y);
+        let h = d.size * z;
+        draw_ellipse(s.x + h * 0.1, s.y, h * 0.55, h * 0.18, 0.0, Color::new(0.0, 0.0, 0.0, 0.22));
+    }
+    for cv in &cover {
+        let s = cam.to_screen(cv.x, cv.y);
+        let r = cv.r * z;
+        draw_ellipse(s.x + r * 0.15, s.y + r * 0.2, r * 0.9, r * 0.8, 0.0, Color::new(0.05, 0.12, 0.05, 0.22));
+    }
+    if z > 0.2 {
+        for tr in &trees {
+            let s = cam.to_screen(tr.x, tr.y);
+            let r = (tr.r * z).max(1.2);
+            let foot = s.y + r * 1.5;
+            draw_ellipse(s.x + r * 0.3, foot - r * 0.1, r * 1.0, r * 0.38, 0.0, Color::new(0.0, 0.05, 0.02, 0.3));
+        }
+    }
+    // 2. boulders (solid, and they block sight), then pebbles
+    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| visible(r.x, r.y)).collect();
+    for rk in &rocks {
+        let s = cam.to_screen(rk.x, rk.y);
+        let r = rk.r * z;
+        draw_ellipse(s.x + r * 0.25, s.y + r * 0.45, r * 1.15, r * 0.5, 0.0, Color::new(0.0, 0.0, 0.0, 0.25));
+    }
+    for rk in &rocks {
+        let (row, from, to) = if rk.r < 24.0 { if rk.kind % 2 == 0 { (1, 0, 7) } else { (3, 0, 8) } } else if rk.kind % 2 == 0 { (0, 0, 7) } else { (2, 0, 6) };
+        if let Some(rc) = sp.rocks.pick(row, from, to, (rk.kind as u32).wrapping_mul(2654435761)) {
+            let s = cam.to_screen(rk.x, rk.y);
+            let r = rk.r * z;
+            sp.rocks.draw_standing(rc, s.x, s.y + r * 0.6, (r * 2.3).max(3.0), WHITE);
+        }
+    }
+    for d in decor.iter().filter(|d| d.sheet == 0) {
+        if let Some(r) = sp.rocks.get(d.row as usize, d.idx as usize) {
+            let s = cam.to_screen(d.x, d.y);
+            let h = d.size * z;
+            sp.rocks.draw_standing(r, s.x, s.y + h * 0.1, h, WHITE);
+        }
+    }
+    // 3. the plant sheet: mushrooms and flowers, then food plants (sized by the food left on them,
+    //    browning as their roots weaken)
+    for d in decor.iter().filter(|d| d.sheet != 0) {
+        if let Some(r) = sp.plants.get(d.row as usize, d.idx as usize) {
+            let s = cam.to_screen(d.x, d.y);
+            sp.plants.draw_centred(r, s.x, s.y, d.size * z, Color::new(1.0, 1.0, 1.0, 0.9));
+        }
+    }
+    for p in plants.iter().filter(|p| p.kind < FISH && p.food / p.max > 0.08) {
+        if let Some((false, rc)) = plant_sprite(p) {
+            let s = cam.to_screen(p.x, p.y);
+            sp.plants.draw_centred(rc, s.x, s.y, (12.0 + 22.0 * (p.food / p.max).clamp(0.0, 1.0)) * z, plant_tint(p));
+        }
+    }
+    // 4. the tree sheet: fern clumps where small animals hide, then fern-like food plants
+    for cv in &cover {
+        let s = cam.to_screen(cv.x, cv.y);
+        let r = cv.r * z;
+        let h = hash2(cv.x as i32, cv.y as i32);
+        let row = 2 + (h % 3) as usize;
+        if let Some(a) = sp.trees.pick(row, 0, 11, h >> 3) {
+            sp.trees.draw_centred(a, s.x, s.y, r * 1.7, Color::new(1.0, 1.0, 1.0, 0.95));
+        }
+        if let Some(b) = sp.trees.pick(4, 0, 11, h >> 7) {
+            sp.trees.draw_centred(b, s.x - r * 0.45, s.y + r * 0.3, r * 1.0, Color::new(0.9, 0.95, 0.9, 0.95));
+        }
+    }
+    for p in plants.iter().filter(|p| p.kind < FISH && p.food / p.max > 0.08) {
+        if let Some((true, rc)) = plant_sprite(p) {
+            let s = cam.to_screen(p.x, p.y);
+            sp.trees.draw_centred(rc, s.x, s.y, (12.0 + 22.0 * (p.food / p.max).clamp(0.0, 1.0)) * z, plant_tint(p));
+        }
+    }
+    // 5. shapes: fish shoals, crabs and grazed-down stubs
+    for p in &plants {
+        let s = cam.to_screen(p.x, p.y);
+        let full = (p.food / p.max).clamp(0.0, 1.0);
+        if p.kind == FISH {
+            // a little shoal circling; more fish the fuller the stock
+            let n = (1.0 + full * 3.0) as i32;
+            for k in 0..n {
+                let a = t * 0.9 + k as f32 * 1.7 + p.x * 0.03;
+                let fx = s.x + a.cos() * 9.0 * z;
+                let fy = s.y + a.sin() * 6.0 * z;
+                draw_ellipse(fx, fy, 4.0 * z, 1.6 * z, (a + 1.57).to_degrees(), Color::new(0.85, 0.92, 0.95, 0.85));
+            }
+        } else if p.kind == CRAB {
+            if full > 0.15 {
+                let r = 3.0 * z;
+                for leg in -1..=1 {
+                    let lx = leg as f32 * r * 0.8;
+                    draw_line(s.x + lx, s.y, s.x + lx * 1.4, s.y - r * 1.3, 1.0, Color::new(0.9, 0.4, 0.2, 0.9));
+                    draw_line(s.x + lx, s.y, s.x + lx * 1.4, s.y + r * 1.3, 1.0, Color::new(0.9, 0.4, 0.2, 0.9));
+                }
+                draw_ellipse(s.x, s.y, r * 1.3, r, 0.0, Color::new(0.95, 0.45, 0.22, 0.95));
+            }
+        } else if full <= 0.08 {
+            // eaten to the ground: a small stub, greyer when the roots are weak
+            let v = p.vigor.clamp(0.0, 1.0);
+            draw_circle(s.x, s.y, 3.0 * z, Color::new(0.55 - 0.15 * v, 0.45 + 0.15 * v, 0.30, 0.8));
+        }
+    }
+    for n in &world.nests {
+        if !visible(n.x, n.y) {
+            continue;
+        }
+        let s = cam.to_screen(n.x, n.y);
+        let r = (10.0 * z).max(3.0);
+        draw_circle(s.x, s.y, r * 1.4, Color::new(0.45, 0.33, 0.18, 0.9));
+        draw_circle(s.x, s.y, r, Color::new(0.33, 0.24, 0.12, 1.0));
+        for e in 0..n.eggs {
+            let a = e as f32 * 2.4;
+            let wob = if n.timer < 10.0 { (t * 20.0 + e as f32).sin() * 0.15 } else { 0.0 };
+            draw_ellipse(s.x + a.cos() * r * 0.4, s.y + a.sin() * r * 0.4, r * 0.38, r * 0.3, (a + wob).to_degrees(), Color::new(0.95, 0.92, 0.82, 1.0));
+        }
+    }
+
+    // Carcasses: a fallen body that is picked to the bone
+    for k in &world.carcasses {
+        if !visible(k.x, k.y) {
+            continue;
+        }
+        draw_carcass(k, cam);
+    }
+
+    // Blood: drops left by bleeding animals, darkening and fading as they dry
+    for d in &world.blood {
+        if !visible(d.x, d.y) {
+            continue;
+        }
+        let s = cam.to_screen(d.x, d.y);
+        let k = (d.age / BLOOD_LIFE).clamp(0.0, 1.0);
+        let r = (d.size * z).max(1.2);
+        let col = Color::new(0.55 - 0.25 * k, 0.04, 0.04, 0.8 * (1.0 - k));
+        draw_circle(s.x, s.y, r, col);
+        if r > 2.5 {
+            let a = d.x * 0.37 + d.y * 0.11;
+            draw_circle(s.x + a.cos() * r * 1.2, s.y + a.sin() * r * 1.2, r * 0.4, col);
+        }
+    }
+
+    if view.show_scent {
+        for c in &world.creatures {
+            if !visible(c.x, c.y) {
+                continue;
+            }
+            let sc = c.def().scent;
+            for k in 0..TRAIL_LEN {
+                let idx = (c.trail_head + TRAIL_LEN - k) % TRAIL_LEN;
+                let (px, py) = c.trail[idx];
+                let s = cam.to_screen(px, py);
+                let fade = 1.0 - k as f32 / TRAIL_LEN as f32;
+                draw_circle(s.x, s.y, (c.radius() * 0.8 * z).max(1.5) * (0.6 + fade), Color::new(sc.0 as f32 / 255.0, sc.1 as f32 / 255.0, sc.2 as f32 / 255.0, sc.3 * fade * 0.6));
+            }
+        }
+    }
+
+    let mut order: Vec<usize> = (0..world.creatures.len()).filter(|&i| visible(world.creatures[i].x, world.creatures[i].y)).collect();
+    order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
+    for &i in &order {
+        let c = &world.creatures[i];
+        draw_creature(c, cam, t, view.selected == Some(c.id));
+    }
+
+    // Trees go over the animals (they can hide under the canopy). One picture sheet, already sorted
+    // so nearer trees overlap farther ones; their shadows were drawn with the ground.
+    let canopy_alpha = if z > 0.9 { 0.72 } else { 0.92 };
+    for tr in &trees {
+        let s = cam.to_screen(tr.x, tr.y);
+        let r = (tr.r * z).max(1.2);
+        let lush = 0.55 + 0.45 * (tr.foliage / tr.max);
+        let sway = (t * 0.8 + tr.x * 0.013).sin() * 0.06 * r;
+        // lush rainforest giants in the jungle, palms on the coast and plains, smaller dark trees on
+        // the hills; browsed-bare trees look duller
+        let h = hash2(tr.x as i32, tr.y as i32);
+        let rect = match tr.kind {
+            0 => {
+                if h & 1 == 0 {
+                    sp.trees.pick(0, 4, 9, h >> 1)
+                } else {
+                    sp.trees.pick(1, 3, 9, h >> 1)
+                }
+            }
+            1 => sp.trees.pick(1, 0, 2, h >> 1),
+            2 => sp.trees.pick(0, 4, 7, h >> 1),
+            _ => sp.trees.pick(0, 0, 3, h >> 1),
+        };
+        if let Some(rc) = rect {
+            let height = (r * if tr.kind == 2 { 2.8 } else { 3.3 }).max(4.0);
+            let foot = s.y + r * 1.5;
+            let l = 0.6 + 0.4 * lush;
+            let tint = if tr.kind == 2 { Color::new(0.78 * l, 0.86 * l, 0.84 * l, canopy_alpha) } else { Color::new(l, l, l * 0.95, canopy_alpha) };
+            sp.trees.draw_standing(rc, s.x + sway, foot, height, tint);
+        }
+    }
+    // Animations: bites, takedowns, calls, roars, alarms, courtship hearts, shoves, splashes
+    for e in &world.effects {
+        if visible(e.x, e.y) {
+            draw_effect(e, cam);
+        }
+    }
+
+    // ---- Overlays
+    if view.show_resources {
+        // drinking spots, carcasses and nests as markers on top of the resource map
+        let active = world.ponds_active();
+        let step = if z < 0.2 { 4 } else { 1 };
+        for (i, wp) in world.terrain.water_points.iter().enumerate() {
+            if i % step != 0 || !visible(wp.x, wp.y) || (!wp.permanent && !active) {
+                continue;
+            }
+            let s = cam.to_screen(wp.x, wp.y);
+            draw_circle(s.x, s.y, (6.0 * z).max(1.5), Color::new(0.45, 0.8, 1.0, if wp.permanent { 0.8 } else { 0.5 }));
+        }
+        for k in &world.carcasses {
+            if !visible(k.x, k.y) {
+                continue;
+            }
+            let s = cam.to_screen(k.x, k.y);
+            let r = (40.0 * z).max(5.0);
+            draw_circle_lines(s.x, s.y, r, 2.0, Color::new(1.0, 0.3, 0.25, 0.9));
+            draw_arc(s.x, s.y, 20, r + 3.0, -90.0, 3.0, 360.0 * (k.meat / k.max).clamp(0.0, 1.0), Color::new(1.0, 0.55, 0.45, 0.9));
+        }
+        for n in &world.nests {
+            if !visible(n.x, n.y) {
+                continue;
+            }
+            let s = cam.to_screen(n.x, n.y);
+            draw_circle_lines(s.x, s.y, (30.0 * z).max(5.0), 2.0, Color::new(1.0, 0.9, 0.55, 0.9));
+        }
+    }
+    if view.show_territories {
+        for c in &world.creatures {
+            if !c.def().solitary || !c.is_adult() || !visible(c.x, c.y) {
+                continue;
+            }
+            let s = cam.to_screen(c.x, c.y);
+            let col = rgb(c.def().color);
+            let r = c.personal_space() * z;
+            draw_circle(s.x, s.y, r, alpha(col, 0.07));
+            draw_circle_lines(s.x, s.y, r, 1.5, alpha(col, 0.45));
+        }
+    }
+    if view.show_herds {
+        for g in &world.groups {
+            let col = rgb(SPECIES[g.sp].color);
+            let s = cam.to_screen(g.cx, g.cy);
+            let r = ((90.0 + g.count as f32 * 14.0) * z).max(8.0);
+            draw_circle_lines(s.x, s.y, r, 2.0, alpha(col, 0.8));
+            if g.state == GroupState::Migrating {
+                let t = cam.to_screen(g.tx, g.ty);
+                draw_line(s.x, s.y, t.x, t.y, 1.5, alpha(col, 0.45));
+                draw_circle_lines(t.x, t.y, 6.0, 1.5, alpha(col, 0.7));
+            }
+            if let Some(p) = g.hunt_target.and_then(|id| world.get(id)) {
+                let t = cam.to_screen(p.x, p.y);
+                draw_line(s.x, s.y, t.x, t.y, 2.0, Color::new(1.0, 0.3, 0.2, 0.8));
+                draw_circle_lines(t.x, t.y, (p.radius() * 2.5 * z).max(6.0), 2.0, Color::new(1.0, 0.3, 0.2, 0.9));
+            }
+            if g.alarm_t > 0.0 {
+                draw_circle_lines(s.x, s.y, r + 6.0, 2.0, Color::new(1.0, 0.85, 0.2, 0.8));
+            }
+            let label = format!("{} ({})", g.label, g.count);
+            let m = measure_text(&label, None, 16, 1.0);
+            draw_rectangle(s.x - m.width * 0.5 - 3.0, s.y - r - 20.0, m.width + 6.0, 17.0, Color::new(0.0, 0.0, 0.0, 0.5));
+            draw_text(&label, s.x - m.width * 0.5, s.y - r - 7.0, 16.0, col);
+        }
+    }
+
+    // Names over named or bookmarked creatures
+    if z > 0.35 {
+        for &i in &order {
+            let c = &world.creatures[i];
+            let named = world.names.contains_key(&c.id);
+            let marked = world.is_bookmarked(c.id);
+            if named || marked {
+                let s = cam.to_screen(c.x, c.y);
+                let label = format!("{}{}", if marked { "* " } else { "" }, world.name_of(c.id, c.sp));
+                let m = measure_text(&label, None, 16, 1.0);
+                let y = s.y - c.radius() * c.draw_scale() * z * 1.8 - 10.0;
+                draw_rectangle(s.x - m.width * 0.5 - 3.0, y - 13.0, m.width + 6.0, 17.0, Color::new(0.0, 0.0, 0.0, 0.45));
+                draw_text(&label, s.x - m.width * 0.5, y, 16.0, if marked { Color::new(1.0, 0.85, 0.4, 1.0) } else { WHITE });
+            }
+        }
+    }
+
+    if let Some(sel) = view.selected.and_then(|id| world.get(id)) {
+        let a = cam.to_screen(sel.x, sel.y);
+        let b = cam.to_screen(sel.tx, sel.ty);
+        if (sel.tx - sel.x).abs() + (sel.ty - sel.y).abs() > 20.0 {
+            draw_line(a.x, a.y, b.x, b.y, 1.5, Color::new(1.0, 1.0, 1.0, 0.35));
+            draw_circle_lines(b.x, b.y, 5.0, 1.5, Color::new(1.0, 1.0, 1.0, 0.5));
+        }
+        // personal space ring
+        let ps = sel.personal_space() * z;
+        draw_circle_lines(a.x, a.y, ps, 1.0, Color::new(1.0, 0.6 + 0.4 * (1.0 - sel.irate / 10.0), 0.4, 0.25 + sel.irate * 0.05));
+    }
+
+    let tod = world.time_of_day();
+    let dark = if tod > 0.58 && tod < 0.645 {
+        (tod - 0.58) / 0.065
+    } else if (0.645..0.94).contains(&tod) {
+        1.0
+    } else if tod >= 0.94 {
+        1.0 - (tod - 0.94) / 0.06
+    } else {
+        0.0
+    };
+    if dark > 0.0 {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.03, 0.05, 0.16, 0.45 * dark));
+    }
+    match world.weather {
+        Weather::Monsoon => {
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.2, 0.25, 0.32, 0.18));
+            let (wx, _) = world.wind_dir();
+            for k in 0..140 {
+                let x = ((k as f32 * 97.3 + t * 260.0 * wx) .rem_euclid(screen_width() + 100.0)) - 50.0;
+                let y = ((k as f32 * 151.7 + t * 900.0) % (screen_height() + 60.0)) - 30.0;
+                draw_line(x, y, x + wx * 6.0, y + 14.0, 1.0, Color::new(0.75, 0.82, 0.95, 0.35));
+            }
+        }
+        Weather::Dry => draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.55, 0.40, 0.15, 0.08)),
+        Weather::Mild => {}
+    }
+}
+
+fn draw_carcass(k: &Carcass, cam: &Cam) {
+    let z = cam.zoom;
+    let s = cam.to_screen(k.x, k.y);
+    let def = &SPECIES[k.sp];
+    let r = (def.base_radius * k.scale * z).max(2.0);
+    let frac = (k.meat / k.max).clamp(0.0, 1.0);
+    let h = k.heading + 1.4; // lying on its side
+    let deg = h.to_degrees();
+    let body = shade(rgb(def.color), 0.55 + 0.25 * frac);
+    let fwd = vec2(h.cos(), h.sin());
+    draw_ellipse(s.x + r * 0.2, s.y + r * 0.3, r * 1.4, r * 0.8, deg, Color::new(0.0, 0.0, 0.0, 0.2));
+    // tail and neck
+    let tail = s - fwd * r * 2.0;
+    draw_line(s.x, s.y, tail.x, tail.y, (r * 0.35).max(1.0), body);
+    let head = s + fwd * r * 1.5;
+    draw_line(s.x, s.y, head.x, head.y, (r * 0.3).max(1.0), body);
+    draw_circle(head.x, head.y, r * 0.35, body);
+    if frac > 0.15 {
+        draw_ellipse(s.x, s.y, r * 1.1 * (0.6 + 0.4 * frac), r * 0.65, deg, body);
+        draw_ellipse(s.x, s.y, r * 0.6 * (1.0 - frac), r * 0.35 * (1.0 - frac), deg, Color::new(0.62, 0.15, 0.13, 0.9));
+    }
+    // legs in the air
+    for side in [-0.4f32, 0.4] {
+        let a = s + fwd * r * side;
+        let b = a + rot(vec2(0.0, -r * 0.9), h);
+        draw_line(a.x, a.y, b.x, b.y, (r * 0.15).max(1.0), shade(body, 0.8));
+    }
+    // ribs show as it's eaten
+    let bones = Color::new(0.93, 0.89, 0.80, 0.9 * (1.0 - frac * 0.8));
+    for rib in 0..5 {
+        let o = s + fwd * ((rib as f32 - 2.0) * r * 0.3);
+        let a = o + rot(vec2(0.0, -r * 0.55), h);
+        let b = o + rot(vec2(0.0, r * 0.55), h);
+        draw_line(a.x, a.y, b.x, b.y, (1.2 * z).max(1.0), bones);
+    }
+}
+
+fn heart(x: f32, y: f32, s: f32, col: Color) {
+    draw_circle(x - s * 0.5, y, s * 0.55, col);
+    draw_circle(x + s * 0.5, y, s * 0.55, col);
+    draw_triangle(vec2(x - s * 1.02, y + s * 0.2), vec2(x + s * 1.02, y + s * 0.2), vec2(x, y + s * 1.4), col);
+}
+
+fn draw_effect(e: &Effect, cam: &Cam) {
+    let z = cam.zoom;
+    let s = cam.to_screen(e.x, e.y);
+    let k = (e.age / e.dur).clamp(0.0, 1.0);
+    let fade = 1.0 - k;
+    let col = rgb(SPECIES[e.sp].color);
+    let r = (e.r * z).max(3.0);
+    match e.kind {
+        Fx::Bite => {
+            for i in -1..=1 {
+                let a = e.angle + i as f32 * 0.35;
+                let p = s + vec2(a.cos(), a.sin()) * r * (0.2 + k);
+                let q = p + rot(vec2(0.0, r * 0.8), a);
+                let p2 = p + rot(vec2(0.0, -r * 0.8), a);
+                draw_line(p2.x, p2.y, q.x, q.y, 2.0, Color::new(1.0, 1.0, 1.0, fade));
+            }
+            draw_circle(s.x, s.y, r * 0.4 * fade, Color::new(0.85, 0.1, 0.1, 0.6 * fade));
+        }
+        Fx::Takedown => {
+            draw_circle_lines(s.x, s.y, r * (1.0 + 3.0 * k), 3.0 * fade + 1.0, Color::new(0.65, 0.55, 0.40, 0.7 * fade));
+            for i in 0..8 {
+                let a = i as f32 * 0.785 + e.angle;
+                let p = s + vec2(a.cos(), a.sin()) * r * (0.8 + 2.2 * k);
+                draw_circle(p.x, p.y, r * 0.25 * fade, Color::new(0.70, 0.60, 0.45, 0.6 * fade));
+            }
+            for i in 0..5 {
+                let a = i as f32 * 1.3 + e.angle;
+                let p = s + vec2(a.cos(), a.sin()) * r * (0.5 + 0.6 * k);
+                draw_circle(p.x, p.y, r * 0.18, Color::new(0.6, 0.05, 0.05, 0.8 * fade));
+            }
+        }
+        Fx::Call => {
+            for i in 0..3 {
+                let kk = (k + i as f32 * 0.25) % 1.0;
+                let rr = (e.r * z * kk).max(4.0);
+                draw_circle_lines(s.x, s.y, rr, 2.0, alpha(col, 0.6 * (1.0 - kk)));
+            }
+        }
+        Fx::Roar => {
+            let deg = e.angle.to_degrees();
+            for i in 0..3 {
+                let kk = (k + i as f32 * 0.3) % 1.0;
+                let rr = (e.r * z * (0.6 + kk * 1.6)).max(6.0);
+                draw_arc(s.x, s.y, 24, rr, deg - 40.0, 3.0, 80.0, Color::new(1.0, 0.85, 0.6, 0.75 * (1.0 - kk)));
+            }
+        }
+        Fx::Alarm => {
+            let y = s.y - r * 0.6 - 14.0 * k;
+            draw_text("!", s.x - 3.0, y, 26.0, Color::new(1.0, 0.85, 0.2, fade));
+            draw_circle_lines(s.x, s.y, r * (0.5 + k), 1.5, Color::new(1.0, 0.9, 0.3, 0.6 * fade));
+        }
+        Fx::Hearts => {
+            for i in 0..3 {
+                let x = s.x + (i as f32 - 1.0) * 10.0 + (k * 8.0 + i as f32).sin() * 4.0;
+                let y = s.y - 10.0 - k * 40.0 - i as f32 * 8.0;
+                heart(x, y, 5.0, Color::new(1.0, 0.4, 0.55, fade));
+            }
+        }
+        Fx::Shove => {
+            for i in 0..5 {
+                let a = e.angle + (i as f32 - 2.0) * 0.5;
+                let p = s + vec2(a.cos(), a.sin()) * r * (1.0 + k * 1.5);
+                draw_circle(p.x, p.y, r * 0.22 * fade, Color::new(0.75, 0.68, 0.52, 0.7 * fade));
+            }
+        }
+        Fx::Splash => {
+            draw_circle_lines(s.x, s.y, r * (0.5 + 1.5 * k), 2.0, Color::new(0.8, 0.93, 1.0, 0.8 * fade));
+        }
+        Fx::BloodSpray => {
+            // droplets thrown out to the far side of the carcass, arcing and fading, and a fresh smear
+            let seed = e.x * 0.31 + e.y * 0.17;
+            for i in 0..7 {
+                let spread = ((seed + i as f32 * 1.9).sin()) * 0.9;
+                let a = e.angle + spread;
+                let reach = (0.4 + 0.5 * ((seed * 2.0 + i as f32).cos() * 0.5 + 0.5)) * r * 1.6;
+                let p = s + vec2(a.cos(), a.sin()) * reach * k + vec2(0.0, -r * 0.5 * (k * std::f32::consts::PI).sin());
+                draw_circle(p.x, p.y, (r * 0.07 * (1.0 - 0.5 * k)).max(1.0), Color::new(0.62, 0.04, 0.04, 0.9 * fade));
+            }
+            draw_circle(s.x, s.y, r * 0.25 * (0.6 + 0.4 * k), Color::new(0.45, 0.03, 0.03, 0.35 * fade));
+        }
+        Fx::Leaves => {
+            // a few leaves torn loose: they flutter out, spin and drift down as they fade
+            let seed = e.x * 0.23 + e.y * 0.41;
+            for i in 0..6 {
+                let a = seed + i as f32 * 1.05;
+                let out = r * (0.3 + 0.9 * k) * (0.6 + 0.4 * (seed + i as f32).sin().abs());
+                let sway = (k * 9.0 + i as f32).sin() * r * 0.15;
+                let p = s + vec2(a.cos() * out + sway, a.sin() * out * 0.6 + r * 0.6 * k * k);
+                let spin = (a + k * 6.0 * if i % 2 == 0 { 1.0 } else { -1.0 }).to_degrees();
+                let g = 0.45 + 0.25 * ((i % 3) as f32 / 2.0);
+                draw_ellipse(p.x, p.y, (r * 0.12).max(1.6), (r * 0.05).max(0.8), spin, Color::new(0.25 + 0.2 * k, g, 0.15, 0.95 * fade));
+            }
+        }
+    }
+}
+
+/// Draw one part of the parts art centred on `centre`, `k` screen pixels per atlas pixel, turned by `rot`.
+fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot: f32, flip_x: bool, tint: Color) {
+    let (w, h) = (p.src.w * k, p.src.h * k);
+    draw_texture_ex(
+        tex,
+        centre.x - w * 0.5,
+        centre.y - h * 0.5,
+        tint,
+        DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(p.src), rotation: rot, flip_x, ..Default::default() },
+    );
+}
+
+/// Whether the parts art draws legs and arms (off: the person asked for them hidden).
+const SHOW_LIMBS: bool = false;
+
+/// How an animal's painted legs look: (two-legged, hind leg length and thickness, arm or foreleg length
+/// and thickness - all in body radii - feathered arms, sickle claw).
+fn leg_style(body: Body) -> (bool, f32, f32, f32, f32, bool, bool) {
+    match body {
+        Body::Dryosaurus => (true, 1.0, 0.3, 0.45, 0.12, false, false),
+        // (four-legged animals stand over their legs: seen from above only the lower legs and feet show)
+        Body::Parasaurolophus => (false, 0.72, 0.36, 0.6, 0.28, false, false),
+        Body::Ankylosaurus => (false, 0.5, 0.44, 0.46, 0.4, false, false),
+        Body::Brachiosaurus => (false, 0.58, 0.42, 0.62, 0.42, false, false),
+        Body::Oviraptor => (true, 1.0, 0.27, 0.55, 0.12, true, false),
+        Body::Troodon => (true, 1.05, 0.24, 0.5, 0.1, true, true),
+        Body::Deinonychus => (true, 1.0, 0.3, 0.6, 0.13, true, true),
+        Body::Baryonyx => (true, 0.95, 0.32, 0.62, 0.16, false, false),
+        Body::Trex => (true, 0.95, 0.42, 0.26, 0.1, false, false),
+        Body::Utahraptor => (true, 1.0, 0.34, 0.62, 0.15, true, true),
+        Body::Velociraptor => (true, 1.05, 0.26, 0.6, 0.11, true, true),
+        Body::Psittacosaurus => (true, 0.82, 0.32, 0.45, 0.14, false, false),
+    }
+}
+
+/// A painted limb seen from above, in the style of the parts art: a dark outline, a muscled upper leg
+/// tapering to a lower leg, a lighter highlight along it, and a foot with pale claws. `dir` points from
+/// hip to foot; `w` is its thickness at the hip.
+#[allow(clippy::too_many_arguments)]
+fn draw_painted_limb(hip: Vec2, dir: Vec2, len: f32, w: f32, col: Color, toes: usize, sickle: bool, feather: Option<Color>) {
+    let outline = Color::new(col.r * 0.32, col.g * 0.3, col.b * 0.32, col.a);
+    let light = Color::new((col.r * 1.25 + 0.06).min(1.0), (col.g * 1.25 + 0.06).min(1.0), (col.b * 1.25 + 0.06).min(1.0), col.a * 0.8);
+    let shadow = Color::new(col.r * 0.72, col.g * 0.7, col.b * 0.72, col.a);
+    let perp = vec2(-dir.y, dir.x);
+    // the knee bends back a little, so the leg reads as jointed
+    let knee = hip + dir * len * 0.5 - perp * len * 0.06;
+    let foot = hip + dir * len;
+    let w2 = (w * 0.55).max(1.0);
+    let deg = dir.y.atan2(dir.x).to_degrees();
+    // feathers trailing a raptor's arm
+    if let Some(fc) = feather {
+        let back = knee - dir * len * 0.1 + perp * w * 1.6;
+        let tip = foot + perp * w * 0.9;
+        draw_triangle(hip, knee + perp * w * 0.3, back, fc);
+        draw_triangle(knee, tip, back, Color::new(fc.r * 0.8, fc.g * 0.8, fc.b * 0.8, fc.a));
+    }
+    // outline first, then the fill over it
+    let mid = (hip + knee) * 0.5;
+    draw_ellipse(mid.x, mid.y, len * 0.3 + 1.2, w * 0.62 + 1.2, deg, outline);
+    draw_line(knee.x, knee.y, foot.x, foot.y, w2 + 2.2, outline);
+    draw_circle(foot.x, foot.y, w2 * 0.7 + 1.1, outline);
+    draw_ellipse(mid.x, mid.y, len * 0.3, w * 0.62, deg, col);
+    draw_line(knee.x, knee.y, foot.x, foot.y, w2, shadow);
+    draw_circle(knee.x, knee.y, w2 * 0.62, col);
+    draw_circle(foot.x, foot.y, w2 * 0.7, shadow);
+    // highlight along the upper leg
+    let ha = hip + dir * len * 0.12 + perp * w * 0.22;
+    let hb = knee + perp * w * 0.12;
+    draw_line(ha.x, ha.y, hb.x, hb.y, (w * 0.16).max(0.8), light);
+    // toes and claws, splayed forward from the foot
+    let claw = Color::new(0.93, 0.89, 0.78, col.a);
+    let toe_len = (w2 * 1.3).max(1.5);
+    for k in 0..toes {
+        let spread = if toes > 1 { (k as f32 / (toes - 1) as f32 - 0.5) * 1.1 } else { 0.0 };
+        let (cs, sn) = (spread.cos(), spread.sin());
+        let d = vec2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
+        let tip = foot + d * toe_len;
+        draw_line(foot.x, foot.y, tip.x, tip.y, (w2 * 0.38).max(0.8), shadow);
+        draw_circle(tip.x, tip.y, (w2 * 0.22).max(0.6), claw);
+    }
+    if sickle {
+        // the raised killing claw on the inner toe
+        let base = foot - perp * w2 * 0.4;
+        let tip = base - perp * toe_len * 0.9 + dir * toe_len * 0.5;
+        let hook = base + dir * toe_len * 0.8;
+        draw_triangle(base, tip, hook, claw);
+    }
+}
+
+/// A long neck between the torso and the head, painted to match the parts: tapering from the shoulders,
+/// with a dark outline, skin folds across it, a darker underside, a lighter ridge down the middle and a
+/// few mottled spots.
+fn draw_textured_neck(from: Vec2, to: Vec2, w0: f32, w1: f32, col: Color, seed: f32) {
+    let outline = Color::new(col.r * 0.32, col.g * 0.3, col.b * 0.32, col.a);
+    let dark = Color::new(col.r * 0.74, col.g * 0.72, col.b * 0.7, col.a);
+    let ridge = Color::new((col.r * 1.22 + 0.05).min(1.0), (col.g * 1.2 + 0.05).min(1.0), (col.b * 1.15 + 0.04).min(1.0), col.a * 0.85);
+    let d = to - from;
+    let len = d.length().max(1.0);
+    let u = d / len;
+    let perp = vec2(-u.y, u.x);
+    let segs = ((len / 4.0) as usize).clamp(4, 14);
+    let at = |f: f32| from + d * f;
+    let width = |f: f32| w0 + (w1 - w0) * f;
+    // outline, then body colour, then the shaded underside (one flank)
+    for (extra, c) in [(2.4f32, outline), (0.0, col)] {
+        for k in 0..segs {
+            let (fa, fb) = (k as f32 / segs as f32, (k + 1) as f32 / segs as f32);
+            let (a, b) = (at(fa), at(fb));
+            draw_line(a.x, a.y, b.x, b.y, width(fa) + extra, c);
+            draw_circle(b.x, b.y, (width(fb) + extra) * 0.5, c);
+        }
+    }
+    for k in 0..segs {
+        let (fa, fb) = (k as f32 / segs as f32, (k + 1) as f32 / segs as f32);
+        let (a, b) = (at(fa) - perp * width(fa) * 0.24, at(fb) - perp * width(fb) * 0.24);
+        draw_line(a.x, a.y, b.x, b.y, width(fa) * 0.42, dark);
+    }
+    // skin folds: curved creases across the neck
+    let folds = ((len / 6.0) as usize).clamp(3, 12);
+    for k in 1..folds {
+        let f = k as f32 / folds as f32;
+        let c0 = at(f);
+        let wv = width(f) * 0.46;
+        let bend = u * wv * 0.35;
+        let a = c0 + perp * wv - bend;
+        let m = c0;
+        let b = c0 - perp * wv - bend;
+        let crease = Color::new(col.r * 0.55, col.g * 0.52, col.b * 0.5, col.a * 0.75);
+        draw_line(a.x, a.y, m.x, m.y, (wv * 0.12).max(0.7), crease);
+        draw_line(m.x, m.y, b.x, b.y, (wv * 0.12).max(0.7), crease);
+    }
+    // a lighter ridge down the back of the neck
+    let ra = at(0.05) + perp * w0 * 0.12;
+    let rb = at(0.95) + perp * w1 * 0.12;
+    draw_line(ra.x, ra.y, rb.x, rb.y, (w1 * 0.18).max(0.8), ridge);
+    // mottling
+    for k in 0..5 {
+        let f = 0.12 + 0.18 * k as f32;
+        let off = ((seed + k as f32 * 1.7).sin()) * 0.28;
+        let p = at(f) + perp * width(f) * off;
+        draw_circle(p.x, p.y, (width(f) * 0.11).max(0.7), Color::new(col.r * 0.62, col.g * 0.6, col.b * 0.55, col.a * 0.8));
+    }
+}
+
+/// Put an animal together from the person's parts art: tail, torso and head from the sheets (sized to its
+/// body and turned to its heading, the tail swinging as it walks), with painted legs and arms in the
+/// animal's own colours stepping in time, and a painted, textured neck for the long-necked. Each animal's
+/// inherited look picks its versions (torso by pattern, head by crest, tail by tail length). Returns where
+/// the head is and how big, for the marks drawn over it (sleep, panic...).
+#[allow(clippy::too_many_arguments)]
+fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, moving: bool, step: f32, swimming: bool, row: usize) -> Option<(Vec2, f32)> {
+    use crate::parts::*;
+    if r < 4.5 {
+        return None;
+    }
+    with(|pp| {
+        let look = c.look;
+        let bucket = |v: f32, lo: f32, hi: f32| (((v - lo) / (hi - lo) * 4.0).floor() as i32).clamp(0, 3) as usize;
+        let torso = pp.get(row, TORSO + look.pattern as usize % 4)?;
+        let head = pp.get(row, HEAD + bucket(look.crest, 0.7, 1.4))?;
+        let tail = pp.get(row, TAIL + bucket(look.tail, 0.85, 1.2))?;
+        let tex = |p: &Part| &pp.texs[p.tex];
+        let fwd = vec2(h.cos(), h.sin());
+        let side = vec2(-h.sin(), h.cos());
+        // one scale for all of an animal's parts (keeping the sheet's proportions): the torso spans the body
+        let body_len = 2.0 * bl * r;
+        let k = body_len / torso.src.h;
+        let lit = (0.84 + 0.14 * (look.light - 0.78) / 0.44).clamp(0.8, 1.0);
+        let grey = if c.is_elder() { 0.9 } else { 1.0 };
+        let alpha_k = if swimming { 0.6 } else { 1.0 };
+        let tint = Color::new(lit * grey, lit * grey, lit, alpha_k);
+        let up_fwd = h + std::f32::consts::FRAC_PI_2; // sheet "up" turned to point forward
+        let torso_w = torso.src.w * k;
+        // the skin colour for the painted legs and neck: the torso's average, lifted (the average takes in
+        // its dark stripes and outline, so on its own it reads too dark)
+        let lift = |v: f32| (v * 1.3 + 0.04).min(1.0);
+        let skin = Color::new(lift(torso.mean.r) * lit * grey, lift(torso.mean.g) * lit * grey, lift(torso.mean.b) * lit, alpha_k);
+        // tail: its broad end tucked under the back of the torso, swinging as it walks
+        let swing = (c.walk_phase * 1.0).sin() * if moving { 0.16 } else { 0.05 };
+        let th = h + swing;
+        let tk = k * 0.95 * look.tail.clamp(0.9, 1.15);
+        let attach = s - fwd * body_len * 0.42;
+        let tdir = -vec2(th.cos(), th.sin());
+        draw_part(tex(&tail), &tail, attach + tdir * tail.src.h * tk * 0.5, tk, th + std::f32::consts::FRAC_PI_2, false, tint);
+        // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
+        if SHOW_LIMBS && !swimming {
+            let (biped, hl, hw, fl, fw, feathered, sickle) = leg_style(c.def().body);
+            let rot = |v: Vec2, a: f32| vec2(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos());
+            let feather = if feathered { Some(Color::new(skin.r * 0.62, skin.g * 0.6, skin.b * 0.66, alpha_k)) } else { None };
+            for sgn in [-1.0f32, 1.0] {
+                // hind legs: out and back
+                let hip = s - fwd * body_len * 0.2 + side * sgn * torso_w * 0.34;
+                let sw = if moving { step * 0.42 * sgn } else { 0.0 };
+                let dir = rot((side * sgn * 0.82 - fwd * 0.55).normalize(), sw);
+                draw_painted_limb(hip, dir, hl * r, hw * r, skin, 3, sickle, None);
+                // forelegs (four-legged) out and a little forward; arms (two-legged) held forward
+                let shoulder = s + fwd * body_len * if biped { 0.3 } else { 0.25 } + side * sgn * torso_w * if biped { 0.28 } else { 0.32 };
+                let fsw = if moving { -step * if biped { 0.2 } else { 0.42 } * sgn } else { 0.0 };
+                let fdir = if biped { (side * sgn * 0.55 + fwd * 0.8).normalize() } else { (side * sgn * 0.85 + fwd * 0.2).normalize() };
+                draw_painted_limb(shoulder, rot(fdir, fsw), fl * r, fw * r, skin, if biped { 3 } else { 4 }, false, feather);
+            }
+        }
+        draw_part(tex(&torso), &torso, s, k, up_fwd, false, tint);
+        // neck, for the long-necked: painted and textured, tapering to the head
+        let front = s + fwd * body_len * 0.4;
+        let neck_end = if neck > 0.6 {
+            let e = front + fwd * neck * r * 0.9;
+            draw_textured_neck(front, e, torso_w * 0.42, torso_w * 0.22, skin, c.id as f32 * 0.37);
+            e
+        } else {
+            s + fwd * body_len * 0.42
+        };
+        // head: snout forward (the sheets draw heads snout-down), bobbing while it grazes
+        let hk = k * 0.78 * look.head.clamp(0.9, 1.12);
+        let bob = if c.state == State::Grazing { (c.walk_phase * 0.5 + c.x).sin() * 0.06 * r } else { 0.0 };
+        let hc = neck_end + fwd * (head.src.h * hk * 0.38 + bob);
+        draw_part(tex(&head), &head, hc, hk, h - std::f32::consts::FRAC_PI_2, false, tint);
+        Some((hc, head.src.w * hk * 0.5))
+    })
+    .flatten()
+}
+
+fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
+    let def = c.def();
+    let z = cam.zoom;
+    let look = c.look;
+    let mut s = cam.to_screen(c.x, c.y);
+    // (Deinonychus are drawn a little smaller than their body size in the simulation, at the person's request)
+    let r = c.radius() * c.draw_scale() * z * if def.body == Body::Deinonychus { 0.86 } else { 1.0 };
+    let mut body = vary(rgb(def.color), look.hue, look.light);
+    let accent = vary(rgb(def.accent), look.hue * 0.5, look.light);
+    let raptor = def.body == Body::Deinonychus;
+    let utah = def.body == Body::Utahraptor;
+    let troo = def.body == Body::Troodon;
+    let velo = def.body == Body::Velociraptor;
+    let psit = def.body == Body::Psittacosaurus;
+    // the dromaeosaur family look: feathered arms, sickle claws, bared teeth on the hunt
+    let sickle = raptor || utah || troo || velo;
+    if raptor {
+        // dusky, near-black hunters
+        body = Color::new(body.r * 0.5 + 0.06, body.g * 0.45 + 0.05, body.b * 0.48 + 0.07, 1.0);
+    }
+    if c.is_elder() {
+        body = Color::new(body.r * 0.85 + 0.1, body.g * 0.85 + 0.1, body.b * 0.85 + 0.1, 1.0); // greying
+    }
+    if r < 2.2 {
+        let rr = (r * 1.4).max(2.6);
+        draw_circle(s.x, s.y, rr + 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
+        draw_circle(s.x, s.y, rr, body);
+        if selected {
+            draw_circle_lines(s.x, s.y, rr + 5.0, 2.0, WHITE);
+        }
+        return;
+    }
+    if r < 4.5 {
+        // far away: a simple silhouette (body, tail, head) instead of dozens of shapes
+        let fwd = vec2(c.heading.cos(), c.heading.sin());
+        let deg = c.heading.to_degrees();
+        let tail = s - fwd * r * 2.2;
+        let head = s + fwd * r * 1.25;
+        draw_line(s.x, s.y, tail.x, tail.y, (r * 0.45).max(1.0), shade(body, 0.9));
+        draw_ellipse(s.x, s.y, r * 1.05, r * 0.65, deg, body);
+        draw_circle(head.x, head.y, r * 0.42, shade(body, 1.05));
+        if selected {
+            draw_circle_lines(s.x, s.y, r * 1.9 + 6.0, 2.0, WHITE);
+        }
+        return;
+    }
+    let h = c.heading;
+    let fwd = vec2(h.cos(), h.sin());
+    // lunge forward when biting or shoving
+    if c.lunge_t > 0.0 {
+        let k = (c.lunge_t / 0.35 * std::f32::consts::PI).sin();
+        s += fwd * r * 0.6 * k;
+    }
+    // stumbling: a lurch to one side and a puff of dust
+    if c.stumble_t > 0.0 {
+        let k = (c.stumble_t * 9.0).sin();
+        s += rot(vec2(0.0, 1.0), c.heading) * r * 0.25 * k;
+        for i in 0..4 {
+            let a = c.heading + std::f32::consts::PI + (i as f32 - 1.5) * 0.6;
+            let q = s + vec2(a.cos(), a.sin()) * r * (1.2 + 0.2 * i as f32);
+            draw_circle(q.x, q.y, (r * 0.22).max(1.5), Color::new(0.72, 0.64, 0.5, 0.45));
+        }
+    }
+    // a limp: broken, lame or missing legs make the body dip every other step
+    if (c.broken_leg > 0.0 || c.lame || c.lost_limb) && c.speed_now > 3.0 {
+        let dip = (c.walk_phase * 2.0).sin().max(0.0);
+        s += rot(vec2(0.0, 1.0), h) * r * 0.12 * dip;
+    }
+    let p = |fx: f32, sx: f32| -> Vec2 { s + rot(vec2(fx, sx), h) * r };
+    let deg = h.to_degrees();
+    let moving = c.speed_now > 3.0;
+    let step = if moving { (c.walk_phase * 2.0).sin() } else { 0.0 };
+    let swimming = c.depth > 0.45;
+
+    if swimming {
+        draw_circle_lines(s.x, s.y, r * (1.6 + 0.2 * (t * 3.0).sin()), 1.5, Color::new(0.85, 0.95, 1.0, 0.5));
+    } else {
+        draw_ellipse(s.x + r * 0.25, s.y + r * 0.35, r * 1.5, r * 0.8, deg, Color::new(0.0, 0.0, 0.0, 0.25));
+    }
+
+    let (bl, bw, neck0, head0, tail0, biped) = match def.body {
+        Body::Dryosaurus => (1.0, 0.62, 0.45, 0.38, 1.5, true),
+        Body::Parasaurolophus => (1.15, 0.7, 0.5, 0.4, 1.4, false),
+        Body::Ankylosaurus => (1.15, 0.95, 0.15, 0.38, 1.1, false),
+        Body::Brachiosaurus => (1.05, 0.72, 1.55, 0.26, 1.2, false),
+        Body::Oviraptor => (0.95, 0.6, 0.55, 0.36, 1.3, true),
+        Body::Deinonychus => (1.0, 0.55, 0.45, 0.42, 1.6, true),
+        Body::Baryonyx => (1.1, 0.6, 0.55, 0.42, 1.4, true),
+        Body::Trex => (1.1, 0.72, 0.3, 0.62, 1.35, true),
+        // heavy-set raptor: deep chest, big head
+        Body::Utahraptor => (1.12, 0.66, 0.45, 0.52, 1.45, true),
+        // slender runner: narrow body, long neck and very long tail
+        Body::Troodon => (0.85, 0.46, 0.75, 0.34, 1.7, true),
+        // the smallest raptor: slight body, low long head and a long stiff tail
+        Body::Velociraptor => (0.9, 0.44, 0.5, 0.4, 1.75, true),
+        // stocky little browser: round body, big beaked head, short bristled tail
+        Body::Psittacosaurus => (0.95, 0.68, 0.32, 0.48, 1.1, true),
+    };
+    let neck = neck0 * look.neck;
+    let head = head0 * look.head;
+    let tail = tail0 * look.tail;
+    let under = if swimming { 0.55 } else { 1.0 };
+
+    // The person's parts art (R switches back to the drawn shapes below); Utahraptor has no parts.
+    let parts_row = if crate::parts::enabled() { crate::parts::Parts::row(def.body) } else { None };
+    let drawn = parts_row.and_then(|row| draw_parts_body(c, s, r, h, bl, neck, moving, step, swimming, row));
+    let (head_pos, hs, center, asleep) = if let Some((hp, hsz)) = drawn {
+        (hp, hsz, s, c.state == State::Sleeping)
+    } else {
+    // tail
+    let segs = 5;
+    let mut prev = p(-bl * 0.8, 0.0);
+    for k in 1..=segs {
+        let f = k as f32 / segs as f32;
+        let swing = (c.walk_phase + f * 2.0).sin() * 0.25 * f * if moving { 1.0 } else { 0.3 };
+        let pt = p(-bl * 0.8 - tail * f, swing);
+        let w = (bw * (1.0 - f * 0.85)) * r;
+        draw_line(prev.x, prev.y, pt.x, pt.y, w.max(1.0), alpha(shade(body, 0.92), under));
+        prev = pt;
+    }
+    if def.body == Body::Ankylosaurus {
+        draw_circle(prev.x, prev.y, r * 0.32 * look.crest.max(0.8), accent);
+    }
+    if raptor {
+        // a stiff tail ending in a fan of dark feathers
+        let tip = prev + fwd * r * 0.35;
+        for k in -2..=2 {
+            let a = h + std::f32::consts::PI + k as f32 * 0.24;
+            let q = tip + vec2(a.cos(), a.sin()) * r * 0.75;
+            draw_line(tip.x, tip.y, q.x, q.y, (r * 0.12).max(1.0), if k % 2 == 0 { shade(accent, 0.55) } else { shade(body, 0.7) });
+        }
+    }
+    if utah {
+        // a thick tail ringed with dark bands, ending in a short dark plume
+        for k in 1..=4 {
+            let f = k as f32 / 5.0;
+            let q = p(-bl * 0.8 - tail * f, 0.0);
+            let w = bw * (1.0 - f * 0.85) * r * 1.05;
+            let side = rot(vec2(0.0, w * 0.5), h);
+            draw_line(q.x - side.x, q.y - side.y, q.x + side.x, q.y + side.y, (r * 0.1).max(1.0), Color::new(0.16, 0.1, 0.07, 0.9));
+        }
+        let tip = prev + fwd * r * 0.2;
+        for k in -1..=1 {
+            let a = h + std::f32::consts::PI + k as f32 * 0.3;
+            let q = tip + vec2(a.cos(), a.sin()) * r * 0.5;
+            draw_line(tip.x, tip.y, q.x, q.y, (r * 0.1).max(1.0), shade(accent, 0.8));
+        }
+    }
+    if velo {
+        // a long stiff tail with a fan of barred feathers along its last third
+        for k in 3..=5 {
+            let f = k as f32 / 5.0;
+            let q = p(-bl * 0.8 - tail * f, 0.0);
+            for side in [-1.0f32, 1.0] {
+                let e = q + rot(vec2(-r * 0.12, side * r * 0.32 * f), h);
+                draw_line(q.x, q.y, e.x, e.y, (r * 0.09).max(1.0), if k % 2 == 0 { shade(accent, 0.7) } else { Color::new(0.92, 0.88, 0.76, 0.9) });
+            }
+        }
+    }
+    if psit {
+        // a row of stiff bristle-quills standing up along the top of the tail
+        for k in 1..=5 {
+            let f = k as f32 / 6.0;
+            let q = p(-bl * 0.8 - tail * f, 0.0);
+            let e = q + rot(vec2(-r * 0.18, -r * (0.42 - 0.05 * k as f32)), h);
+            draw_line(q.x, q.y, e.x, e.y, (r * 0.07).max(1.0), Color::new(0.32, 0.22, 0.12, 0.9));
+        }
+    }
+    if troo {
+        // a pale feathery tuft at the end of the long tail
+        for k in -2..=2 {
+            let a = h + std::f32::consts::PI + k as f32 * 0.28;
+            let q = prev + vec2(a.cos(), a.sin()) * r * 0.6;
+            draw_line(prev.x, prev.y, q.x, q.y, (r * 0.1).max(1.0), Color::new(0.93, 0.9, 0.78, 0.9));
+        }
+    }
+
+    if !swimming {
+        let leg_col = shade(body, 0.75);
+        let leg_pairs: &[(f32, f32)] = if biped { &[(-0.15, 0.0)] } else { &[(0.45, 0.0), (-0.45, 1.0)] };
+        for (n, &(lx, phase)) in leg_pairs.iter().enumerate() {
+            let sw = if phase == 0.0 { step } else { -step };
+            let a = p(lx + sw * 0.18, bw * 0.95);
+            let b = p(lx - sw * 0.18, -bw * 0.95);
+            draw_ellipse(a.x, a.y, r * 0.24, r * 0.15, deg, leg_col);
+            // a lost limb leaves a healed stump on that side
+            if c.lost_limb && n == 0 {
+                draw_circle(b.x, b.y, r * 0.08, Color::new(0.55, 0.3, 0.28, 1.0));
+            } else {
+                draw_ellipse(b.x, b.y, r * 0.24, r * 0.15, deg, if c.broken_leg > 0.0 { Color::new(0.75, 0.45, 0.4, 1.0) } else { leg_col });
+            }
+            if sickle && r > 4.0 {
+                // the killing claw on each foot (Utahraptor's huge, Troodon's small)
+                let k = if utah { 1.2 } else if troo { 0.6 } else if velo { 1.1 } else { 1.0 };
+                for (foot, side) in [(a, 1.0f32), (b, -1.0)] {
+                    if c.lost_limb && side < 0.0 {
+                        continue;
+                    }
+                    let tip = foot + rot(vec2(r * 0.42 * k, side * r * 0.16 * k), h);
+                    let back = foot + rot(vec2(r * 0.0, side * r * 0.02), h);
+                    let hook = foot + rot(vec2(r * 0.26 * k, side * r * 0.3 * k), h);
+                    draw_triangle(back, tip, hook, Color::new(0.95, 0.92, 0.82, 1.0));
+                }
+            }
+        }
+    }
+
+    let center = p(0.0, 0.0);
+    draw_ellipse(center.x, center.y, bl * r, bw * r, deg, body);
+    // body pattern (inherited variation)
+    match def.body {
+        Body::Ankylosaurus => {
+            draw_ellipse(center.x, center.y, bl * r * 0.92, bw * r * 0.85, deg, shade(body, 0.85));
+            for i in -2..=2 {
+                for j in -1..=1 {
+                    let q = p(i as f32 * 0.32, j as f32 * 0.36);
+                    draw_poly(q.x, q.y, 4, r * 0.13, deg + 45.0, accent);
+                }
+            }
+            for side in [-1.0f32, 1.0] {
+                for i in -2..=2 {
+                    let q = p(i as f32 * 0.35, side * bw * 1.02);
+                    draw_triangle(q, p(i as f32 * 0.35 + 0.1, side * bw * (1.2 + 0.1 * look.spikes as f32)), p(i as f32 * 0.35 - 0.1, side * bw * 0.95), shade(accent, 0.8));
+                }
+            }
+        }
+        _ => match look.pattern {
+            1 => {
+                for i in -2..=2 {
+                    let a = p(i as f32 * 0.3, -bw * 0.7);
+                    let b = p(i as f32 * 0.3, bw * 0.7);
+                    draw_line(a.x, a.y, b.x, b.y, (r * 0.09).max(1.0), alpha(shade(accent, 0.9), 0.85));
+                }
+            }
+            2 => {
+                for i in 0..6 {
+                    let q = p(-0.6 + (i % 3) as f32 * 0.5, if i < 3 { -0.25 } else { 0.25 } * bw * 1.4);
+                    draw_circle(q.x, q.y, r * 0.1, alpha(accent, 0.9));
+                }
+            }
+            3 => {
+                draw_ellipse(center.x, center.y, bl * r * 0.6, bw * r * 0.55, deg, shade(accent, 0.8));
+            }
+            _ => {
+                draw_ellipse(center.x, center.y, bl * r * 0.8, bw * r * 0.22, deg, shade(accent, 1.05));
+            }
+        },
+    }
+    if raptor {
+        // bold tiger stripes over the back
+        for i in -2..=3 {
+            let x = i as f32 * 0.28;
+            let a = p(x - 0.08, -bw * 0.85);
+            let m = p(x + 0.1, 0.0);
+            let b = p(x - 0.08, bw * 0.85);
+            let col = Color::new(0.05, 0.04, 0.05, 0.85);
+            draw_line(a.x, a.y, m.x, m.y, (r * 0.09).max(1.0), col);
+            draw_line(m.x, m.y, b.x, b.y, (r * 0.09).max(1.0), col);
+        }
+    }
+    if utah {
+        // a dark saddle down the back, pale rosettes along the flanks and a pale chest
+        let chest = p(bl * 0.45, 0.0);
+        draw_ellipse(chest.x, chest.y, bl * r * 0.42, bw * r * 0.6, deg, Color::new(0.93, 0.84, 0.66, 0.9));
+        draw_ellipse(center.x, center.y, bl * r * 0.85, bw * r * 0.38, deg, alpha(accent, 0.92));
+        for i in 0..4 {
+            for side in [-1.0f32, 1.0] {
+                let q = p(-0.55 + i as f32 * 0.35, side * bw * 0.62);
+                draw_circle(q.x, q.y, r * 0.09, Color::new(0.95, 0.86, 0.62, 0.85));
+                draw_circle(q.x, q.y, r * 0.04, alpha(accent, 0.9));
+            }
+        }
+    }
+    if velo {
+        // a dark speckled saddle over sandy flanks
+        draw_ellipse(center.x, center.y, bl * r * 0.75, bw * r * 0.45, deg, alpha(shade(accent, 0.85), 0.75));
+        for i in 0..8 {
+            let q = p(-0.6 + (i % 4) as f32 * 0.38, if i < 4 { -0.32 } else { 0.32 } * bw * 1.6);
+            draw_circle(q.x, q.y, r * 0.06, Color::new(0.18, 0.14, 0.1, 0.85));
+        }
+    }
+    if psit {
+        // mottled blotches on the back and a pale underside showing at the flanks
+        for side in [-1.0f32, 1.0] {
+            let q = p(0.0, side * bw * 0.72);
+            draw_ellipse(q.x, q.y, bl * r * 0.7, bw * r * 0.18, deg, Color::new(0.9, 0.84, 0.64, 0.8));
+        }
+        for i in 0..5 {
+            let q = p(-0.55 + i as f32 * 0.28, ((i as f32) * 1.7).sin() * 0.22);
+            draw_circle(q.x, q.y, r * (0.12 + 0.03 * (i % 2) as f32), alpha(shade(accent, 0.9), 0.75));
+        }
+    }
+    if troo {
+        // fine dark speckles and a pale stripe along each flank
+        for side in [-1.0f32, 1.0] {
+            let a = p(-bl * 0.7, side * bw * 0.6);
+            let b = p(bl * 0.7, side * bw * 0.6);
+            draw_line(a.x, a.y, b.x, b.y, (r * 0.08).max(1.0), Color::new(0.95, 0.92, 0.8, 0.8));
+        }
+        for i in 0..9 {
+            let q = p(-0.65 + (i % 5) as f32 * 0.32, if i < 5 { -0.18 } else { 0.18 } + (i as f32 * 0.7).sin() * 0.08);
+            draw_circle(q.x, q.y, r * 0.05, Color::new(0.2, 0.18, 0.12, 0.85));
+        }
+    }
+    // spine spikes / dorsal ridge variation
+    for k in 0..look.spikes {
+        for i in 0..3 {
+            let q = p(-0.4 + i as f32 * 0.4 + k as f32 * 0.2, 0.0);
+            draw_poly(q.x, q.y, 3, r * 0.11, deg, shade(accent, 0.75));
+        }
+    }
+    let hl = p(0.2, -bw * 0.3);
+    draw_ellipse(hl.x, hl.y, bl * r * 0.45, bw * r * 0.25, deg, Color::new(1.0, 1.0, 1.0, 0.12));
+
+    let hunting = matches!(c.state, State::Hunting | State::Stalking | State::LyingInWait | State::TrackingBlood);
+    if biped && def.body != Body::Dryosaurus && !swimming {
+        let arm = if def.body == Body::Trex { 0.12 } else if utah { 0.36 } else if raptor || velo { 0.3 } else if troo { 0.24 } else if psit { 0.16 } else { 0.22 };
+        let reach = if c.lunge_t > 0.0 { 0.15 } else { 0.0 };
+        // raptors hold their feathered arms spread when closing in
+        let spread = if (raptor || utah || velo) && (hunting || c.lunge_t > 0.0) { 0.45 } else if troo { 0.0 } else { 0.15 };
+        for side in [-1.0f32, 1.0] {
+            let a = p(bl * 0.6, side * bw * 0.55);
+            let b = p(bl * 0.6 + arm * 1.5 + reach, side * bw * (0.7 + spread));
+            draw_line(a.x, a.y, b.x, b.y, (r * 0.1).max(1.0), shade(body, 0.75));
+            if utah {
+                // broad dark arm feathers with white tips, and big hand claws
+                let back = p(bl * 0.1, side * bw * (1.05 + spread));
+                draw_triangle(a, b, back, alpha(accent, 0.95));
+                draw_line(b.x, b.y, back.x, back.y, (r * 0.07).max(1.0), Color::new(0.96, 0.93, 0.86, 0.95));
+                let claw = b + rot(vec2(r * 0.16, side * r * 0.06), h);
+                draw_line(b.x, b.y, claw.x, claw.y, (r * 0.07).max(1.0), Color::new(0.95, 0.92, 0.82, 1.0));
+            }
+            if velo {
+                // slate-blue wing feathers with pale tips trailing each arm
+                let back = p(bl * 0.05, side * bw * (1.0 + spread));
+                draw_triangle(a, b, back, alpha(accent, 0.95));
+                draw_line(b.x, b.y, back.x, back.y, (r * 0.06).max(1.0), Color::new(0.93, 0.9, 0.82, 0.95));
+            }
+            if troo {
+                // small pale feathered arms folded against the body
+                let back = p(bl * 0.15, side * bw * 0.85);
+                draw_triangle(a, b, back, Color::new(0.9, 0.86, 0.7, 0.85));
+            }
+            if raptor {
+                // wing-like feather fan trailing the arm, and hooked hand claws
+                let back = p(bl * 0.2, side * bw * (0.95 + spread));
+                draw_triangle(a, b, back, alpha(shade(accent, 0.5), 0.9));
+                let mid = p(bl * 0.4, side * bw * (0.85 + spread));
+                draw_line(a.x, a.y, mid.x, mid.y, (r * 0.05).max(1.0), shade(accent, 0.8));
+                let claw = b + rot(vec2(r * 0.12, side * r * 0.05), h);
+                draw_line(b.x, b.y, claw.x, claw.y, (r * 0.05).max(1.0), Color::new(0.95, 0.92, 0.82, 1.0));
+            }
+        }
+    }
+
+    let bob = if c.state == State::Grazing { (t * 2.0 + c.x).sin() * 0.15 } else { 0.0 };
+    // head up and jaws open while roaring or biting; raptors bare their teeth on the hunt
+    let open = c.lunge_t > 0.0 || matches!(c.state, State::Irate | State::Defending | State::Duelling) || ((raptor || utah || velo) && hunting);
+    let neck_base = p(bl * 0.75, 0.0);
+    let head_pos = p(bl * 0.75 + neck, bob);
+    if neck > 0.2 {
+        draw_line(neck_base.x, neck_base.y, head_pos.x, head_pos.y, (r * bw * 0.55).max(1.0), body);
+    }
+    let hs = head * r;
+    let head_col = if c.is_elder() { Color::new(body.r * 0.8 + 0.2, body.g * 0.8 + 0.2, body.b * 0.8 + 0.2, 1.0) } else { shade(body, 1.05) };
+    draw_ellipse(head_pos.x, head_pos.y, hs * 1.25, hs * 0.85, deg, head_col);
+    let snout_len = match def.body {
+        Body::Baryonyx => 1.5,
+        Body::Trex => 1.1,
+        Body::Parasaurolophus => 0.8,
+        Body::Utahraptor => 0.95,
+        Body::Troodon => 0.85,
+        Body::Velociraptor => 1.1,
+        Body::Psittacosaurus => 0.4,
+        _ => 0.7,
+    };
+    if open {
+        for side in [-1.0f32, 1.0] {
+            let jaw = head_pos + rot(vec2(hs * snout_len * 1.3, side * hs * 0.45), h);
+            draw_line(head_pos.x, head_pos.y, jaw.x, jaw.y, (hs * 0.35).max(1.0), shade(body, 0.95));
+        }
+        let mouth = head_pos + fwd * hs * snout_len * 0.8;
+        draw_circle(mouth.x, mouth.y, hs * 0.25, Color::new(0.55, 0.12, 0.12, 1.0));
+        if (raptor || utah || velo || def.body == Body::Trex || def.body == Body::Baryonyx) && hs > 3.0 {
+            // rows of teeth along both jaws
+            for side in [-1.0f32, 1.0] {
+                for k in 1..=4 {
+                    let f = k as f32 / 4.5;
+                    let base = head_pos + rot(vec2(hs * snout_len * 1.3 * f, side * hs * 0.45 * f), h);
+                    let tip = base + rot(vec2(0.0, -side * hs * 0.18), h);
+                    draw_line(base.x, base.y, tip.x, tip.y, 1.0, Color::new(0.97, 0.95, 0.88, 1.0));
+                }
+            }
+        }
+    } else {
+        let snout = head_pos + fwd * hs * snout_len;
+        draw_ellipse(snout.x, snout.y, hs * snout_len * 0.75, hs * 0.5, deg, shade(body, 0.95));
+    }
+    match def.body {
+        Body::Parasaurolophus => {
+            let b = head_pos - fwd * hs * 2.4 * look.crest;
+            draw_line(head_pos.x, head_pos.y, b.x, b.y, (hs * 0.45).max(1.0), accent);
+        }
+        Body::Oviraptor => draw_circle(head_pos.x, head_pos.y, hs * 0.45 * look.crest, accent),
+        Body::Deinonychus => {
+            // a spiky crest of quills raised at the back of the head
+            for k in -2..=2 {
+                let a = h + std::f32::consts::PI + k as f32 * 0.32;
+                let base = head_pos - fwd * hs * 0.4;
+                let q = base + vec2(a.cos(), a.sin()) * hs * (1.1 + 0.25 * (2 - (k as i32).abs()) as f32) * look.crest;
+                draw_line(base.x, base.y, q.x, q.y, (hs * 0.14).max(1.0), if k % 2 == 0 { accent } else { shade(accent, 0.6) });
+            }
+            // dark brow ridges over the eyes
+            for side in [-1.0f32, 1.0] {
+                let a = head_pos + rot(vec2(hs * 0.45, side * hs * 0.4), h);
+                let b = head_pos + rot(vec2(-hs * 0.05, side * hs * 0.72), h);
+                draw_line(a.x, a.y, b.x, b.y, (hs * 0.14).max(1.0), Color::new(0.06, 0.05, 0.05, 1.0));
+            }
+        }
+        Body::Utahraptor => {
+            // a raised ridge along the snout and a short ruff of dark quills behind the head
+            let a = head_pos + fwd * hs * 0.1;
+            let b = head_pos + fwd * hs * snout_len * 1.1;
+            draw_line(a.x, a.y, b.x, b.y, (hs * 0.18).max(1.0), shade(accent, 1.2));
+            for k in -1..=1 {
+                let ang = h + std::f32::consts::PI + k as f32 * 0.4;
+                let base = head_pos - fwd * hs * 0.35;
+                let q = base + vec2(ang.cos(), ang.sin()) * hs * 0.9 * look.crest;
+                draw_line(base.x, base.y, q.x, q.y, (hs * 0.16).max(1.0), accent);
+            }
+        }
+        Body::Velociraptor => {
+            // a swept-back crest of slate-blue head feathers
+            for k in -1..=1 {
+                let ang = h + std::f32::consts::PI + k as f32 * 0.28;
+                let base = head_pos - fwd * hs * 0.3;
+                let q = base + vec2(ang.cos(), ang.sin()) * hs * (1.2 - 0.2 * (k as i32).abs() as f32) * look.crest;
+                draw_line(base.x, base.y, q.x, q.y, (hs * 0.12).max(1.0), accent);
+            }
+        }
+        Body::Psittacosaurus => {
+            // a hooked parrot-like beak and a flaring cheek horn on each side of the face
+            let tip = head_pos + fwd * hs * 1.15;
+            let l = head_pos + rot(vec2(hs * 0.6, -hs * 0.32), h);
+            let rr = head_pos + rot(vec2(hs * 0.6, hs * 0.32), h);
+            draw_triangle(l, rr, tip, Color::new(0.22, 0.17, 0.12, 1.0));
+            for side in [-1.0f32, 1.0] {
+                let a = head_pos + rot(vec2(-hs * 0.05, side * hs * 0.7), h);
+                let b = head_pos + rot(vec2(-hs * 0.3, side * hs * 1.15), h);
+                let c2 = head_pos + rot(vec2(-hs * 0.45, side * hs * 0.6), h);
+                draw_triangle(a, b, c2, shade(accent, 1.1));
+            }
+        }
+        Body::Baryonyx | Body::Trex if look.crest > 1.15 => {
+            for side in [-1.0f32, 1.0] {
+                let e = head_pos + rot(vec2(-hs * 0.1, side * hs * 0.5), h);
+                draw_circle(e.x, e.y, hs * 0.22, accent);
+            }
+        }
+        _ => {}
+    }
+    let asleep = c.state == State::Sleeping;
+    if r > 5.0 {
+        for side in [-1.0f32, 1.0] {
+            let e = head_pos + rot(vec2(hs * 0.2, side * hs * 0.55), h);
+            // a lost eye is a scarred-over X (the left one goes first)
+            if c.eyes_lost >= 2 || (c.eyes_lost == 1 && side < 0.0) {
+                let d = (hs * 0.2).max(1.5);
+                let col = Color::new(0.55, 0.2, 0.18, 1.0);
+                draw_line(e.x - d, e.y - d, e.x + d, e.y + d, 1.2, col);
+                draw_line(e.x - d, e.y + d, e.x + d, e.y - d, 1.2, col);
+                continue;
+            }
+            if troo && !asleep {
+                // Troodon's big forward-facing amber eyes
+                let e = head_pos + rot(vec2(hs * 0.3, side * hs * 0.45), h);
+                draw_circle(e.x, e.y, (hs * 0.34).max(1.4), Color::new(0.1, 0.08, 0.05, 1.0));
+                draw_circle(e.x, e.y, (hs * 0.28).max(1.2), Color::new(0.98, 0.72, 0.2, 1.0));
+                draw_circle(e.x, e.y, (hs * 0.12).max(0.8), Color::new(0.05, 0.03, 0.02, 1.0));
+                continue;
+            }
+            if (raptor || utah) && !asleep {
+                // yellow (Deinonychus) or orange (Utahraptor) eyes with a slit pupil
+                let iris = if utah { Color::new(1.0, 0.5, 0.08, 1.0) } else { Color::new(1.0, 0.82, 0.1, 1.0) };
+                draw_circle(e.x, e.y, (hs * 0.2).max(1.2), iris);
+                let a = e + rot(vec2(-hs * 0.12, 0.0), h);
+                let b = e + rot(vec2(hs * 0.12, 0.0), h);
+                draw_line(a.x, a.y, b.x, b.y, 1.0, Color::new(0.05, 0.03, 0.02, 1.0));
+                continue;
+            }
+            if asleep {
+                // closed eyes
+                let a = e + rot(vec2(-hs * 0.15, 0.0), h);
+                let b = e + rot(vec2(hs * 0.15, 0.0), h);
+                draw_line(a.x, a.y, b.x, b.y, 1.0, Color::new(0.08, 0.06, 0.04, 1.0));
+            } else {
+                draw_circle(e.x, e.y, (hs * 0.16).max(1.0), Color::new(0.08, 0.06, 0.04, 1.0));
+            }
+        }
+    }
+    (head_pos, hs, center, asleep)
+    };
+    if asleep && z > 0.5 {
+        // drifting z's
+        for k in 0..2 {
+            let ph = (t * 0.6 + k as f32 * 0.5 + c.x * 0.01).fract();
+            let zx = head_pos.x + 6.0 + ph * 10.0;
+            let zy = head_pos.y - 8.0 - ph * 22.0;
+            draw_text("z", zx, zy, 14.0 + 6.0 * k as f32, Color::new(0.85, 0.9, 1.0, 0.85 * (1.0 - ph)));
+        }
+    }
+    if c.panic > 55.0 && z > 0.45 {
+        // panic: trembling marks over the head, more of them the worse it gets
+        let n = 1 + ((c.panic - 55.0) / 15.0) as i32;
+        for k in 0..n.min(4) {
+            let a = -std::f32::consts::FRAC_PI_2 + (k as f32 - (n.min(4) - 1) as f32 * 0.5) * 0.5 + (t * 20.0 + k as f32).sin() * 0.08;
+            let p0 = head_pos + vec2(a.cos(), a.sin()) * (hs * 1.4 + 4.0);
+            let p1 = head_pos + vec2(a.cos(), a.sin()) * (hs * 1.4 + 10.0);
+            draw_line(p0.x, p0.y, p1.x, p1.y, 1.5, Color::new(1.0, 0.95, 0.55, 0.9));
+        }
+    }
+    if c.state == State::Sentry && z > 0.5 {
+        // head up, watching: a faint ring of attention
+        draw_circle_lines(head_pos.x, head_pos.y, hs * 2.2, 1.2, Color::new(1.0, 0.9, 0.4, 0.55));
+    }
+    if c.growth() < 1.0 && r > 4.0 {
+        for k in 0..3 {
+            let q = p(-0.3 + k as f32 * 0.3, 0.2 * if k % 2 == 0 { 1.0 } else { -1.0 });
+            draw_circle(q.x, q.y, r * 0.1, Color::new(1.0, 1.0, 0.9, 0.5));
+        }
+    }
+    // wounds: fresh gashes for serious wounds, a scratch for minor ones, drips while bleeding
+    if r > 4.0 {
+        let gash = Color::new(0.62, 0.06, 0.06, 0.95);
+        if c.wound_serious > 0.0 {
+            for (fx, sx) in [(0.1f32, -0.25f32), (-0.25, 0.2)] {
+                let a = p(fx - 0.15, sx - 0.12);
+                let b = p(fx + 0.15, sx + 0.12);
+                draw_line(a.x, a.y, b.x, b.y, (r * 0.07).max(1.0), gash);
+            }
+        } else if c.wound_minor > 0.0 {
+            let a = p(-0.1, 0.2);
+            let b = p(0.1, 0.32);
+            draw_line(a.x, a.y, b.x, b.y, (r * 0.05).max(1.0), alpha(gash, 0.7));
+        }
+        if c.bleed_t > 0.0 {
+            let ph = (t * 2.5 + c.x * 0.01).fract();
+            let q = p(-0.3, 0.45 + ph * 0.3);
+            draw_circle(q.x, q.y, (r * 0.07).max(1.0), Color::new(0.7, 0.05, 0.05, 1.0 - ph));
+        }
+    }
+    // hurt flash
+    if c.hurt_t > 0.0 {
+        draw_ellipse(center.x, center.y, bl * r * 1.1, bw * r * 1.1, deg, Color::new(1.0, 0.1, 0.05, 0.45 * c.hurt_t / 0.45));
+    }
+
+    if z > 0.9 {
+        let badge = match c.state {
+            State::Hunting | State::Stalking | State::LyingInWait | State::TrackingBlood | State::Searching => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
+            State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
+            State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
+            State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),
+            State::Sentry => Some(Color::new(1.0, 0.9, 0.4, 0.9)),
+            State::Fishing => Some(Color::new(0.4, 0.9, 0.9, 0.9)),
+            State::SeekingMate | State::Courting | State::GuardingNest => Some(Color::new(1.0, 0.5, 0.8, 0.9)),
+            State::Defending | State::Irate | State::Duelling => Some(Color::new(1.0, 0.55, 0.1, 0.9)),
+            _ => None,
+        };
+        if let Some(col) = badge {
+            draw_circle(s.x, s.y - r * 1.6 - 4.0, 3.5, col);
+        }
+    }
+    if selected {
+        let pulse = 1.0 + (t * 4.0).sin() * 0.08;
+        draw_circle_lines(s.x, s.y, (r * 1.9 + 6.0) * pulse, 2.0, Color::new(1.0, 1.0, 1.0, 0.9));
+    }
+}
+
+// --------------------------------------------------------------------- HUD
+
+pub const PANEL_W: f32 = 280.0;
+
+pub fn panel(x: f32, y: f32, w: f32, h: f32) {
+    draw_rectangle(x + 3.0, y + 4.0, w, h, Color::new(0.0, 0.0, 0.0, 0.25));
+    draw_rectangle(x, y, w, h, Color::new(0.07, 0.10, 0.09, 0.9));
+    draw_rectangle_lines(x, y, w, h, 1.0, Color::new(0.85, 0.75, 0.5, 0.35));
+}
+
+pub fn text(s: &str, x: f32, y: f32, size: f32, col: Color) {
+    draw_text(s, x, y, size, col);
+}
+
+/// Break text into lines no wider than `w` pixels.
+fn wrap_px(s: &str, w: f32, size: u16) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in s.split(' ') {
+        let trial = if cur.is_empty() { word.to_string() } else { format!("{} {}", cur, word) };
+        if measure_text(&trial, None, size, 1.0).width > w && !cur.is_empty() {
+            lines.push(std::mem::take(&mut cur));
+            cur = word.to_string();
+        } else {
+            cur = trial;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+fn bar(x: f32, y: f32, w: f32, frac: f32, col: Color, label: &str) {
+    draw_rectangle(x, y, w, 9.0, Color::new(1.0, 1.0, 1.0, 0.08));
+    draw_rectangle(x, y, w * frac.clamp(0.0, 1.0), 9.0, col);
+    text(label, x + w + 6.0, y + 9.0, 16.0, Color::new(0.85, 0.85, 0.8, 1.0));
+}
+
+fn button(r: Rect, label: &str, click: Option<Vec2>, out: &mut HudOut) -> bool {
+    let m = vec2(mouse_position().0, mouse_position().1);
+    let hover = r.contains(m);
+    draw_rectangle(r.x, r.y, r.w, r.h, if hover { Color::new(0.35, 0.30, 0.18, 1.0) } else { Color::new(0.20, 0.18, 0.12, 1.0) });
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, Color::new(0.9, 0.78, 0.5, 0.6));
+    let tm = measure_text(label, None, 16, 1.0);
+    text(label, r.x + (r.w - tm.width) * 0.5, r.y + r.h * 0.5 + 5.0, 16.0, Color::new(0.97, 0.9, 0.75, 1.0));
+    if let Some(p) = click {
+        if r.contains(p) {
+            out.consumed = true;
+            return true;
+        }
+    }
+    false
+}
+
+fn hovered(r: Rect) -> bool {
+    r.contains(vec2(mouse_position().0, mouse_position().1))
+}
+
+/// Wrap text to lines of at most `width` characters.
+fn wrap(s: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in s.split('\n') {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            if !line.is_empty() && line.len() + 1 + word.len() > width {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// A tooltip box next to the mouse, kept on screen.
+pub fn draw_tooltip(title: &str, body: &str) {
+    let lines = wrap(body, 52);
+    let w = 400.0;
+    let h = 30.0 + lines.len() as f32 * 17.0;
+    let (mx, my) = mouse_position();
+    let x = (mx - w - 16.0).max(6.0);
+    let y = (my + 14.0).min(screen_height() - h - 6.0);
+    draw_rectangle(x + 3.0, y + 4.0, w, h, Color::new(0.0, 0.0, 0.0, 0.35));
+    draw_rectangle(x, y, w, h, Color::new(0.12, 0.11, 0.08, 0.97));
+    draw_rectangle_lines(x, y, w, h, 1.5, Color::new(0.96, 0.78, 0.40, 0.8));
+    text(title, x + 10.0, y + 20.0, 18.0, Color::new(1.0, 0.85, 0.5, 1.0));
+    for (i, l) in lines.iter().enumerate() {
+        text(l, x + 10.0, y + 38.0 + i as f32 * 17.0, 15.0, Color::new(0.92, 0.9, 0.84, 1.0));
+    }
+}
+
+/// What each stat does for this particular creature, with its current numbers.
+pub fn stat_tip(c: &Creature, k: usize) -> String {
+    // index 6 is fearsomeness, which is worked out from hardiness and strength (not stored)
+    let (born, now) = if k < 6 { (c.stats[k], c.stat(k)) } else { ((c.stats[HARD] + c.stats[STR]) * 0.5, c.fear()) };
+    let aged_v = if k < 6 { c.aged_stat(k) } else { (c.aged_stat(HARD) + c.aged_stat(STR)) * 0.5 };
+    let mut aged = if c.decline() > 0.05 { format!("\nAge has cost it {:.1} point(s) (born {:.0}).", born - aged_v, born) } else { String::new() };
+    if aged_v - now > 0.05 {
+        aged += &format!("\nWounds and weakness cost it {:.1} more right now (shown in red): {}.", aged_v - now, if c.injury_text().is_empty() { "low health".to_string() } else { c.injury_text() });
+    }
+    let s = now;
+    let body = match k {
+        HARD => format!(
+            "Toughness. Max health x{:.2} ({:.0} HP). Slows the loss of stats in old age and lengthens life. Half of fearsomeness. Creatures washed ashore are always hardy (6-10).",
+            0.7 + 0.06 * s,
+            c.max_health()
+        ),
+        STR => format!("Bite and shove damage x{:.2} (bite {:.0}). Strong prey hit back harder. Half of fearsomeness.", 0.6 + 0.08 * s, c.damage()),
+        AGI => format!("Top speed x{:.2} ({:.0} at full sprint on level ground).", 0.8 + 0.04 * s, c.def().max_speed * c.speed_mult()),
+        INT => format!(
+            "Smart choices. {:.0}% chance to stalk prey from downwind, out of sight; picks escape routes that avoid climbs, deep water and the sea and head for cover; prefers healthy grazing.",
+            s / 10.0 * 90.0
+        ),
+        AGG => format!(
+            "Bravery and persistence. Decides fight or flight when a predator comes (with size and herd). Chases last {:.0} s. 6+ guards its nest; 8+ attacks predators and tackles armoured prey. Shorter temper.",
+            18.0 + 3.0 * s
+        ),
+        ALE => format!("Sight range {:.0} (x{:.2}); notices stalkers sooner; scent tracking range x{:.2}.", c.vision(), 0.75 + 0.05 * s, 0.7 + 0.06 * s),
+        _ => format!(
+            "(Hardiness + Strength) / 2, falling with health (to 55% near death) = {:.1}. Hunters avoid fearsome prey and pick on weakened ones (even of their own kind, when hungry); prey keep further away from fearsome predators; counts toward standing ground. Creatures born fearsome also look bigger (looks only; wounds never shrink them).",
+            c.fear()
+        ),
+    };
+    format!("{}{}", body, aged)
+}
+
+/// A stat bar: born value (dark brown shows what age took), then red for what wounds and weakness
+/// take now, then the stat as it is.
+fn stat_bar(x: f32, y: f32, label: &str, base: f32, aged: f32, eff: f32, col: Color) -> bool {
+    let hover = hovered(Rect::new(x - 4.0, y - 2.0, 262.0, 15.0));
+    if hover {
+        draw_rectangle(x - 4.0, y - 2.0, 262.0, 15.0, Color::new(1.0, 1.0, 1.0, 0.07));
+    }
+    text(label, x, y + 9.0, 15.0, if hover { Color::new(1.0, 0.9, 0.6, 1.0) } else { Color::new(0.8, 0.8, 0.74, 1.0) });
+    let bx = x + 92.0;
+    let w = 120.0;
+    draw_rectangle(bx, y + 1.0, w, 8.0, Color::new(1.0, 1.0, 1.0, 0.08));
+    draw_rectangle(bx, y + 1.0, w * base / 10.0, 8.0, Color::new(0.5, 0.35, 0.3, 0.8)); // lost to age
+    draw_rectangle(bx, y + 1.0, w * aged / 10.0, 8.0, Color::new(0.85, 0.15, 0.12, 0.9)); // lost to wounds
+    draw_rectangle(bx, y + 1.0, w * eff / 10.0, 8.0, col);
+    let wounded = aged - eff > 0.05;
+    let v = if (base - eff).abs() > 0.05 { format!("{:.1} ({:.0})", eff, base) } else { format!("{:.0}", base) };
+    text(&v, bx + w + 6.0, y + 9.0, 15.0, if wounded { Color::new(1.0, 0.5, 0.45, 1.0) } else { Color::new(0.9, 0.9, 0.85, 1.0) });
+    hover
+}
+
+fn days(age: f32) -> f32 {
+    age / DAY_SECONDS
+}
+
+pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
+    let mut out = HudOut::default();
+    let mut tooltip: Option<(String, String)> = None;
+    let sw = screen_width();
+    let sh = screen_height();
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.72, 0.72, 0.66, 1.0);
+    let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
+
+    // Top bar
+    panel(0.0, 0.0, sw, 34.0);
+    text("ISLA MESOZOICA", 12.0, 23.0, 24.0, Color::new(0.96, 0.78, 0.40, 1.0));
+    let tod = world.time_of_day();
+    let hours = (tod * 24.0 + 6.0) % 24.0;
+    let clock = format!("{:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32);
+    let info = format!(
+        "Day {}   {} ({}/{})   {}   {}   Population {}",
+        world.day(),
+        world.season().name(),
+        world.season_day(),
+        SEASON_DAYS,
+        world.weather.name(),
+        clock,
+        world.creatures.len()
+    );
+    text(&info, 210.0, 22.0, 20.0, cream);
+    // wind arrow
+    let m = measure_text(&info, None, 20, 1.0);
+    let wx0 = 225.0 + m.width;
+    text("Wind", wx0, 22.0, 18.0, dim);
+    let (wx, wy) = world.wind_dir();
+    let c0 = vec2(wx0 + 52.0, 16.0);
+    let tip = c0 + vec2(wx, wy) * 10.0;
+    let tail = c0 - vec2(wx, wy) * 10.0;
+    draw_line(tail.x, tail.y, tip.x, tip.y, 2.0, cream);
+    draw_triangle(tip + vec2(wx, wy) * 4.0, tip + vec2(-wy, wx) * 4.0, tip - vec2(-wy, wx) * 4.0, cream);
+    let sp = if paused { "PAUSED".to_string() } else { speed_label.to_string() };
+    let m = measure_text(&sp, None, 20, 1.0);
+    text(&sp, sw - m.width - 14.0, 22.0, 20.0, if paused { Color::new(1.0, 0.6, 0.4, 1.0) } else { cream });
+    view.hud_drawn[0] = true;
+
+    // Species census
+    let px = sw - PANEL_W - 10.0;
+    let mut y = 44.0;
+    // with a creature selected the census shrinks to make room for its panel
+    let compact = view.selected.and_then(|id| world.get(id)).is_some();
+    // (rows packed a little closer now there are twelve species)
+    let row_h = if compact { 21.0 } else { 34.0 };
+    let ph = 34.0 + SPECIES.len() as f32 * row_h;
+    panel(px, y, PANEL_W, ph);
+    text("Species census", px + 12.0, y + 22.0, 20.0, cream);
+    y += 30.0;
+    for (i, d) in SPECIES.iter().enumerate() {
+        let n = world.count(i);
+        let row = Rect::new(px + 4.0, y, PANEL_W - 8.0, row_h - 2.0);
+        if row.contains(vec2(mouse_position().0, mouse_position().1)) {
+            draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.06));
+        }
+        if in_rect(row) {
+            out.consumed = true;
+            out.jump_species = Some(i);
+        }
+        draw_circle(px + 22.0, y + if compact { 9.0 } else { 15.0 }, if compact { 7.0 } else { 9.0 }, rgb(d.color));
+        draw_circle(px + 26.0, y + if compact { 7.0 } else { 13.0 }, 3.0, rgb(d.accent));
+        text(d.name, px + 40.0, y + 14.0, 18.0, cream);
+        if !compact {
+            text(d.role, px + 40.0, y + 28.0, 14.0, dim);
+        }
+        // no population caps: show the count; the bar compares with the most numerous species
+        let label = format!("{}", n);
+        let m = measure_text(&label, None, 18, 1.0);
+        let col = if n < d.min_pop { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
+        text(&label, px + PANEL_W - m.width - 12.0, y + 14.0, 18.0, col);
+        let biggest = (0..SPECIES.len()).map(|s| world.count(s)).max().unwrap_or(1).max(1);
+        let frac = n as f32 / biggest as f32;
+        draw_rectangle(px + PANEL_W - 82.0, y + 18.0, 70.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.1));
+        draw_rectangle(px + PANEL_W - 82.0, y + 18.0, 70.0 * frac.min(1.0), 3.0, rgb(d.color));
+        y += row_h;
+    }
+    if in_rect(Rect::new(px, 44.0, PANEL_W, ph)) {
+        out.consumed = true;
+    }
+    view.hud_drawn[1] = true;
+
+    // Selected creature panel
+    if let Some(c) = view.selected.and_then(|id| world.get(id)) {
+        let d = c.def();
+        // experience: kills, injuries, fears and remembered places, wrapped to the panel
+        let mut extra: Vec<(String, Color)> = Vec::new();
+        let warn = Color::new(1.0, 0.6, 0.5, 1.0);
+        // kill record for every animal: what it has killed, and the hunters it has driven off
+        {
+            let k = c.total_kills();
+            let mut s = if k == 0 { "Kills: none yet".to_string() } else { format!("Kills {}: {}", k, c.kill_list()) };
+            if c.drove_off > 0 {
+                s.push_str(&format!("; drove off {} hunter{}", c.drove_off, if c.drove_off == 1 { "" } else { "s" }));
+            }
+            extra.extend(wrap_px(&s, PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
+        }
+        let inj = c.injury_text();
+        if !inj.is_empty() {
+            extra.extend(wrap_px(&format!("Injuries: {}", inj), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, warn)));
+        }
+        let fear = c.phobia_text();
+        if !fear.is_empty() {
+            extra.push((format!("Phobia of {}", fear), Color::new(0.9, 0.7, 1.0, 1.0)));
+        }
+        let places: Vec<String> = c.spots.iter().filter(|s| s.uses > 0).map(|s| format!("{} (x{})", SPOT_NAMES[s.kind as usize], s.uses)).collect();
+        if !places.is_empty() {
+            extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
+        }
+        let h = 462.0 + extra.len() as f32 * 16.0;
+        let y0 = (44.0 + ph + 8.0).min(sh - h - 34.0);
+        panel(px, y0, PANEL_W, h);
+        if in_rect(Rect::new(px, y0, PANEL_W, h)) {
+            out.consumed = true;
+        }
+        draw_circle(px + 20.0, y0 + 20.0, 10.0, vary(rgb(d.color), c.look.hue, c.look.light));
+        let star = if world.is_bookmarked(c.id) { "* " } else { "" };
+        text(&format!("{}{}", star, world.name_of(c.id, c.sp)), px + 36.0, y0 + 26.0, 20.0, Color::new(1.0, 0.88, 0.55, 1.0));
+        let mut tags = format!("{} {} {}", if c.male { "Male" } else { "Female" }, d.name, if c.growth() < 1.0 { "juvenile" } else if c.is_elder() { "ELDER" } else { "adult" });
+        if c.generation > 0 {
+            tags += &format!(", gen {}", c.generation);
+        }
+        if c.washed {
+            tags += ", washed ashore";
+        }
+        if c.bleed_t > 0.0 {
+            tags += ", BLEEDING";
+        }
+        if c.fracture_t > 0.0 {
+            tags += ", fractured";
+        }
+        text(&tags, px + 12.0, y0 + 44.0, 15.0, dim);
+        let mut yy = y0 + 54.0;
+        bar(px + 12.0, yy, 140.0, c.health / c.max_health(), Color::new(0.85, 0.3, 0.28, 1.0), &format!("Health {:.0}/{:.0}", c.health, c.max_health()));
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.hunger / 100.0, Color::new(0.9, 0.7, 0.25, 1.0), &format!("Hunger {:.0}", c.hunger));
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.thirst / 100.0, Color::new(0.3, 0.6, 0.95, 1.0), &format!("Thirst {:.0}", c.thirst));
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.fatigue / 100.0, Color::new(0.65, 0.5, 0.95, 1.0), &format!("Fatigue {:.0}", c.fatigue));
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.irate / 10.0, Color::new(1.0, 0.5, 0.15, 1.0), "Temper");
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.panic / 100.0, Color::new(0.95, 0.95, 0.4, 1.0), &format!("Panic {:.0}{}", c.panic, if c.stumble_t > 0.0 { " - stumbling!" } else { "" }));
+        yy += 18.0;
+        let cols = [
+            Color::new(0.75, 0.45, 0.35, 1.0),
+            Color::new(0.85, 0.35, 0.30, 1.0),
+            Color::new(0.45, 0.75, 0.45, 1.0),
+            Color::new(0.45, 0.6, 0.95, 1.0),
+            Color::new(0.95, 0.55, 0.25, 1.0),
+            Color::new(0.85, 0.8, 0.35, 1.0),
+        ];
+        for k in 0..6 {
+            if stat_bar(px + 12.0, yy, STAT_NAMES[k], c.stats[k], c.aged_stat(k), c.stat(k), cols[k]) {
+                tooltip = Some((STAT_NAMES[k].to_string(), stat_tip(c, k)));
+            }
+            yy += 15.0;
+        }
+        let base_fear = (c.stats[HARD] + c.stats[STR]) * 0.5;
+        let aged_fear = (c.aged_stat(HARD) + c.aged_stat(STR)) * 0.5;
+        if stat_bar(px + 12.0, yy, "Fearsomeness", base_fear, aged_fear, c.fear(), Color::new(0.75, 0.3, 0.55, 1.0)) {
+            tooltip = Some(("Fearsomeness".to_string(), stat_tip(c, 6)));
+        }
+        yy += 15.0;
+        // calorie need and fight-or-flight, each with a tooltip
+        let cal = c.calorie_mult();
+        let row = Rect::new(px + 8.0, yy - 2.0, 262.0, 15.0);
+        text(&format!("Calories x{:.2}  ({:.2} hunger/s at rest)", cal, d.hunger_burn * cal), px + 12.0, yy + 9.0, 15.0, if hovered(row) { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
+        if hovered(row) {
+            tooltip = Some((
+                "Calorie need".to_string(),
+                format!(
+                    "Big bodies burn more food: (body radius / 14)^1.5, never below 1. This one needs x{:.2} its species' listed hunger burn, more when moving, uphill or swimming. Adult Brachiosaurus need about 2x, T. rex about 1.7x.",
+                    cal
+                ),
+            ));
+        }
+        yy += 15.0;
+        let herd = c.group.and_then(|g| world.groups.iter().find(|x| x.id == g)).map_or(1, |g| g.count);
+        let brave = c.sp == ANKY || (c.sp == BRACH && c.growth() > 0.8) || (c.nest.is_some() && c.stat(AGG) >= 6.0);
+        let vs_rex = nerve(c, 5.5, SPECIES[TREX].base_radius * 0.94, 1, herd, brave);
+        let vs_pack = nerve(c, 5.5, SPECIES[DEINO].base_radius * 0.93, 4, herd, brave);
+        let row = Rect::new(px + 8.0, yy - 2.0, 262.0, 15.0);
+        text(&format!("Nerve: {} vs T. rex, {} vs raptors", vs_rex.describe(), vs_pack.describe()), px + 12.0, yy + 9.0, 14.0, if hovered(row) { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
+        if hovered(row) {
+            tooltip = Some((
+                "Fight or flight".to_string(),
+                format!(
+                    "When a predator comes, each animal decides: courage = Aggression/10 x (0.5 + odds) + 0.03 per herd-mate (up to 8){}. Odds compare its own fearsomeness and size with the predator's (and the pack's size). Under 1 it flees with the herd; otherwise it stands its ground and closes ranks, and with Aggression 8+ it charges and strikes the predator. Here: Aggression {:.1}, herd of {}.",
+                    if brave { " + 0.5 (armoured, giant or guarding a nest)" } else { "" },
+                    c.stat(AGG),
+                    herd
+                ),
+            ));
+        }
+        yy += 24.0;
+        let doing = if c.stumble_t > 0.0 { format!("{} (stumbling)", c.state.name()) } else if c.panic > 75.0 { format!("{} (panicking)", c.state.name()) } else { c.state.name().to_string() };
+        text(&format!("Doing: {}", doing), px + 12.0, yy, 18.0, Color::new(0.98, 0.85, 0.55, 1.0));
+        yy += 18.0;
+        text(&format!("Age {:.1} days ({:.0}% of a {:.0}-day life)", days(c.age), c.life_frac() * 100.0, days(d.lifespan_s())), px + 12.0, yy, 15.0, dim);
+        yy += 17.0;
+        let biome = world.terrain.biome_at(c.x, c.y).name();
+        let ground = if c.depth > 0.02 { format!("{} - water depth {:.0}%", biome, c.depth * 100.0) } else { format!("{}  altitude {:.0} m", biome, world.terrain.height_at(c.x, c.y) * 0.1) };
+        text(&format!("Ground: {}", ground), px + 12.0, yy, 15.0, dim);
+        yy += 17.0;
+        let slope = (c.grade * 100.0).round();
+        let slope_txt = if c.speed_now < 2.0 {
+            "standing".to_string()
+        } else if slope > 1.0 {
+            format!("uphill {:.0}% (slower, x{:.2} effort)", slope, c.effort)
+        } else if slope < -1.0 {
+            format!("downhill {:.0}%", -slope)
+        } else {
+            "level ground".to_string()
+        };
+        text(&format!("Slope: {}", slope_txt), px + 12.0, yy, 15.0, if slope > 1.0 { Color::new(1.0, 0.7, 0.45, 1.0) } else { dim });
+        yy += 17.0;
+        text(&format!("Speed {:.0}/{:.0}  Sight {:.0}  Bite {:.0}", c.speed_now, d.max_speed * c.speed_mult(), c.vision(), c.damage()), px + 12.0, yy, 15.0, dim);
+        yy += 17.0;
+        let grp = if d.solitary {
+            "Solitary".to_string()
+        } else {
+            c.group.and_then(|g| world.groups.iter().find(|x| x.id == g)).map(|g| format!("Group of {}", g.count)).unwrap_or("No group".into())
+        };
+        text(&format!("{}   Personal space {:.0}", grp, c.personal_space()), px + 12.0, yy, 15.0, dim);
+        for (line, col) in &extra {
+            yy += 16.0;
+            text(line, px + 12.0, yy, 14.0, *col);
+        }
+        yy += 10.0;
+        let bw = (PANEL_W - 32.0) / 3.0;
+        if button(Rect::new(px + 8.0, yy, bw, 24.0), "Name [E]", click, &mut out) {
+            out.rename = true;
+        }
+        let bm = if world.is_bookmarked(c.id) { "Unmark [B]" } else { "Bookmark [B]" };
+        if button(Rect::new(px + 16.0 + bw, yy, bw, 24.0), bm, click, &mut out) {
+            out.bookmark = true;
+        }
+        if button(Rect::new(px + 24.0 + bw * 2.0, yy, bw, 24.0), "Save [K]", click, &mut out) {
+            out.save = true;
+        }
+        view.hud_drawn[2] = true;
+    }
+
+    // Event log
+    let lx = 10.0;
+    let ly = 44.0;
+    let entries: Vec<&LogEntry> = world.log.iter().take(7).collect();
+    panel(lx, ly, 400.0, 26.0 + entries.len() as f32 * 18.0);
+    text("Island events", lx + 10.0, ly + 19.0, 18.0, cream);
+    for (k, e) in entries.iter().enumerate() {
+        text(&format!("D{}  {}", e.day, e.text), lx + 10.0, ly + 38.0 + k as f32 * 18.0, 15.0, rgb(e.color));
+    }
+
+    // Window launchers
+    let bx = lx;
+    let by = ly + 32.0 + entries.len() as f32 * 18.0;
+    if button(Rect::new(bx, by, 128.0, 24.0), "Elders [H]", click, &mut out) {
+        out.open = Some(Window::Elders);
+    }
+    if button(Rect::new(bx + 136.0, by, 128.0, 24.0), "Bookmarks [L]", click, &mut out) {
+        out.open = Some(Window::Bookmarks);
+    }
+    if button(Rect::new(bx + 272.0, by, 128.0, 24.0), "Forecast [G]", click, &mut out) {
+        out.open = Some(Window::Forecast);
+    }
+    // Overlay toggles (like the original's Overlays panel)
+    if button(Rect::new(bx + 408.0, by, 96.0, 24.0), "Save [F6]", click, &mut out) {
+        out.save_game = true;
+    }
+    if button(Rect::new(bx + 510.0, by, 96.0, 24.0), "Load [F9]", click, &mut out) {
+        out.load_game = true;
+    }
+    let oy = by + 30.0;
+    text("Overlays", bx, oy + 16.0, 16.0, dim);
+    let toggles = [("Resources [V]", view.show_resources), ("Scent [T]", view.show_scent), ("Herds [Y]", view.show_herds), ("Territory [U]", view.show_territories)];
+    let mut ox = bx + 80.0;
+    for (k, (label, on)) in toggles.iter().enumerate() {
+        let w = measure_text(label, None, 16, 1.0).width + 14.0;
+        let r = Rect::new(ox, oy, w, 22.0);
+        if *on {
+            draw_rectangle(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, Color::new(0.25, 0.7, 0.5, 0.9));
+        }
+        if button(r, label, click, &mut out) {
+            out.toggle = Some(k as u8);
+        }
+        ox += w + 6.0;
+    }
+    if view.show_resources {
+        let ly2 = oy + 28.0;
+        panel(bx, ly2, 400.0, 58.0);
+        let items = [
+            (Color::new(0.6, 0.85, 0.3, 1.0), "Ground plants"),
+            (Color::new(0.2, 0.85, 0.7, 1.0), "Tree foliage"),
+            (Color::new(0.75, 0.92, 1.0, 1.0), "Water / fish"),
+            (Color::new(1.0, 0.55, 0.3, 1.0), "Crabs"),
+            (Color::new(1.0, 0.35, 0.3, 1.0), "Carcass"),
+            (Color::new(1.0, 0.9, 0.55, 1.0), "Nest"),
+        ];
+        for (i, (col, name)) in items.iter().enumerate() {
+            let x = bx + 10.0 + (i % 3) as f32 * 130.0;
+            let y = ly2 + 18.0 + (i / 3) as f32 * 22.0;
+            draw_rectangle(x, y - 9.0, 12.0, 12.0, *col);
+            text(name, x + 18.0, y + 2.0, 15.0, cream);
+        }
+    }
+
+    // Minimap
+    let mw = 250.0;
+    let mh = mw * WORLD_H / WORLD_W;
+    let mx = 10.0;
+    let my = sh - mh - 40.0;
+    panel(mx - 4.0, my - 4.0, mw + 8.0, mh + 8.0);
+    draw_texture_ex(&art.terrain, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(mw, mh)), ..Default::default() });
+    draw_texture_ex(&art.veg, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(art.veg.width() * VEG_CELL / WORLD_W * mw, art.veg.height() * VEG_CELL / WORLD_H * mh)), ..Default::default() });
+    let k = mw / WORLD_W;
+    for c in &world.creatures {
+        draw_rectangle(mx + c.x * k - 1.0, my + c.y * k - 1.0, 2.0, 2.0, rgb(c.def().color));
+    }
+    let a = cam.to_world(0.0, 0.0);
+    let b = cam.to_world(sw, sh);
+    let r = Rect::new(mx + a.x.max(0.0) * k, my + a.y.max(0.0) * k, (b.x.min(WORLD_W) - a.x.max(0.0)) * k, (b.y.min(WORLD_H) - a.y.max(0.0)) * k);
+    draw_rectangle_lines(r.x, r.y, r.w.max(2.0), r.h.max(2.0), 1.5, WHITE);
+    let mm = Rect::new(mx, my, mw, mh);
+    if let Some(p) = click {
+        if mm.contains(p) {
+            out.consumed = true;
+            out.jump_to = Some(vec2((p.x - mx) / mw * WORLD_W, (p.y - my) / mh * WORLD_H));
+        }
+    }
+    view.hud_drawn[3] = true;
+
+    panel(0.0, sh - 28.0, sw, 28.0);
+    text(
+        "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
+        10.0,
+        sh - 9.0,
+        14.0,
+        Color::new(0.78, 0.78, 0.7, 1.0),
+    );
+
+    if let Some((frac, d)) = ff {
+        let w = 360.0;
+        let x = (sw - w) * 0.5;
+        let y = sh * 0.45;
+        panel(x - 10.0, y - 34.0, w + 20.0, 64.0);
+        text(&format!("Simulating {} day(s)...", d), x, y - 10.0, 20.0, cream);
+        draw_rectangle(x, y, w, 12.0, Color::new(1.0, 1.0, 1.0, 0.1));
+        draw_rectangle(x, y, w * frac, 12.0, Color::new(0.96, 0.78, 0.40, 1.0));
+    }
+
+    match view.window {
+        Window::Elders => draw_elders(world, view, click, &mut out),
+        Window::Bookmarks => draw_bookmarks(world, view, click, &mut out),
+        Window::Forecast => draw_forecast(world, fc, click, &mut out),
+        Window::None => {}
+    }
+
+    if let Some(buf) = &view.renaming {
+        let w = 420.0;
+        let x = (sw - w) * 0.5;
+        let y = sh * 0.4;
+        panel(x, y, w, 80.0);
+        text("Name this creature (Enter to keep, Esc to cancel)", x + 12.0, y + 24.0, 18.0, cream);
+        draw_rectangle(x + 12.0, y + 36.0, w - 24.0, 30.0, Color::new(0.0, 0.0, 0.0, 0.5));
+        let caret = if (get_time() * 2.0) as i64 % 2 == 0 { "_" } else { "" };
+        text(&format!("{}{}", buf, caret), x + 20.0, y + 58.0, 22.0, WHITE);
+        out.consumed = out.consumed || click.is_some();
+    }
+    if view.window == Window::None && view.renaming.is_none() {
+        if let Some((title, body)) = tooltip {
+            draw_tooltip(&title, &body);
+        }
+    }
+    out
+}
+
+/// General meaning of each stat column (for the window headers).
+fn generic_tip(k: usize) -> (&'static str, &'static str) {
+    match k {
+        0 => ("Hardiness", "Toughness: more health (x0.76 at 1 to x1.30 at 10), slower decline in old age, longer life. Half of fearsomeness."),
+        1 => ("Strength", "Bite and shove damage (x0.68 at 1 to x1.40 at 10). Half of fearsomeness."),
+        2 => ("Agility", "Top speed (x0.84 at 1 to x1.20 at 10)."),
+        3 => ("Intelligence", "Stalking from downwind and out of sight, smarter escape routes, better grazing choices."),
+        4 => ("Aggression", "Bravery and persistence: fight or flight, longer chases, nest defence, attacking predators at 8+, temper."),
+        5 => ("Alertness", "How far it sees (x0.80 at 1 to x1.25 at 10), how soon it spots stalkers, how far it tracks scent."),
+        _ => ("Fearsomeness", "(Hardiness + Strength) / 2: hunters avoid fearsome prey and prey keep clear of fearsome predators. Looks bigger (looks only)."),
+    }
+}
+
+fn window_frame(title: &str, w: f32, h: f32, click: Option<Vec2>, out: &mut HudOut) -> (f32, f32) {
+    let x = (screen_width() - w) * 0.5;
+    let y = ((screen_height() - h) * 0.5).max(40.0);
+    panel(x, y, w, h);
+    draw_rectangle(x, y, w, 30.0, Color::new(0.25, 0.20, 0.12, 0.95));
+    text(title, x + 12.0, y + 21.0, 22.0, Color::new(1.0, 0.85, 0.5, 1.0));
+    if button(Rect::new(x + w - 34.0, y + 4.0, 26.0, 22.0), "X", click, out) {
+        out.close = true;
+    }
+    if let Some(p) = click {
+        if Rect::new(x, y, w, h).contains(p) {
+            out.consumed = true;
+        }
+    }
+    (x, y)
+}
+
+fn stat_cells(x: f32, y: f32, vals: &[f32; 6], fear: f32) {
+    for k in 0..6 {
+        let v = vals[k];
+        let col = Color::new(1.0 - v / 12.0, 0.45 + v / 22.0, 0.35, 1.0);
+        text(&format!("{:.0}", v), x + k as f32 * 34.0, y, 17.0, col);
+    }
+    text(&format!("{:.1}", fear), x + 6.0 * 34.0, y, 17.0, Color::new(0.9, 0.6, 0.85, 1.0));
+}
+
+/// Column headers; returns the one under the mouse (for its tooltip).
+fn stat_header(x: f32, y: f32) -> Option<usize> {
+    let dim = Color::new(0.7, 0.7, 0.62, 1.0);
+    let mut hover = None;
+    for (k, n) in ["Hrd", "Str", "Agi", "Int", "Agg", "Alr", "Fear"].iter().enumerate() {
+        let r = Rect::new(x + k as f32 * 34.0 - 3.0, y - 14.0, 33.0, 19.0);
+        let h = hovered(r);
+        if h {
+            hover = Some(k);
+        }
+        text(n, x + k as f32 * 34.0, y, 15.0, if h { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
+    }
+    hover
+}
+
+fn draw_elders(world: &World, view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+    let mut elders: Vec<&Creature> = world.creatures.iter().filter(|c| c.is_elder()).collect();
+    elders.sort_by(|a, b| b.life_frac().partial_cmp(&a.life_frac()).unwrap());
+    let rows = 20usize;
+    let h = 110.0 + rows as f32 * 22.0;
+    let (x, y) = window_frame(&format!("Hall of Honoured Elders  ({} in the late stage of life)", elders.len()), 760.0, h, click, out);
+    let dim = Color::new(0.7, 0.7, 0.62, 1.0);
+    text("Name", x + 14.0, y + 52.0, 15.0, dim);
+    text("Species", x + 200.0, y + 52.0, 15.0, dim);
+    text("Age (days)", x + 330.0, y + 52.0, 15.0, dim);
+    text("Life", x + 418.0, y + 52.0, 15.0, dim);
+    let tip = stat_header(x + 480.0, y + 52.0);
+    if view.scroll > elders.len().saturating_sub(rows) {
+        view.scroll = elders.len().saturating_sub(rows);
+    }
+    for (k, c) in elders.iter().skip(view.scroll).take(rows).enumerate() {
+        let ry = y + 62.0 + k as f32 * 22.0;
+        let row = Rect::new(x + 6.0, ry, 748.0, 21.0);
+        let hover = row.contains(vec2(mouse_position().0, mouse_position().1));
+        if hover {
+            draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.06));
+        }
+        if click.map_or(false, |p| row.contains(p)) {
+            out.select = Some(c.id);
+        }
+        let star = if world.is_bookmarked(c.id) { "* " } else { "" };
+        let name: String = format!("{}{}", star, world.name_of(c.id, c.sp)).chars().take(24).collect();
+        draw_circle(x + 10.0, ry + 10.0, 4.0, rgb(c.def().color));
+        text(&name, x + 18.0, ry + 15.0, 16.0, WHITE);
+        text(&format!("{} {}", if c.male { "M" } else { "F" }, c.def().name), x + 200.0, ry + 15.0, 15.0, Color::new(0.85, 0.85, 0.8, 1.0));
+        text(&format!("{:.1}", days(c.age)), x + 340.0, ry + 15.0, 16.0, WHITE);
+        text(&format!("{:.0}%", c.life_frac() * 100.0), x + 418.0, ry + 15.0, 16.0, Color::new(1.0, 0.8, 0.6, 1.0));
+        let eff: [f32; 6] = std::array::from_fn(|k| c.stat(k));
+        stat_cells(x + 480.0, ry + 15.0, &eff, c.fear());
+    }
+    if elders.is_empty() {
+        text("No elders yet. Creatures join the hall at 75% of their lifespan.", x + 14.0, y + 84.0, 18.0, WHITE);
+    }
+    text("Click a name to follow it. Mouse wheel scrolls. Stats shown after age decline. Hover a column for its meaning.", x + 14.0, y + h - 14.0, 15.0, dim);
+    if let Some(k) = tip {
+        let (t, b) = generic_tip(k);
+        draw_tooltip(t, b);
+    }
+}
+
+fn draw_bookmarks(world: &World, view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+    let rows = 18usize;
+    let h = 100.0 + rows as f32 * 22.0;
+    let (x, y) = window_frame(&format!("Bookmarked creatures ({})", world.bookmarks.len()), 780.0, h, click, out);
+    let dim = Color::new(0.7, 0.7, 0.62, 1.0);
+    text("Name", x + 14.0, y + 52.0, 15.0, dim);
+    text("Species", x + 200.0, y + 52.0, 15.0, dim);
+    text("Status", x + 330.0, y + 52.0, 15.0, dim);
+    let tip = stat_header(x + 520.0, y + 52.0);
+    if view.scroll > world.bookmarks.len().saturating_sub(rows) {
+        view.scroll = world.bookmarks.len().saturating_sub(rows);
+    }
+    for (k, b) in world.bookmarks.iter().skip(view.scroll).take(rows).enumerate() {
+        let ry = y + 62.0 + k as f32 * 22.0;
+        let row = Rect::new(x + 6.0, ry, 768.0, 21.0);
+        if row.contains(vec2(mouse_position().0, mouse_position().1)) {
+            draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.06));
+        }
+        if b.alive && click.map_or(false, |p| row.contains(p)) {
+            out.select = Some(b.id);
+        }
+        let live = world.get(b.id);
+        let (eff, age) = match live {
+            Some(c) => (std::array::from_fn(|k| c.stat(k)), c.age),
+            None => (b.eff, b.age),
+        };
+        let fear = (eff[HARD] + eff[STR]) * 0.5;
+        let name: String = world.name_of(b.id, b.sp).chars().take(24).collect();
+        draw_circle(x + 10.0, ry + 10.0, 4.0, rgb(SPECIES[b.sp].color));
+        text(&name, x + 18.0, ry + 15.0, 16.0, if b.alive { WHITE } else { Color::new(0.6, 0.6, 0.6, 1.0) });
+        text(&format!("{} {}", if b.male { "M" } else { "F" }, SPECIES[b.sp].name), x + 200.0, ry + 15.0, 15.0, Color::new(0.85, 0.85, 0.8, 1.0));
+        let status = if b.alive { format!("alive, {:.1} days old", days(age)) } else { b.death.clone() };
+        text(&status, x + 330.0, ry + 15.0, 15.0, if b.alive { Color::new(0.6, 0.95, 0.6, 1.0) } else { Color::new(0.9, 0.6, 0.6, 1.0) });
+        stat_cells(x + 520.0, ry + 15.0, &eff, fear);
+    }
+    if world.bookmarks.is_empty() {
+        text("Select a creature and press B (or the Bookmark button) to keep track of it.", x + 14.0, y + 84.0, 18.0, WHITE);
+    }
+    text("Click a living creature to follow it. K saves the selected creature's stats to a file.", x + 14.0, y + h - 14.0, 15.0, dim);
+    if let Some(k) = tip {
+        let (t, b) = generic_tip(k);
+        draw_tooltip(t, b);
+    }
+}
+
+fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mut HudOut) {
+    let w = 980.0;
+    let h = 600.0;
+    let (x, y) = window_frame("Population forecast", w, h, click, out);
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.7, 0.7, 0.62, 1.0);
+    text("Simulate copies of today's island into the future (3 separate runs, averaged):", x + 14.0, y + 52.0, 17.0, cream);
+    for (k, d) in [10u32, 30, 90].iter().enumerate() {
+        if button(Rect::new(x + 600.0 + k as f32 * 120.0, y + 36.0, 110.0, 26.0), &format!("{} days", d), click, out) {
+            out.forecast_days = Some(*d);
+        }
+    }
+    if let Some((done, total)) = fc.running {
+        let bw = w - 28.0;
+        draw_rectangle(x + 14.0, y + 80.0, bw, 14.0, Color::new(1.0, 1.0, 1.0, 0.1));
+        draw_rectangle(x + 14.0, y + 80.0, bw * done as f32 / total.max(1) as f32, 14.0, Color::new(0.96, 0.78, 0.40, 1.0));
+        text(&format!("Simulating... {} of {} run-days", done, total), x + 14.0, y + 116.0, 17.0, cream);
+        return;
+    }
+    if fc.runs.is_empty() {
+        text("Pick a horizon. The island keeps playing while the forecast runs.", x + 14.0, y + 100.0, 17.0, dim);
+        return;
+    }
+    let len = fc.runs.iter().map(|r| r.len()).min().unwrap_or(0);
+    if len < 2 {
+        return;
+    }
+    // chart
+    let cx = x + 50.0;
+    let cy = y + 90.0;
+    let cw = 560.0;
+    let ch = 300.0;
+    draw_rectangle(cx, cy, cw, ch, Color::new(0.0, 0.0, 0.0, 0.3));
+    let max_v = fc.runs.iter().flat_map(|r| r.iter()).flat_map(|s| s.counts.iter()).copied().max().unwrap_or(1).max(10) as f32;
+    for g in 0..=4 {
+        let gy = cy + ch - ch * g as f32 / 4.0;
+        draw_line(cx, gy, cx + cw, gy, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        text(&format!("{:.0}", max_v * g as f32 / 4.0), cx - 36.0, gy + 5.0, 14.0, dim);
+    }
+    let px = |i: usize| cx + cw * i as f32 / (len - 1) as f32;
+    let py = |v: f32| cy + ch - ch * v / max_v;
+    for sp in 0..SPECIES.len() {
+        let col = rgb(SPECIES[sp].color);
+        for run in fc.runs {
+            for i in 1..len {
+                draw_line(px(i - 1), py(run[i - 1].counts[sp] as f32), px(i), py(run[i].counts[sp] as f32), 1.0, alpha(col, 0.25));
+            }
+        }
+        let mean = |i: usize| fc.runs.iter().map(|r| r[i].counts[sp] as f32).sum::<f32>() / fc.runs.len() as f32;
+        for i in 1..len {
+            draw_line(px(i - 1), py(mean(i - 1)), px(i), py(mean(i)), 2.5, col);
+        }
+    }
+    text("today", cx - 10.0, cy + ch + 18.0, 14.0, dim);
+    text(&format!("+{} days", len - 1), cx + cw - 50.0, cy + ch + 18.0, 14.0, dim);
+
+    // table
+    let tx = cx + cw + 30.0;
+    let mut ty = cy + 10.0;
+    text("Species       now   projected (range)", tx, ty, 16.0, dim);
+    ty += 22.0;
+    for sp in 0..SPECIES.len() {
+        let now = world.count(sp);
+        let vals: Vec<u32> = fc.runs.iter().map(|r| r[len - 1].counts[sp]).collect();
+        let mean = vals.iter().sum::<u32>() as f32 / vals.len() as f32;
+        let lo = *vals.iter().min().unwrap();
+        let hi = *vals.iter().max().unwrap();
+        draw_circle(tx + 5.0, ty - 5.0, 5.0, rgb(SPECIES[sp].color));
+        let name: String = SPECIES[sp].name.chars().take(12).collect();
+        text(&name, tx + 14.0, ty, 16.0, cream);
+        text(&format!("{:3}", now), tx + 120.0, ty, 16.0, cream);
+        let col = if mean < SPECIES[sp].min_pop as f32 { Color::new(1.0, 0.5, 0.45, 1.0) } else { Color::new(0.7, 0.95, 0.7, 1.0) };
+        text(&format!("{:.0}  ({}-{})", mean, lo, hi), tx + 170.0, ty, 16.0, col);
+        ty += 22.0;
+    }
+    ty += 10.0;
+    let avg = |f: &dyn Fn(&DaySample) -> f32, i: usize| fc.runs.iter().map(|r| f(&r[i])).sum::<f32>() / fc.runs.len() as f32;
+    text("Demographics      today  ->  projected", tx, ty, 16.0, dim);
+    ty += 22.0;
+    for (label, f) in [
+        ("Juveniles", &(|s: &DaySample| s.juv as f32) as &dyn Fn(&DaySample) -> f32),
+        ("Adults", &|s: &DaySample| s.adult as f32),
+        ("Elders", &|s: &DaySample| s.elder as f32),
+    ] {
+        text(&format!("{:10} {:6.0}  ->  {:.0}", label, avg(f, 0), avg(f, len - 1)), tx, ty, 16.0, cream);
+        ty += 20.0;
+    }
+    let births = avg(&|s| s.births as f32, len - 1) - avg(&|s| s.births as f32, 0);
+    let deaths = avg(&|s| s.deaths as f32, len - 1) - avg(&|s| s.deaths as f32, 0);
+    let kills = avg(&|s| s.kills as f32, len - 1) - avg(&|s| s.kills as f32, 0);
+    text(&format!("Births {:.0}   Deaths {:.0}   Kills {:.0}", births, deaths, kills), tx, ty, 16.0, cream);
+    ty += 26.0;
+    text("Mean stats   today -> projected", tx, ty, 16.0, dim);
+    ty += 20.0;
+    for k in 0..6 {
+        let a = avg(&|s| s.mean_stats[k], 0);
+        let b = avg(&|s| s.mean_stats[k], len - 1);
+        let arrow = if b > a + 0.1 { "up" } else if b < a - 0.1 { "down" } else { "" };
+        text(&format!("{:12} {:.2} -> {:.2} {}", STAT_NAMES[k], a, b, arrow), tx, ty, 15.0, cream);
+        ty += 18.0;
+    }
+    text("Each run is one possible future; the faint lines show how far they spread.", x + 14.0, y + h - 14.0, 15.0, dim);
+}

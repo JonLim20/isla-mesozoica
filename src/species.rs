@@ -1,0 +1,263 @@
+// Species table: every number here is copied from SPECIES_DEF in the original HTML
+// (evidence ev_d8e3f0df...). Colours are kept as the species identity colours.
+
+use crate::terrain::Biome;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Diet {
+    Herb,
+    Omni,
+    Carn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Season {
+    EarlyRains,
+    HighWet,
+    Bloom,
+    DrySpell,
+}
+
+impl Season {
+    /// Original SEASONS (L338-343): a 12-day year of four 3-day seasons in this order.
+    pub const CYCLE: [Season; 4] = [Season::Bloom, Season::HighWet, Season::DrySpell, Season::EarlyRains];
+    pub fn name(self) -> &'static str {
+        match self {
+            Season::EarlyRains => "Early Rains",
+            Season::HighWet => "High Wet",
+            Season::Bloom => "Bloom",
+            Season::DrySpell => "Dry Migration",
+        }
+    }
+    /// Original regrowMult (L339-342).
+    pub fn regrow_mult(self) -> f32 {
+        match self {
+            Season::Bloom => 1.35,
+            Season::HighWet => 1.25,
+            Season::DrySpell => 0.72,
+            Season::EarlyRains => 1.18,
+        }
+    }
+    /// Original rainBias (L339-342): chance a weather change brings monsoon.
+    pub fn rain_bias(self) -> f32 {
+        match self {
+            Season::Bloom => 0.25,
+            Season::HighWet => 0.65,
+            Season::DrySpell => 0.05,
+            Season::EarlyRains => 0.45,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Body {
+    Dryosaurus,
+    Parasaurolophus,
+    Ankylosaurus,
+    Brachiosaurus,
+    Oviraptor,
+    Deinonychus,
+    Baryonyx,
+    Trex,
+    Utahraptor,
+    Troodon,
+    Velociraptor,
+    Psittacosaurus,
+}
+
+pub struct SpeciesDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub role: &'static str,
+    pub diet: Diet,
+    pub color: (u8, u8, u8),
+    pub accent: (u8, u8, u8),
+    pub scent: (u8, u8, u8, f32),
+    pub base_radius: f32,
+    pub max_speed: f32,
+    pub max_health: f32,
+    pub hunger_burn: f32,
+    pub thirst_burn: f32,
+    pub move_cost_mult: f32,
+    pub vision: f32,
+    pub initial_count: usize,
+    pub min_pop: usize,
+    pub growth_time: f32,
+    pub breed_min_age: f32,
+    pub breed_max_age: f32,
+    pub lifespan: f32,
+    pub mating_call_range: f32,
+    pub breed_seasons: &'static [Season],
+    pub preferred: &'static [Biome],
+    pub solitary: bool,
+    pub territorial_radius: f32,
+    pub temperament: f32,
+    pub clutch_size: usize,
+    pub body: Body,
+}
+
+/// Life is stretched so an average lifespan is about one real hour at x1 speed
+/// (original mean lifespan 1490 s x 2.4 = 3576 s). Growth and breeding ages scale with it.
+pub const LIFE_SCALE: f32 = 2.4;
+/// Lives (and breeding years) half as long again as that, at the person's request: about 1.5 real hours.
+/// Growing up takes as long as before.
+pub const LIFESPAN_BOOST: f32 = 1.5;
+
+impl SpeciesDef {
+    pub fn lifespan_s(&self) -> f32 {
+        self.lifespan * LIFE_SCALE * LIFESPAN_BOOST
+    }
+    pub fn growth_s(&self) -> f32 {
+        self.growth_time * LIFE_SCALE
+    }
+    pub fn breed_min_s(&self) -> f32 {
+        self.breed_min_age * LIFE_SCALE
+    }
+    pub fn breed_max_s(&self) -> f32 {
+        self.breed_max_age * LIFE_SCALE * LIFESPAN_BOOST
+    }
+}
+
+use Biome::*;
+use Season::*;
+
+/// Number of species (the original's eight plus Utahraptor, Troodon, Velociraptor and Psittacosaurus,
+/// added at the person's request).
+pub const NSP: usize = 12;
+
+pub const SPECIES: [SpeciesDef; NSP] = [
+    SpeciesDef {
+        id: "dryosaurus", name: "Dryosaurus", role: "Small Drift Herbivore", diet: Diet::Herb,
+        color: (0xa3, 0xb8, 0x6c), accent: (0x6d, 0x7f, 0x3e), scent: (163, 184, 108, 0.48),
+        base_radius: 8.0, max_speed: 66.0, max_health: 54.0, hunger_burn: 0.28, thirst_burn: 0.25,
+        move_cost_mult: 0.34, vision: 255.0, initial_count: 52, min_pop: 32,
+        growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
+        mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Jungle],
+        solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 2, body: Body::Dryosaurus,
+    },
+    SpeciesDef {
+        id: "parasaurolophus", name: "Parasaurolophus", role: "Migratory Herd Herbivore", diet: Diet::Herb,
+        color: (0x4e, 0xa8, 0x9b), accent: (0x2b, 0x6b, 0x62), scent: (78, 168, 155, 0.5),
+        base_radius: 13.5, max_speed: 54.0, max_health: 136.0, hunger_burn: 0.24, thirst_burn: 0.22,
+        move_cost_mult: 0.34, vision: 250.0, initial_count: 48, min_pop: 30,
+        growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
+        mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[Plains, River],
+        solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 2, body: Body::Parasaurolophus,
+    },
+    SpeciesDef {
+        id: "ankylosaurus", name: "Ankylosaurus", role: "Solitary Armored Browser", diet: Diet::Herb,
+        color: (0x82, 0x8a, 0x94), accent: (0xd9, 0x9a, 0x3c), scent: (217, 154, 60, 0.45),
+        // max_health raised from the original 295 (the person asked for tougher Ankylosaurus)
+        base_radius: 14.5, max_speed: 39.0, max_health: 420.0, hunger_burn: 0.10, thirst_burn: 0.10,
+        move_cost_mult: 0.20, vision: 230.0, initial_count: 24, min_pop: 18,
+        growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1350.0, lifespan: 1650.0,
+        mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Jungle, Highlands, Plains],
+        solitary: true, territorial_radius: 145.0, temperament: 0.55, clutch_size: 2, body: Body::Ankylosaurus,
+    },
+    SpeciesDef {
+        id: "brachiosaurus", name: "Brachiosaurus", role: "Mega-Herbivore Pod", diet: Diet::Herb,
+        color: (0x7d, 0x99, 0x68), accent: (0x4d, 0x63, 0x3d), scent: (125, 153, 104, 0.5),
+        base_radius: 24.0, max_speed: 30.0, max_health: 560.0, hunger_burn: 0.16, thirst_burn: 0.15,
+        move_cost_mult: 0.26, vision: 310.0, initial_count: 16, min_pop: 12,
+        growth_time: 165.0, breed_min_age: 165.0, breed_max_age: 1650.0, lifespan: 2050.0,
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains],
+        solitary: false, territorial_radius: 96.0, temperament: 0.15, clutch_size: 2, body: Body::Brachiosaurus,
+    },
+    SpeciesDef {
+        id: "oviraptor", name: "Oviraptor", role: "Solitary Nest Raider", diet: Diet::Omni,
+        color: (0xdf, 0x7b, 0x42), accent: (0xf5, 0xc4, 0x51), scent: (245, 196, 81, 0.5),
+        // max_speed raised from the original 74 (the person asked for much faster Oviraptor)
+        base_radius: 7.5, max_speed: 112.0, max_health: 88.0, hunger_burn: 0.39, thirst_burn: 0.11,
+        move_cost_mult: 0.22, vision: 305.0, initial_count: 28, min_pop: 20,
+        growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains, Highlands, Coast],
+        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 2, body: Body::Oviraptor,
+    },
+    SpeciesDef {
+        id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
+        color: (0x3c, 0x94, 0x72), accent: (0xe8, 0xad, 0x3c), scent: (232, 173, 60, 0.5),
+        base_radius: 10.0, max_speed: 94.0, max_health: 112.0, hunger_burn: 0.15, thirst_burn: 0.17,
+        move_cost_mult: 0.30, vision: 390.0, initial_count: 24, min_pop: 16,
+        growth_time: 110.0, breed_min_age: 110.0, breed_max_age: 1080.0, lifespan: 1320.0,
+        mating_call_range: 9200.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Jungle, Plains],
+        solitary: false, territorial_radius: 68.0, temperament: 0.36, clutch_size: 2, body: Body::Deinonychus,
+    },
+    SpeciesDef {
+        id: "baryonyx", name: "Baryonyx", role: "Territorial River Ambush", diet: Diet::Carn,
+        color: (0x2b, 0x70, 0x76), accent: (0x90, 0xad, 0x7e), scent: (43, 112, 118, 0.5),
+        base_radius: 15.0, max_speed: 60.0, max_health: 245.0, hunger_burn: 0.09, thirst_burn: 0.08,
+        move_cost_mult: 0.20, vision: 360.0, initial_count: 16, min_pop: 12,
+        growth_time: 130.0, breed_min_age: 130.0, breed_max_age: 1320.0, lifespan: 1620.0,
+        mating_call_range: 12500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
+        solitary: true, territorial_radius: 195.0, temperament: 0.62, clutch_size: 2, body: Body::Baryonyx,
+    },
+    SpeciesDef {
+        id: "trex", name: "Tyrannosaurus rex", role: "Solitary Apex Territorial", diet: Diet::Carn,
+        color: (0x99, 0x3d, 0x37), accent: (0x54, 0x24, 0x21), scent: (220, 68, 60, 0.6),
+        // max_health raised from the original 470 and top speed from 67 (the person asked for stronger T. rex)
+        base_radius: 21.0, max_speed: 71.0, max_health: 640.0, hunger_burn: 0.075, thirst_burn: 0.095,
+        move_cost_mult: 0.20, vision: 470.0, initial_count: 12, min_pop: 8,
+        growth_time: 155.0, breed_min_age: 155.0, breed_max_age: 1550.0, lifespan: 1900.0,
+        mating_call_range: 14500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, River, Jungle],
+        solitary: true, territorial_radius: 280.0, temperament: 0.68, clutch_size: 2, body: Body::Trex,
+    },
+    // ---- added at the person's request (all values estimated, not from the original)
+    SpeciesDef {
+        id: "utahraptor", name: "Utahraptor", role: "Loose-Pack Heavy Raptor", diet: Diet::Carn,
+        color: (0xa8, 0x6a, 0x3c), accent: (0x3b, 0x2a, 0x22), scent: (190, 110, 60, 0.55),
+        base_radius: 13.0, max_speed: 78.0, max_health: 230.0, hunger_burn: 0.12, thirst_burn: 0.14,
+        move_cost_mult: 0.28, vision: 400.0, initial_count: 12, min_pop: 8,
+        growth_time: 125.0, breed_min_age: 125.0, breed_max_age: 1200.0, lifespan: 1450.0,
+        mating_call_range: 10000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Jungle, River],
+        solitary: false, territorial_radius: 90.0, temperament: 0.52, clutch_size: 2, body: Body::Utahraptor,
+    },
+    SpeciesDef {
+        id: "troodon", name: "Troodon", role: "Wary Clever Omnivore", diet: Diet::Omni,
+        color: (0x9c, 0xa4, 0x8e), accent: (0xe2, 0xcf, 0x7a), scent: (200, 190, 120, 0.4),
+        base_radius: 6.5, max_speed: 84.0, max_health: 62.0, hunger_burn: 0.12, thirst_burn: 0.11,
+        move_cost_mult: 0.22, vision: 430.0, initial_count: 18, min_pop: 12,
+        growth_time: 80.0, breed_min_age: 80.0, breed_max_age: 820.0, lifespan: 1000.0,
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains, Highlands],
+        solitary: true, territorial_radius: 130.0, temperament: 0.18, clutch_size: 2, body: Body::Troodon,
+    },
+    // the smallest, fastest and most tightly knit pack hunter: quick enough to run down Oviraptor and
+    // Troodon (estimated)
+    SpeciesDef {
+        id: "velociraptor", name: "Velociraptor", role: "Swift Cohesive Pack Hunter", diet: Diet::Carn,
+        color: (0xb5, 0x93, 0x5e), accent: (0x3e, 0x52, 0x6e), scent: (200, 160, 100, 0.5),
+        base_radius: 6.0, max_speed: 122.0, max_health: 48.0, hunger_burn: 0.115, thirst_burn: 0.13,
+        move_cost_mult: 0.24, vision: 400.0, initial_count: 20, min_pop: 16,
+        growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 920.0,
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Coast, Jungle],
+        solitary: false, territorial_radius: 50.0, temperament: 0.32, clutch_size: 2, body: Body::Velociraptor,
+    },
+    // an abundant, fast-breeding troop browser of the jungle floor and river banks: hides by freezing in
+    // the undergrowth and scatters when flushed (estimated)
+    SpeciesDef {
+        id: "psittacosaurus", name: "Psittacosaurus", role: "Jungle Troop Browser", diet: Diet::Herb,
+        color: (0xb3, 0x9c, 0x5c), accent: (0x6e, 0x4b, 0x2a), scent: (180, 160, 95, 0.45),
+        base_radius: 6.5, max_speed: 60.0, max_health: 50.0, hunger_burn: 0.26, thirst_burn: 0.22,
+        move_cost_mult: 0.3, vision: 235.0, initial_count: 42, min_pop: 24,
+        growth_time: 50.0, breed_min_age: 50.0, breed_max_age: 620.0, lifespan: 760.0,
+        mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, River],
+        solitary: false, territorial_radius: 34.0, temperament: 0.1, clutch_size: 4, body: Body::Psittacosaurus,
+    },
+];
+
+pub const DRYO: usize = 0;
+pub const PARA: usize = 1;
+pub const ANKY: usize = 2;
+pub const BRACH: usize = 3;
+pub const OVI: usize = 4;
+pub const DEINO: usize = 5;
+pub const BARY: usize = 6;
+pub const TREX: usize = 7;
+pub const UTAH: usize = 8;
+pub const TROO: usize = 9;
+pub const VELO: usize = 10;
+pub const PSIT: usize = 11;
+
+/// The pack-hunting raptors.
+pub fn pack_raptor(sp: usize) -> bool {
+    matches!(sp, DEINO | UTAH | VELO)
+}

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isla Mesozoica</title>
+<meta name="claude:search" content="A pixel-art dinosaur ecosystem simulator played in the browser. Twelve dinosaur species roam a generated island while you pan, zoom, follow individual animals, fast-forward and run population forecasts. Top-down sprite art with a species census, minimap and event log; a god-game or ecology sim in the style of a dino survival game.">
+
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1a12; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+  #veil { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: radial-gradient(ellipse at center, #1f3a26 0%, #0d1a12 75%); color: #e8f0de;
+          font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; z-index: 2; text-align: center; padding: 24px; box-sizing: border-box; }
+  #veil h1 { font-size: 34px; font-weight: 700; letter-spacing: .02em; margin: 0 0 6px; }
+  #veil p { margin: 0 0 22px; color: #b5c7ab; max-width: 30em; }
+  #bar { width: min(360px, 80vw); height: 8px; border-radius: 4px; background: #ffffff1f; overflow: hidden; }
+  #fill { height: 100%; width: 0%; background: #9fd36b; transition: width .15s; }
+  #status { margin-top: 10px; font-size: 13px; color: #9fb398; min-height: 1.5em; }
+  #play { display: none; margin-top: 6px; font: 600 17px system-ui, sans-serif; padding: 12px 34px; border-radius: 8px; border: 0;
+          background: #9fd36b; color: #10200f; cursor: pointer; }
+  #play:hover { background: #b6e486; }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<div id="veil">
+  <h1>Isla Mesozoica</h1>
+  <p>An island of twelve dinosaur species. Watch, follow and fast-forward; press X to turn sound off.</p>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Loading the island…</div>
+  <button id="play">Start</button>
+</div>
+<script>var register_plugin; // the bundle's unused websocket helper assigns this global</script>
+<script src="mq_js_bundle.js"></script>
+<script>
+// F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
+const SaveStore = (() => {
+  let cached = null, db = null;
+  function open() {
+    return new Promise(res => {
+      try {
+        const r = indexedDB.open('isla-mesozoica', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('saves');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+  async function init() {
+    db = await open();
+    if (!db) return;
+    cached = await new Promise(res => {
+      try {
+        const q = db.transaction('saves').objectStore('saves').get('island');
+        q.onsuccess = () => res(q.result ? new Uint8Array(q.result) : null);
+        q.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+  function put(bytes) {
+    if (!db) return false;
+    try { db.transaction('saves', 'readwrite').objectStore('saves').put(bytes.buffer, 'island'); cached = bytes; return true; }
+    catch (e) { return false; }
+  }
+  return { init, put, get: () => cached };
+})();
+miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (o) {
+  o.env.isla_save_put = (ptr, len) => SaveStore.put(new Uint8Array(wasm_memory.buffer, ptr, len).slice()) ? 1 : 0;
+  o.env.isla_save_len = () => { const c = SaveStore.get(); return c ? c.length : 0; };
+  o.env.isla_save_get = (ptr, len) => { const c = SaveStore.get(); if (c) new Uint8Array(wasm_memory.buffer, ptr, len).set(c.subarray(0, len)); };
+}});
+</script>
+<script>
+(async function () {
+  const fill = document.getElementById('fill'), status = document.getElementById('status');
+  const veil = document.getElementById('veil'), play = document.getElementById('play'), bar = document.getElementById('bar');
+  let bytes;
+  const saveReady = SaveStore.init();
+  try {
+    const res = await fetch('isla.wasm');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const total = +res.headers.get('content-length') || 28465319;
+    const reader = res.body.getReader();
+    const chunks = []; let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      fill.style.width = Math.min(100, got / total * 100).toFixed(1) + '%';
+      status.textContent = 'Loading the island… ' + (got / 1048576).toFixed(0) + ' / ' + (total / 1048576).toFixed(0) + ' MB';
+    }
+    bytes = new Blob(chunks, { type: 'application/wasm' });
+  } catch (e) {
+    status.textContent = 'Could not load the game (' + e.message + ').';
+    return;
+  }
+  await saveReady;
+  // the click starts the game, which lets the browser play sound and gives the canvas the keyboard
+  bar.style.display = 'none'; status.textContent = ''; play.style.display = 'inline-block';
+  play.onclick = function () {
+    veil.style.display = 'none';
+    const canvas = document.getElementById('glcanvas');
+    canvas.focus();
+    canvas.addEventListener('mousedown', () => canvas.focus());
+    load(URL.createObjectURL(bytes));
+  };
+})();
+</script>
+</body>
+</html>
