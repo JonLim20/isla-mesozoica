@@ -25,6 +25,55 @@ pub struct Part {
     pub src: Rect,
     /// Average colour (for drawing necks between the parts).
     pub mean: Color,
+    /// How wide the drawn part is (opaque width as a share of its cell's width) in PROF_N bands from its
+    /// top edge to its bottom edge, so tails can be reshaped to flow out of the torso.
+    pub prof: [f32; PROF_N],
+}
+
+pub const PROF_N: usize = 32;
+
+impl Part {
+    /// The part's opaque width (share of its cell width) at `f` (0 top edge .. 1 bottom edge).
+    pub fn width_at(&self, f: f32) -> f32 {
+        let x = (f.clamp(0.0, 1.0) * (PROF_N - 1) as f32).min((PROF_N - 1) as f32 - 0.001);
+        let i = x as usize;
+        let t = x - i as f32;
+        self.prof[i] * (1.0 - t) + self.prof[i + 1] * t
+    }
+}
+
+/// Measure a part's width band by band from its sheet's pixels.
+fn profile(img: &Image, src: Rect) -> [f32; PROF_N] {
+    let mut prof = [0.0; PROF_N];
+    let (iw, ih) = (img.width as i32, img.height as i32);
+    let data = img.get_image_data();
+    let (x0, y0, w, h) = (src.x as i32, src.y as i32, src.w as i32, src.h as i32);
+    if w <= 0 || h <= 0 {
+        return prof;
+    }
+    for (b, slot) in prof.iter_mut().enumerate() {
+        // the widest row in the band
+        let ya = y0 + (b as i32 * h) / PROF_N as i32;
+        let yb = (y0 + ((b as i32 + 1) * h) / PROF_N as i32).max(ya + 1);
+        let mut best = 0;
+        for y in ya..yb.min(y0 + h) {
+            if y < 0 || y >= ih {
+                continue;
+            }
+            let (mut l, mut r) = (i32::MAX, -1);
+            for x in x0..(x0 + w).min(iw) {
+                if x >= 0 && data[(y * iw + x) as usize][3] > 90 {
+                    l = l.min(x);
+                    r = r.max(x);
+                }
+            }
+            if r >= l {
+                best = best.max(r - l + 1);
+            }
+        }
+        *slot = best as f32 / w as f32;
+    }
+    prof
 }
 
 pub struct Parts {
@@ -49,6 +98,7 @@ impl Parts {
         let mut cells = vec![None; ROWS * COLS];
         for (ti, (png, index)) in sheets.iter().enumerate() {
         let tex = Texture2D::from_file_with_format(png, Some(ImageFormat::Png));
+        let img = Image::from_file_with_format(png, Some(ImageFormat::Png)).ok();
         tex.set_filter(FilterMode::Linear);
         texs.push(tex);
         for line in index.lines() {
@@ -66,7 +116,9 @@ impl Parts {
             }
             let rgb = u32::from_str_radix(v[6], 16).unwrap_or(0x808080);
             let mean = Color::new(((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0, 1.0);
-            cells[row * COLS + col] = Some(Part { tex: ti, src: Rect::new(n(2), n(3), n(4), n(5)), mean });
+            let src = Rect::new(n(2), n(3), n(4), n(5));
+            let prof = img.as_ref().map_or([1.0; PROF_N], |im| profile(im, src));
+            cells[row * COLS + col] = Some(Part { tex: ti, src, mean, prof });
         }
         }
         Parts { texs, cells }
