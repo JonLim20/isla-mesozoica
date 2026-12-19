@@ -938,6 +938,69 @@ fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot:
     );
 }
 
+/// Where the tail starts, behind the body's centre (in body lengths): far enough forward that the torso
+/// covers its root, so the tail appears to grow out of the torso's own outline.
+const TAIL_ROOT: f32 = 0.3;
+/// How the tail narrows from root to tip: width ~ (1 - f)^TAIL_TAPER. 1.0 is a straight-sided cone; above 1
+/// the tail is fleshy where it leaves the body and thins into a long whip.
+const TAIL_TAPER: f32 = 1.45;
+
+/// Draw a parts-art tail as a strip of slices along a bending spine. The picture is widened slice by slice
+/// where it is narrower than a smooth taper that starts at the torso's width where the tail leaves it (a
+/// wide feather fan or tail club keeps its own width) and, for plain tapering tails, slimmed where it is
+/// wider than that taper, so straight cone sides become a curve. The spine swings in a wave that grows toward
+/// the tip as the animal walks.
+#[allow(clippy::too_many_arguments)]
+fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::Part, s: Vec2, h: f32, body_len: f32, k: f32, tk: f32, phase: f32, moving: bool, narrow: bool, tint: Color) {
+    const N: usize = 18;
+    // the tip ends where the old stiff tail's did; the extra length is the root hidden under the torso
+    let len = tail.src.h * tk + (0.42 - TAIL_ROOT) * body_len;
+    // the torso's width where the tail comes out from under it (a little in, so its edge covers the seam)
+    let root_w = torso.width_at(0.5 + TAIL_ROOT + 0.04) * torso.src.w * k * 0.9;
+    let cell_w = tail.src.w * tk;
+    let amp = if moving { 0.32 } else { 0.08 };
+    let (tw, th) = (tex.width(), tex.height());
+    let u0 = (tail.src.x + 0.5) / tw;
+    let u1 = (tail.src.x + tail.src.w - 0.5) / tw;
+    // spine points, root to tip
+    let mut pts = [Vec2::ZERO; N + 1];
+    let mut ang = [0.0f32; N + 1];
+    pts[0] = s - vec2(h.cos(), h.sin()) * body_len * TAIL_ROOT;
+    for i in 0..=N {
+        let f = i as f32 / N as f32;
+        ang[i] = h + amp * f * (phase - f * 2.2).sin();
+        if i < N {
+            let a = h + amp * (f + 0.5 / N as f32) * (phase - (f + 0.5 / N as f32) * 2.2).sin();
+            pts[i + 1] = pts[i] - vec2(a.cos(), a.sin()) * len / N as f32;
+        }
+    }
+    // the picture's width just below its rounded top edge
+    let root_own = tail.width_at(0.1).max(tail.width_at(0.15)) * cell_w;
+    let mut verts = Vec::with_capacity((N + 1) * 2);
+    let mut idx = Vec::with_capacity(N * 6);
+    for i in 0..=N {
+        let f = i as f32 / N as f32;
+        // the picture's own width here and the smooth taper's
+        let own = tail.width_at(f) * cell_w;
+        let want = root_w * (1.0 - f).max(0.0).powf(TAIL_TAPER);
+        // widen anywhere; narrow only where the picture is no wider than its root (a plain tapering tail),
+        // never a feather fan or club that spreads wider than the root
+        let lo = if narrow && own <= root_own { 0.72 } else { 1.0 };
+        let g = if own > 0.6 { (want / own).clamp(lo, 3.0) } else { 1.0 };
+        let half = 0.5 * cell_w * g;
+        let side = vec2(-ang[i].sin(), ang[i].cos());
+        let v = (tail.src.y + 0.5 + (tail.src.h - 1.0) * f) / th;
+        let (a, b) = (pts[i] - side * half, pts[i] + side * half);
+        verts.push(Vertex::new(a.x, a.y, 0.0, u0, v, tint));
+        verts.push(Vertex::new(b.x, b.y, 0.0, u1, v, tint));
+        if i < N {
+            let j = (i * 2) as u16;
+            idx.extend_from_slice(&[j, j + 1, j + 2, j + 1, j + 3, j + 2]);
+        }
+    }
+    draw_mesh(&Mesh { vertices: verts, indices: idx, texture: Some(tex.clone()) });
+}
+
 /// Whether the parts art draws legs and arms (off: the person asked for them hidden).
 const SHOW_LIMBS: bool = false;
 
@@ -1103,13 +1166,12 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         // its dark stripes and outline, so on its own it reads too dark)
         let lift = |v: f32| (v * 1.3 + 0.04).min(1.0);
         let skin = Color::new(lift(torso.mean.r) * lit * grey, lift(torso.mean.g) * lit * grey, lift(torso.mean.b) * lit, alpha_k);
-        // tail: its broad end tucked under the back of the torso, swinging as it walks
-        let swing = (c.walk_phase * 1.0).sin() * if moving { 0.16 } else { 0.05 };
-        let th = h + swing;
+        // tail: a bending strip that starts well under the torso as wide as the torso is there and tapers
+        // along a curve, so it flows out of the body instead of sticking out as a stiff cone
         let tk = k * 0.95 * look.tail.clamp(0.9, 1.15);
-        let attach = s - fwd * body_len * 0.42;
-        let tdir = -vec2(th.cos(), th.sin());
-        draw_part(tex(&tail), &tail, attach + tdir * tail.src.h * tk * 0.5, tk, th + std::f32::consts::FRAC_PI_2, false, tint);
+        // (Ankylosaurus' segmented club tail was never a cone: it is only widened, never narrowed)
+        let narrow = c.def().body != Body::Ankylosaurus;
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, tint);
         // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
         if SHOW_LIMBS && !swimming {
             let (biped, hl, hw, fl, fw, feathered, sickle) = leg_style(c.def().body);
