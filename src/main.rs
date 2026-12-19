@@ -21,7 +21,59 @@ use terrain::*;
 
 const TITLE: &str = "Isla Mesozoica";
 const SPEEDS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
-const FORECAST_RUNS: usize = 3;
+/// How many copies of the island the forecast runs side by side: one per CPU core (3 at least, for a
+/// fair spread; 8 at most). The browser has no threads, so it runs 3, one after another.
+fn forecast_runs() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::available_parallelism().map_or(3, |n| n.get()).clamp(3, 8)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        3
+    }
+}
+
+/// A change made on screen while the island skips ahead on its own thread (desktop): it is made to the
+/// island on screen at once, and passed to the skipping island to make there too.
+#[derive(Clone)]
+enum Edit {
+    Bookmark(u32),
+    Name(u32, String),
+    Log(String, (u8, u8, u8)),
+}
+
+fn apply_edit(w: &mut World, e: &Edit) {
+    match e {
+        Edit::Bookmark(id) => w.toggle_bookmark(*id),
+        Edit::Name(id, n) => {
+            if n.is_empty() {
+                w.names.remove(id);
+            } else {
+                w.names.insert(*id, n.clone());
+            }
+        }
+        Edit::Log(t, c) => w.push_log(t.clone(), *c),
+    }
+}
+
+/// Skipping ahead (N/M) on the desktop: the island runs flat out on a thread of its own (each step
+/// itself sharing work across the other cores), while the window keeps drawing at full speed from a copy
+/// it refreshes ten times a second.
+#[cfg(not(target_arch = "wasm32"))]
+struct Skip {
+    handle: Option<std::thread::JoinHandle<World>>,
+    shared: Arc<SkipShared>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct SkipShared {
+    steps: std::sync::atomic::AtomicUsize,
+    stop: std::sync::atomic::AtomicBool,
+    view: std::sync::Mutex<Option<World>>,
+    edits: std::sync::Mutex<Vec<Edit>>,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -269,6 +321,8 @@ struct Game {
     job: Option<ForecastJob>,
     runs: Vec<Vec<DaySample>>,
     run_days: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    skip: Option<Skip>,
 }
 
 impl Game {
@@ -293,6 +347,8 @@ impl Game {
             job: None,
             runs: Vec::new(),
             run_days: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            skip: None,
         }
     }
 
@@ -325,7 +381,7 @@ impl Game {
         let mut handles = Vec::new();
         #[cfg(target_arch = "wasm32")]
         let mut runs = Vec::new();
-        for r in 0..FORECAST_RUNS {
+        for r in 0..forecast_runs() {
             let w = self.world.clone();
             let seed = (self.world.time as u64) * 7919 + r as u64 * 104729 + 17;
             #[cfg(not(target_arch = "wasm32"))]
@@ -358,7 +414,7 @@ impl Game {
             let job = self.job.take().unwrap();
             self.run_days = job.days;
             self.runs = job.runs.into_iter().map(|r| r.take()).collect();
-            self.world.push_log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255));
+            self.edit(Edit::Log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255)));
         }
     }
 
@@ -369,7 +425,7 @@ impl Game {
             let job = self.job.take().unwrap();
             self.run_days = job.days;
             self.runs = job.handles.into_iter().filter_map(|h| h.join().ok()).collect();
-            self.world.push_log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255));
+            self.edit(Edit::Log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255)));
         }
     }
 
@@ -394,9 +450,9 @@ impl Game {
         use std::io::Write;
         let ok = std::fs::OpenOptions::new().create(true).append(true).open("saved_creatures.txt").and_then(|mut f| f.write_all(s.as_bytes())).is_ok();
         let msg = if ok { format!("Saved {}'s stats to saved_creatures.txt", name) } else { "Could not save stats".to_string() };
-        self.world.push_log(msg, (200, 230, 255));
+        self.edit(Edit::Log(msg, (200, 230, 255)));
         if !self.world.is_bookmarked(c.id) {
-            self.world.toggle_bookmark(c.id);
+            self.edit(Edit::Bookmark(c.id));
         }
     }
 
@@ -415,36 +471,119 @@ impl Game {
             Ok(n) => format!("Island saved (day {}, {} animals, {:.1} MB). F9 loads it.", self.world.day(), self.world.creatures.len(), n as f32 / 1_048_576.0),
             Err(e) => format!("Could not save the island: {}", e),
         };
-        self.world.push_log(msg, (200, 230, 255));
+        self.edit(Edit::Log(msg, (200, 230, 255)));
+    }
+
+    /// Make a change to the island on screen, and to the skipping one if it is skipping ahead.
+    fn edit(&mut self, e: Edit) {
+        apply_edit(&mut self.world, &e);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(skip) = &self.skip {
+            skip.shared.edits.lock().unwrap().push(e);
+        }
+    }
+
+    /// Start skipping ahead `ff_total` steps on a thread of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_skip(&mut self) {
+        let shared = Arc::new(SkipShared::default());
+        let sh = shared.clone();
+        let mut w = self.world.clone();
+        let total = self.ff_total;
+        let handle = std::thread::spawn(move || with_cores(move || {
+            let mut last = crate::clock::Instant::now();
+            for k in 0..total {
+                if sh.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                w.step(DT);
+                sh.steps.store(k + 1, Ordering::Relaxed);
+                if last.elapsed().as_secs_f32() > 0.1 {
+                    last = crate::clock::Instant::now();
+                    for e in sh.edits.lock().unwrap().drain(..) {
+                        apply_edit(&mut w, &e);
+                    }
+                    let mut v = sh.view.lock().unwrap();
+                    if v.is_none() {
+                        *v = Some(w.clone());
+                    }
+                }
+            }
+            for e in sh.edits.lock().unwrap().drain(..) {
+                apply_edit(&mut w, &e);
+            }
+            w
+        }));
+        self.skip = Some(Skip { handle: Some(handle), shared });
+    }
+
+    /// Follow a skip in progress: show its latest copy of the island, and take the island back when it
+    /// is done. Returns whether it is still skipping.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_skip(&mut self) -> bool {
+        let Some(skip) = self.skip.as_mut() else { return false };
+        self.ff_left = self.ff_total.saturating_sub(skip.shared.steps.load(Ordering::Relaxed)).max(1);
+        if let Some(v) = skip.shared.view.lock().unwrap().take() {
+            self.world = v;
+        }
+        if !skip.handle.as_ref().map_or(true, |h| h.is_finished()) {
+            return true;
+        }
+        let h = skip.handle.take().unwrap();
+        self.skip = None;
+        self.ff_left = 0;
+        if let Ok(w) = h.join() {
+            self.world = w;
+        }
+        let d = self.world.day();
+        self.world.push_log(format!("Skipped ahead to day {}", d), (200, 220, 255));
+        false
+    }
+
+    /// Stop a skip in progress where it is (loading another island replaces it anyway).
+    fn cancel_skip(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(mut skip) = self.skip.take() {
+            skip.shared.stop.store(true, Ordering::Relaxed);
+            if let Some(h) = skip.handle.take() {
+                let _ = h.join();
+            }
+        }
+        self.ff_left = 0;
     }
 
     /// Load SAVE_FILE, replacing the current island. Returns false (and logs why) if it can't.
     fn load_game(&mut self) -> bool {
         match read_save() {
-            Ok((meta, mut world)) => {
-                world.sound_events.clear();
-                let day = world.day();
-                self.art = Art::new(&world);
-                self.world = world;
-                self.cam.x = meta.cam.0;
-                self.cam.y = meta.cam.1;
-                self.cam.target_zoom = meta.cam.2.clamp(self.cam.min_zoom, self.cam.max_zoom);
-                self.cam.zoom = self.cam.target_zoom;
-                self.view.selected = meta.selected.filter(|&id| self.world.get(id).is_some());
-                self.view.follow = self.view.selected.is_some();
-                self.view.window = Window::None;
-                self.speed = meta.speed.min(SPEEDS.len() - 1);
-                self.ff_left = 0;
-                self.job = None;
-                self.runs.clear();
-                self.world.push_log(format!("Island loaded: day {}, {} animals", day, self.world.creatures.len()), (200, 230, 255));
-                true
+            Ok(r) => {
+                self.cancel_skip();
+                self.load_from(r)
             }
             Err(e) => {
                 self.world.push_log(format!("Could not load a saved island: {}", e), (255, 190, 170));
                 false
             }
         }
+    }
+
+    fn load_from(&mut self, (meta, mut world): (SaveMeta, World)) -> bool {
+        world.sound_events.clear();
+        let day = world.day();
+        self.art = Art::new(&world);
+        self.world = world;
+        self.cam.x = meta.cam.0;
+        self.cam.y = meta.cam.1;
+        self.cam.target_zoom = meta.cam.2.clamp(self.cam.min_zoom, self.cam.max_zoom);
+        self.cam.zoom = self.cam.target_zoom;
+        self.view.selected = meta.selected.filter(|&id| self.world.get(id).is_some());
+        self.view.follow = self.view.selected.is_some();
+        self.view.window = Window::None;
+        self.speed = meta.speed.min(SPEEDS.len() - 1);
+        self.ff_left = 0;
+        self.job = None;
+        self.runs.clear();
+        self.world.push_log(format!("Island loaded: day {}, {} animals", day, self.world.creatures.len()), (200, 230, 255));
+        true
     }
 
     fn update(&mut self, inp: &Input, dt: f32) {
@@ -528,7 +667,7 @@ impl Game {
                 self.view.renaming = Some(self.world.names.get(&id).cloned().unwrap_or_default());
             }
             if inp.bookmark {
-                self.world.toggle_bookmark(id);
+                self.edit(Edit::Bookmark(id));
             }
             if inp.save {
                 self.save_selected();
@@ -538,17 +677,28 @@ impl Game {
             self.ff_days = inp.ff_days;
             self.ff_total = (inp.ff_days as f32 * DAY_SECONDS / DT).round() as usize;
             self.ff_left = self.ff_total;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.start_skip();
         }
 
-        if self.ff_left > 0 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let skipping = self.poll_skip();
+        #[cfg(target_arch = "wasm32")]
+        let skipping = false;
+        if skipping {
+            // (the island is skipping ahead on its own thread; the window just draws its progress)
+        } else if self.ff_left > 0 {
             // up to the original's chunk of steps, but never more than ~25 ms of work a frame, so the
             // window stays responsive while a big island skips ahead
             let t0 = crate::clock::Instant::now();
             let mut n = 0;
-            while n < STEPS_PER_CHUNK.min(self.ff_left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.025) {
-                self.world.step(DT);
-                n += 1;
-            }
+            let (world, left) = (&mut self.world, self.ff_left);
+            with_cores(|| {
+                while n < STEPS_PER_CHUNK.min(left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.025) {
+                    world.step(DT);
+                    n += 1;
+                }
+            });
             self.ff_left -= n;
             if self.ff_left == 0 {
                 let d = self.world.day();
@@ -556,11 +706,14 @@ impl Game {
             }
         } else if !self.paused {
             self.acc += dt.min(0.1) * SPEEDS[self.speed];
-            while self.acc > 0.0 {
-                let step = self.acc.min(DT);
-                self.world.step(step);
-                self.acc -= step;
-            }
+            let (world, acc) = (&mut self.world, &mut self.acc);
+            with_cores(|| {
+                while *acc > 0.0 {
+                    let step = acc.min(DT);
+                    world.step(step);
+                    *acc -= step;
+                }
+            });
         }
         self.art.update(&self.world, dt);
 
@@ -581,7 +734,7 @@ impl Game {
 
     fn draw_hud_only(&mut self) -> HudOut {
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
-        let fc = ForecastView { running: None, runs: &self.runs, days: self.run_days };
+        let fc = ForecastView { running: None, runs: &self.runs, days: self.run_days, n_runs: forecast_runs() };
         draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, None, None, &fc)
     }
 
@@ -589,8 +742,8 @@ impl Game {
         draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
         let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_days)) } else { None };
-        let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * FORECAST_RUNS as u32));
-        let fc = ForecastView { running, runs: &self.runs, days: self.run_days };
+        let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * forecast_runs() as u32));
+        let fc = ForecastView { running, runs: &self.runs, days: self.run_days, n_runs: forecast_runs() };
         draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, ff, click, &fc)
     }
 
@@ -640,7 +793,7 @@ impl Game {
                 self.view.renaming = Some(self.world.names.get(&id).cloned().unwrap_or_default());
             }
             if h.bookmark {
-                self.world.toggle_bookmark(id);
+                self.edit(Edit::Bookmark(id));
             }
             if h.save {
                 self.save_selected();
@@ -670,11 +823,7 @@ impl Game {
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
             let name = buf.trim().to_string();
             if let Some(id) = self.view.selected {
-                if name.is_empty() {
-                    self.world.names.remove(&id);
-                } else {
-                    self.world.names.insert(id, name);
-                }
+                self.edit(Edit::Name(id, name));
             }
             self.view.renaming = None;
         } else if is_key_pressed(KeyCode::Escape) {
@@ -754,12 +903,52 @@ fn window_conf() -> macroquad::conf::Conf {
 }
 
 fn soak(days: u32) {
+    with_cores(|| soak_inner(days))
+}
+
+fn soak_inner(days: u32) {
     // ISLA_SEED=<n> starts a different island (for testing balance across several)
     let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
+    let mut spread = [(0.0f64, 0u64, 0u64); NSP];
+    let mut room = [(0.0f64, 0u64, 0u64); 3];
+    let t_start = crate::clock::Instant::now();
     while w.day() <= days {
         let d = w.day();
         while w.day() == d {
             w.step(DT);
+            // test measurement: how much room plant-eaters on the move keep from the hunters they can see
+            if w.step_count % 20 == 0 {
+                for (i, c) in w.creatures.iter().enumerate() {
+                    if !c.alive || c.is_carn() || c.speed_now < 3.0 {
+                        continue;
+                    }
+                    let Some(h) = w.sight.get(i).filter(|s| s.id == c.id).and_then(|s| s.hunters.as_ref()) else { continue };
+                    let Some(near) = h.iter().map(|p| sim::dist(c.x, c.y, p.x, p.y)).reduce(f32::min) else { continue };
+                    let b = if c.stat(INT) <= 3.5 { 0 } else if c.stat(INT) < 6.5 { 1 } else { 2 };
+                    room[b].0 += near as f64;
+                    room[b].1 += 1;
+                    if near < 120.0 {
+                        room[b].2 += 1;
+                    }
+                }
+            }
+        }
+        // test measurements: how spread out each herd/pack is, and the Intelligence of living plant-eaters
+        for c in w.creatures.iter().filter(|c| c.alive && !c.is_carn()) {
+            w.probe.alive_int[(c.stat(INT).round() as usize).min(10)] += 1;
+        }
+        for g in &w.groups {
+            if g.count < 2 {
+                continue;
+            }
+            for c in w.creatures.iter().filter(|c| c.alive && c.group == Some(g.id)) {
+                let d = sim::dist(c.x, c.y, g.cx, g.cy);
+                spread[g.sp].0 += d as f64;
+                spread[g.sp].1 += 1;
+                if d > 400.0 {
+                    spread[g.sp].2 += 1;
+                }
+            }
         }
         let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", &SPECIES[s].name[..4], w.count(s))).collect();
         let s = w.sample();
@@ -789,6 +978,26 @@ fn soak(days: u32) {
             w.foliage_per_browser
         );
     }
+    println!(
+        "group spread (mean distance from the group's centre, share more than 400 away): {}",
+        (0..NSP).filter(|&s| spread[s].1 > 0).map(|s| format!("{} {:.0}/{:.1}%", &SPECIES[s].name[..4], spread[s].0 / spread[s].1 as f64, spread[s].2 as f64 * 100.0 / spread[s].1 as f64)).collect::<Vec<_>>().join("  ")
+    );
+    let alive: u64 = w.probe.alive_int.iter().sum();
+    let caught: u32 = w.probe.caught_int.iter().sum();
+    println!(
+        "plant-eaters caught, by Intelligence (share of catches vs share of the living): {}",
+        (0..11).filter(|&k| w.probe.alive_int[k] > 0).map(|k| format!("INT{} {:.1}%/{:.1}%", k, w.probe.caught_int[k] as f64 * 100.0 / caught.max(1) as f64, w.probe.alive_int[k] as f64 * 100.0 / alive.max(1) as f64)).collect::<Vec<_>>().join("  ")
+    );
+    println!(
+        "room kept from hunters in sight (plant-eaters on the move; mean distance, share closer than 120): {}",
+        ["Intelligence 1-3", "4-6", "7-10"].iter().enumerate().map(|(b, n)| format!("{} {:.0}/{:.1}%", n, room[b].0 / room[b].1.max(1) as f64, room[b].2 as f64 * 100.0 / room[b].1.max(1) as f64)).collect::<Vec<_>>().join("  ")
+    );
+    let targeted: u32 = w.probe.targeted_int.iter().sum();
+    println!(
+        "plant-eaters picked out as a hunter's target, by Intelligence (share of targets vs share of the living): {}",
+        (0..11).filter(|&k| w.probe.alive_int[k] > 0).map(|k| format!("INT{} {:.1}%/{:.1}%", k, w.probe.targeted_int[k] as f64 * 100.0 / targeted.max(1) as f64, w.probe.alive_int[k] as f64 * 100.0 / alive.max(1) as f64)).collect::<Vec<_>>().join("  ")
+    );
+    println!("time: whole run {:.2} s, of which looking round for hunters {:.2} s", t_start.elapsed().as_secs_f64(), w.prof[7]);
     let mut causes: Vec<(&String, &u32)> = w.causes.iter().collect();
     causes.sort_by(|a, b| b.1.cmp(a.1));
     for (k, v) in causes {

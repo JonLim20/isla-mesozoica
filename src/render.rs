@@ -289,6 +289,8 @@ pub struct ForecastView<'a> {
     pub running: Option<(u32, u32)>,
     pub runs: &'a [Vec<DaySample>],
     pub days: u32,
+    /// How many copies of the island a forecast runs (one per CPU core, 3 to 8).
+    pub n_runs: usize,
 }
 
 const TILE: f32 = 110.0;
@@ -2198,16 +2200,38 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     // Event log
     let lx = 10.0;
     let ly = 44.0;
-    let entries: Vec<&LogEntry> = world.log.iter().take(7).collect();
-    panel(lx, ly, 400.0, 26.0 + entries.len() as f32 * 18.0);
+    // as wide as the row of buttons below it (narrower only on a small screen, so it never runs under
+    // the census panel); a message too long even for that wraps onto an indented second line
+    let log_w = (screen_width() - PANEL_W - 40.0).clamp(400.0, 742.0);
+    // (the font is fixed-width, so wrapping goes by character count: measuring every message each frame
+    // made the font cache grow mid-frame, which the browser reports as drawing with a deleted texture)
+    let char_w = measure_text("M", None, 15, 1.0).width.max(1.0);
+    let mut lines: Vec<(String, f32, Color)> = Vec::new();
+    for e in world.log.iter().take(7) {
+        let day = format!("D{}  ", e.day);
+        let indent = day.chars().count() as f32 * char_w;
+        let room = ((log_w - 22.0 - indent) / char_w).max(10.0) as usize;
+        for (n, line) in wrap(&e.text, room).into_iter().enumerate() {
+            if n == 0 {
+                lines.push((format!("{}{}", day, line), 0.0, rgb(e.color)));
+            } else {
+                lines.push((line, indent, rgb(e.color)));
+            }
+        }
+        if lines.len() >= 10 {
+            break;
+        }
+    }
+    lines.truncate(10);
+    panel(lx, ly, log_w, 26.0 + lines.len() as f32 * 18.0);
     text("Island events", lx + 10.0, ly + 19.0, 18.0, cream);
-    for (k, e) in entries.iter().enumerate() {
-        text(&format!("D{}  {}", e.day, e.text), lx + 10.0, ly + 38.0 + k as f32 * 18.0, 15.0, rgb(e.color));
+    for (k, (s, indent, col)) in lines.iter().enumerate() {
+        text(s, lx + 10.0 + indent, ly + 38.0 + k as f32 * 18.0, 15.0, *col);
     }
 
     // Window launchers
     let bx = lx;
-    let by = ly + 32.0 + entries.len() as f32 * 18.0;
+    let by = ly + 32.0 + lines.len() as f32 * 18.0;
     if button(Rect::new(bx, by, 128.0, 24.0), "Elders [H]", click, &mut out) {
         out.open = Some(Window::Elders);
     }
@@ -2482,7 +2506,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
     let (x, y) = window_frame("Population forecast", w, h, click, out);
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
     let dim = Color::new(0.7, 0.7, 0.62, 1.0);
-    text("Simulate copies of today's island into the future (3 separate runs, averaged):", x + 14.0, y + 52.0, 17.0, cream);
+    text(&format!("Simulate copies of today's island into the future ({} separate runs, averaged):", fc.n_runs), x + 14.0, y + 52.0, 17.0, cream);
     for (k, d) in [10u32, 30, 90].iter().enumerate() {
         if button(Rect::new(x + 600.0 + k as f32 * 120.0, y + 36.0, 110.0, 26.0), &format!("{} days", d), click, out) {
             out.forecast_days = Some(*d);
