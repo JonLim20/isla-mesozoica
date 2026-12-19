@@ -8,6 +8,68 @@ use crate::sprites::*;
 use crate::terrain::*;
 use macroquad::prelude::*;
 
+// ---- See-through drawing. A sneaking hunter is drawn a little translucent. These stand in for
+// macroquad's own draw calls everywhere in this file (a module's own functions take precedence over
+// the prelude's glob import) and scale each colour's opacity by FADE, which is 1 (solid) except while
+// such a creature is being drawn.
+thread_local! {
+    static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+fn faded(c: Color) -> Color {
+    let f = FADE.with(|f| f.get());
+    if f >= 1.0 {
+        c
+    } else {
+        Color::new(c.r, c.g, c.b, c.a * f)
+    }
+}
+/// Draws everything translucent (opacity x`f`) until it is dropped.
+struct FadeGuard;
+impl FadeGuard {
+    fn new(f: f32) -> FadeGuard {
+        FADE.with(|c| c.set(f));
+        FadeGuard
+    }
+}
+impl Drop for FadeGuard {
+    fn drop(&mut self) {
+        FADE.with(|c| c.set(1.0));
+    }
+}
+/// How solid a creature is drawn: a sneaking hunter is a little see-through.
+pub const SNEAK_OPACITY: f32 = 0.5;
+fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
+    macroquad::shapes::draw_line(x1, y1, x2, y2, thickness, faded(color))
+}
+fn draw_circle(x: f32, y: f32, r: f32, color: Color) {
+    macroquad::shapes::draw_circle(x, y, r, faded(color))
+}
+fn draw_circle_lines(x: f32, y: f32, r: f32, thickness: f32, color: Color) {
+    macroquad::shapes::draw_circle_lines(x, y, r, thickness, faded(color))
+}
+fn draw_rectangle(x: f32, y: f32, w: f32, h: f32, color: Color) {
+    macroquad::shapes::draw_rectangle(x, y, w, h, faded(color))
+}
+fn draw_rectangle_lines(x: f32, y: f32, w: f32, h: f32, thickness: f32, color: Color) {
+    macroquad::shapes::draw_rectangle_lines(x, y, w, h, thickness, faded(color))
+}
+fn draw_ellipse(x: f32, y: f32, w: f32, h: f32, rotation: f32, color: Color) {
+    macroquad::shapes::draw_ellipse(x, y, w, h, rotation, faded(color))
+}
+fn draw_triangle(v1: Vec2, v2: Vec2, v3: Vec2, color: Color) {
+    macroquad::shapes::draw_triangle(v1, v2, v3, faded(color))
+}
+fn draw_poly(x: f32, y: f32, sides: u8, radius: f32, rotation: f32, color: Color) {
+    macroquad::shapes::draw_poly(x, y, sides, radius, rotation, faded(color))
+}
+#[allow(clippy::too_many_arguments)]
+fn draw_arc(x: f32, y: f32, sides: u8, radius: f32, rotation: f32, thickness: f32, arc: f32, color: Color) {
+    macroquad::shapes::draw_arc(x, y, sides, radius, rotation, thickness, arc, faded(color))
+}
+fn draw_texture_ex(texture: &Texture2D, x: f32, y: f32, color: Color, params: DrawTextureParams) {
+    macroquad::texture::draw_texture_ex(texture, x, y, faded(color), params)
+}
+
 pub struct Cam {
     pub x: f32,
     pub y: f32,
@@ -626,6 +688,13 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    // Leaf litter: torn leaves on the ground where animals have been eating (under the animals)
+    for e in world.effects.iter().filter(|e| e.kind == Fx::LeafLitter) {
+        if visible(e.x, e.y) {
+            draw_leaf_litter(e, cam);
+        }
+    }
+
     let mut order: Vec<usize> = (0..world.creatures.len()).filter(|&i| visible(world.creatures[i].x, world.creatures[i].y)).collect();
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
     for &i in &order {
@@ -665,7 +734,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     // Animations: bites, takedowns, calls, roars, alarms, courtship hearts, shoves, splashes
-    for e in &world.effects {
+    for e in world.effects.iter().filter(|e| e.kind != Fx::LeafLitter) {
         if visible(e.x, e.y) {
             draw_effect(e, cam);
         }
@@ -918,19 +987,79 @@ fn draw_effect(e: &Effect, cam: &Cam) {
             }
             draw_circle(s.x, s.y, r * 0.25 * (0.6 + 0.4 * k), Color::new(0.45, 0.03, 0.03, 0.35 * fade));
         }
+        Fx::LeafLitter => draw_leaf_litter(e, cam),
         Fx::Leaves => {
-            // a few leaves torn loose: they flutter out, spin and drift down as they fade
+            // a flurry of leaves torn loose: they flutter out, spin and drift down as they fade, with
+            // a few chewed scraps among them
             let seed = e.x * 0.23 + e.y * 0.41;
-            for i in 0..6 {
+            for i in 0..4 {
+                let a = seed * 1.7 + i as f32 * 1.6;
+                let out = r * (0.2 + 0.6 * k);
+                let p = s + vec2(a.cos() * out, a.sin() * out * 0.6 + r * 0.8 * k * k);
+                draw_circle(p.x, p.y, (r * 0.045).max(0.8), Color::new(0.35, 0.5 + 0.1 * (i % 2) as f32, 0.18, 0.85 * fade));
+            }
+            for i in 0..9 {
                 let a = seed + i as f32 * 1.05;
                 let out = r * (0.3 + 0.9 * k) * (0.6 + 0.4 * (seed + i as f32).sin().abs());
                 let sway = (k * 9.0 + i as f32).sin() * r * 0.15;
                 let p = s + vec2(a.cos() * out + sway, a.sin() * out * 0.6 + r * 0.6 * k * k);
                 let spin = (a + k * 6.0 * if i % 2 == 0 { 1.0 } else { -1.0 }).to_degrees();
-                let g = 0.45 + 0.25 * ((i % 3) as f32 / 2.0);
-                draw_ellipse(p.x, p.y, (r * 0.12).max(1.6), (r * 0.05).max(0.8), spin, Color::new(0.25 + 0.2 * k, g, 0.15, 0.95 * fade));
+                // (spinning leaves foreshorten as they turn)
+                let w = (r * 0.16).clamp(2.4, 8.0) * (0.55 + 0.45 * (k * 8.0 + i as f32).sin().abs());
+                leaf(p.x, p.y, w, spin, leaf_colour(i as i32, 0.0, 0.95 * fade));
             }
         }
+    }
+}
+
+/// One leaf, drawn with a dark edge so it shows against grass: `w` long, turned `deg` degrees.
+fn leaf(x: f32, y: f32, w: f32, deg: f32, col: Color) {
+    let h = w * 0.42;
+    let edge = Color::new(col.r * 0.35, col.g * 0.4, col.b * 0.3, col.a * 0.9);
+    draw_ellipse(x, y, w + 0.9, h + 0.9, deg, edge);
+    draw_ellipse(x, y, w, h, deg, col);
+    if w > 3.5 {
+        // the midrib
+        let a = deg.to_radians();
+        let (dx, dy) = (a.cos() * w * 0.85, a.sin() * w * 0.85);
+        draw_line(x - dx, y - dy, x + dx, y + dy, 0.8, Color::new(col.r * 0.55, col.g * 0.6, col.b * 0.45, col.a * 0.8));
+    }
+}
+
+/// Fresh leaf colours: a few greens, a yellow-green and an autumn brown, picked by `i`.
+fn leaf_colour(i: i32, brown: f32, a: f32) -> Color {
+    let (r, g, b) = match i.rem_euclid(5) {
+        0 => (0.42, 0.68, 0.2),
+        1 => (0.3, 0.55, 0.16),
+        2 => (0.66, 0.72, 0.24),
+        3 => (0.5, 0.62, 0.18),
+        _ => (0.62, 0.45, 0.2),
+    };
+    // browning as it ages
+    Color::new(r + (0.55 - r) * brown, g + (0.4 - g) * brown, b + (0.18 - b) * brown, a)
+}
+
+/// Torn leaves lying where an animal has been eating: green at first, browning and fading as they
+/// age; each patch is a little different (its position seeds it).
+fn draw_leaf_litter(e: &Effect, cam: &Cam) {
+    let z = cam.zoom;
+    if z < 0.25 {
+        return;
+    }
+    let s = cam.to_screen(e.x, e.y);
+    let k = (e.age / e.dur).clamp(0.0, 1.0);
+    // fully there for the first 60% of its life, then fading out
+    let fade = if k < 0.6 { 1.0 } else { 1.0 - (k - 0.6) / 0.4 };
+    let r = e.r * z;
+    let seed = e.x * 0.17 + e.y * 0.29;
+    let n = 4 + ((seed * 7.0).sin().abs() * 4.0) as i32;
+    for i in 0..n {
+        let a = e.angle + seed + i as f32 * 2.3;
+        let d = r * (0.1 + 0.7 * ((seed + i as f32 * 0.9).sin() * 0.5 + 0.5));
+        let p = s + vec2(a.cos() * d, a.sin() * d * 0.7);
+        let deg = (a * 1.9 + i as f32).to_degrees();
+        let w = (r * (0.22 + 0.08 * ((seed * 3.0 + i as f32).cos() * 0.5 + 0.5))).clamp(2.5, 9.0 * z.max(1.0));
+        leaf(p.x, p.y, w, deg, leaf_colour(i + (seed * 10.0) as i32, (k * 1.3).min(1.0), 0.95 * fade));
     }
 }
 
@@ -1219,6 +1348,8 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
 }
 
 fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
+    // a sneaking hunter is drawn a little see-through (solid again the moment it charges)
+    let _fade = (c.state == State::Sneaking).then(|| FadeGuard::new(SNEAK_OPACITY));
     let def = c.def();
     let z = cam.zoom;
     let look = c.look;
@@ -1532,7 +1663,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
     let hl = p(0.2, -bw * 0.3);
     draw_ellipse(hl.x, hl.y, bl * r * 0.45, bw * r * 0.25, deg, Color::new(1.0, 1.0, 1.0, 0.12));
 
-    let hunting = matches!(c.state, State::Hunting | State::Stalking | State::LyingInWait | State::TrackingBlood);
+    let hunting = matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood);
     if biped && def.body != Body::Dryosaurus && !swimming {
         let arm = if def.body == Body::Trex { 0.12 } else if utah { 0.36 } else if raptor || velo { 0.3 } else if troo { 0.24 } else if psit { 0.16 } else { 0.22 };
         let reach = if c.lunge_t > 0.0 { 0.15 } else { 0.0 };
@@ -1776,7 +1907,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
 
     if z > 0.9 {
         let badge = match c.state {
-            State::Hunting | State::Stalking | State::LyingInWait | State::TrackingBlood | State::Searching => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
+            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
             State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
             State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),

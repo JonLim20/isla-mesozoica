@@ -202,5 +202,20 @@
 {"name": "spare scarce prey and eggs unless hunger below", "group": "behaviour", "value": 20, "unit": "hunger (species at up to 1.15 x minPop; never called in as a pack target)", "estimated": true},
 {"name": "hunter living on small game and scraps", "group": "behaviour", "value": 2.5, "unit": "x resting hunger burn, when hunger < 30 and no meal found; only refills to 40", "estimated": true},
 {"name": "scarce hunter breeding relief", "group": "breeding", "value": "8 less hunger, half the territory prey", "unit": "below minPop", "estimated": true},
-{"name": "plant vigour floor", "group": "vegetation", "value": 0.15, "unit": "(was 0.05); vigour recovers above 33% full (was 50%)", "estimated": true}
+{"name": "plant vigour floor", "group": "vegetation", "value": 0.15, "unit": "(was 0.05); vigour recovers above 33% full (was 50%)", "estimated": true},
+{"name": "sneak range", "group": "hunting", "value": "1.9 x 235 (pack hunt 2.4 x 235)", "unit": "units", "estimated": true},
+{"name": "sneak creep speed", "group": "hunting", "value": "0.28 + 0.025 x Agility", "unit": "x top speed", "estimated": true},
+{"name": "sneak notice-range multiplier", "group": "senses", "value": "(0.56 - 0.036 x Agility) x0.75 still x0.65 cover x (radius/10)^0.3", "estimated": true},
+{"name": "charge misjudgment", "group": "hunting", "value": "+/-0.55 x (1 - Intelligence/10)", "unit": "fraction of notice range", "estimated": true},
+{"name": "planned charge distance", "group": "hunting", "value": "1.12 x judged notice range + 12", "unit": "units", "estimated": true},
+{"name": "ambush burst", "group": "hunting", "value": "x(1.2 + 0.015 x Agility) for 1.3 + 0.1 x Agility s", "unit": "on top of x1.18", "estimated": true},
+{"name": "sneaking hunter opacity", "group": "art", "value": 0.5, "estimated": true},
+{"name": "pack hunt call chance (hungry / not), Deinonychus", "group": "ai", "value": "70% / 35%", "estimated": true},
+{"name": "pack hunt call chance (hungry / not), Velociraptor", "group": "ai", "value": "90% / 60%", "estimated": true},
+{"name": "lone pack member hunting leash", "group": "hunting", "value": "Deinonychus 620, Velociraptor 480", "unit": "units from pack centre", "estimated": true},
+{"name": "pack slot spread", "group": "behaviour", "value": "Deinonychus 70, Velociraptor 55 (others 110)", "unit": "units", "estimated": true},
+{"name": "Baryonyx breeding cooldown multiplier", "group": "breeding", "value": 2.0, "estimated": true},
+{"name": "Baryonyx breeding hunger and prey bar", "group": "breeding", "value": "hunger > 74; 3.2 prey per head within 2400", "estimated": true},
+{"name": "leaf flurry rate", "group": "art", "value": "tree 2.6/s, graze 2/s, nibble 0.5/s", "estimated": true},
+{"name": "leaf litter", "group": "art", "value": "45% of flurry rate, 22 s, max 300", "estimated": true}
 ]}
