@@ -27,6 +27,9 @@ builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=histor
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
+`--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days below minPop and
+below a quarter of it, births, deaths and arrivals); `ISLA_SEED=<n>` starts a different island, for
+checking balance across several (see the balance pass in MECHANICS.md).
 Rules and numbers: see MECHANICS.md.
 
 ## Browser version

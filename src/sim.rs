@@ -27,6 +27,16 @@ pub const FATHER_COOLDOWN: f32 = 44.0 * LIFE_SCALE;
 pub const FATHER_COOLDOWN_LOW: f32 = 22.0 * LIFE_SCALE;
 /// Very rare arrivals washed ashore (per species per day), much likelier with no breeding pair.
 pub const WASHED_CHANCE: f32 = 0.006;
+/// How fast a hungry adult hunter living on small game and scraps refills, as a multiple of its resting
+/// hunger burn (it only gets back up to 40, short of what it needs to breed).
+pub const SUBSIST_GAIN: f32 = 2.5;
+/// Hunters breed only while the island has at least this many huntable animals per hunter (was 1.5;
+/// Velociraptor, living on the small game the big hunters leave, 1.3).
+pub const PREY_PER_HUNTER: f32 = 2.2;
+pub const PREY_PER_HUNTER_VELO: f32 = 2.1;
+/// Island-wide ground food per grazing mouth below which plant eaters stop breeding (was 480 / 520).
+pub const HERB_FOOD: f32 = 540.0;
+pub const HERB_FOOD_PSIT: f32 = 600.0;
 pub const WASHED_CHANCE_NO_PAIR: f32 = 0.35;
 pub const ELDER_FRAC: f32 = 0.75;
 /// Plant kinds 0-4 are ground plants; these two are animal food (original 'fish' and 'crab').
@@ -1926,8 +1936,8 @@ impl World {
                 continue;
             }
             if fullness < 0.15 {
-                p.vigor = (p.vigor - 0.006 * dt).max(0.05);
-            } else if fullness > 0.5 {
+                p.vigor = (p.vigor - 0.006 * dt).max(0.15);
+            } else if fullness > 0.33 {
                 p.vigor = (p.vigor + 0.0012 * grow * dt).min(1.0);
             }
             if p.food < p.max {
@@ -2075,11 +2085,16 @@ impl World {
             DEINO => 8,
             UTAH => 5,
             VELO => 7,
-            // (Troodon keep well apart: more than two others close by and there is no room)
-            TROO => 2,
-            _ if def.solitary => 4,
+            // (Troodon keep well apart: more than four others close by and there is no room)
+            TROO => 4,
+            // (solitary kinds gather when calling mates from across the island, so they tolerate a few
+            // neighbours; four held Ankylosaurus and Baryonyx at about their minimum for good)
+            _ if def.solitary => 6,
             _ => 11,
         };
+        // crowding only bites while the species is common on the island: below its minimum, it may
+        // breed with twice as many of its kind about (they gather to find each other)
+        let crowd_limit = if scarce { crowd_limit * 2 } else { crowd_limit };
         if same > crowd_limit {
             return false;
         }
@@ -2094,17 +2109,26 @@ impl World {
                         BARY => 68.0,
                         VELO => 62.0,
                         _ => 60.0,
-                    };
+                    } - if scarce { 8.0 } else { 0.0 };
                 if !fed {
                     return false;
                 }
-                // the island as a whole: hunters stop breeding while there are fewer than 1.5 huntable
-                // animals per hunter, so the hunters of every kind together can't outgrow their prey
-                // (each kind only counting its own rivals let T. rex, Baryonyx and Deinonychus all boom
-                // at once and hunt Dryosaurus almost out)
-                // (Velociraptor live on the small game the big hunters mostly leave, so they hold on
-                // down to 1.3)
-                if self.prey_per_hunter < if c.sp == VELO { 1.3 } else { 1.5 } && !scarce {
+                // the island as a whole: hunters stop breeding while there are fewer than PREY_PER_HUNTER
+                // (2.2) huntable animals per hunter, so the hunters of every kind together can't outgrow
+                // their prey (each kind only counting its own rivals let T. rex, Baryonyx and Deinonychus
+                // all boom at once and hunt Dryosaurus almost out; at the old 1.5 the island sat right at
+                // the bar and prey were always one bad season from a crash). A hunter kind below 1.5x its
+                // minimum is exempt, so slow-breeding apex hunters keep a margin instead of hovering at
+                // their minimum, where bad luck took T. rex and Utahraptor down to one or two.
+                // (Baryonyx, living mostly on fish, keep the old lower bar of 1.5)
+                let bar = match c.sp {
+                    // (Velociraptor live on the small game the big hunters mostly leave)
+                    VELO => PREY_PER_HUNTER_VELO,
+                    BARY => 1.5,
+                    _ => PREY_PER_HUNTER,
+                };
+                let few = (self.count_fast(c.sp) as f32) < def.min_pop as f32 * 1.5;
+                if self.prey_per_hunter < bar && !few {
                     return false;
                 }
                 // territory quality: enough prey around for one more mouth
@@ -2134,7 +2158,7 @@ impl World {
                         prey += 1.0;
                     }
                 }
-                prey / (rivals + 1.0) >= need
+                prey / (rivals + 1.0) >= if scarce { need * 0.5 } else { need }
             }
             _ => {
                 if c.sp == OVI || c.sp == TROO {
@@ -2152,10 +2176,10 @@ impl World {
                 } else {
                     // plenty of plant food per mouth in the meadow - and on the island as a whole, so herds
                     // moving on to fresh meadows don't keep breeding while the island is grazed bare (the
-                    // fast-breeding Psittacosaurus stop a little sooner, at 520 food per grazing mouth; the
-                    // others at 480)
+                    // fast-breeding Psittacosaurus stop a little sooner, at HERB_FOOD_PSIT (600) food per
+                    // grazing mouth; the others at HERB_FOOD (540): at 520/480 herds overshot the meadows)
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
-                        && (scarce || self.food_per_mouth >= if c.sp == PSIT { 520.0 } else { 480.0 })
+                        && (scarce || self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD })
                 }
             }
         }
@@ -2214,6 +2238,7 @@ impl World {
         c.washed = true;
         self.creatures.push(c);
         self.stats.migrants += 1;
+        self.history.on_arrival(sp, 1);
         self.push_log(format!("A weary {} washed ashore", def.name), (200, 200, 140));
     }
 
@@ -2242,6 +2267,7 @@ impl World {
             c.washed = true;
         }
         self.stats.migrants += n as u32;
+        self.history.on_arrival(sp, n as u32);
         self.push_log(format!("A small group of {} washed ashore", def.name), (200, 200, 140));
     }
 
@@ -3134,8 +3160,29 @@ impl World {
                     // an exhausted hunter that isn't starving and hasn't drawn blood sleeps before a new hunt
                     // (one already asleep sleeps on until its sleep is over)
                     let worn_out = (c.fatigue > 88.0 || (c.state == State::Sleeping && c.sleep_t > 0.0)) && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
-                    if !decided && !worn_out && (c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::LyingInWait | State::Hunting | State::Searching))) {
+                    // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
+                    // forages for small game and scraps below, rather than chasing herds until it drops
+                    // (half of all T. rex deaths were starvation in the middle of a hunt)
+                    let gives_up = c.hunger < 12.0 && c.committed_to.is_none() && c.state != State::Feeding;
+                    if !decided && !worn_out && !gives_up && (c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::LyingInWait | State::Hunting | State::Searching))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
+                    }
+                    // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
+                    // enough to keep it alive (up to 40), never enough to breed on, so when prey crashes
+                    // hunters dwindle through age and failed breeding instead of all starving at once
+                    if !decided && c.growth() >= 0.72 && c.hunger < 30.0 {
+                        c.state = State::SnappingInsects;
+                        let gain = HUNGER_MULT * def.hunger_burn * c.calorie_mult() * SUBSIST_GAIN * dt;
+                        c.hunger = (c.hunger + gain).min(40.0);
+                        self.stats.food_eaten += gain;
+                        if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
+                            let (x, y) = self.near_point_land(c.x, c.y, 300.0);
+                            c.tx = x;
+                            c.ty = y;
+                            c.wander_t = 6.0;
+                        }
+                        frac = 0.35;
+                        decided = true;
                     }
                     // young carnivores snap up insects and lizards (original L2143-2146)
                     if !decided && c.growth() < 0.72 && c.hunger < 55.0 {
@@ -4204,7 +4251,7 @@ impl World {
             if SPECIES[n.sp].diet == Diet::Carn && self.get(n.mother).map_or(false, |m| dist(m.x, m.y, n.x, n.y) < 450.0) {
                 continue;
             }
-            if (self.count_fast(n.sp) as f32) <= SPECIES[n.sp].min_pop as f32 * 1.15 && c.hunger > 30.0 {
+            if (self.count_fast(n.sp) as f32) <= SPECIES[n.sp].min_pop as f32 * 1.15 && c.hunger > 20.0 {
                 continue;
             }
             let d = dist(c.x, c.y, n.x, n.y);
@@ -4521,7 +4568,9 @@ impl World {
         }
         // optimal foraging: spare scarce species unless desperate (original spares Oviraptor and
         // Ankylosaurus at minPop; here any species at or below its minPop is spared)
-        if ok && (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15 && c.hunger > 34.0 {
+        // (only a starving hunter, under 20, goes after them: 34 let hungry hunters finish off species
+        // that were down to a handful)
+        if ok && (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15 && c.hunger > 20.0 {
             ok = false;
         }
         ok
@@ -4746,7 +4795,8 @@ impl World {
                         // (Velociraptor packs hunt together most of all: even a Dryosaurus calls them in)
                         let big = self.get(t).map_or(false, |o| o.max_health() > if c.sp == VELO { 45.0 } else if is_deino { 100.0 } else { 220.0 });
                         let chance = if c.sp == VELO { if hungry { 0.75 } else { 0.4 } } else if is_deino { if hungry { 0.5 } else { 0.2 } } else if hungry { 0.35 } else { 0.1 };
-                        if big || self.rng.chance(chance) {
+                        let scarce_prey = self.get(t).map_or(false, |o| (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15);
+                        if !scarce_prey && (big || self.rng.chance(chance)) {
                             self.groups[gi].hunt_target = Some(t);
                             self.stats.pack_hunts += 1;
                             self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0);

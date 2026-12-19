@@ -31,7 +31,7 @@
 | Deinonychus flanking | aim at prey + 0.45 x velocity -/+ 0.22 x the gap sideways (alternating) beyond 85 | F-L2127-2134 |
 | Pack target | shared by the pack; dropped beyond 1050 from the pack (1300 here) | F-L2079-2090, F-L1367-1373 |
 | Prey lists | T. rex: plant-eaters (healthy adult Brachiosaurus excepted), Oviraptor only below 32 hunger. Deinonychus: Dryosaurus, Parasaurolophus, Oviraptor, young Ankylosaurus. Baryonyx: Dryosaurus, Parasaurolophus, Oviraptor | F-L1710-1721 |
-| Spare scarce prey | at minPop unless hunger < 34 (original: Oviraptor and Ankylosaurus only; here any species, at up to 1.15 x minPop) | F-L1724-1727 |
+| Spare scarce prey | at minPop unless hunger < 34 (original: Oviraptor and Ankylosaurus only; here any species, at up to 1.15 x minPop, unless hunger < 20, and never as a pack target: see the balance pass) | F-L1724-1727 |
 | Hunting appetite | carnivores hunt below 78 hunger (here Deinonychus only; others below 60) | F-L1685 |
 | Scent tracking | T. rex 3800, Deinonychus 2600 (x Alertness here, x2 when very hungry) | F-L2148-2149 |
 | Group split | pods over 5, herds over 9, drifts over 10, packs over 6 split in two | F-L1311-1323, F-L1360-1365 |
@@ -820,8 +820,8 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
   avoid other packs' targets.
 
 ### Vegetation and water
-- Plant vigour 0.05-1: below 15% food it drops 0.006/s (overgrazing); above 50% it recovers 0.0012/s x
-  weather. Regrowth = 0.12 x weather x vigour. Overgrazed ground is drawn as bare patches.
+- Plant vigour 0.15-1 (0.05 before the balance pass): below 15% food it drops 0.006/s (overgrazing);
+  above 33% (was 50%) it recovers 0.0012/s x weather. Regrowth = 0.12 x weather x vigour. Overgrazed ground is drawn as bare patches.
 - River depth = ln(flow/200)/ln(80), 0.12-1, with banks x0.55. Lake depth = (filled - ground)/0.035.
   Wading speed x (1 - 0.75 x (depth - 0.01 x body radius)), minimum 0.22; Baryonyx x (1 - 0.25 x depth).
   Swimming adds up to 60% to the movement hunger cost.
@@ -860,10 +860,48 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
 Every species stayed between its minPop and maxPop for 60 days: 142 kills, 390 births, 3 washed ashore,
 about 40 temper shoves a day, and 24 of 8200 plants overgrazed at day 60.
 
+### Balance pass: no catastrophic crashes (1000-day tests)
+Asked for by the person: species may dwindle, but should rebound on their own as prey and predators
+change, without regularly coming close to extinction. Tested with `--soak 1000` on several islands
+(`ISLA_SEED`), using the per-species SUMMARY the soak now prints. Causes found and changes made:
+- **Overgrazed ground never came back.** Vigour fell to 5%, and at 5% a meadow regrew too slowly to reach
+  the 50% it needed to regain vigour, so stripped ground stayed dead and the island's plant food
+  ratcheted down (a third or more of all plants by day 1000; the island shrank from ~390 to ~255
+  animals). Now the floor is 15% and vigour returns above 33% full.
+- **Crowding held solitary kinds at their minimum.** Calling mates from across the island gathers them,
+  and more than 4 of their kind within 1500 stopped breeding (Troodon: 2), whatever their numbers.
+  Solitary kinds now allow 6 (Troodon 4), and any species below its minPop allows twice its limit.
+- **Hunters bred until prey crashed.** The island-wide bar was 1.5 prey per hunter (Velociraptor 1.3) and
+  the island sat right at it. Now 2.2 (Velociraptor 2.1; Baryonyx, mostly fish-fed, 1.5). A hunter kind
+  below 1.5 x minPop is exempt, so slow-breeding apex hunters keep a margin.
+- **Hunters all starved at once after a crash.** An adult hunter with no meal and hunger under 30 now
+  lives on small game and scraps (2.5 x its resting burn, up to 40): alive, but too hungry to breed, so
+  hunters dwindle through age instead of dying together.
+- **Scarce prey were hunted out.** A species at up to 1.15 x minPop is now spared unless the hunter's
+  hunger is under 20 (was 34; nest raiders 30), and it never draws a pack call.
+- **Scarce hunters couldn't rebuild.** Below minPop a hunter breeds at 8 less hunger and with half the
+  usual prey in its territory.
+- **Plant-eaters overshot their meadows.** They stop breeding at 540 island food per grazing mouth
+  (Psittacosaurus 600), up from 480 (520).
+- **Starving hunters chased until they dropped.** A hunter under 12 hunger that hasn't drawn blood now
+  breaks off and forages instead (T. rex starvation deaths fell from ~56 to ~16 per 1000 days).
+- Tried and dropped: easing Utahraptor's breeding bar to Deinonychus', and giving hunters the low-numbers
+  egg bonus below 1.5 x minPop. Each helped one apex hunter and pushed the other down: T. rex and
+  Utahraptor compete for the same large prey.
+
+Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16):
+- Days with a species below a quarter of its minPop, per island: 61 -> 2.1.
+- Migrants washed ashore per island: 230 -> 90 (about 70 of those are the ordinary random arrivals).
+- Island total: shrank from ~390 to ~255 animals -> holds at ~495 early, ~450 late; lowest 134 -> 282.
+- Islands where a species fell to 3 or fewer: every plant-eater, Baryonyx and Oviraptor 0/8; Troodon and
+  Deinonychus 1/8 (a day or less); Velociraptor 2/8 (about a day); T. rex 4/8 and Utahraptor 5/8, the
+  remaining weak spot (13 and 40 days per island, against 90 and 62 before).
+- Numbers still swing (spread about 0.2-0.5 of the mean): booms and busts remain, without the crashes.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap to jump there. F5: new island.
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
-bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast.
+bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
