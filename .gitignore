@@ -1,0 +1,5 @@
+/target
+/web/isla.wasm
+isla_save.bin
+isla_save.tmp
+saved_creatures.txt

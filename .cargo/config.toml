@@ -1,0 +1,3 @@
+# macroquad's audio and the page's save hooks are JavaScript functions the page supplies at load time
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--allow-undefined"]

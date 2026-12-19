@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# Builds the browser version into web/ (index.html + mq_js_bundle.js + isla.wasm).
+# Needs the wasm target once:  rustup target add wasm32-unknown-unknown
+# If that target can't be installed but the rust-src component can, set ISLA_BUILD_STD=1 to build
+# Rust's standard library from source instead.
+set -e
+cd "$(dirname "$0")"
+if [ -n "$ISLA_BUILD_STD" ]; then
+  RUSTC_BOOTSTRAP=1 cargo build --release --target wasm32-unknown-unknown -Zbuild-std=std,panic_abort
+else
+  cargo build --release --target wasm32-unknown-unknown
+fi
+cp target/wasm32-unknown-unknown/release/isla_mesozoica.wasm web/isla.wasm
+echo "Built web/isla.wasm. Test it with: python3 -m http.server -d web 8000  (then open http://localhost:8000)"

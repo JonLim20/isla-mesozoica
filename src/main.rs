@@ -1,0 +1,1512 @@
+// Isla Mesozoica - an island ecosystem you watch, steer the camera over and fast-forward.
+
+mod noise;
+mod parts;
+mod render;
+mod sim;
+mod species;
+mod audio;
+mod clock;
+mod sprites;
+mod terrain;
+
+use macroquad::prelude::*;
+use render::*;
+use sim::*;
+use species::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use terrain::*;
+
+const TITLE: &str = "Isla Mesozoica";
+const SPEEDS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
+const FORECAST_RUNS: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Play,
+    Screenshot,
+    SelfTest,
+    SoundLoad,
+    Bench,
+}
+
+#[derive(Default)]
+struct Input {
+    pan: Vec2,
+    zoom_steps: f32,
+    zoom_at: Option<Vec2>,
+    wheel: f32,
+    click: Option<Vec2>,
+    drag: Vec2,
+    pause: bool,
+    speed: Option<usize>,
+    ff_days: u32,
+    follow: bool,
+    escape: bool,
+    scent: bool,
+    next_of_species: bool,
+    new_island: bool,
+    rename: bool,
+    bookmark: bool,
+    save: bool,
+    window: Option<Window>,
+    /// 0 resources, 1 scent, 2 herds, 3 territories
+    overlay: Option<u8>,
+    mute: bool,
+    save_game: bool,
+    load_game: bool,
+}
+
+struct DragState {
+    down_at: Option<Vec2>,
+    last: Vec2,
+    dragging: bool,
+}
+
+fn read_input(drag: &mut DragState) -> Input {
+    let mut inp = Input::default();
+    let mut pan = Vec2::ZERO;
+    if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
+        pan.x -= 1.0;
+    }
+    if is_key_down(KeyCode::D) || is_key_down(KeyCode::Right) {
+        pan.x += 1.0;
+    }
+    if is_key_down(KeyCode::W) || is_key_down(KeyCode::Up) {
+        pan.y -= 1.0;
+    }
+    if is_key_down(KeyCode::S) || is_key_down(KeyCode::Down) {
+        pan.y += 1.0;
+    }
+    inp.pan = pan;
+    let (_, wy) = mouse_wheel();
+    if wy != 0.0 {
+        inp.wheel = wy.signum();
+        inp.zoom_steps = wy.signum();
+        let (mx, my) = mouse_position();
+        inp.zoom_at = Some(vec2(mx, my));
+    }
+    if is_key_pressed(KeyCode::Equal) || is_key_pressed(KeyCode::KpAdd) {
+        inp.zoom_steps += 1.0;
+    }
+    if is_key_pressed(KeyCode::Minus) || is_key_pressed(KeyCode::KpSubtract) {
+        inp.zoom_steps -= 1.0;
+    }
+    let m = vec2(mouse_position().0, mouse_position().1);
+    if is_mouse_button_pressed(MouseButton::Left) || is_mouse_button_pressed(MouseButton::Right) {
+        drag.down_at = Some(m);
+        drag.last = m;
+        drag.dragging = false;
+    }
+    if let Some(start) = drag.down_at {
+        if (m - start).length() > 5.0 {
+            drag.dragging = true;
+        }
+        if drag.dragging {
+            inp.drag = m - drag.last;
+        }
+        drag.last = m;
+    }
+    if is_mouse_button_released(MouseButton::Left) {
+        if !drag.dragging && drag.down_at.is_some() {
+            inp.click = Some(m);
+        }
+        drag.down_at = None;
+    }
+    if is_mouse_button_released(MouseButton::Right) {
+        drag.down_at = None;
+    }
+    inp.pause = is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::P);
+    for (k, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4].iter().enumerate() {
+        if is_key_pressed(*key) {
+            inp.speed = Some(k);
+        }
+    }
+    if is_key_pressed(KeyCode::N) {
+        inp.ff_days = 1;
+    }
+    if is_key_pressed(KeyCode::M) {
+        inp.ff_days = 5;
+    }
+    inp.follow = is_key_pressed(KeyCode::F);
+    inp.escape = is_key_pressed(KeyCode::Escape);
+    inp.scent = is_key_pressed(KeyCode::T);
+    if is_key_pressed(KeyCode::V) {
+        inp.overlay = Some(0);
+    }
+    if is_key_pressed(KeyCode::Y) {
+        inp.overlay = Some(2);
+    }
+    if is_key_pressed(KeyCode::U) {
+        inp.overlay = Some(3);
+    }
+    inp.mute = is_key_pressed(KeyCode::X);
+    inp.save_game = is_key_pressed(KeyCode::F6);
+    inp.load_game = is_key_pressed(KeyCode::F9);
+    inp.next_of_species = is_key_pressed(KeyCode::Tab);
+    inp.new_island = is_key_pressed(KeyCode::F5);
+    inp.rename = is_key_pressed(KeyCode::E);
+    inp.bookmark = is_key_pressed(KeyCode::B);
+    inp.save = is_key_pressed(KeyCode::K);
+    if is_key_pressed(KeyCode::H) {
+        inp.window = Some(Window::Elders);
+    }
+    if is_key_pressed(KeyCode::L) {
+        inp.window = Some(Window::Bookmarks);
+    }
+    if is_key_pressed(KeyCode::G) {
+        inp.window = Some(Window::Forecast);
+    }
+    inp
+}
+
+const SAVE_FILE: &str = "isla_save.bin";
+
+/// The save sits beside the game's program, so it is found however the game is started.
+fn save_path() -> std::path::PathBuf {
+    // (ISLA_SAVE points tests at a scratch file so a real save is never touched)
+    if let Ok(p) = std::env::var("ISLA_SAVE") {
+        return p.into();
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(SAVE_FILE))).unwrap_or_else(|| SAVE_FILE.into())
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn read_save_bytes() -> Option<Vec<u8>> {
+    std::fs::read(save_path()).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_save_bytes(out: &[u8]) -> Result<(), String> {
+    let path = save_path();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())
+}
+
+// In the browser the save lives in the page's own storage (IndexedDB), kept by the page's script:
+// it reads the save before the game starts and stores each new one in the background.
+#[cfg(target_arch = "wasm32")]
+extern "C" {
+    fn isla_save_put(ptr: *const u8, len: u32) -> i32;
+    fn isla_save_len() -> i32;
+    fn isla_save_get(ptr: *mut u8, len: u32);
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_save_bytes() -> Option<Vec<u8>> {
+    let n = unsafe { isla_save_len() };
+    if n <= 0 {
+        return None;
+    }
+    let mut v = vec![0u8; n as usize];
+    unsafe { isla_save_get(v.as_mut_ptr(), n as u32) };
+    Some(v)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_save_bytes(out: &[u8]) -> Result<(), String> {
+    if unsafe { isla_save_put(out.as_ptr(), out.len() as u32) } == 1 {
+        Ok(())
+    } else {
+        Err("this browser won't let the page store it".into())
+    }
+}
+
+const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
+const SAVE_VERSION: u32 = 5; // 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SaveMeta {
+    version: u32,
+    cam: (f32, f32, f32),
+    selected: Option<u32>,
+    speed: usize,
+}
+
+fn read_save() -> Result<(SaveMeta, World), String> {
+    let bytes = read_save_bytes().ok_or_else(|| "no saved island yet (press F6 to save one)".to_string())?;
+    if bytes.len() < 8 || &bytes[..8] != SAVE_MAGIC {
+        return Err("the save file isn't an island save".into());
+    }
+    let (meta, world): (SaveMeta, World) = bincode::deserialize(&bytes[8..]).map_err(|_| "the save was made by a different version of the game".to_string())?;
+    if meta.version != SAVE_VERSION {
+        return Err("the save was made by a different version of the game".into());
+    }
+    Ok((meta, world))
+}
+
+struct ForecastJob {
+    days: u32,
+    progress: Arc<AtomicU32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    handles: Vec<std::thread::JoinHandle<Vec<DaySample>>>,
+    #[cfg(target_arch = "wasm32")]
+    runs: Vec<sim::ForecastRun>,
+}
+
+struct Game {
+    world: World,
+    art: Art,
+    cam: Cam,
+    view: View,
+    paused: bool,
+    speed: usize,
+    acc: f32,
+    ff_left: usize,
+    ff_total: usize,
+    ff_days: u32,
+    t: f32,
+    job: Option<ForecastJob>,
+    runs: Vec<Vec<DaySample>>,
+    run_days: u32,
+}
+
+impl Game {
+    fn new(seed: u32) -> Game {
+        let world = World::new(seed);
+        let art = Art::new(&world);
+        let mut cam = Cam::new();
+        cam.x = world.stage_x;
+        cam.y = world.stage_y;
+        Game {
+            world,
+            art,
+            cam,
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0 },
+            paused: false,
+            speed: 0,
+            acc: 0.0,
+            ff_left: 0,
+            ff_total: 0,
+            ff_days: 0,
+            t: 0.0,
+            job: None,
+            runs: Vec::new(),
+            run_days: 0,
+        }
+    }
+
+    fn select(&mut self, id: u32) {
+        self.view.selected = Some(id);
+        self.view.follow = true;
+        if let Some(c) = self.world.get(id) {
+            self.cam.x = c.x;
+            self.cam.y = c.y;
+            self.cam.target_zoom = self.cam.target_zoom.max(0.9);
+        }
+    }
+
+    fn select_next_of(&mut self, sp: usize) {
+        let cur = self.view.selected;
+        let list: Vec<u32> = self.world.creatures.iter().filter(|c| c.sp == sp).map(|c| c.id).collect();
+        if list.is_empty() {
+            return;
+        }
+        let pos = cur.and_then(|id| list.iter().position(|&x| x == id)).map(|p| (p + 1) % list.len()).unwrap_or(0);
+        self.select(list[pos]);
+    }
+
+    fn start_forecast(&mut self, days: u32) {
+        if self.job.is_some() {
+            return;
+        }
+        let progress = Arc::new(AtomicU32::new(0));
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut handles = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        let mut runs = Vec::new();
+        for r in 0..FORECAST_RUNS {
+            let w = self.world.clone();
+            let seed = (self.world.time as u64) * 7919 + r as u64 * 104729 + 17;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let p = progress.clone();
+                handles.push(std::thread::spawn(move || forecast(w, days, seed, p)));
+            }
+            #[cfg(target_arch = "wasm32")]
+            runs.push(sim::ForecastRun::new(w, days, seed));
+        }
+        self.runs.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        let job = ForecastJob { days, progress, handles };
+        #[cfg(target_arch = "wasm32")]
+        let job = ForecastJob { days, progress, runs };
+        self.job = Some(job);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll_forecast(&mut self) {
+        // no threads in the browser: run the forecast in slices of about 10 ms per frame
+        let Some(job) = self.job.as_mut() else { return };
+        let t0 = crate::clock::Instant::now();
+        while t0.elapsed().as_secs_f32() < 0.010 {
+            let Some(run) = job.runs.iter_mut().find(|r| !r.done) else { break };
+            let d = run.advance(60);
+            job.progress.fetch_add(d, Ordering::Relaxed);
+        }
+        if job.runs.iter().all(|r| r.done) {
+            let job = self.job.take().unwrap();
+            self.run_days = job.days;
+            self.runs = job.runs.into_iter().map(|r| r.take()).collect();
+            self.world.push_log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_forecast(&mut self) {
+        let done = self.job.as_ref().map_or(false, |j| j.handles.iter().all(|h| h.is_finished()));
+        if done {
+            let job = self.job.take().unwrap();
+            self.run_days = job.days;
+            self.runs = job.handles.into_iter().filter_map(|h| h.join().ok()).collect();
+            self.world.push_log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255));
+        }
+    }
+
+    fn save_selected(&mut self) {
+        let Some(c) = self.view.selected.and_then(|id| self.world.get(id)).copied() else { return };
+        let name = self.world.name_of(c.id, c.sp);
+        let mut s = format!(
+            "[Day {}] {} - {} {}, generation {}, age {:.1} days ({:.0}% of life){}\n",
+            self.world.day(),
+            name,
+            if c.male { "male" } else { "female" },
+            c.def().name,
+            c.generation,
+            c.age / DAY_SECONDS,
+            c.life_frac() * 100.0,
+            if c.washed { ", washed ashore" } else { "" }
+        );
+        for k in 0..6 {
+            s += &format!("    {:13} {:>2.0}  (now {:.1})\n", STAT_NAMES[k], c.stats[k], c.stat(k));
+        }
+        s += &format!("    {:13} {:>4.1}\n\n", "Fearsomeness", c.fear());
+        use std::io::Write;
+        let ok = std::fs::OpenOptions::new().create(true).append(true).open("saved_creatures.txt").and_then(|mut f| f.write_all(s.as_bytes())).is_ok();
+        let msg = if ok { format!("Saved {}'s stats to saved_creatures.txt", name) } else { "Could not save stats".to_string() };
+        self.world.push_log(msg, (200, 230, 255));
+        if !self.world.is_bookmarked(c.id) {
+            self.world.toggle_bookmark(c.id);
+        }
+    }
+
+    /// Save the whole island (every animal, plant, nest, carcass, name, bookmark, the log, time and
+    /// weather) plus the camera and selection to SAVE_FILE.
+    fn save_game(&mut self) {
+        let meta = SaveMeta { version: SAVE_VERSION, cam: (self.cam.x, self.cam.y, self.cam.target_zoom), selected: self.view.selected, speed: self.speed };
+        let result = bincode::serialize(&(&meta, &self.world)).map_err(|e| e.to_string()).and_then(|body| {
+            let mut out = SAVE_MAGIC.to_vec();
+            out.extend_from_slice(&body);
+            write_save_bytes(&out).map(|_| out.len())
+        });
+        let msg = match result {
+            Ok(n) => format!("Island saved (day {}, {} animals, {:.1} MB). F9 loads it.", self.world.day(), self.world.creatures.len(), n as f32 / 1_048_576.0),
+            Err(e) => format!("Could not save the island: {}", e),
+        };
+        self.world.push_log(msg, (200, 230, 255));
+    }
+
+    /// Load SAVE_FILE, replacing the current island. Returns false (and logs why) if it can't.
+    fn load_game(&mut self) -> bool {
+        match read_save() {
+            Ok((meta, mut world)) => {
+                world.sound_events.clear();
+                let day = world.day();
+                self.art = Art::new(&world);
+                self.world = world;
+                self.cam.x = meta.cam.0;
+                self.cam.y = meta.cam.1;
+                self.cam.target_zoom = meta.cam.2.clamp(self.cam.min_zoom, self.cam.max_zoom);
+                self.cam.zoom = self.cam.target_zoom;
+                self.view.selected = meta.selected.filter(|&id| self.world.get(id).is_some());
+                self.view.follow = self.view.selected.is_some();
+                self.view.window = Window::None;
+                self.speed = meta.speed.min(SPEEDS.len() - 1);
+                self.ff_left = 0;
+                self.job = None;
+                self.runs.clear();
+                self.world.push_log(format!("Island loaded: day {}, {} animals", day, self.world.creatures.len()), (200, 230, 255));
+                true
+            }
+            Err(e) => {
+                self.world.push_log(format!("Could not load a saved island: {}", e), (255, 190, 170));
+                false
+            }
+        }
+    }
+
+    fn update(&mut self, inp: &Input, dt: f32) {
+        self.t += dt;
+        if inp.save_game {
+            self.save_game();
+        }
+        if inp.load_game {
+            self.load_game();
+        }
+        self.poll_forecast();
+        let window_open = self.view.window != Window::None;
+        let cam = &mut self.cam;
+        let pan_speed = 900.0 / cam.zoom;
+        let want = inp.pan * pan_speed;
+        let k = (8.0 * dt).min(1.0);
+        cam.vx += (want.x - cam.vx) * k;
+        cam.vy += (want.y - cam.vy) * k;
+        cam.x += cam.vx * dt;
+        cam.y += cam.vy * dt;
+        if inp.pan.length() > 0.0 || inp.drag.length() > 0.0 {
+            self.view.follow = false;
+        }
+        if !window_open {
+            cam.x -= inp.drag.x / cam.zoom;
+            cam.y -= inp.drag.y / cam.zoom;
+        }
+        let zoom_steps = if window_open { 0.0 } else { inp.zoom_steps };
+        if window_open && inp.wheel != 0.0 {
+            self.view.scroll = (self.view.scroll as i32 - inp.wheel as i32 * 3).max(0) as usize;
+        }
+        if zoom_steps != 0.0 {
+            cam.target_zoom = (cam.target_zoom * 1.18f32.powf(zoom_steps)).clamp(cam.min_zoom, cam.max_zoom);
+        }
+        let zoom_at = if window_open { None } else { inp.zoom_at };
+        let before = zoom_at.map(|p| cam.to_world(p.x, p.y));
+        let zk = (10.0 * dt).min(1.0);
+        cam.zoom += (cam.target_zoom - cam.zoom) * zk;
+        if let (Some(p), Some(b)) = (zoom_at, before) {
+            let after = cam.to_world(p.x, p.y);
+            cam.x += b.x - after.x;
+            cam.y += b.y - after.y;
+        }
+        cam.x = cam.x.clamp(0.0, WORLD_W);
+        cam.y = cam.y.clamp(0.0, WORLD_H);
+
+        if inp.pause {
+            self.paused = !self.paused;
+        }
+        if let Some(s) = inp.speed {
+            self.speed = s;
+            self.paused = false;
+        }
+        if inp.scent {
+            self.view.show_scent = !self.view.show_scent;
+        }
+        if let Some(k) = inp.overlay {
+            self.toggle_overlay(k);
+        }
+        if inp.escape {
+            if self.view.window != Window::None {
+                self.view.window = Window::None;
+            } else {
+                self.view.selected = None;
+                self.view.follow = false;
+            }
+        }
+        if let Some(w) = inp.window {
+            self.view.window = if self.view.window == w { Window::None } else { w };
+            self.view.scroll = 0;
+        }
+        if inp.follow && self.view.selected.is_some() {
+            self.view.follow = !self.view.follow;
+        }
+        if inp.next_of_species {
+            let sp = self.view.selected.and_then(|id| self.world.get(id)).map(|c| c.sp).unwrap_or(0);
+            self.select_next_of(sp);
+        }
+        if let Some(id) = self.view.selected {
+            if inp.rename {
+                self.view.renaming = Some(self.world.names.get(&id).cloned().unwrap_or_default());
+            }
+            if inp.bookmark {
+                self.world.toggle_bookmark(id);
+            }
+            if inp.save {
+                self.save_selected();
+            }
+        }
+        if inp.ff_days > 0 && self.ff_left == 0 {
+            self.ff_days = inp.ff_days;
+            self.ff_total = (inp.ff_days as f32 * DAY_SECONDS / DT).round() as usize;
+            self.ff_left = self.ff_total;
+        }
+
+        if self.ff_left > 0 {
+            // up to the original's chunk of steps, but never more than ~25 ms of work a frame, so the
+            // window stays responsive while a big island skips ahead
+            let t0 = crate::clock::Instant::now();
+            let mut n = 0;
+            while n < STEPS_PER_CHUNK.min(self.ff_left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.025) {
+                self.world.step(DT);
+                n += 1;
+            }
+            self.ff_left -= n;
+            if self.ff_left == 0 {
+                let d = self.world.day();
+                self.world.push_log(format!("Skipped ahead to day {}", d), (200, 220, 255));
+            }
+        } else if !self.paused {
+            self.acc += dt.min(0.1) * SPEEDS[self.speed];
+            while self.acc > 0.0 {
+                let step = self.acc.min(DT);
+                self.world.step(step);
+                self.acc -= step;
+            }
+        }
+        self.art.update(&self.world, dt);
+
+        if self.view.follow {
+            if let Some(c) = self.view.selected.and_then(|id| self.world.get(id)) {
+                let k = (5.0 * dt).min(1.0);
+                self.cam.x += (c.x - self.cam.x) * k;
+                self.cam.y += (c.y - self.cam.y) * k;
+            }
+        }
+        if let Some(id) = self.view.selected {
+            if self.world.get(id).is_none() {
+                self.view.selected = None;
+                self.view.follow = false;
+            }
+        }
+    }
+
+    fn draw_hud_only(&mut self) -> HudOut {
+        let speed = format!("Speed x{}", SPEEDS[self.speed]);
+        let fc = ForecastView { running: None, runs: &self.runs, days: self.run_days };
+        draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, None, None, &fc)
+    }
+
+    fn draw(&mut self, click: Option<Vec2>) -> HudOut {
+        draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
+        let speed = format!("Speed x{}", SPEEDS[self.speed]);
+        let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_days)) } else { None };
+        let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * FORECAST_RUNS as u32));
+        let fc = ForecastView { running, runs: &self.runs, days: self.run_days };
+        draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, ff, click, &fc)
+    }
+
+    fn toggle_overlay(&mut self, k: u8) {
+        match k {
+            0 => self.view.show_resources = !self.view.show_resources,
+            1 => self.view.show_scent = !self.view.show_scent,
+            2 => self.view.show_herds = !self.view.show_herds,
+            _ => self.view.show_territories = !self.view.show_territories,
+        }
+    }
+
+    fn apply(&mut self, click: Option<Vec2>, h: &HudOut) {
+        if h.save_game {
+            self.save_game();
+        }
+        if h.load_game {
+            self.load_game();
+        }
+        if let Some(k) = h.toggle {
+            self.toggle_overlay(k);
+        }
+        if h.close {
+            self.view.window = Window::None;
+        }
+        if let Some(w) = h.open {
+            self.view.window = if self.view.window == w { Window::None } else { w };
+            self.view.scroll = 0;
+        }
+        if let Some(d) = h.forecast_days {
+            self.start_forecast(d);
+        }
+        if let Some(sp) = h.jump_species {
+            self.select_next_of(sp);
+        }
+        if let Some(p) = h.jump_to {
+            self.cam.x = p.x;
+            self.cam.y = p.y;
+            self.view.follow = false;
+        }
+        if let Some(id) = h.select {
+            self.select(id);
+            self.view.window = Window::None;
+        }
+        if let Some(id) = self.view.selected {
+            if h.rename {
+                self.view.renaming = Some(self.world.names.get(&id).cloned().unwrap_or_default());
+            }
+            if h.bookmark {
+                self.world.toggle_bookmark(id);
+            }
+            if h.save {
+                self.save_selected();
+            }
+        }
+        if let Some(p) = click {
+            if !h.consumed && self.view.window == Window::None {
+                let w = self.cam.to_world(p.x, p.y);
+                let pick = self.world.creature_at(w.x, w.y, 14.0 / self.cam.zoom);
+                self.view.selected = pick;
+                self.view.follow = pick.is_some();
+            }
+        }
+    }
+
+    /// Typing a name: letters, digits, spaces; Enter keeps it, Esc cancels.
+    fn typing(&mut self) {
+        let Some(buf) = self.view.renaming.as_mut() else { return };
+        while let Some(ch) = get_char_pressed() {
+            if (ch.is_alphanumeric() || ch == ' ' || ch == '-' || ch == '\'') && buf.chars().count() < 24 {
+                buf.push(ch);
+            }
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            buf.pop();
+        }
+        if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+            let name = buf.trim().to_string();
+            if let Some(id) = self.view.selected {
+                if name.is_empty() {
+                    self.world.names.remove(&id);
+                } else {
+                    self.world.names.insert(id, name);
+                }
+            }
+            self.view.renaming = None;
+        } else if is_key_pressed(KeyCode::Escape) {
+            self.view.renaming = None;
+        }
+    }
+}
+
+#[cfg(windows)]
+mod winwin {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    pub fn foreground() -> HWND {
+        unsafe { GetForegroundWindow() }
+    }
+    /// Put our window behind the others without activating it, and give focus back.
+    pub fn send_to_back(title: &str, previous: HWND) {
+        let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            if hwnd != 0 {
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            if previous != 0 && previous != hwnd {
+                SetForegroundWindow(previous);
+            }
+        }
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn save_screenshot(path: &str) {
+    let mut img = get_screen_data();
+    for px in img.bytes.chunks_mut(4) {
+        px[3] = 255;
+    }
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    img.export_png(path);
+}
+
+struct TestStep {
+    step: &'static str,
+    passed: bool,
+    detail: String,
+}
+
+fn write_results(path: &str, steps: &[TestStep]) {
+    let mut s = String::from("{\"version\": 1, \"steps\": [");
+    for (i, st) in steps.iter().enumerate() {
+        if i > 0 {
+            s.push_str(", ");
+        }
+        s.push_str(&format!("{{\"step\": \"{}\", \"passed\": {}, \"detail\": \"{}\"}}", st.step, st.passed, json_escape(&st.detail)));
+    }
+    s.push_str("]}\n");
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, s);
+}
+
+fn window_conf() -> macroquad::conf::Conf {
+    macroquad::conf::Conf {
+        miniquad_conf: Conf { window_title: TITLE.to_string(), window_width: 1440, window_height: 900, high_dpi: false, sample_count: 4, ..Default::default() },
+        // far bigger batches than the default (10000 / 5000): every dinosaur is drawn from dozens of
+        // shapes, and small batches meant hundreds of separate trips to the graphics card per frame
+        draw_call_vertex_capacity: 60000,
+        draw_call_index_capacity: 150000,
+        ..Default::default()
+    }
+}
+
+fn soak(days: u32) {
+    let mut w = World::new(20261217);
+    while w.day() <= days {
+        let d = w.day();
+        while w.day() == d {
+            w.step(DT);
+        }
+        let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", &SPECIES[s].name[..4], w.count(s))).collect();
+        let s = w.sample();
+        println!(
+            "day {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0}",
+            d,
+            w.season().name(),
+            w.weather.name(),
+            counts.join(" "),
+            s.juv,
+            s.adult,
+            s.elder,
+            w.stats.kills,
+            w.stats.births,
+            w.stats.deaths,
+            w.stats.migrants,
+            w.stats.shoves,
+            w.stats.stealth_hunts,
+            w.stats.stampedes,
+            w.stats.mobs,
+            w.stats.pack_hunts,
+            w.stats.waits,
+            w.stats.sleeps,
+            w.stats.fish_eaten,
+            w.food_per_mouth,
+            w.prey_per_hunter,
+            w.foliage_per_browser
+        );
+    }
+    let mut causes: Vec<(&String, &u32)> = w.causes.iter().collect();
+    causes.sort_by(|a, b| b.1.cmp(a.1));
+    for (k, v) in causes {
+        println!("  {:4}  {}", v, k);
+    }
+    let overgrazed = w.plants.iter().filter(|p| p.vigor < 0.3).count();
+    println!("plants with vigour < 0.3: {} of {}", overgrazed, w.plants.len());
+    if std::env::var("ISLA_REX_DEBUG").is_ok() {
+        for c in w.creatures.iter().filter(|c| c.sp == TREX || c.sp == UTAH) {
+            println!(
+                "  {} #{} {} adult {} old {} cd {:.0} hunger {:.0} thirst {:.0} health {:.0}% room {} season {} state {:?}",
+                SPECIES[c.sp].name, c.id, if c.male { "M" } else { "F" }, c.is_adult(), c.age > c.def().breed_max_s(), c.breed_cd, c.hunger, c.thirst,
+                c.health / c.max_health() * 100.0, w.breeding_room(c), w.breeding_season_ok(c.sp), c.state
+            );
+        }
+    }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", &SPECIES[s].name[..4], w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
+    println!("panic: {} stumbles, {} blind bolts uphill or into water; {} hunters confused by a scattering troop", w.stats.stumbles, w.stats.blind_bolts, w.stats.confusions);
+    println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
+    for sp in [DEINO, UTAH, VELO, BARY, TREX] {
+        let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
+        let n = cs.len().max(1) as f32;
+        println!(
+            "{}: {} alive, {} adults, kills/head {:.1}, giants killed (Brachiosaurus+Ankylosaurus, by the living) {}, phobic {}, injured {}, lame/limb/eye {}, mean hunger {:.0}, mean fatigue {:.0}",
+            SPECIES[sp].name,
+            cs.len(),
+            cs.iter().filter(|c| c.is_adult()).count(),
+            cs.iter().map(|c| c.total_kills()).sum::<u32>() as f32 / n,
+            cs.iter().map(|c| (c.kills_by[BRACH] + c.kills_by[ANKY]) as u32).sum::<u32>(),
+            cs.iter().filter(|c| c.phobia != 0).count(),
+            cs.iter().filter(|c| c.is_injured()).count(),
+            cs.iter().filter(|c| c.lame || c.lost_limb || c.eyes_lost > 0).count(),
+            cs.iter().map(|c| c.hunger).sum::<f32>() / n,
+            cs.iter().map(|c| c.fatigue).sum::<f32>() / n
+        );
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let mut mode = Mode::Play;
+    let mut out = String::new();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--screenshot" if i + 1 < args.len() => {
+                mode = Mode::Screenshot;
+                out = args[i + 1].clone();
+                i += 1;
+            }
+            "--sound-load" => {
+                mode = Mode::SoundLoad;
+            }
+            "--bench" => {
+                mode = Mode::Bench;
+            }
+            "--sprite-rows" => {
+                print!("{}", sprites::report());
+                return;
+            }
+            "--audit" if i + 1 < args.len() => {
+                audit(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--soak" if i + 1 < args.len() => {
+                soak(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--self-test" if i + 1 < args.len() => {
+                mode = Mode::SelfTest;
+                out = args[i + 1].clone();
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    #[cfg(windows)]
+    let prev = winwin::foreground();
+    #[cfg(not(windows))]
+    let prev = 0isize;
+    macroquad::Window::from_config(window_conf(), run(mode, out, prev as isize));
+}
+
+async fn loading_frame() {
+    for _ in 0..2 {
+        clear_background(Color::from_rgba(14, 38, 66, 255));
+        let msg = "Raising Isla Mesozoica from the sea...";
+        let m = measure_text(msg, None, 30, 1.0);
+        draw_text(msg, (screen_width() - m.width) * 0.5, screen_height() * 0.5, 30.0, Color::new(0.96, 0.85, 0.6, 1.0));
+        next_frame().await;
+    }
+}
+
+async fn run(mode: Mode, out: String, prev: isize) {
+    let background = mode != Mode::Play;
+    #[cfg(windows)]
+    if background {
+        winwin::send_to_back(TITLE, prev as _);
+    }
+    let _ = prev;
+    loading_frame().await;
+    if mode == Mode::Bench {
+        bench().await;
+        return;
+    }
+    if mode == Mode::SoundLoad {
+        // load every sound through the real audio engine without playing any, then report
+        let t0 = crate::clock::Instant::now();
+        let au = audio::Audio::load().await;
+        println!("sounds loaded: {} in {:.1} s", au.loaded, t0.elapsed().as_secs_f32());
+        return;
+    }
+    let seed = if background {
+        20261217
+    } else {
+        ((macroquad::miniquad::date::now() * 1000.0) as u64 % 1_000_000) as u32
+    };
+    let mut game = Game::new(seed);
+    // sounds only when someone is playing (never for pictures or tests)
+    let mut sound = if mode == Mode::Play { Some(audio::Audio::load().await) } else { None };
+    if let Some(au) = &sound {
+        game.world.push_log(format!("Sound ready: {} dinosaur voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
+    }
+    let mut drag = DragState { down_at: None, last: Vec2::ZERO, dragging: false };
+    let mut frame: u32 = 0;
+
+    let mut steps: Vec<TestStep> = Vec::new();
+    let mut cam_start = Vec2::ZERO;
+    let mut travel_start = 0.0f32;
+    let mut food_start = 0.0f32;
+    let mut day_before = 0u32;
+    let mut clicked_id: Option<u32> = None;
+
+    if mode == Mode::Screenshot {
+        for _ in 0..60 {
+            game.world.step(DT);
+        }
+        let (sx, sy) = (game.world.stage_x, game.world.stage_y);
+        let near = game.world.creatures.iter().filter(|c| c.sp == PARA).min_by(|a, b| dist(a.x, a.y, sx, sy).partial_cmp(&dist(b.x, b.y, sx, sy)).unwrap()).map(|c| c.id);
+        if let Some(id) = near {
+            game.world.names.insert(id, "Marigold".into());
+            game.world.toggle_bookmark(id);
+        }
+        game.view.selected = near;
+        game.view.follow = true;
+        if let Some(c) = near.and_then(|id| game.world.get(id)) {
+            game.cam.x = c.x;
+            game.cam.y = c.y;
+        }
+        game.cam.zoom = 1.3;
+        game.cam.target_zoom = 1.3;
+        // ISLA_ELDER=1 selects the oldest creature (for checking age-related panels and tooltips)
+        if std::env::var("ISLA_ELDER").is_ok() {
+            if let Some(c) = game.world.creatures.iter().max_by(|a, b| a.life_frac().partial_cmp(&b.life_frac()).unwrap()).copied() {
+                game.view.selected = Some(c.id);
+                game.cam.x = c.x;
+                game.cam.y = c.y;
+            }
+        }
+        // ISLA_SPECIES=<0-7> selects one of that species, zoomed in (for checking its look)
+        if let Some(sp) = std::env::var("ISLA_SPECIES").ok().and_then(|v| v.parse::<usize>().ok()) {
+            if let Some(c) = game.world.creatures.iter().filter(|c| c.sp == sp && c.is_adult()).max_by(|a, b| a.total_kills().cmp(&b.total_kills())).copied() {
+                game.view.selected = Some(c.id);
+                game.cam.x = c.x;
+                game.cam.y = c.y;
+                game.cam.zoom = 2.2;
+                game.cam.target_zoom = 2.2;
+            }
+        }
+        // ISLA_SAVETEST=1 saves the island to ISLA_SAVE, lets it run on, then loads it back (for checking)
+        if std::env::var("ISLA_SAVETEST").is_ok() {
+            let day = game.world.day();
+            let n = game.world.creatures.len();
+            game.save_game();
+            for _ in 0..400 {
+                game.world.step(DT);
+            }
+            let ok = game.load_game();
+            println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals", day, n, ok, game.world.day(), game.world.creatures.len());
+        }
+        // ISLA_OVERLAY=resources|herds shows that overlay zoomed out (for checking the art)
+        match std::env::var("ISLA_OVERLAY").as_deref() {
+            Ok("resources") => {
+                game.view.show_resources = true;
+                game.cam.zoom = 0.12;
+                game.cam.target_zoom = 0.12;
+            }
+            Ok("herds") => {
+                game.view.show_herds = true;
+                game.view.show_territories = true;
+                game.cam.zoom = 0.25;
+                game.cam.target_zoom = 0.25;
+            }
+            _ => {}
+        }
+        // ISLA_WINDOW=elders|bookmarks|forecast shows that window in the picture (for checking the art)
+        match std::env::var("ISLA_WINDOW").as_deref() {
+            Ok("elders") => game.view.window = Window::Elders,
+            Ok("bookmarks") => game.view.window = Window::Bookmarks,
+            Ok("forecast") => {
+                game.view.window = Window::Forecast;
+                game.start_forecast(10);
+                while game.job.is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    game.poll_forecast();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    loop {
+        let dt = get_frame_time().min(0.1);
+        #[cfg(windows)]
+        if background && frame == 3 {
+            winwin::send_to_back(TITLE, prev as _);
+        }
+        let mut inp = Input::default();
+        if mode == Mode::Play {
+            if game.view.renaming.is_some() {
+                game.typing();
+            } else {
+                inp = read_input(&mut drag);
+            }
+        }
+        if mode == Mode::Play && inp.new_island {
+            loading_frame().await;
+            let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
+            game = Game::new(seed);
+            inp = Input::default();
+        }
+
+        if mode == Mode::SelfTest {
+            match frame {
+                5 => {
+                    cam_start = vec2(game.cam.x, game.cam.y);
+                    travel_start = game.world.creatures.iter().map(|c| c.travelled).sum();
+                    food_start = game.world.stats.food_eaten;
+                    inp.speed = Some(2);
+                }
+                6..=65 => inp.pan = vec2(1.0, 0.4),
+                70 => {
+                    let moved = (vec2(game.cam.x, game.cam.y) - cam_start).length();
+                    let travelled: f32 = game.world.creatures.iter().map(|c| c.travelled).sum::<f32>() - travel_start;
+                    steps.push(TestStep {
+                        step: "move",
+                        passed: moved > 200.0 && travelled > 100.0,
+                        detail: format!("camera panned {:.0} units with the arrow keys; the dinosaurs walked {:.0} units in total", moved, travelled),
+                    });
+                    let ctr = game.cam.to_world(screen_width() * 0.5, screen_height() * 0.5);
+                    // (a sturdy, young-ish plant-eater, so it is still alive to check after the skip ahead)
+                    let sturdy = |c: &&Creature| matches!(c.sp, ANKY | BRACH | PARA) && c.is_adult() && c.life_frac() < 0.6 && c.health > c.max_health() * 0.8;
+                    if let Some(c) = game.world.creatures.iter().filter(sturdy).min_by(|a, b| dist(a.x, a.y, ctr.x, ctr.y).partial_cmp(&dist(b.x, b.y, ctr.x, ctr.y)).unwrap()) {
+                        game.cam.x = c.x;
+                        game.cam.y = c.y;
+                        clicked_id = Some(c.id);
+                    }
+                }
+                71 => {
+                    // click where that creature is now (it may have taken a step since)
+                    let at = clicked_id.and_then(|id| game.world.get(id)).map(|c| game.cam.to_screen(c.x, c.y));
+                    inp.click = Some(at.unwrap_or(vec2(screen_width() * 0.5, screen_height() * 0.5)));
+                }
+                74 => {
+                    inp.bookmark = true;
+                    if let Some(id) = game.view.selected {
+                        game.world.names.insert(id, "Test Subject".into());
+                    }
+                }
+                76 => inp.window = Some(Window::Elders),
+                78 => inp.window = Some(Window::Elders),
+                80 => {
+                    day_before = game.world.day();
+                    inp.ff_days = 3;
+                }
+                _ => {}
+            }
+        }
+
+        let click = inp.click;
+        game.update(&inp, dt);
+        // R switches between the person's parts art and the drawn shapes
+        if is_key_pressed(KeyCode::R) {
+            let msg = if parts::toggle() { "Dinosaur art: parts sheet (R for the drawn shapes)" } else { "Dinosaur art: drawn shapes (R for the parts sheet)" };
+            game.world.push_log(msg.to_string(), (200, 220, 255));
+        }
+        if let Some(au) = sound.as_mut() {
+            if inp.mute {
+                au.muted = !au.muted;
+                let msg = if au.muted { "Sound off (X to turn it back on)" } else { "Sound on" };
+                game.world.push_log(msg.to_string(), (200, 220, 255));
+            }
+            let live = !game.paused && game.ff_left == 0;
+            let cam = &game.cam;
+            let (sw, sh, zoom) = (screen_width(), screen_height(), cam.zoom);
+            au.update(
+                &mut game.world,
+                |x, y| {
+                    let s = cam.to_screen(x, y);
+                    (s.x, s.y)
+                },
+                sw,
+                sh,
+                zoom,
+                dt,
+                live,
+                |x, y| {
+                    let w = cam.to_world(x, y);
+                    (w.x, w.y)
+                },
+            );
+        }
+        let hud = game.draw(click);
+        game.apply(click, &hud);
+        frame += 1;
+
+        // ISLA_TIP=<0-6> draws that stat's tooltip into the picture (for checking it)
+        if mode == Mode::Screenshot {
+            if let Some(k) = std::env::var("ISLA_TIP").ok().and_then(|v| v.parse::<usize>().ok()) {
+                if let Some(c) = game.view.selected.and_then(|id| game.world.get(id)) {
+                    let title = if k < 6 { STAT_NAMES[k] } else { "Fearsomeness" };
+                    draw_tooltip(title, &stat_tip(c, k.min(6)));
+                }
+            }
+        }
+        if mode == Mode::Screenshot && frame >= 120 {
+            save_screenshot(&out);
+            break;
+        }
+        if mode == Mode::SelfTest && frame > 82 && game.ff_left == 0 {
+            while game.world.stats.up_samples < 300.0 && game.world.day() < day_before + 6 {
+                game.world.step(DT);
+            }
+            let s = game.world.stats;
+            let selected_ok = clicked_id.is_some() && game.view.selected.is_some();
+            let day_ok = game.world.day() > day_before;
+            let ate = s.food_eaten - food_start;
+            steps.push(TestStep {
+                step: "act",
+                passed: selected_ok && day_ok && ate > 0.0 && s.water_drunk > 0.0 && s.sleeps > 0 && s.fish_eaten > 0.0,
+                detail: format!(
+                    "clicked and selected creature #{}; skipped from day {} to day {}; the island ate {:.0} food ({:.0} of it fish and crabs) and drank {:.0} water; {} naps; {} kills, {} hatchlings, {} shoves over personal space",
+                    clicked_id.unwrap_or(0),
+                    day_before,
+                    game.world.day(),
+                    ate,
+                    s.fish_eaten,
+                    s.water_drunk,
+                    s.sleeps,
+                    s.kills,
+                    s.births,
+                    s.shoves
+                ),
+            });
+            let up_speed = s.up_speed / s.up_samples.max(1.0);
+            let flat_speed = s.flat_speed / s.flat_samples.max(1.0);
+            let up_burn = s.up_burn / s.up_samples.max(1.0);
+            let flat_burn = s.flat_burn / s.flat_samples.max(1.0);
+            steps.push(TestStep {
+                step: "uphill",
+                passed: s.up_samples > 20.0 && s.flat_samples > 20.0 && up_speed < flat_speed && up_burn > flat_burn,
+                detail: format!(
+                    "uphill walkers reached {:.0}% of their intended pace vs {:.0}% on level ground; movement hunger cost x{:.2} uphill vs x{:.2} level",
+                    up_speed * 100.0,
+                    flat_speed * 100.0,
+                    up_burn,
+                    flat_burn
+                ),
+            });
+            // stats, inheritance, bookmarks, elders and the forecast
+            let all: Vec<f32> = game.world.creatures.iter().flat_map(|c| c.stats.iter().copied()).collect();
+            let in_range = all.iter().all(|&v| (1.0..=10.0).contains(&v) && v.fract() == 0.0);
+            let mean = all.iter().sum::<f32>() / all.len().max(1) as f32;
+            let mut rng = noise::Rng::new(5);
+            let m = [9.0; 6];
+            let f = [9.0; 6];
+            let kids: Vec<[f32; 6]> = (0..400).map(|_| inherit_stats(&mut rng, &m, &f)).collect();
+            let kid_mean = kids.iter().flat_map(|k| k.iter()).sum::<f32>() / (400.0 * 6.0);
+            let marked = clicked_id.map_or(false, |id| game.world.is_bookmarked(id) && game.world.names.contains_key(&id));
+            let elders = game.world.creatures.iter().filter(|c| c.is_elder()).count();
+            let declined = game.world.creatures.iter().filter(|c| c.is_elder() && c.decline() > 0.0).count();
+            let progress = Arc::new(AtomicU32::new(0));
+            let fc = forecast(game.world.clone(), 2, 99, progress);
+            let life_hours = SPECIES.iter().map(|d| d.lifespan_s()).sum::<f32>() / SPECIES.len() as f32 / 3600.0;
+            steps.push(TestStep {
+                step: "stats",
+                passed: in_range && (4.5..6.5).contains(&mean) && kid_mean > 7.0 && marked && elders > 0 && declined > 0 && fc.len() >= 3 && game.view.hud_drawn.iter().all(|&b| b),
+                detail: format!(
+                    "{} creatures' stats are whole numbers 1-10 averaging {:.2}; children of two 9-stat parents average {:.2}; named and bookmarked creature #{}: {}; {} elders, {} showing age decline; forecast produced {} daily samples; mean lifespan {:.2} real hours at x1",
+                    game.world.creatures.len(),
+                    mean,
+                    kid_mean,
+                    clicked_id.unwrap_or(0),
+                    marked,
+                    elders,
+                    declined,
+                    fc.len(),
+                    life_hours
+                ),
+            });
+            // experience, injuries, blood and sounds
+            let cs = &game.world.creatures;
+            let remembering = cs.iter().filter(|c| c.spots.iter().any(|s| s.uses > 0)).count();
+            let killers = cs.iter().filter(|c| c.total_kills() > 0).count();
+            let injured = cs.iter().filter(|c| c.is_injured()).count();
+            let phobic = cs.iter().filter(|c| c.phobia != 0).count();
+            let (read, voiced, footfalls, ambient, bassy, eats) = audio::sound_check();
+            steps.push(TestStep {
+                step: "experience",
+                passed: remembering > 0 && (killers > 0 || s.kills == 0) && read == 16 && voiced == 53 && footfalls == 16 && ambient == 7 && bassy && eats == 3,
+                detail: format!(
+                    "{} creatures remember places they've fed, drunk, fished or hunted; {} hunters carry kill records; {} are injured, {} have a phobia; {} blood drops on the ground; {}/16 dinosaur recordings read, {}/53 pitched voices made, {}/16 footfall and stomp sounds made (4 body sizes x walk/run x dry/wet), {}/7 ambience loops made, giants' stomps much bassier than small footfalls: {}; {}/3 eating sounds (meat, plants, fish)",
+                    remembering,
+                    killers,
+                    injured,
+                    phobic,
+                    game.world.blood.len(),
+                    read,
+                    voiced,
+                    footfalls,
+                    ambient,
+                    bassy,
+                    eats
+                ),
+            });
+            // saving: the whole island goes through the save format and comes back the same
+            // (in memory, so a real save on this computer is never overwritten)
+            let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: game.view.selected, speed: game.speed };
+            let save_ok = match bincode::serialize(&(&meta, &game.world)) {
+                Ok(bytes) => match bincode::deserialize::<(SaveMeta, World)>(&bytes) {
+                    Ok((m2, w2)) => {
+                        let same = w2.creatures.len() == game.world.creatures.len()
+                            && w2.day() == game.world.day()
+                            && w2.creatures.iter().zip(&game.world.creatures).all(|(a, b)| a.id == b.id && a.stats == b.stats && a.x == b.x && a.kills_by == b.kills_by)
+                            && w2.names == game.world.names
+                            && w2.bookmarks.len() == game.world.bookmarks.len()
+                            && m2.selected == meta.selected;
+                        // and the loaded island keeps running
+                        let mut w3 = w2.clone();
+                        for _ in 0..40 {
+                            w3.step(DT);
+                        }
+                        Some((bytes.len(), same, w3.creatures.len()))
+                    }
+                    Err(_) => None,
+                },
+                Err(_) => None,
+            };
+            steps.push(TestStep {
+                step: "save",
+                passed: save_ok.map_or(false, |(_, same, n)| same && n > 0),
+                detail: match save_ok {
+                    Some((n, same, alive)) => format!("the island saved to {:.1} MB and loaded back {} (animals, positions, stats, kills, names, bookmarks, day); the loaded island ran on with {} animals", n as f32 / 1_048_576.0, if same { "identical" } else { "DIFFERENT" }, alive),
+                    None => "the island could not be saved and loaded".into(),
+                },
+            });
+            let h = game.view.hud_drawn;
+            steps.push(TestStep {
+                step: "hud",
+                passed: h.iter().all(|&b| b),
+                detail: format!(
+                    "top bar (day, season, weather, clock, wind, speed) {}, species census {}, creature panel (health, hunger, thirst, temper, 6 stats + fearsomeness) {}, minimap {}, elders window opened",
+                    h[0], h[1], h[2], h[3]
+                ),
+            });
+            write_results(&out, &steps);
+            save_screenshot(&format!("{}.png", out.trim_end_matches(".json")));
+            break;
+        }
+        next_frame().await;
+    }
+}
+
+/// Time the parts of a frame (simulation, map, panels, sound, the whole frame) at several zoom
+/// levels on a lived-in island, without making any sound.
+async fn bench() {
+    let mut game = Game::new(20261217);
+    let days: u32 = std::env::var("ISLA_BENCH_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+    while game.world.day() < days {
+        game.world.step(DT);
+    }
+    game.world.prof = [0.0; 8];
+    let t0 = crate::clock::Instant::now();
+    let steps = (DAY_SECONDS / DT) as usize;
+    for _ in 0..steps {
+        game.world.step(DT);
+    }
+    println!("  animals: threats {:.3} ms, temper/nest/drink/food {:.3} ms, breeding..sleep {:.3} ms, movement {:.3} ms", game.world.prof[3] * 1000.0 / steps as f64, game.world.prof[4] * 1000.0 / steps as f64, game.world.prof[5] * 1000.0 / steps as f64, game.world.prof[6] * 1000.0 / steps as f64);
+    println!("  per step: plants/trees/carcasses {:.3} ms, nests/herds {:.3} ms, animals {:.3} ms", game.world.prof[0] * 1000.0 / steps as f64, game.world.prof[1] * 1000.0 / steps as f64, game.world.prof[2] * 1000.0 / steps as f64);
+    println!("day {}: {:.2} ms per simulation step ({} animals, {} blood drops)", days, t0.elapsed().as_secs_f64() * 1000.0 / steps as f64, game.world.creatures.len(), game.world.blood.len());
+    let mut au = audio::Audio::load().await;
+    au.muted = true;
+    let (sx, sy) = (game.world.stage_x, game.world.stage_y);
+    for zoom in [0.15f32, 0.3, 0.5, 0.9, 1.6] {
+        game.cam.x = sx;
+        game.cam.y = sy;
+        game.cam.zoom = zoom;
+        game.cam.target_zoom = zoom;
+        let (mut sim, mut world_ms, mut hud, mut snd, mut frame) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let (mut worst_frame, mut worst_sim, mut worst_art) = (0.0f64, 0.0f64, 0.0f64);
+        let n = 60;
+        for k in 0..n + 10 {
+            let f0 = crate::clock::Instant::now();
+            let a = crate::clock::Instant::now();
+            for _ in 0..4 {
+                game.world.step(DT * 0.25);
+            }
+            let sim_t = a.elapsed().as_secs_f64();
+            let a = crate::clock::Instant::now();
+            game.art.update(&game.world, 1.0 / 60.0);
+            worst_art = worst_art.max(a.elapsed().as_secs_f64());
+            let a = crate::clock::Instant::now();
+            draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
+            let world_t = a.elapsed().as_secs_f64();
+            let a = crate::clock::Instant::now();
+            let _ = game.draw_hud_only();
+            let hud_t = a.elapsed().as_secs_f64();
+            let a = crate::clock::Instant::now();
+            let cam = &game.cam;
+            au.update(&mut game.world, |x, y| { let s = cam.to_screen(x, y); (s.x, s.y) }, screen_width(), screen_height(), cam.zoom, 1.0 / 60.0, true, |x, y| { let w = cam.to_world(x, y); (w.x, w.y) });
+            let snd_t = a.elapsed().as_secs_f64();
+            next_frame().await;
+            if k >= 10 {
+                sim += sim_t;
+                world_ms += world_t;
+                hud += hud_t;
+                snd += snd_t;
+                frame += f0.elapsed().as_secs_f64();
+                worst_frame = worst_frame.max(f0.elapsed().as_secs_f64());
+                worst_sim = worst_sim.max(sim_t);
+            }
+        }
+        let ms = |v: f64| v * 1000.0 / n as f64;
+        println!(
+            "zoom {:.2}: sim {:.2} ms, map {:.2} ms, panels {:.2} ms, sound {:.2} ms, whole frame {:.2} ms (worst frame {:.1} ms, worst sim {:.1} ms, worst map-texture refresh {:.1} ms)",
+            zoom,
+            ms(sim),
+            ms(world_ms),
+            ms(hud),
+            ms(snd),
+            ms(frame),
+            worst_frame * 1000.0,
+            worst_sim * 1000.0,
+            worst_art * 1000.0
+        );
+    }
+}
+/// Run the island and count behaviours that look unnatural, per species: flip-flopping between two
+/// actions, sharp spins on the move, standing stuck while meant to be going somewhere, bodies piled on
+/// top of each other, walking into the sea, impossible speeds, endless chases, sleeping or grazing while
+/// being chased. Prints rates and the worst cases.
+fn audit(days: u32) {
+    use std::collections::HashMap;
+    struct Track {
+        x: f32,
+        y: f32,
+        heading: f32,
+        state: State,
+        last_change: f32,
+        prev_state: State,
+        hist: std::collections::VecDeque<(f32, f32)>,
+        hunt: Option<(u32, f32)>,
+    }
+    let mut w = World::new(20261217);
+    let mut tracks: HashMap<u32, Track> = HashMap::new();
+    let n_sp = SPECIES.len();
+    let mut alive_s = vec![0.0f32; n_sp]; // creature-seconds
+    let mut flips: HashMap<(usize, String), u32> = HashMap::new();
+    let mut spins = vec![0u32; n_sp];
+    let mut stuck: HashMap<(usize, String), f32> = HashMap::new();
+    let mut overlap = vec![0.0f32; n_sp];
+    let mut ocean = vec![0.0f32; n_sp];
+    let mut fast = vec![0u32; n_sp];
+    let mut long_chase = vec![0u32; n_sp];
+    let mut sleep_hunted = vec![0.0f32; n_sp];
+    let mut graze_hunted = vec![0.0f32; n_sp];
+    let mut changes = vec![0u32; n_sp];
+    let mut examples: Vec<String> = Vec::new();
+    let mut near = Vec::new();
+    let mut step_i = 0u64;
+    while w.day() <= days {
+        w.step(DT);
+        step_i += 1;
+        let t = w.time;
+        // who is being chased right now (by an animal in full pursuit within 160)
+        let mut chased: HashMap<u32, f32> = HashMap::new();
+        for c in &w.creatures {
+            if c.state == State::Hunting {
+                if let Some(tid) = c.target_id {
+                    if let Some(p) = w.get(tid) {
+                        let d = dist(c.x, c.y, p.x, p.y);
+                        if d < 160.0 {
+                            chased.insert(tid, d);
+                        }
+                    }
+                }
+            }
+        }
+        for c in &w.creatures {
+            let sp = c.sp;
+            alive_s[sp] += DT;
+            let tr = tracks.entry(c.id).or_insert(Track { x: c.x, y: c.y, heading: c.heading, state: c.state, last_change: t, prev_state: c.state, hist: Default::default(), hunt: None });
+            // flip-flop: A -> B -> A within 3 s
+            if c.state != tr.state {
+                changes[sp] += 1;
+                if c.state == tr.prev_state && t - tr.last_change < 3.0 {
+                    let mut pair = [format!("{:?}", tr.state), format!("{:?}", c.state)];
+                    pair.sort();
+                    *flips.entry((sp, format!("{}<->{}", pair[0], pair[1]))).or_insert(0) += 1;
+                    if std::env::var("ISLA_AUDIT_SP").ok().and_then(|v| v.parse::<usize>().ok()) == Some(sp) && examples.len() < 12 {
+                        examples.push(format!(
+                            "{:?}->{:?} hunger {:.0} thirst {:.0} fatigue {:.0} water {} goal {:.0} away, speed {:.0}",
+                            tr.state,
+                            c.state,
+                            c.hunger,
+                            c.thirst,
+                            c.fatigue,
+                            w.terrain.water_at(c.x, c.y) != Water::None,
+                            dist(c.x, c.y, c.tx, c.ty),
+                            c.speed_now
+                        ));
+                    }
+                }
+                tr.prev_state = tr.state;
+                tr.state = c.state;
+                tr.last_change = t;
+            }
+            // sharp spin while moving
+            let mut dh = (c.heading - tr.heading).rem_euclid(std::f32::consts::TAU);
+            if dh > std::f32::consts::PI {
+                dh = std::f32::consts::TAU - dh;
+            }
+            if c.speed_now > 8.0 && dh > 1.5 && c.lunge_t <= 0.0 {
+                spins[sp] += 1;
+            }
+            // impossible speed
+            let moved = dist(c.x, c.y, tr.x, tr.y);
+            if moved / DT > c.def().max_speed * 1.6 + 5.0 {
+                fast[sp] += 1;
+            }
+            // stuck while meant to be going somewhere
+            tr.hist.push_back((t, moved));
+            while tr.hist.front().map_or(false, |h| t - h.0 > 4.0) {
+                tr.hist.pop_front();
+            }
+            let recent: f32 = tr.hist.iter().map(|h| h.1).sum();
+            let goal_far = dist(c.x, c.y, c.tx, c.ty) > 60.0;
+            if matches!(c.state, State::Hunting | State::Fleeing | State::SeekingWater | State::Migrating | State::SeekingMate | State::TrackingHerd | State::TrackingBlood | State::Foraging)
+                && goal_far
+                && recent < 3.0
+                && tr.hist.len() >= 15
+            {
+                *stuck.entry((sp, format!("{:?}", c.state))).or_insert(0.0) += DT;
+            }
+            // in the sea
+            if w.terrain.biome_at(c.x, c.y) == Biome::Ocean {
+                ocean[sp] += DT;
+            }
+            // endless chase of one target
+            match (c.state == State::Hunting, c.target_id) {
+                (true, Some(tid)) => match tr.hunt {
+                    Some((id, since)) if id == tid => {
+                        if t - since > 45.0 {
+                            long_chase[sp] += 1;
+                            tr.hunt = Some((tid, t)); // count once per 45 s
+                        }
+                    }
+                    _ => tr.hunt = Some((tid, t)),
+                },
+                _ => tr.hunt = None,
+            }
+            if chased.contains_key(&c.id) {
+                if c.state == State::Sleeping {
+                    sleep_hunted[sp] += DT;
+                }
+                if matches!(c.state, State::Grazing | State::CalmGrazing | State::Drinking | State::Resting | State::Feeding) {
+                    graze_hunted[sp] += DT;
+                }
+            }
+            tr.x = c.x;
+            tr.y = c.y;
+            tr.heading = c.heading;
+        }
+        // bodies piled on top of each other (sampled once a second)
+        if step_i % 4 == 0 {
+            for c in &w.creatures {
+                w.creature_grid.query(c.x, c.y, c.radius() * 2.0, &mut near);
+                let r1 = c.radius();
+                let piled = near.iter().any(|&j| {
+                    let o = &w.creatures[j as usize];
+                    o.id != c.id && o.alive && dist(c.x, c.y, o.x, o.y) < 0.5 * (r1 + o.radius()) && c.state != State::Hunting && o.state != State::Hunting && o.sp == c.sp
+                });
+                if piled {
+                    overlap[c.sp] += 1.0;
+                }
+            }
+        }
+        tracks.retain(|id, _| w.get(*id).is_some());
+    }
+    let per_min = |v: f32, sp: usize| v / (alive_s[sp] / 60.0).max(1.0);
+    println!("Per species, per animal-minute (lower is better):");
+    println!("{:16} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}", "species", "changes", "spins", "piled%", "sea s", "fast", "chase45", "sleepChs", "grazeChs", "stuck s");
+    for sp in 0..n_sp {
+        let stuck_s: f32 = stuck.iter().filter(|((s, _), _)| *s == sp).map(|(_, v)| *v).sum();
+        println!(
+            "{:16} {:>8.2} {:>8.2} {:>8.2} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.2}",
+            SPECIES[sp].name,
+            per_min(changes[sp] as f32, sp),
+            per_min(spins[sp] as f32, sp),
+            overlap[sp] * 4.0 * DT / alive_s[sp].max(1.0) * 100.0,
+            per_min(ocean[sp], sp),
+            per_min(fast[sp] as f32, sp),
+            per_min(long_chase[sp] as f32, sp),
+            per_min(sleep_hunted[sp], sp),
+            per_min(graze_hunted[sp], sp),
+            per_min(stuck_s, sp)
+        );
+    }
+    let mut f: Vec<_> = flips.into_iter().collect();
+    f.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("Most frequent flip-flops (A->B->A within 3 s), per animal-minute:");
+    for ((sp, pair), n) in f.iter().take(14) {
+        println!("  {:16} {:32} {:.3}", SPECIES[*sp].name, pair, per_min(*n as f32, *sp));
+    }
+    for e in &examples {
+        println!("  example: {}", e);
+    }
+    let mut s: Vec<_> = stuck.into_iter().collect();
+    s.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    println!("Stuck (not moving though its goal is far), seconds per animal-minute:");
+    for ((sp, st), v) in s.iter().take(10) {
+        println!("  {:16} {:20} {:.3}", SPECIES[*sp].name, st, per_min(*v, *sp));
+    }
+}

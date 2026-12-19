@@ -1,0 +1,869 @@
+# Isla Mesozoica - mechanics sheet
+
+> **Update (round 5):** the person added the **complete original**, `isla_mesozoica_ecological_simulator (1).html`
+> (3769 lines, sha256 dffe313c..., evidence ev_c291e052...). Values taken from it are cited below as
+> **F-L<line>**. Older citations (plain `L<line>`) refer to the excerpt read first.
+
+## From the full original (round 5)
+| value | number | source |
+|---|---|---|
+| Season year | 12 days: Bloom, High Wet, Dry Migration, Early Rains, 3 days each | F-L337-343, F-L642-646 |
+| Regrowth by season | Bloom 1.35, High Wet 1.25, Dry Migration 0.72, Early Rains 1.18 | F-L339-342 |
+| Regrowth by weather | Monsoon x1.35, Dry x0.68 | F-L1438 |
+| Weather changes | every 32-76 s. Dry Migration: dry 62%, else mild. Otherwise monsoon < rainBias, dry < rainBias + 0.14, else mild | F-L1421-1435 |
+| Rain bias | Bloom 0.25, High Wet 0.65, Dry Migration 0.05, Early Rains 0.45 | F-L339-342 |
+| First weather change | after 38 s | F-L570 |
+| Thirst by weather | Dry x1.24, Monsoon x0.78 | F-L1606 |
+| Sight in monsoon | x0.85 | F-L1672 |
+| Breeding seasons | never in Dry Migration; own seasons; below minPop also Early Rains / Bloom | F-L657-670 |
+| Clutch | clutchSize, +1 when below minPop | F-L1916-1917 |
+| Incubation | 36 + 0.9 x base radius s (x2.4 life scale here) | F-L1927 |
+| Mother cooldown | 46 s (24 below minPop), x2.4 here | F-L1931 |
+| Father cooldown | 44 s (22 below minPop), x2.4 here | F-L2003 |
+| Old age | past lifespan, death chance (0.015 + 0.04 x excess/160) per s (excess x2.4 here) | F-L1636-1642 |
+| Attack damage | T. rex 92, Baryonyx 44 (x1.15 in a river), Deinonychus 26, x(0.65 + 0.35 growth); then x Strength here | F-L2105-2107 |
+| Attack cooldown | T. rex 1.25 s, others 0.92 s | F-L2111 |
+| Attack reach | own radius + prey radius + 18 | F-L2097 |
+| Bleeding | Deinonychus bites bleed 6.5 s at 2.4 HP/s; speed x0.78; no healing | F-L1594-1597, F-L2109, F-L1769 |
+| Ankylosaurus tail club | 48 damage (x Strength here) and a 14 s fracture (speed x0.62) | F-L1803-1817, F-L1768 |
+| Kill bonus | +30 hunger at the kill | F-L2112-2114 |
+| Stalk / burst | stalk unaware prey beyond 235 at 0.72 speed; sprint x1.18 (T. rex x1.16) once prey is aware or within 235 | F-L2116-2126 |
+| Deinonychus flanking | aim at prey + 0.45 x velocity -/+ 0.22 x the gap sideways (alternating) beyond 85 | F-L2127-2134 |
+| Pack target | shared by the pack; dropped beyond 1050 from the pack (1300 here) | F-L2079-2090, F-L1367-1373 |
+| Prey lists | T. rex: plant-eaters (healthy adult Brachiosaurus excepted), Oviraptor only below 32 hunger. Deinonychus: Dryosaurus, Parasaurolophus, Oviraptor, young Ankylosaurus. Baryonyx: Dryosaurus, Parasaurolophus, Oviraptor | F-L1710-1721 |
+| Spare scarce prey | at minPop unless hunger < 34 (original: Oviraptor and Ankylosaurus only; here any species, at up to 1.15 x minPop) | F-L1724-1727 |
+| Hunting appetite | carnivores hunt below 78 hunger (here Deinonychus only; others below 60) | F-L1685 |
+| Scent tracking | T. rex 3800, Deinonychus 2600 (x Alertness here, x2 when very hungry) | F-L2148-2149 |
+| Group split | pods over 5, herds over 9, drifts over 10, packs over 6 split in two | F-L1311-1323, F-L1360-1365 |
+| Group names | Herd I-XVI, Drift A-P, Pod n, Pack Alpha-Kappa | F-L455-457 |
+| Overlays | Actions, Scent, Herds, Territories, Canopy | F-L128-134, F-L599-605 |
+
+### Deinonychus behaviour (round 5; built from the rules above)
+- **Opportunistic**: peckish below 78 hunger. When not truly hungry (60+), a target only counts if its
+  "opportunity" is at least 200. Opportunity adds: young +220, elder +120, hurt +200, bleeding +260,
+  distracted (drinking, grazing, resting, courting) +150, straying 250+ from its herd or alone +250. It
+  subtracts 350 if the prey is alert.
+- **Solo or pack**: alone it takes only prey up to 100 max HP (Dryosaurus, Oviraptor, the young). Big
+  prey always calls the pack. Otherwise it calls the pack 15% of the time, or 45% when hungry (log entry
+  plus a hunting call). In a pack hunt, members with id % 3 = 1 or 2 circle 220 out at +/-1.2 rad while
+  the third drives straight in; at the rush they use the original flanking intercept.
+- **Patient**: stalks unaware prey at 0.45 speed (downwind stealth) or 0.72. If the prey spots it
+  beyond 235, it **lies in wait** in the nearest cover (within 160) for 40 + 3 x Intelligence s until
+  the herd settles, then resumes. Prey notice it at x0.4 range in cover (x0.7 in the open). Stealth
+  chance = Intelligence/10 x 0.9 + 0.25.
+- Chase time counts only during the rush (limit 18 + 3 x Aggression s).
+
+### Round 6: fatigue and sleep, fish and crabs, realism
+| value | number | source |
+|---|---|---|
+| Fatigue gain | (0.28 + 0.85 x speed fraction)/s while active | F-L1616 |
+| Fatigue recovery | sleeping -5.2/s, resting or brooding -2.4/s | F-L1611-1614 |
+| Starting fatigue | random 0-26 | F-L1159 |
+| Sleep | when fatigue > 74, for 14-28 s | F-L2327-2331 |
+| Rest | when fatigue > 46, chance 0.03/s, for 8-18 s | F-L2332-2336 |
+| Exhausted | fatigue > 82: speed x0.78 | F-L1770 |
+| Danger wakes | sleep and rest end when a threat appears | F-L1786-1788 |
+| Sentry | herd on alert: 25% of members stand sentry | F-L2348-2350 |
+| Resting Baryonyx | lies in ambush in the water | F-L2335 |
+| Fish | in rivers and lakes; regrow twice as fast as plants (1.45 vs 0.72); x1.8 below 20% stock | F-L937-956, F-L1442 |
+| Crabs | on half of the coast | F-L946-948 |
+| Baryonyx fishing | nearest fish or crab within 1350 unless prey within 190; eating also quenches thirst | F-L2042-2076 |
+| Oviraptor | also eats crabs (never fish) | F-L2214-2221 |
+| Crowd-aware grazing | plants with another grazer within 48 are less attractive | F-L2289-2293 |
+| Young carnivores | below 0.72 growth and 55 hunger, snap up insects and small prey | F-L2142-2146 |
+
+Added for realism (estimated):
+- Fatigue gain is x3 the original, shaped by the day. Most species tire x2 at night and x0.6 by day,
+  so they sleep at night. Deinonychus tire x1.8 at midday and x0.7 otherwise, so they hunt at dawn,
+  dusk and night.
+- Sleeping burns x0.55 hunger, resting or sentry x0.75.
+- Sleepers notice danger at x0.35 range; sentries at x1.25. Hunters rate a sleeping target +220
+  opportunity and an exhausted one +100.
+- Herds sleep in shifts: in a herd of 3 or more, at least a quarter stay awake as sentries.
+- A Baryonyx lying in wait in the water is as hidden as one in cover (notice x0.4).
+- Dry Migration (or dry weather): relocating herds score +900 for permanent water within 1200 and
+  -400 without, so they trek to the rivers, where Baryonyx wait.
+- `--soak 40`: every species stayed above its minPop (Dryosaurus 90, Parasaurolophus 87, Ankylosaurus
+  51, Brachiosaurus 24, Oviraptor 50, Deinonychus 55, Baryonyx 34, T. rex 10). The run had about 5,500
+  naps, 3,500 food from fish and crabs, 312 stampedes and 124 kills.
+
+### Round 7: no population caps (the person's request)
+The original's maxPop values are gone; nothing stops a species growing. Numbers are set by the island
+instead (density-dependent breeding, all estimated):
+- **Crowding**: a breeding male needs few of his own kind nearby. Within 1500 (1600 for predators): at
+  most 11 for herd species, 4 for solitary ones, 7 for Deinonychus. A herd alone is fine; herds packed
+  together stop breeding.
+- **Plant food**: grazers need 55 plant food per mouth within 500. Brachiosaurus need 40 tree foliage per
+  browser within 600. Oviraptor (omnivores) only need hunger above 60.
+- **Prey**: predators must be well fed (Deinonychus above 82, Baryonyx 68, T. rex 60) and have enough
+  prey in their territory. Deinonychus need 3 prey per raptor within 2200, T. rex 6 per rex within 3200.
+- Mothers must be above 52 hunger.
+- **Plant regrowth** halved to 0.06/s (`PLANT_REGROW`), so grazing pressure, not a cap, limits
+  plant-eaters, and overgrazing shows sooner.
+- minPop still matters as the original uses it: extra eggs and shorter cooldowns when scarce, sparing
+  scarce prey, and creatures washing ashore.
+- The census shows plain counts; the bar compares each species with the most numerous one.
+- `--soak 100`, day 100: Dryosaurus 148, Parasaurolophus 172, Ankylosaurus 42, Brachiosaurus 22, Oviraptor
+  24, Deinonychus 58, Baryonyx 26, T. rex 32 (524 animals, against 220 at the start). Plant-eaters
+  plateau; predators follow their prey.
+
+Fixed: a crash on the Fearsomeness tooltip (it asked for a 7th stored stat), and a crash when a herd's
+sleep count briefly exceeded its size.
+
+### Round 8: finishing the job, injuries, memory, phobias, kills, blood (asked for; all estimated)
+- **Commitment.** A hunter that draws blood marks that prey (`committed_to`) and keeps after it: its
+  chase limit grows by 10 + 2 x Intelligence s (15 more once the prey is under 30% health), it follows
+  out to 3x its sight, and it doesn't stalk, lie in wait or sleep until the prey dies or it gives up.
+  It breaks off when hurt below 22% + 2% per Intelligence point of its health (45% + 2.5% per point
+  against an adult Ankylosaurus or grown Brachiosaurus, which hit back), unless Aggression is 9+ (or 7+
+  with Intelligence under 4). Timid hunters (Aggression under 4) sometimes bite only to intimidate.
+- **Carnivore intelligence** (all scale with Intelligence): it leads moving prey by 0.2 + 0.05 x Int s,
+  avoids prey that outruns it (score -8 x speed gap x Int/10), prefers prey that is wading or labouring
+  uphill (+80 x Int), and a clever hunter (Int 5+) shadows bleeding prey at 140 until it weakens.
+  Experience adds +4% damage per kill of that species (up to +40%) and +30 to its choice score.
+- **Injuries.** Every bite, counter-blow, mob strike and about one shove in four wounds the animal:
+  minor (60-150 s, x0.9 speed, bleeds 2-4 s) or serious (300-600 s, x0.75 speed, x0.85 attack, bleeds
+  6-12 s). A broken leg (chance (1.5% + 6% x severity) x the attacker's weight ratio, up to 4) lasts
+  400-900 s at x0.35 speed and x0.7 attack, then mends 60% of the time or leaves a lifelong limp (x0.8).
+  Rare and permanent: losing an eye (x0.65 sight; both: blind, x0.15 sight, x0.6 attack) and losing a
+  limb (x0.6 speed, x0.8 attack). Sleep and rest heal wounds twice as fast. Wounds from shoves and
+  mobbing can bleed but never bleed an animal to death.
+- **Bleeding and blood trails.** Bleeding costs 2.4 health/s and drips blood every 0.35 s on the move
+  (1.2 s standing). Drops dry and fade over 90 s (2.5x faster in the monsoon). A hungry carnivore that
+  smells fresh blood (within sight x (1 + 0.08 x Alertness), under 60 s old) follows the trail.
+- **Memory.** Each animal remembers one meadow, watering place, fishing spot and hunting ground (where it
+  last ate, drank, fished or killed). Within 400 of a known place of that kind it eats, drinks and fishes
+  3% better per use (up to +30%), and with nothing in sight it heads back there.
+- **Phobias.** Losing to a species (driven off, bitten, beaten in a shove) counts a loss; after
+  3 + Aggression/2 losses it fears that species: it keeps away from them (wary range x1.8) and won't hunt
+  them. Never of its own kind.
+- **Kills.** Each carnivore counts its kills by species; the panel lists them and the log numbers them.
+- **Mobbing.** Herd animals only charge a predator that is hunting them or on top of them; a struck
+  predator (unless Aggression 9+ and above half health) backs off for 6 s and drops that hunt.
+- **Sleep.** A hunter stays awake only while the prey it marked is alive and near; a stale mark is
+  forgotten. A worn-out carnivore (fatigue over 88, not starving, no blood drawn) sleeps before a new hunt;
+  a T. rex sleeps before tracking another herd when fatigue is over 78, and in the breeding season looks
+  for a mate before tracking (hunger under 55 instead of 72).
+- `--soak 80`, day 80: Dryosaurus 161, Parasaurolophus 194, Ankylosaurus 48, Brachiosaurus 37, Oviraptor
+  20, Deinonychus 36, Baryonyx 23, T. rex 14 (533 animals). Predators dip and recover with their prey.
+
+### Map art, sounds, Deinonychus look (round 8)
+- Zoomed in (above x0.22, fading in to x0.42), the ground gets pixel-art tiles 110 units across from the
+  person's sprite pack: grass on plains (dry grass in the dry season), leafy and flowered tiles in the
+  jungle, sand on the coast, stone and dirt on hills, volcanic rock on peaks. Each tile fades where its
+  neighbours are another biome, so the painted blend still shapes the edges; rivers and lakes stay painted.
+- Trees (above x0.25) are sprites: rainforest giants in the jungle, palms on coasts and plains, small dark
+  trees on hills, dulled when browsed. Undergrowth is fern clumps; food plants are plant sprites sized by
+  the food left and browned by weak roots. Rocks, mushrooms and flowers are scattered as scenery.
+- Dinosaur voices use the person's recordings, pitched per species (Dryosaurus x1.8 ... T. rex x0.72);
+  calls and roars play their call, alarms a higher grunt, temper a growl; at most 3 a frame, one per
+  species every 0.6 s, louder near the middle of the view and when zoomed in. Footfalls are synthesised:
+  light, medium or heavy stomps by body size, splashy in water, one per half stride for up to 4 nearby
+  walkers. X turns sound off and on. No sound in pictures or tests.
+- Deinonychus are now near-black with bold stripes, yellow slit eyes, a quill crest and brow ridges,
+  feathered arms (spread when hunting), sickle claws on both feet, a feather-fan tail, and bared teeth on
+  the hunt. Injuries show: gashes, drips while bleeding, an X for a lost eye, a stump for a lost limb and a
+  limp.
+
+### Round 9: saving, blended ground, sound that plays, ambience (asked for; estimated)
+- **Save and load.** F6 (or the Save button) writes the whole island to `isla_save.bin` beside the game's
+  program: every animal with its stats, injuries, memories, phobias and kills, herds, plants and their
+  vigour, trees, nests, carcasses, blood, names, bookmarks, the log, the clock, season and weather, plus the
+  camera, selection and speed. F9 (or Load) brings it back. The file is written to a temporary name first,
+  so a failed save never spoils the last good one; a save from another version is refused with a message.
+  About 3.5 MB.
+- **Blended ground.** Each pixel-art ground tile is re-made with a soft, wobbly rim that fades out over its
+  outer half; tiles are drawn 1.7x their 110-unit grid cell, nudged up to a fifth of a tile off the grid and
+  mirrored at random, so neighbours overlap and melt into one surface with no seams. Lake colour and water
+  depth are smoothed too, so a river running through a lake no longer shows as a stepped line.
+- **Sound now plays.** The build had the game library's sound switched off, so nothing could be heard;
+  it is on now. Everything is made at 44.1 kHz.
+- **Voices** (the person's recordings): calls, roars (T. rex and Baryonyx on the hunt and at a kill), alarm
+  grunts, growls while biting or shoving, courtship calls; and every 2-4.5 s a random animal in view calls,
+  grunts or growls. Loudness by species (T. rex and Brachiosaurus 1.0 ... Dryosaurus 0.55); giants are heard
+  from further off screen (2.2x) than others (1.4x).
+- **Footfalls by body and pace.** Four body classes by radius: small runners (under 9: patter), raptors
+  (9-12.5: thud with claw scrape), heavy (12.5-19: deep thud) and giants (19+: a long sub-bass stomp
+  with a ground rumble, with harmonics so it carries on small speakers). One footfall each time a foot comes
+  down, so the rhythm follows walking speed; above 62% of top speed a running take is used (shorter,
+  harder, brighter). Volume = body weight (0.22 / 0.32 / 0.6 / 1.0) x (0.45 + 0.75 x pace) x nearness.
+  In water the step splashes. Up to 6 footfalls a frame, loudest first.
+- **Ambience by biome and time.** Seven 8-second loops made by the program, mixed from 24 points sampled
+  across the view: wind (hills, open plains and coast; stronger zoomed out and in the dry season),
+  cicadas (jungle and plains by day), birdsong (jungle by day, busiest in the morning), crickets (night),
+  surf (coast), running water (rivers and lakes in view) and rain (monsoon, which quietens insects and
+  birds). Volumes glide over about a second as the view moves.
+
+### Round 24: legs hidden, Velociraptor crashes fixed (asked for; all estimated)
+- **Legs and arms are hidden** in the parts art (`SHOW_LIMBS = false` in render.rs brings the painted ones
+  back). Each animal shows only its head, torso, tail and, for long necks, its neck. The drawn shapes (R)
+  keep their legs.
+- **Why Velociraptors kept crashing.** In the last 1200-day test they averaged 14.5 and spent 171 days below
+  6. The deaths were wounds 121, starvation 113 and killed by prey 64, and they laid only 151 clutches.
+  - Small prey standing its ground can't take a hunter below 20%, but the bleeding its blows left could
+    still kill a 48-health raptor. Now that bleeding stops before 12% health, as it does after mobbing.
+  - A pack of up to 8 sharing one kill left each raptor hungry. Each mouthful now fills a Velociraptor
+    1.4x as much, since a Dryosaurus is a big meal for an animal that size.
+  - Grown Ankylosaurus and Brachiosaurus lunged at any hunting predator within reach. Now they lunge only at
+    one coming for them, or right beside them. This applies to every hunter.
+  - The island-wide prey check counted every hunter's appetite against them. Velociraptors live on small
+    game, so they now keep breeding down to 1.3 prey per hunter (others 1.5).
+  - minPop rose from 12 to 16, so hunters spare them sooner and they recover sooner.
+- **1200-day test** (`--soak 1200`):
+
+  | Species | Average | Range | Days below 6 |
+  |---|---|---|---|
+  | Velociraptor | 38 (was 14.5) | 4-95 | 15 (was 171) |
+  | Utahraptor | 17.8 | 2-41 | |
+  | Dryosaurus | 36 | 6-79 | |
+  | Psittacosaurus | 51 | 7-146 | |
+
+  - Old age is now the commonest Velociraptor death (267).
+  - Stronger feeding (x1.8 and 1.3 → 1.1) was tried first. Velociraptors then peaked at 124 and Utahraptor
+    fell to an average of 11, so it was eased back.
+  - T. rex averaged 10 in this run (15.7 in the one before) and Utahraptor spent 168 days below 6; both
+    still recover.
+
+### Round 23: Utahraptor parts, painted legs and textured necks (asked for; art only)
+- **Utahraptor** now uses the person's `utahraptor.png` (heads, torsos and tails, four versions each).
+  `tools/cut_parts.ps1` cuts it at full size into `assets/sprites/dino_parts_utah.png` as parts row 11. All
+  12 species are now drawn from parts.
+- **Legs and arms are painted, not taken from the sheets.** Each limb has a dark outline, a muscled upper
+  leg tapering to the lower leg, a lighter highlight, and a foot with pale claws. It is coloured from the
+  animal's torso (lifted x1.3, since the torso's average takes in its dark stripes) and steps in time with
+  its walk.
+  - Two-legged animals: hind legs out and back, short arms held forward. The arms are feathered on Oviraptor
+    and the raptors, and raptors and Troodon carry the raised sickle claw.
+  - Four-legged animals (Parasaurolophus, Ankylosaurus, Brachiosaurus) stand over their legs, so only short,
+    thick lower legs with 4 claws show.
+  - Lengths and thicknesses per species are in body radii (`leg_style` in render.rs). For example, T. rex
+    has hind legs 0.95 long and 0.42 thick, with arms only 0.26 long.
+- **Long necks are textured** (Brachiosaurus above all): the neck tapers from 42% of the torso's width at the
+  shoulders to 22% at the head. It has a dark outline, a shaded underside, curved skin folds across it, a
+  lighter ridge down the back and mottled spots.
+
+### Round 22: no more one-bite bush hopping, prey keep clear of hunters, kill records for all, parts art (asked for; all estimated)
+- **Why grazers hopped from bush to bush.** A plant was chosen once it had 4 food on it. An animal only kept
+  eating while the plant had over 20% of its fill. So a plant between the two got one bite, was dropped, and
+  the next plant along got the same treatment; among stripped bushes animals starved this way.
+  - Now a plant is only worth walking to with a quarter of its fill left (a tenth when hunger < 35, and at
+    least 4 food).
+  - Once there, the animal eats until only 8% is left (at least 2).
+  - Brachiosaurus trees work the same way (walk to one with 25% or 10% of its foliage; browse down to 8%).
+- **Keeping clear of hunters it can see** (plant-eaters, Oviraptor and Troodon, when not fleeing or fighting).
+  - Each hunter it can actually see (hills, foliage and boulders hide them), within its sight, gets a berth
+    of 140 + 4 x the hunter's radius.
+  - The berth is x1.3 for a hunter that is up and about (not sleeping, resting or eating) and x1.4 for one
+    it has learned to fear. Grown Ankylosaurus and Brachiosaurus only mind T. rex; hatchling hunters
+    (under 40% grown) are ignored.
+  - Plants inside 1.3 x a berth lose 60 + 0.3 per unit inside from their score (x0.3 when hunger < 22).
+  - On the move, a path that would pass inside a berth bends to the far side of the hunter (berth + 40
+    clear). A goal inside a berth is approached only to its edge unless hunger or thirst is below 22.
+- **Kill record for every animal** in the creature panel: its kills by species ("none yet" if none).
+  - Plant-eaters' kills while standing their ground now count on the record too.
+  - It also shows how many hunters it has driven off, by mobbing or standing its ground until the hunter
+    breaks away.
+- **Parts art** from the person's newmodelparts.png. `tools/cut_parts.ps1` cuts out the 220 parts
+  (11 species x head, torso, forelimb, hindlimb, tail x 4 versions) into `assets/sprites/dino_parts.png`.
+  - Each animal is put together from its parts: the torso spans the body length, and all parts keep the
+    sheet's proportions (heads at x0.78, legs at x0.8).
+  - The tail is tucked under the back and swings ±0.16 rad while walking. Hips sit at the torso's sides
+    with feet out and back, swinging in step. Long necks are drawn as a band in the torso's colour, and
+    the head goes in front, snout forward.
+  - Versions are inherited through the animal's look: torso by pattern, head by crest, tail by tail length,
+    legs by pattern + spikes.
+  - Utahraptor isn't on the sheet and keeps its drawn shapes. Far-off animals stay as simple silhouettes.
+  - R switches between the parts art and the drawn shapes. The drawing code from before is kept, and a copy
+    is in `backup/art-before-model-parts/`.
+
+### Round 21: Velociraptor and Psittacosaurus (asked for; all estimated)
+- **Velociraptor** (radius 6, top speed 122, the fastest animal on the island; health 48; bite 17).
+  - Lives: hunger 0.115/s, lifespan 920, grows up in 70, clutches of 2 in Bloom and Early Rains. Prefers
+    plains, coast and jungle. Five packs of 4 at the start.
+  - Packs work like Deinonychus packs but tighter: they split only above 8. A pack calls a hunt for any
+    prey over 45 health, and otherwise with a 75% chance when hungry (40% when not).
+  - Prey: Dryosaurus, Psittacosaurus, Oviraptor and Troodon; the young (under 45% grown) of other
+    plant-eaters, except Ankylosaurus and Brachiosaurus. A pack on the hunt also takes a Parasaurolophus
+    when hungry (< 45) or the Parasaurolophus is hurt (< 60% health).
+  - It keeps away from every bigger hunter.
+  - Breeds when fed (hunger > 62) and with 2 prey per raptor within 2000. Other hunters there count as
+    0.2 of a rival each, because they share its small game.
+- **Psittacosaurus** (radius 6.5, speed 60, health 50).
+  - Lives: hunger 0.26/s, lifespan 760, grows up in 50. Clutches of 4 in Bloom, High Wet and Early Rains.
+    Seven troops of 6 at the start, in jungle and river country; troops split above 8.
+  - Foraging: it prefers the low plants of jungle and river margins (+18 to their score, -15 on plains,
+    +10 under cover).
+  - **Freeze**: in cover, when a hunter is about but hasn't singled it out (not hunting it within 220),
+    and is still more than 110 away, it goes stock-still (state "Frozen still in cover"). A frozen animal
+    in cover is seen only within 30% of a hunter's sight (others in cover: 50%). It won't freeze for a
+    hunter that is merely in view when hunger < 30 or thirst < 25.
+  - **Scatter**: once flushed, each bolts at its own angle, up to 75° either side of straight away, instead
+    of running with the troop.
+  - **Confusion**: a hunter chasing a scattering Psittacosaurus with 2 or more others bolting within 170 of
+    it may lose its mark, at (0.55 - 0.035 x Intelligence) a second, +10% for each extra one up to 6. It
+    then pauses 1.2 s before picking another. This doesn't happen once it has drawn blood, or at biting
+    range.
+- **Island-wide food check for breeding**: ground plant food on the whole island is divided by the grazing
+  mouths (every plant-eater but Brachiosaurus, weighted by size), every 2 s.
+  - Psittacosaurus breed only while it is at least 520; Dryosaurus, Parasaurolophus and Ankylosaurus at
+    least 480; Oviraptor and Troodon (also well fed) at least 480. This is as well as the meadow check.
+  - This stops herds moving to fresh meadows and breeding on while the whole island is grazed bare (the
+    cause of the long boom-and-bust swings). It starts near 1000.
+  - `--soak` prints it as food/mouth.
+- **Island-wide prey check for hunters**: huntable animals on the whole island (everything but hunters and
+  grown Ankylosaurus and Brachiosaurus) are divided by the hunters, each weighted by appetite (Baryonyx at
+  half, as they mostly fish).
+  - Hunters breed only while this is at least 1.5. A new island starts near 2.2.
+  - Without it, each kind counted only its own rivals. In a 480-day test T. rex reached 44, Baryonyx 63 and
+    Deinonychus 49 together, and held Dryosaurus at 2-3 for 300 days.
+  - Baryonyx now also need 2 huntable animals per Baryonyx within 2400 to breed.
+- **Island-wide foliage check for Brachiosaurus**: tree foliage on the island per Brachiosaurus (weighted by
+  size). Pods breed only while it is at least 1200; a new island starts near 2500. Without it, the
+  long-lived giants reached 92.
+- `--soak` prints all three island measures each day (food/mouth, prey/hunter, foliage/brach).
+- **A scarce species can always rebuild**:
+  - Below its minimum population it skips all the island-wide checks.
+  - Below a quarter of its minimum, a small group washes ashore with a 25% chance each day, even if a pair
+    is left: four for herd, troop and pack species, a male and a female for solitary ones. They arrive as
+    young adults, hungry, at 80% health.
+  - (Two lone survivors that never met had kept Psittacosaurus at 1-2 for over 500 days.)
+- **Troodon keep apart**: a Troodon breeds only with no more than 2 others within 1500 (other solitary
+  kinds: 4). Being fed was its only condition before, which let it lay 951 clutches and reach about 100.
+- **1200-day test** (`--soak 1200`, seed 20261217, with all of the above). Every species lasted the whole
+  run, with no long spells near extinction. Ranges over the run (sampled every 40 days):
+
+  | Species | Range |
+  |---|---|
+  | Dryosaurus | 8-65 |
+  | Parasaurolophus | 12-64 |
+  | Ankylosaurus | 6-59 |
+  | Brachiosaurus | 15-42 |
+  | Oviraptor | 6-52 |
+  | Deinonychus | 7-46 |
+  | Baryonyx | 6-38 |
+  | T. rex | 2-39 |
+  | Utahraptor | 12-51 |
+  | Troodon | 5-31 |
+  | Velociraptor | 2-40 |
+  | Psittacosaurus | 13-158 |
+
+  - Populations still rise and fall: prey and hunters swing out of step over roughly 100-200 days. But
+    every crash recovers.
+  - Ankylosaurus drifted down over the run, from about 50 to 6-16.
+  - The earlier attempts collapsed. Before the island-wide prey check, Dryosaurus sat at 2-3 for 300 days;
+    before the rebuild rules, Psittacosaurus sat at 1-2 for 500 days.
+- **Bleeding scales with body size**: 2.4 health a second x (max health / 120), between 0.4 and 1. Small
+  animals no longer bleed out from scratches.
+
+### Round 20: no more nibbling squabbles (asked for; all estimated)
+- **Why T. rexes were nibbling.** A temper shove can't take its victim below 15% of its health. A rex
+  shoved a neighbour, broke its leg and dozed off beside it. The crippled victim couldn't get away, so
+  each time the rex woke its temper rose again. Every new shove was then clipped by the 15% floor to a
+  tiny amount of damage. This repeated until old age.
+- **The fix:**
+  - A neighbour below 40% health, slowed by a serious wound, broken leg, limp or lost limb
+    (injury speed < 0.7), or fleeing, no longer raises anyone's temper.
+  - An animal that is itself below 40% health or crippled doesn't get irate either, and it never hits
+    back after a shove; it flees for 8 s instead (was 5 s).
+  - After a shove the shover turns and walks about 320 units away (10 s), not standing over the other.
+  - Whether a weak animal gets eaten is decided by hunger and hunting, not temper.
+- `--soak 90`: shoves fell from 2443 to 1911.
+  - Day 90 census: T. rex 26 (was 12), Deinonychus 27, Utahraptor 6 (lowest 3), Dryosaurus 212,
+    Parasaurolophus 198, Ankylosaurus 50, Brachiosaurus 43, Oviraptor 108, Baryonyx 50, Troodon 60.
+  - Utahraptor ran low in this run, possibly from more T. rexes competing for the same prey.
+
+### Round 19: standing ground remade, full-strength temper, longer lives (asked for; all estimated)
+- **Standing its ground** (state Defending): the animal holds its place and turns to face the nearest
+  threat. No more side-stepping. When that threat attacks (it is hunting or duelling, or it comes within
+  touching distance + 14), the animal lunges at it. The lunge reaches its own radius x1.8 + the foe's
+  radius + 35.
+  - In contact it strikes once every 1.2 s, and only one blow at a time lands on a predator (0.45 s
+    gap).
+  - Armoured and giant defenders strike for 55% of their bite and can kill. Other plant-eaters strike for
+    40% and can't take a hunter below 20% health.
+  - A hunter knocked below 50% health (Aggression < 9), or below 30% health whatever its Aggression,
+    breaks off for 6 s. It is then let go: a fleeing hunter is not chased.
+  - The animal keeps standing until the threat dies, leaves its line of sight, or its own nerve fails.
+- **Temper at full strength**: an irate shove now does the animal's full attack damage (it was 25%). The
+  floor is 15% of the victim's health (was 25%). Prey that defends now counters a hunter's bite with its
+  full attack (was half).
+- **Herding**:
+  - Migrating members close in 58% of the way when > 200 from their slot, 42% when > 90, 35% otherwise.
+  - Calm grazers close in 45% when > 160, 22% when > 60.
+  - Slot scatter is ±35 (most ±110).
+  - Foraging plant-eaters pay 0.05 per unit for food far from the herd (was 0.03).
+- **Predators on predators** (never Troodon, never their own pack):
+  - At hunger < 20 (desperate): any predator no more fearsome than x1.1 itself and no more than 1.2x its
+    size.
+  - At hunger < 45: another species that is weak or smaller (< 0.85x) and less fearsome.
+  - At hunger < 40: its own species if weak and less fearsome.
+- **Commitment**:
+  - A defender keeps standing until health < 35% or panic ≥ 70.
+  - A fleeing animal keeps fleeing for at least 1 s.
+  - A hunter that loses sight has a 2 s grace: stalkers and hunters keep their state, ambushers hold
+    their place.
+  - Wary range is x0.6 while drinking, eating or grazing, so a meal isn't dropped for a distant shape.
+- **Armoured prey**:
+  - Hunters quit an adult Ankylosaurus or grown Brachiosaurus below (45% + 2.5% x Intelligence) health.
+  - Only Aggression ≥ 9.6 fights on regardless (≥ 9 for other prey).
+  - Raptor packs attack an adult Ankylosaurus only with Aggression ≥ 8.
+- **Lifespans x1.5** (LIFESPAN_BOOST), and the breeding age limit with it. Growth is unchanged. The
+  self-test measures a mean lifespan of 1.44 real hours at x1.
+- **Balance check** (`--soak 90`). At day 90: Dryosaurus 92, Parasaurolophus 174, Ankylosaurus 44,
+  Brachiosaurus 42, Oviraptor 60, Deinonychus 38, Baryonyx 47, T. rex 12, Utahraptor 29, Troodon 81.
+  - 259 kills, 872 births.
+  - Main deaths: Brachiosaurus starvation 22, Parasaurolophus starvation 16, Deinonychus starvation 16.
+    Only 13 hunters were killed by their prey.
+  - An earlier version, with stronger defender blows that also hit fleeing hunters, killed 35+
+    raptors and 12 T. rex and left 2 T. rex alive.
+
+### Round 18: speed-ups, food-or-water dithering fixed
+- **Food or water**: an animal that has set off for a meal (feeding, grazing, fishing, raiding a nest, or
+  walking to a carcass) finishes it unless its thirst falls to 18 or below; one heading for water keeps
+  going until it drinks unless its hunger falls to 12 or below. Before, a hungry, thirsty animal could
+  flip between a carcass and the water every few seconds as its hunger crossed 40.
+- **Performance** (measured with `--bench`, which now also reports the slowest frame and step and splits
+  a step into its parts): head counts and "who is hunting whom" are worked out once a step instead of by
+  scanning every animal for every check (these grew with the square of the population); a rival at a
+  carcass is looked for nearby only; a calm animal does its full look-round for danger every third step
+  (still about 20 times a second at normal speed; alert, fleeing or fighting animals look every step); an
+  animal already grazing checks only the plant at its mouth. A step with about 340-375 animals takes
+  about 0.8-1.0 ms, three-quarters of it in the animals' own decisions.
+
+### Round 17: predators turn on each other, harsher wounds you can see, hungrier island (asked for; all estimated)
+- **The T. rex stand-off**: two duelling rexes were held apart by their habit of steering 1,300 apart,
+  so they stared each other down until both starved. Duellists now close in, and a duellist with hunger
+  under 22 breaks off to hunt.
+- **Predators eat their own and turn on each other**: a carnivore eats a carcass of its own species when
+  its hunger is under 40. A hungry predator (under 30) will hunt another predator - of any species,
+  including its own, but never a pack-mate - if that one is weakened (under half health, a serious wound,
+  a broken leg or a lost limb), less fearsome than itself and not much bigger.
+- **Carcasses rot faster**: 0.14 meat a second (was 0.08), gone after 7 minutes (was 10).
+- **Wounds cost stats, and you can see it**: minor wound -1 Strength and Agility; serious -2 Strength and
+  Agility, -1 Hardiness; broken leg -4 Agility; limp -2 Agility; lost limb -2 Strength, -3 Agility; each
+  lost eye -2.5 Alertness; below 40% health -1 Strength and Agility. The panel's stat bars show what age
+  took (brown) and what wounds take now (red), the number turns red, and the tooltip names the wounds.
+  Maximum health still uses the unwounded Hardiness.
+- **Harsher wound effects** on top of the stat losses: speed - minor x0.75, serious x0.5, broken leg
+  x0.22, limp x0.6, lost limb x0.4; attack - minor x0.85, serious x0.6, broken leg x0.5, limp x0.8, lost
+  limb x0.6, one eye x0.8, blind x0.45. To keep the hunters alive (raptors fell to 4 otherwise), wounds
+  heal sooner: minor 40-90 s (was 60-150), serious 150-300 s (was 300-600).
+- **Fearsomeness falls with health**: (Hardiness + Strength) / 2, from the wounded stats, x (0.55 + 0.45
+  x health fraction). A weakened animal is an inviting target. Body size uses the stats it was born with,
+  so wounds and age never make it look smaller.
+- **Deinonychus**: top speed 94 (original 82), bite 34 (original 26), packs split above 7 (original 6;
+  9 starved them), breed above hunger 64, and even a pair goes for a Brachiosaurus cut off from its pod
+  (+250) unless starving.
+- **Hunger**: everyone 15% hungrier than the original rates (30% was tried and starved the island);
+  Oviraptor x3 (0.39). Oviraptor now graze plants at full rate and raid nests only when properly hungry
+  (under 60).
+- **Eating shows**: blood flies when a carcass is torn at, and leaves scatter when a plant or tree is
+  browsed.
+- **No more circling food**: close to a still target (food, water, a mate) an animal turns straight to it,
+  and neighbours' personal space pushes it aside less the nearer it is to where it's going.
+- **Ankylosaurus** call for mates across 22,000 (was 11,500: the whole island).
+- `--soak 60`, day 60: Dryosaurus 80, Parasaurolophus 97, Ankylosaurus 36, Brachiosaurus 35, Oviraptor
+  55, Deinonychus 23, Baryonyx 33, T. rex 8, Utahraptor 11, Troodon 14.
+
+### Round 15: panic, harder Ankylosaurus, worse wounds (asked for; all estimated)
+- **Panic meter (0-100)** (round 16: halved, and only from fleeing and wounds). It builds steadily while
+  fleeing or backing away: 4.5 x (1.5 - 0.11 x Aggression, at least 0.3) x (0.4 + 0.12 x the
+  fearsomeness of the most fearsome enemy within 350; 3 when none is seen) per second. Each wound or bleed
+  adds a little: half the percentage of its health lost, x the same (1.5 - 0.11 x Aggression) factor
+  (losing 20% of its health adds about 10 for an average animal). Hunger and thirst don't count. Standing
+  ground, mobbing or fighting add nothing by themselves. Otherwise it drains at 6 + 0.6 x Aggression a
+  second. So a bold animal panics slowly, a timid one quickly, and a T. rex on its heels is far worse
+  than a Deinonychus.- **Stumbling**: above 60 panic, a running animal stumbles with a chance of (panic - 60) / 40 x 0.45 a
+  second: it loses most of its speed and does nothing at all for 0.6-1.4 s (a lurch and a puff of dust).
+- **Blind flight**: above 75 panic, each time it picks where to run there is a (panic - 75) / 25 x 0.7
+  chance (at most 70%) it bolts the wrong way - towards the steepest climb or into water - where it is
+  slowed and easily caught.
+- The panel shows a Panic bar and "(stumbling)" or "(panicking)"; panicking animals show trembling marks.
+  The soak counts stumbles and blind bolts (round 16: about 430 and 1,170 in 60 days).
+- **Ankylosaurus hit much harder**: the tail-club counter-blow is 105 (original 48) with a 22 s fracture,
+  and its own strikes (fighting off predators, shoves) use a club of 70 (was 1.6 x body radius, about 23).
+- **Wounds**: serious if over 12% of health (was 18%), otherwise a (3 x severity + 8%) chance (was 1.5 x
+  severity). Bigger debuffs: speed - minor x0.82, serious x0.6, broken leg x0.28, limp x0.7, lost limb
+  x0.5; attack - minor x0.9, serious x0.7, broken leg x0.6, limp x0.85, lost limb x0.7, one eye x0.85,
+  blind x0.5; one lost eye cuts sight to x0.55.
+- **Courtship**: a male seeking a mate moves at 70% (was 55%) and a wandering female heads to meet him
+  halfway (solitary species were too spread out to find each other).
+- `--soak 60`, day 60: Dryosaurus 102, Parasaurolophus 165, Ankylosaurus 38, Brachiosaurus 45, Oviraptor
+  85, Deinonychus 45, Baryonyx 33, T. rex 7 (with young), Utahraptor 11, Troodon 38.
+
+### Round 14: rex rivalry, egg thieves, water, waiting packs (asked for; all estimated)
+- **T. rex rivals.** Two grown males that meet (outside courtship) weigh up: resolve = Aggression +
+  3 x (own health fraction - rival's) + 0.3 x (own fearsomeness - rival's) +/- 1. At 6+ a rex attacks
+  ("Fighting a rival"): bites at 55% of full strength with no holding back until the rival flees, dies or
+  gets 700 away, and quits itself only below 35% - 4% per Aggression point of its health (Aggression 9+
+  fights to the death). A rex that is attacked fights back or, if its resolve is low, flees far (35 s,
+  about 1,500 units, no sleeping on the way); one that is merely crowded by a stronger male just gives it
+  room. Females, and a male with a female, simply keep their distance (no squabbles). Neither duellist
+  sleeps mid-fight, a sleeping animal no longer wakes to shove a neighbour and doze straight off, and a
+  female lets a courting male approach (before, rexes steered 1,300 apart even from a suitor and so never
+  laid a clutch).
+- **Oviraptor**: top speed 112, and they (and Troodon) start sharper (Oviraptor +2 Agility,
+  Intelligence and Alertness; Troodon +1 Agility, +3 Intelligence, +2 Alertness; their young mostly
+  inherit it). They smell nests at 2.2-2.8x sight, lurk 260 from a watched nest (in cover if any) and
+  dash in when the guard is asleep, more than 160 from its nest, or looking more than 80 degrees away; they
+  snatch an egg (worth 35) and run for 5 s. With no nest about they shadow the nearest herd of
+  plant-eaters (setting off at 600, stopping at 340). A hunter's nest is robbed only when its parent is
+  over 450 away, and a scarce species' eggs are left alone unless the raider is starving.
+- **Guarding is tiring**: a parent on guard gains fatigue (0.55/s) and above 85 dozes off beside its
+  eggs for 10-18 s.
+- **Alertness and sleep**: a sleeper notices danger at 15% + 6% per Alertness point of its waking range
+  (was a flat 35%); a sleeping guard may wake (3% x Alertness a second) when a raider creeps within 220.
+- **Water**: fleeing animals pick a dry line (checked 150, 270 and 400 ahead) and only take to rivers,
+  lakes or full ponds when there's no dry way out; clever ones weigh water at 600 x depth + 260. Baryonyx
+  prefer it. Thirsty animals heading for water no longer steer round others.
+- **Packs waiting at a herd's edge**: a raptor pack on a hunt that can afford to wait (hunger over 40)
+  rings the herd, each member on its own bearing 1.5x striking distance from the quarry, and waits until
+  the moment is right (opportunity over 40 + 25 x Intelligence) or patience runs out (it drains 1.3x as
+  fast for a pack). Prey that spot them raise the alarm and flee as usual.
+- Raptors were short of food after these changes, so their needs are eased: hunger burn Deinonychus 0.15
+  (original 0.17), Utahraptor 0.12; they breed above hunger 72 / 68 (were 82 / 75).
+- Boulders are no longer placed on drinking places, food plants or trees (animals were stuck trying to
+  reach them).
+- `--soak 60`, day 60: Dryosaurus 88, Parasaurolophus 205, Ankylosaurus 30, Brachiosaurus 42, Oviraptor
+  44, Deinonychus 28, Baryonyx 33, T. rex 8 (2 clutches), Utahraptor 10, Troodon 40. The soak now also
+  prints clutches laid and young hatched per species.
+
+### Round 13: stronger T. rex, bolder raptor packs (asked for; all estimated)
+- **T. rex**: health 640 (original 470), top speed 71 (original 67), bite 118 (original 92), and its
+  wounds land 30% lighter.
+- **Raptor packs take on giants.** In a pack hunt, a Deinonychus pack of 3+ or a Utahraptor band of 2+
+  will go for an adult Brachiosaurus, and an adult Ankylosaurus if the hunter is bold (Aggression 7+).
+  Big game (health over 300) scores +110 per pack member, and a full Deinonychus pack is tempted by it
+  even when not hungry. Packs call each other in more often (Deinonychus 50% hungry / 20% otherwise,
+  Utahraptor 35% / 10%).
+- **Courage in numbers.** A raptor on a pack hunt fights on until below 30% + 1.2% per Intelligence point
+  of its health, and one with Aggression 6.5+ doesn't break off at all; a pack raptor struck by a
+  mobbing herd backs off only if its Aggression is under 7 or it is under 35% health.
+- A grown Brachiosaurus can't catch every member of a pack: its counter-blow lands on a pack raptor 35% of
+  the time.
+- `--soak 60`, day 60: Dryosaurus 130, Parasaurolophus 112, Ankylosaurus 38, Brachiosaurus 61, Oviraptor
+  82, Deinonychus 32, Baryonyx 24, T. rex 12, Utahraptor 18, Troodon 57; 3 adult Brachiosaurus fell to
+  predators (2 to T. rex, at least 1 to a Deinonychus pack).
+
+### Round 12: new species, sight and stalking, scavenging, rocks (asked for; all estimated)
+- **Ankylosaurus** are tougher: health 420 (original 295), armour lets through 30% of a bite (original
+  45%), wounds land half as hard, and the tail club hits for 62 (original 48) with an 18 s fracture.
+- **Oviraptor** top speed 96 (original 74).
+- **T. rex and Brachiosaurus**: a rex will take an adult Brachiosaurus that is below 70% health, cut off
+  from its pod (no other within 450), or when the rex is hungry (under 35) and bold (Aggression 6+). Its
+  size no longer rules a giant out. A lone weak giant scores +150 (+200 if hurt), a healthy one with its
+  pod -150.
+- **Baryonyx** scavenge carrion lying in or within 260 of water before fishing (12/s, worth 1.3x hunger,
+  unless something more fearsome is feeding there). When hungry (under 50) they go after any smaller
+  non-hunter they can see (within 70% of sight) instead of fishing.
+- **Stalking and patience.** Patience = 8 + 6.5 x Intelligence s (+20 Deinonychus, +15 Troodon,
+  +8 Utahraptor). A hunter (Intelligence 3+) within 1-1.7x striking distance of unaware prey waits in the
+  nearest cover until the moment is right: until the prey's opportunity score (grazing, drinking,
+  straying, tired, hurt, young, asleep) beats 60 + 30 x Intelligence, or patience runs out.
+- **Line of sight.** Tree canopies, thick undergrowth (not for animals of radius 18+, which stand above
+  it) and boulders block sight, besides hills; within 60-70 animals smell and hear each other anyway.
+  This works both ways: prey don't see hunters behind cover either. Fleeing animals prefer cover more the
+  cleverer they are (+60 + 14 x Intelligence).
+- **Searching.** A hunter that loses sight of its prey runs on to where it was last seen (staying "on the
+  chase" for the first 1.2 s), then searches: clever ones (Intelligence 5+) check the nearest bushes,
+  others cast about 60-180 around. It searches for 5 + 1.4 x Aggression + 0.5 x temper + 1.2 x
+  Intelligence s (+8 once it has drawn blood), then gives up.
+- **Boulders**: up to 2,600 tries, kept 30 apart, in every biome (most on the hills), radius 14-34 (x1.3 on hills). Animals steer
+  round them and can't walk through them.
+- **Utahraptor** (new): radius 13, top speed 78, health 230, bite 46, sight 400, 12 at the start in four
+  bands of three. Bands split above 4 (Deinonychus 6), call each other in less often (25% when hungry, 6%
+  otherwise, always for prey over 220 health), drop a pack target 900 from the band (Deinonychus 1300),
+  and only one in four flanks. Prefers Parasaurolophus (+180); also takes Dryosaurus, Oviraptor, Troodon
+  and young Ankylosaurus or Brachiosaurus. Its claws leave 5 s bleeding wounds. Fears only T. rex and
+  Baryonyx; Deinonychus fear it. Art: rust-brown with a dark saddle, pale rosettes and chest, banded tail
+  with a dark plume, white-tipped arm feathers, a snout ridge and quill ruff, orange slit eyes, huge
+  sickle claws.
+- **Troodon** (new): radius 6.5, top speed 84, health 62, sight 430, 18 at the start, solitary
+  omnivore (plants, crabs, eggs). Keeps 160 from small animals and 320 from big ones and hunters, is wary
+  of predators at 1.7x the usual range, never squares up to an intruder (it slips away), and hunts only
+  when desperate (hunger under 25), and only small prey. Art: slender, long neck and tail with a pale tuft,
+  speckles and pale flank stripes, folded feathered arms, small sickle claws, big amber eyes.
+- **Deinonychus** are drawn at 86% of their size (the simulation size is unchanged).
+- **Eating sounds**: crunching at kills and nest raids, munching while grazing or browsing, a snap and
+  gulp when fishing; each animal every half second or so, about 6 a second in all, loudest first.
+- **Ponds**: a pond hollow swallowed by a river or lake, or by the sea, is dropped. Ponds are drawn in
+  soft layers that deepen towards the middle, with no outline, and ground tiles stay off them while full.
+- `--soak 60`, day 60: Dryosaurus 76, Parasaurolophus 134, Ankylosaurus 33, Brachiosaurus 43, Oviraptor
+  56, Deinonychus 18, Baryonyx 24, T. rex 12, Utahraptor 36, Troodon 46. A simulation step takes about
+  1 ms with 400 animals.
+
+### Steadier, more natural behaviour (round 11; measured with `--audit <days>`)
+`--audit` runs the island and counts, per species and per animal-minute: action changes, flip-flops
+(A -> B -> A within 3 s), sharp spins on the move (over 86 degrees in a quarter second), animals piled on
+top of each other, time in the sea, impossible speeds, chases of one target over 45 s, sleeping or grazing
+while being chased, and time stuck while meant to be going somewhere. Fixes, all estimated:
+- **T. rex** no longer wakes, takes a step towards a herd and dozes off again (about 21 times a minute
+  before): a sleeping or resting rex finishes its sleep, and only sets off tracking once fatigue is under
+  66; a hungry carnivore that is asleep sleeps on unless starving (hunger 30 or less) or it has drawn blood.
+- **Grazers** stay with the plant they're eating until it's down to 20% (Brachiosaurus: the tree they're
+  browsing), instead of hopping to a neighbour whenever their scores leapfrog; one walking to a plant keeps
+  to it unless another is clearly better (+15).
+- **Keeping its distance**: once wary of a predator an animal stays wary out to 1.35x the range that made
+  it wary. An animal already squaring up to an intruder doesn't flick to backing away; one that decides to
+  back off from a stronger rival keeps backing off for 3 s.
+- **Remembered places**: an animal heads back to a remembered meadow, fishing spot or hunting ground only
+  when it has strayed over 500 (600 for hunting grounds) from it, and keeps going until within 150, so it
+  doesn't step off and straight back. Baryonyx roam the banks up to 220 from water before returning.
+- **Turning**: the direction an animal travels can swing at most 1.6 + 0.25 x Agility + 18 / body radius
+  radians a second (x1.5 when fleeing, hunting or mobbing), and a sharp turn costs up to half its speed, so
+  animals arc round instead of reversing on the spot; the body turns no faster than 1.4x that.
+- **Fleeing**: every fleeing animal (not only clever ones) veers along the shore when its straight line
+  away runs into the sea, instead of running in place at the water's edge.
+- Result over 12 days: action changes per minute fell from 11.6 to 5.7 (Dryosaurus), 11.2 to 5.4
+  (Parasaurolophus) and 30.1 to 6.4 (T. rex); spins fell 3-6x (Dryosaurus 3.7 to 1.0, Parasaurolophus 3.7 to
+  0.6); the worst flip-flop is now 0.7 a minute (two rexes sizing each other up) against 20.9 before.
+- `--soak 60`, day 60: Dryosaurus 120, Parasaurolophus 130, Ankylosaurus 40, Brachiosaurus 81 (browsers
+  that finish a tree eat better; foliage still caps their breeding), Oviraptor 55, Deinonychus 21,
+  Baryonyx 20, T. rex 9.
+
+### Performance (round 10)
+Measured with `--bench` (times each part of a frame at five zoom levels; `ISLA_BENCH_DAYS` picks the
+island's age). The lag came from drawing, not the simulation: the map switched between picture sheets
+thousands of times a frame and the graphics batches were small. Now scenery, plants, undergrowth and trees
+are drawn grouped by sheet (shadows, rocks, plant sheet, tree sheet, shapes), batches hold 60,000 vertices,
+dinosaurs under 4.5 pixels across are drawn as a three-shape silhouette, old blood is cleared 500 drops at a
+time, footfall sounds are limited to about 14 a second, and day-skipping does at most ~25 ms of work a
+frame. At zoom 0.5 a frame went from 39 ms to under 9 ms; on day 45 (375 animals) every zoom level draws in
+about 8 ms, with a simulation step of about 1 ms.
+
+### Resource overlay (V)
+Every second, food in each 200 x 200 area is summed. Ground plants show yellow-green, tree foliage
+teal, active drinking water blue, overgrazing brown; carcasses get a red ring (arc = meat left) and nests
+a yellow ring. Herds (Y) show each group's name, size, destination, alarm and pack hunt target.
+Territory (U) shows every solitary adult's personal space.
+
+### Balance (`--soak 40`, seed 20261217)
+Every species stayed above its minPop: on day 40 Dryosaurus 72, Parasaurolophus 57, Ankylosaurus 51,
+Brachiosaurus 30, Oviraptor 52, Deinonychus 52, Baryonyx 34, T. rex 24. That run had 169 pack hunts, 293
+waits in cover and 168 kills.
+
+Source of truth: `W:\ArtCraft\isla_miedo\isla_mesozoica_ecological_simulator.html` (evidence
+ev_d8e3f0df...). That file is an excerpt: whole sections were cut out and marked "... existing code ...".
+`missingcode.html` is byte-identical to it (same SHA-256 a136f759...), so it adds nothing.
+Everything marked **estimated** below was looked for in that excerpt and wasn't there.
+
+### How the original was read (no decompiling possible)
+The original isn't a compiled program. It's plain JavaScript in a web page, so it has no function
+addresses and nothing for Ghidra to decompile:
+- core_target_open: "A script or web page".
+- native_strings_find and native_functions_list: refused, "not native machine code"
+  (triage ev_066bdbc9...).
+- js_app_map: 0 functions found, because the excerpt has no `<script>` wrapper (ev_4b38c353...).
+
+The full source was read line by line instead (core_text_read, ev_d8e3f0df..., all 293 of 293 lines).
+Sources below cite **line numbers in that file** (`L14`) in place of function addresses. Finding fnd_1.
+
+## World
+| value | number | source |
+|---|---|---|
+| World size | 21600 x 15200 | L6-7 WORLD_W / WORLD_H |
+| Terrain cell | 50 | L8 CELL_SIZE |
+| Grid | 432 x 304 | L9-10 ceil(W/50), ceil(H/50) |
+| Sea level (elevation) | 0.20 | L132 `if (elev > 0.20)` |
+| Coast band | elevation < 0.232 | changed on purpose: the original's L142 `elev < 0.30` is narrowed for natural beaches, as the person asked |
+| Highlands | elevation > 0.56 | estimated (the threshold line was cut from the excerpt) |
+| Height of elevation 1.0 | 1500 world units | estimated (used for slopes; the original has no slope rule) |
+| Drinking spots | every 6th fresh-water cell (`(gx+gy)%6==0`) | L135-140 |
+| Plants | 8200 | L151 |
+| Brush cover | 3200, radius 18-38 | L157-159 |
+| Trees | 4600 placement attempts | L165 |
+| Spatial hashes | plants 280, trees 300, cover 280, creatures 340 | L108-111 |
+| Original water layout (replaced) | 7 oases (r 4.0-4.5 cells), 4 permanent springs (r 3.8-4.2 cells) at fixed spots, one peak at 0.24 of the grid | L114-128; replaced by the natural generator below, as the person asked |
+
+### Line references for the other sections
+- Species table: L14-95 (SPECIES_DEF). Every per-species number below is copied exactly.
+- Camera: L97-106 (start 0.52/0.50, zoom 0.72, min 0.065, max 2.4, vx/vy).
+- Starting groups: L172-193. Baryonyx spacing L199-210, T. rex L212-223, Ankylosaurus L226-234,
+  Oviraptor L236-245. Spawn scale 0.86 + rand x 0.14 (T. rex 0.88 + rand x 0.12), L208/221/232/243.
+  Sexes alternate as in the original: Baryonyx even index male, the others even index female.
+- findSpacedLandPoint(prefs, rules, 75, 900), L207: 75 tries is copied. The meaning of 900 isn't in the
+  excerpt, so it's used as an edge margin (estimated).
+- Herd relocation scoring: L247-263. Overcrowding: L265-275. Herd joining (1900): L276-280.
+- T. rex herd-scent tracking (hunger < 72, range 5600): L282-287.
+- Fast-forward (dt 0.25, 45 s/day, 75 steps/chunk): L288-291.
+
+### Natural terrain (new, as requested)
+The original used one fixed peak and hand-placed rivers, oases and springs at fixed grid fractions. This
+version uses a domain-warped fractal landmass with a noisy coastline, ridged mountain chains, 2-3 volcanic
+cones at random spots, and a blur pass. A priority flood fills hollows and gives every cell a downhill
+neighbour. Rain flows down that slope, so rivers form where enough water collects (more than 340 cells'
+worth; wider past 1600 and 6000). Lakes form in hollows deeper than 0.010, and puddles under 4 cells
+are removed. 9 seasonal ponds are carved into lowland hollows, replacing the original's 7 fixed oases.
+Moisture comes from distance to fresh water plus noise and an east-side rain bias, and it decides jungle
+or plains.
+
+## Time
+| value | number | source |
+|---|---|---|
+| Day length | 45 s | `totalSeconds = days * 45` |
+| Fast-forward step | 0.25 s | `const dt = 0.25` |
+| Fast-forward chunk | 75 steps per frame | `stepsPerChunk = 75` |
+| Season length | 6 days | estimated |
+| Season cycle | Early Rains, High Wet, Bloom, Dry Spell | names from breedSeasons and `weather === 'dry'`; order estimated |
+| Weather | Mild / Monsoon / Dry, rolled daily by season | estimated |
+| Seasonal ponds | fill in Mild/Monsoon, dry in Dry (2 days to change) | behaviour from comment; rate estimated |
+| Plant regrowth | 0.12 food/s, x1.6 monsoon, x0.35 dry, x1.3 bloom | estimated |
+| Night | 21:00-05:00, herbivores rest (burn x0.6) | estimated |
+
+## Camera
+| value | number | source |
+|---|---|---|
+| Start | (0.52 W, 0.50 H) | cam.x / cam.y |
+| Zoom | 0.72 (min 0.065, max 2.4) | cam |
+| Pan inertia | vx / vy smoothing 8/s | cam has vx/vy; rate estimated |
+| Pan speed | 900 screen px/s | estimated |
+
+## Species (all from SPECIES_DEF)
+| species | radius | max speed | health | hunger burn | thirst burn | move cost | vision | start | min | max | lifespan |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dryosaurus | 8 | 66 | 54 | 0.28 | 0.25 | 0.34 | 255 | 52 | 32 | 100 | 1020 |
+| Parasaurolophus | 13.5 | 54 | 136 | 0.24 | 0.22 | 0.34 | 250 | 48 | 30 | 92 | 1300 |
+| Ankylosaurus | 14.5 | 39 | 295 | 0.10 | 0.10 | 0.20 | 230 | 24 | 18 | 52 | 1650 |
+| Brachiosaurus | 24 | 30 | 560 | 0.16 | 0.15 | 0.26 | 310 | 16 | 12 | 36 | 2050 |
+| Oviraptor | 7.5 | 74 | 88 | 0.13 | 0.11 | 0.22 | 305 | 28 | 20 | 60 | 1060 |
+| Deinonychus | 10 | 82 | 112 | 0.17 | 0.17 | 0.30 | 390 | 24 | 16 | 56 | 1320 |
+| Baryonyx | 15 | 60 | 245 | 0.09 | 0.08 | 0.20 | 360 | 16 | 12 | 36 | 1620 |
+| T. rex | 21 | 67 | 470 | 0.075 | 0.095 | 0.20 | 470 | 12 | 8 | 28 | 1900 |
+
+Growth time, breeding ages, mating-call range, breeding seasons, preferred biomes, solitary, territorial
+radius, temperament, clutch size (2) and colours are copied as well (see `src/species.rs`).
+
+Starting groups (original): Parasaurolophus 8 herds of 6, Dryosaurus 6 drifts of 6 + 2 of 5 (one each staged
+near the camera), Brachiosaurus 4 pods of 4, Deinonychus 6 packs of 4. Solitary spacing: Baryonyx 1550 apart
+and 750 from packs. T. rex 1150 from the stage, 2250 from rexes, 1250 from other predators and 850 from packs.
+Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from predators and packs. Scale
+0.86-1.0 (rex 0.88-1.0).
+
+## Movement and needs
+- Desired speed = max speed x pace (flee/hunt 1.0, thirsty 0.55-0.8, mate 0.55, migrate 0.5, stalk 0.5,
+  forage 0.4, wander 0.35, graze 0-0.42), estimated.
+- Acceleration: 3/s smoothing, estimated. Wading in fresh water x0.55 (Baryonyx x0.9), estimated.
+- Juvenile speed x(0.6 + 0.4 growth). Very hungry or thirsty x0.8. Badly hurt x0.7. Final hunting sprint
+  x1.1. All estimated.
+- **Uphill (new rule):** speed / (1 + 3.0 x grade). Downhill x(1 + 0.6 x min(grade, 0.25)).
+- **Hunger:** hungerBurn x rest x (1 + 2 x moveCostMult x speed fraction x effort). **Effort** = 1 + 8 x
+  uphill grade (new rule). The formula's shape is estimated; hungerBurn and moveCostMult are original.
+- Thirst: thirstBurn x weather (dry 1.4, monsoon 0.7) x (1 + moveCostMult x speed fraction x effort),
+  estimated.
+- Hunger and thirst run 0-100 (100 = full); `c.hunger < 72` means hungry (original). Starving costs 1.2%
+  of max health per second, no water 2%, and well fed regains 0.4%. All estimated.
+- Herds relocate when the grazing timer ends, food runs low, or they're overcrowded. Overcrowded means
+  another herd within 760 (same species) or 500 (other species) when yours is smaller or has the higher
+  id, except at a river in dry weather (original). Target scoring (original): travel under 600 scores
+  -1.4 per unit, travel over 6400 scores -0.25 per unit, another herd closer than 1450 scores -2.4 per
+  unit, else +0.25 x min(distance, 3200). Added: food, water nearby, and -1.2 per unit of climb.
+- Orphans join the nearest herd of their species within 1900 (original).
+- T. rex tracks herd scent up to 5600 when hunger < 72 (original). Deinonychus packs track herds up to 6000
+  (estimated).
+
+## Hunting and breeding (all estimated: these sections were cut from the original)
+- Carnivores hunt below 60 hunger. They eat carcasses first. Chases give up after 30 s, then rest 20 s.
+- Bite: radius x 1.6 x size every 1.1 s. Ankylosaurus armour x0.45. Adult Ankylosaurus strikes back 18,
+  adult Brachiosaurus 22. Only a T. rex attacks those adults.
+- Prey in brush cover are seen at half range. Baryonyx fishes in rivers (+0.9 hunger/s).
+- Oviraptor raids other species' nests (+25 hunger per egg, one every 4 s).
+- Breeding happens in the species' seasons, between breedMinAge and breedMaxAge. It needs hunger > 55,
+  thirst > 50, health > 60% and population under maxPop. Males answer within matingCallRange (original
+  numbers). A clutch of 2 hatches after 60 s + 25% of growth time. Mother cooldown 360 s, father 180 s.
+- When a species falls below minPop, 2-3 migrants arrive once a day.
+
+## Round 3 additions (asked for by the person; all numbers are design choices, not from the original)
+
+### Lifespan retime
+- Lifespans, growth times and breeding ages are x2.4 (`LIFE_SCALE`). The original mean lifespan of 1490 s
+  becomes 3576 s, about one real hour at x1. Natural death comes at lifespan x (0.9 + 0.025 x Hardiness).
+- Breeding cooldowns stretch too: mother 864 s, father 432 s. Incubation is 60 s + 25% of growth time.
+- Breeding stops once the population plus eggs already laid would pass maxPop.
+
+### Personal stats (1-10)
+- Newborn stats: per stat, 65% inherited (mother 50%, father 25%, average 25%) plus a normal(0, 0.7)
+  nudge; otherwise a fresh normal(5.5, 1.7). Rounded and clamped to 1-10. Founders roll normal(5.5, 1.7).
+- Age decline from 70% of lifespan: loss = min((life - 0.7)/0.3, 1.3) x 3.5 x (1.15 - 0.09 x base
+  Hardiness), applied to every stat (minimum 1). Hardiness 10 loses about 0.9 at most; Hardiness 1 loses
+  about 4.8.
+- Hardiness: max HP x (0.7 + 0.06 H), slows decline, extends lifespan.
+- Strength: bite damage x (0.6 + 0.08 S); counter-strikes scale too.
+- Agility: max speed x (0.8 + 0.04 A).
+- Intelligence: chance to stalk from downwind = I/10 x 0.9. Stalking stealth cuts the prey's notice range
+  by 4.5% per point. Flee routes avoid climbs, deep water and the sea and seek cover (chance I/10).
+  Grazers prefer healthy patches.
+- Aggression: chase persistence 18 + 3 Ag s; Ag >= 8 hunters take on armoured adults; Ag >= 6 parents
+  stand their ground at the nest. Faster temper, less wary.
+- Alertness: sight x (0.75 + 0.05 Al); herd-scent tracking range x (0.7 + 0.06 Al).
+- Fearsomeness = (Hardiness + Strength)/2. Hunters score prey -30 x F x (1.3 - 0.1 Ag); prey keep
+  further from fearsome predators. Drawn x(0.85 + 0.03 F) bigger, which is cosmetic only.
+- Looks: hue +/-0.12, brightness 0.78-1.22, pattern (plain, stripes, spots, saddle), tail, head, neck
+  and crest proportions, spine spikes. 70% inherited from the parents.
+
+### Senses and wind
+- Wind veers slowly: base + 0.9 sin(t/600) + 0.4 sin(t/170).
+- Notice range = sight x (1 + 0.3 x downwind). Hills that block the line of sight cut it to
+  x (0.3 + 0.4 downwind): scent only. A stalker in cover cuts it x0.65.
+- Prey flee hunters that target them or come close. They keep away (walking) from any visible predator
+  within sight x (0.3 + 0.03 F) x (1.2 - 0.04 Ag), halved for well-fed predators.
+
+### Personal space and temper
+- Radius = territorialRadius (original) x (0.35 + 0.05 Ag) + 2 body radii; T. rex x2.5.
+- Temper rises (0.08 + 0.05 Ag) x (0.6 + temperament) per second while an intruder is inside without a
+  reason. It's faster for other species (x1.4), if the intruder is approaching (x1.3) and rex-on-rex (x2);
+  shared water or carcass x0.3. It falls 0.5/s otherwise. Hungry or thirsty animals ignore it.
+- At temper 5: roar and charge, unless the intruder is 1.3x more fearsome and Ag < 6 (then back off). A
+  shove deals 25% of a bite but never takes the victim below 25% health. The victim flees, or retaliates
+  if its Aggression beats the shover's by a random 0-3.
+- Steering: predators keep 450 apart, rexes 1300 (unless mating). Rexes skip herds another rex is
+  working. Rivals give way at carcasses. Hunters avoid prey another hunter has claimed. Deinonychus packs
+  avoid other packs' targets.
+
+### Vegetation and water
+- Plant vigour 0.05-1: below 15% food it drops 0.006/s (overgrazing); above 50% it recovers 0.0012/s x
+  weather. Regrowth = 0.12 x weather x vigour. Overgrazed ground is drawn as bare patches.
+- River depth = ln(flow/200)/ln(80), 0.12-1, with banks x0.55. Lake depth = (filled - ground)/0.035.
+  Wading speed x (1 - 0.75 x (depth - 0.01 x body radius)), minimum 0.22; Baryonyx x (1 - 0.25 x depth).
+  Swimming adds up to 60% to the movement hunger cost.
+
+### Washed ashore (replaces the earlier migrant rule)
+- Each day, per species: 0.6% chance, or 35% if there's no adult breeding pair. The arrival lands on the
+  coast at hunger 12-28, thirst 30-50 and 70% health, with Hardiness normal(8, 1.2) clamped to 6-10. It
+  takes the missing sex when there's no pair.
+
+### Forecast
+- 3 copies of the island run 10, 30 or 90 days on background threads with different random seeds. Each
+  day records counts per species, juveniles/adults/elders, births, deaths, kills and mean stats.
+
+### Round 4 additions (asked for by the person; design choices, estimated)
+- **Calorie need**: hunger burn x (body radius / 14)^1.5, at least 1. An adult Brachiosaurus is about
+  x2, a T. rex about x1.7, Baryonyx and Ankylosaurus barely above 1, small species 1. Brachiosaurus
+  eat foliage at 7 x that factor per second, and tree foliage regrows 0.08/s.
+- **Fight or flight**: courage = Aggression/10 x (0.5 + odds) + 0.03 x herd size (up to 8) + 0.5
+  (armoured or giant adults, or a parent with Aggression 6+ on a nest). odds = (own fearsomeness x
+  radius) / (predator's fearsomeness x radius x sqrt(pack size)). Courage < 1: flee. Otherwise stand
+  ground and close ranks. With Aggression 8+ and odds > 0.8, charge and strike the predator for 30% of
+  a bite every 1.5 s, which never takes it below 30% health. A hurt predator (< 45% health, Aggression
+  < 7) facing defenders breaks off for 15 s.
+- **Herd stampede**: one member noticing a threat raises the herd alarm (8 s), which reaches every member
+  within 2500. Other plant-eaters' herds within 700 hear it too. A fresh alarm sends the herd 1800 units
+  directly away from the threat; Brachiosaurus pods hold their ground. Fleeing members steer 35% toward
+  the herd's centre to stay together.
+- Threats now include a hungry predator running toward the animal (above 60% of its top speed); a
+  careful stalk doesn't count. Baryonyx only take prey in or within 120 of water.
+- Tooltips: hover a stat in the creature panel for what it does for that animal (with its numbers and
+  any loss to age), or a column header in the Elders / Bookmarks windows.
+- `--soak 40`: every species stayed near or above its minPop (Deinonychus dipped to 15 against 16),
+  with 300 stampedes and 82 kills.
+
+### Balance check (`--soak 60`, seed 20261217)
+Every species stayed between its minPop and maxPop for 60 days: 142 kills, 390 births, 3 washed ashore,
+about 40 temper shoves a day, and 24 of 8200 plants overgrazed at day 60.
+
+## Controls (estimated)
+WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
+1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
+Click a census row to jump to that species. Click the minimap to jump there. F5: new island.
+E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
+bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast.
+V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.

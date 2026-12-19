@@ -1,0 +1,119 @@
+// The person's dinosaur parts art (newmodelparts.png, and utahraptor.png for Utahraptor): for 12 species, four versions each of head,
+// torso, forelimb, hindlimb and tail, seen from above. tools/cut_parts.ps1 cut them out of the sheet
+// into assets/sprites/dino_parts.png with an index (dino_parts.txt); the game puts each animal
+// together from its parts. Press R in the game to switch between this art and the drawn shapes
+// (the drawn shapes are kept as they were; a copy of the code before this art is in
+// backup/art-before-model-parts/).
+
+use crate::species::Body;
+use macroquad::prelude::*;
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub const ROWS: usize = 12;
+pub const COLS: usize = 20;
+pub const HEAD: usize = 0;
+pub const TORSO: usize = 4;
+pub const FORE: usize = 8;
+pub const HIND: usize = 12;
+pub const TAIL: usize = 16;
+
+#[derive(Clone, Copy)]
+pub struct Part {
+    /// Which sheet it is on (0 the big parts sheet, 1 the Utahraptor sheet).
+    pub tex: usize,
+    pub src: Rect,
+    /// Average colour (for drawing necks between the parts).
+    pub mean: Color,
+}
+
+pub struct Parts {
+    pub texs: Vec<Texture2D>,
+    cells: Vec<Option<Part>>,
+}
+
+/// Whether the parts art is used (R switches it; ISLA_ART=classic starts with the drawn shapes).
+pub static PARTS_ON: AtomicBool = AtomicBool::new(true);
+
+thread_local! {
+    static PARTS: RefCell<Option<Parts>> = RefCell::new(None);
+}
+
+impl Parts {
+    fn load() -> Parts {
+        let sheets: [(&[u8], &str); 2] = [
+            (include_bytes!("../assets/sprites/dino_parts.png"), include_str!("../assets/sprites/dino_parts.txt")),
+            (include_bytes!("../assets/sprites/dino_parts_utah.png"), include_str!("../assets/sprites/dino_parts_utah.txt")),
+        ];
+        let mut texs = Vec::new();
+        let mut cells = vec![None; ROWS * COLS];
+        for (ti, (png, index)) in sheets.iter().enumerate() {
+        let tex = Texture2D::from_file_with_format(png, Some(ImageFormat::Png));
+        tex.set_filter(FilterMode::Linear);
+        texs.push(tex);
+        for line in index.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            let v: Vec<&str> = line.split_whitespace().collect();
+            if v.len() < 7 {
+                continue;
+            }
+            let n = |i: usize| v[i].parse::<f32>().unwrap_or(0.0);
+            let (row, col) = (n(0) as usize, n(1) as usize);
+            if row >= ROWS || col >= COLS {
+                continue;
+            }
+            let rgb = u32::from_str_radix(v[6], 16).unwrap_or(0x808080);
+            let mean = Color::new(((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0, 1.0);
+            cells[row * COLS + col] = Some(Part { tex: ti, src: Rect::new(n(2), n(3), n(4), n(5)), mean });
+        }
+        }
+        Parts { texs, cells }
+    }
+
+    /// The parts row for a body (Utahraptor's come from its own sheet, utahraptor.png).
+    pub fn row(body: Body) -> Option<usize> {
+        Some(match body {
+            Body::Dryosaurus => 0,
+            Body::Parasaurolophus => 1,
+            Body::Oviraptor => 2,
+            Body::Troodon => 3,
+            Body::Ankylosaurus => 4,
+            Body::Baryonyx => 5,
+            Body::Brachiosaurus => 6,
+            Body::Deinonychus => 7,
+            Body::Trex => 8,
+            Body::Velociraptor => 9,
+            Body::Psittacosaurus => 10,
+            Body::Utahraptor => 11,
+        })
+    }
+
+    pub fn get(&self, row: usize, col: usize) -> Option<Part> {
+        self.cells.get(row * COLS + col).copied().flatten()
+    }
+}
+
+/// Load the parts once (call after the window is up).
+pub fn init() {
+    if std::env::var("ISLA_ART").map_or(false, |v| v == "classic") {
+        PARTS_ON.store(false, Ordering::Relaxed);
+    }
+    PARTS.with(|p| *p.borrow_mut() = Some(Parts::load()));
+}
+
+pub fn enabled() -> bool {
+    PARTS_ON.load(Ordering::Relaxed)
+}
+
+pub fn toggle() -> bool {
+    let on = !enabled();
+    PARTS_ON.store(on, Ordering::Relaxed);
+    on
+}
+
+/// Run `f` with the loaded parts, if any.
+pub fn with<R>(f: impl FnOnce(&Parts) -> R) -> Option<R> {
+    PARTS.with(|p| p.borrow().as_ref().map(f))
+}
