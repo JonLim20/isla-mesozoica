@@ -41,7 +41,9 @@ won't load the game.
 
 What differs in the browser:
 - F6/F9 keep the save in the browser's own storage (IndexedDB) instead of `isla_save.bin`.
-- The forecast (G) runs a slice at a time between frames, since browsers give the game no threads.
+- The forecast (G) runs a slice at a time between frames, since browsers give the game no threads. For the
+  same reason the browser runs everything on one core; the desktop version spreads each step, day-skipping
+  and the forecast over all of them.
 - K (creature stats to `saved_creatures.txt`) and the command-line options don't work there.
 
 Code notes: `src/clock.rs` replaces `std::time::Instant` (which crashes in browsers); `sim::ForecastRun` is the

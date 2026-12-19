@@ -628,7 +628,8 @@ thousands of times a frame and the graphics batches were small. Now scenery, pla
 are drawn grouped by sheet (shadows, rocks, plant sheet, tree sheet, shapes), batches hold 60,000 vertices,
 dinosaurs under 4.5 pixels across are drawn as a three-shape silhouette, old blood is cleared 500 drops at a
 time, footfall sounds are limited to about 14 a second, and day-skipping does at most ~25 ms of work a
-frame. At zoom 0.5 a frame went from 39 ms to under 9 ms; on day 45 (375 animals) every zoom level draws in
+frame (in the browser; on the desktop it now runs on a thread of its own: see "Herd cohesion, avoiding
+hunters, clutches and CPU cores"). At zoom 0.5 a frame went from 39 ms to under 9 ms; on day 45 (375 animals) every zoom level draws in
 about 8 ms, with a simulation step of about 1 ms.
 
 ### Resource overlay (V)
@@ -897,6 +898,44 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
   Deinonychus 1/8 (a day or less); Velociraptor 2/8 (about a day); T. rex 4/8 and Utahraptor 5/8, the
   remaining weak spot (13 and 40 days per island, against 90 and 62 before).
 - Numbers still swing (spread about 0.2-0.5 of the mean): booms and busts remain, without the crashes.
+
+### Herd cohesion, avoiding hunters, clutches and CPU cores (asked for by the person; design choices)
+
+- Cohesion (every herd, troop and pack): a member's leash is 200 + 16 per member (Brachiosaurus 260 +
+  16), up to 12 members. On the move, a member beyond the leash heads for the body of the group (120
+  ahead of its centre) at 0.62 of top speed, and one more than 0.55 x leash ahead of the centre eases
+  off to 0.22. A tired member (fatigue 74-95) beyond the leash walks back before it sleeps. Plants beyond
+  the leash lose (0.12 + 0.02 x Int) per unit of the overshoot from their score, scaled down with hunger
+  (none below hunger 25). Fleeing with the herd blends 0.25 + 0.04 x Int (up to 0.6) of the way to its
+  centre (was 0.35). In 1000-day tests the share of members more than 400 from their group's centre fell
+  from 52-64% to 15-25%.
+- Avoiding hunters it can see (plant- and egg-eaters; only hunters in actual sight count, so one
+  behind a hill, a boulder or in cover can still be walked into):
+  - Berth: (140 + 4 x hunter radius) x1.3 if awake x1.4 if phobic, then x(0.8 + 0.06 x Int), or out to
+    (0.11 x Int - 0.15) of the hunter's own sight if that is more (x0.6 resting or eating, 0 asleep),
+    so a clever animal keeps out of the hunter's view. It judges a moving hunter by where it will be
+    0.12 x Int seconds ahead.
+  - Detour: it goes round the nearest hunter in its path; with chance Int/10 it weighs both sides
+    against every hunter in view and takes the safer.
+  - Swerve: on the move (fleeing too), it veers from hunters within 70 + 14 x Int + 6 x Alertness,
+    weighted (1 - d/reach)^2 x (0.2 + 0.16 x Int), x1.5 for one on the hunt.
+  - Flight: the escape heading adds every other hunter in view (weight grows with Int: none at 2, full
+    at 8), and the clever flight line also keeps clear of them all.
+  - Wary distance x(0.75 + 0.07 x Int); with hunters about, plants in cover get +5 per Int point over 3;
+    in a herd of 3+, a member with a hunter in view slips round to the far side of the group (none at
+    Int 3, half way at 6, all the way at 9).
+  - Result (1000-day tests): with a hunter in sight, plant-eaters of Int 7-10 came within 120 of it
+    10-10.5% of the time, Int 1-3 13.4-14.8%; catch risk x1.11-1.14 for Int <= 3, x0.92-0.99 for Int >= 7.
+- Clutches: Dryosaurus 2 eggs + up to 3, Parasaurolophus 2 + up to 2. Each extra egg comes with chance
+  (food per grazing mouth - 600) / 600, 0 to 1 (always when the species is below its minimum). Fixed
+  bigger clutches let Parasaurolophus overgraze the island and starve Psittacosaurus down to 4-6. Tests:
+  Dryosaurus hatchlings +35%.
+- CPU cores (desktop): each step first works out every animal's view of the hunters around it (the
+  danger scan and the hunters each can see) across all cores, about 30% of a step's work. Day-skipping
+  (N/M) runs on its own thread while the window keeps drawing from a copy refreshed ten times a second;
+  names, bookmarks and log lines made meanwhile are passed to it. The forecast (G) runs one copy of the
+  island per core, 3 to 8. The browser has no threads, so there everything runs one after another.
+- Message panel: as wide as the button row (742, less on a narrow window), with long messages wrapped.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.

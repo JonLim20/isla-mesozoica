@@ -133,6 +133,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52, min_pop: 32,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
         mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Jungle],
+        // (a clutch is 2 eggs plus up to 3 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 2, body: Body::Dryosaurus,
     },
     SpeciesDef {
@@ -142,6 +143,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.34, vision: 250.0, initial_count: 48, min_pop: 30,
         growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
         mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[Plains, River],
+        // (a clutch is 2 eggs plus up to 2 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 2, body: Body::Parasaurolophus,
     },
     SpeciesDef {
@@ -258,6 +260,17 @@ pub const VELO: usize = 10;
 pub const PSIT: usize = 11;
 
 /// The pack-hunting raptors.
+/// Extra eggs a clutch may hold on top of `clutch_size`, each more likely the more plant food the
+/// island has (see the egg laying in sim.rs): Dryosaurus lay 2-5 and Parasaurolophus 2-4; every other
+/// kind lays exactly its clutch size.
+pub fn clutch_extra(sp: usize) -> usize {
+    match sp {
+        DRYO => 3,
+        PARA => 2,
+        _ => 0,
+    }
+}
+
 pub fn pack_raptor(sp: usize) -> bool {
     matches!(sp, DEINO | UTAH | VELO)
 }
