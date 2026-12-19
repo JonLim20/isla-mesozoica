@@ -1,6 +1,7 @@
 // Art and HUD: painted-map island, varied top-down dinosaurs with fight / takedown / call / courtship
 // animations, overgrazing overlay, windows for elders, bookmarks and the population forecast.
 
+use crate::history::*;
 use crate::sim::*;
 use crate::species::*;
 use crate::sprites::*;
@@ -245,6 +246,7 @@ pub enum Window {
     Elders,
     Bookmarks,
     Forecast,
+    History,
 }
 
 pub struct View {
@@ -258,6 +260,9 @@ pub struct View {
     pub window: Window,
     pub renaming: Option<String>,
     pub scroll: usize,
+    /// History window: which tab is open, and which species' lines are hidden.
+    pub hist_tab: usize,
+    pub hist_hide: [bool; NSP],
 }
 
 #[derive(Default)]
@@ -2212,10 +2217,13 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         out.open = Some(Window::Forecast);
     }
     // Overlay toggles (like the original's Overlays panel)
-    if button(Rect::new(bx + 408.0, by, 96.0, 24.0), "Save [F6]", click, &mut out) {
+    if button(Rect::new(bx + 408.0, by, 128.0, 24.0), "History [J]", click, &mut out) {
+        out.open = Some(Window::History);
+    }
+    if button(Rect::new(bx + 544.0, by, 96.0, 24.0), "Save [F6]", click, &mut out) {
         out.save_game = true;
     }
-    if button(Rect::new(bx + 510.0, by, 96.0, 24.0), "Load [F9]", click, &mut out) {
+    if button(Rect::new(bx + 646.0, by, 96.0, 24.0), "Load [F9]", click, &mut out) {
         out.load_game = true;
     }
     let oy = by + 30.0;
@@ -2279,7 +2287,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
 
     panel(0.0, sh - 28.0, sw, 28.0);
     text(
-        "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
+        "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
         10.0,
         sh - 9.0,
         14.0,
@@ -2300,6 +2308,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         Window::Elders => draw_elders(world, view, click, &mut out),
         Window::Bookmarks => draw_bookmarks(world, view, click, &mut out),
         Window::Forecast => draw_forecast(world, fc, click, &mut out),
+        Window::History => draw_history(world, view, click, &mut out),
         Window::None => {}
     }
 
@@ -2568,4 +2577,456 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
         ty += 18.0;
     }
     text("Each run is one possible future; the faint lines show how far they spread.", x + 14.0, y + h - 14.0, 15.0, dim);
+}
+
+// ------------------------------------------------------------------ history window
+
+/// Short species names for table headings.
+const SHORT: [&str; NSP] = ["Dryosaur", "Parasaur", "Ankylo", "Brachio", "Oviraptor", "Deinony", "Baryonyx", "T. rex", "Utahrap", "Troodon", "Velocir", "Psittaco"];
+
+/// A round number at or above `v`, for graph scales.
+fn nice_max(v: f32) -> f32 {
+    let v = v.max(5.0);
+    let mag = 10f32.powf(v.log10().floor());
+    for m in [1.0, 2.0, 2.5, 5.0, 10.0] {
+        if m * mag >= v {
+            return m * mag;
+        }
+    }
+    10.0 * mag
+}
+
+fn right_text(s: &str, x: f32, y: f32, size: f32, col: Color) {
+    let w = measure_text(s, None, size as u16, 1.0).width;
+    text(s, x - w, y, size, col);
+}
+
+/// The island's past: head counts per species up to today, and how its animals died.
+fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+    let w = (screen_width() - 20.0).min(1180.0);
+    let h = (screen_height() - 70.0).min(720.0);
+    let hist = &world.history;
+    let now_day = world.time / DAY_SECONDS + 1.0;
+    let title = if hist.started { format!("Island history  (day {} to day {})", hist.start_day, now_day as u32) } else { "Island history".to_string() };
+    let (x, y) = window_frame(&title, w, h, click, out);
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.7, 0.7, 0.62, 1.0);
+    let grid = Color::new(1.0, 1.0, 1.0, 0.08);
+    if !hist.started {
+        text("Nothing recorded yet: the record starts once the island is running.", x + 14.0, y + 60.0, 18.0, cream);
+        return;
+    }
+    let mouse = vec2(mouse_position().0, mouse_position().1);
+    let live = world.head_counts();
+
+    // ---- species list (click to show or hide a line)
+    let lw = 236.0;
+    let lx = x + w - lw - 12.0;
+    let ly = y + 44.0;
+    text("Species       now  (click: show/hide)", lx, ly + 10.0, 14.0, dim);
+    let mut hover_sp = None;
+    for sp in 0..NSP {
+        let r = Rect::new(lx - 4.0, ly + 18.0 + sp as f32 * 21.0, lw, 20.0);
+        if r.contains(mouse) {
+            draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 1.0, 0.07));
+            hover_sp = Some(sp);
+        }
+        if click.map_or(false, |p| r.contains(p)) {
+            view.hist_hide[sp] = !view.hist_hide[sp];
+            out.consumed = true;
+        }
+        let on = !view.hist_hide[sp];
+        let col = rgb(SPECIES[sp].color);
+        let ty = r.y + 15.0;
+        if on {
+            draw_rectangle(r.x + 4.0, r.y + 4.0, 14.0, 12.0, col);
+        } else {
+            draw_rectangle_lines(r.x + 4.0, r.y + 4.0, 14.0, 12.0, 1.5, col);
+        }
+        let name: String = SPECIES[sp].name.chars().take(17).collect();
+        text(&name, r.x + 26.0, ty, 16.0, if on { cream } else { dim });
+        let n = live[sp];
+        let ncol = if n == 0 { Color::new(1.0, 0.45, 0.4, 1.0) } else if (n as usize) < SPECIES[sp].min_pop { Color::new(1.0, 0.75, 0.45, 1.0) } else { cream };
+        right_text(&format!("{}", n), r.x + lw - 10.0, ty, 16.0, ncol);
+    }
+    let by = ly + 18.0 + NSP as f32 * 21.0 + 6.0;
+    if button(Rect::new(lx, by, 70.0, 22.0), "All", click, out) {
+        view.hist_hide = [false; NSP];
+    }
+    if button(Rect::new(lx + 78.0, by, 70.0, 22.0), "None", click, out) {
+        view.hist_hide = [true; NSP];
+    }
+    let total: u32 = live.iter().sum();
+    right_text(&format!("Total {}", total), lx + lw - 14.0, by + 16.0, 15.0, dim);
+
+    // ---- population graph
+    let gx = x + 58.0;
+    let gy = y + 50.0;
+    let gw = lx - gx - 26.0;
+    let gh = 300.0;
+    let d0 = hist.start_day as f32;
+    let d1 = now_day.max(d0 + 1.0);
+    // the samples, plus where things stand right now
+    let mut pts: Vec<(f32, [u32; NSP])> = hist.points.iter().map(|p| (p.day as f32, p.counts)).collect();
+    pts.push((now_day, live));
+    let mut top = 0u32;
+    for (_, c) in &pts {
+        for sp in 0..NSP {
+            if !view.hist_hide[sp] {
+                top = top.max(c[sp]);
+            }
+        }
+    }
+    let ymax = nice_max(top as f32);
+    let px = |d: f32| gx + (d - d0) / (d1 - d0) * gw;
+    let py = |n: f32| gy + gh - n / ymax * gh;
+    draw_rectangle(gx, gy, gw, gh, Color::new(0.0, 0.0, 0.0, 0.25));
+    // four steps, or five where a quarter wouldn't be a whole number (50 -> 10s, not 12.5s)
+    let steps = if (ymax / 4.0).fract() == 0.0 { 4 } else { 5 };
+    for k in 0..=steps {
+        let v = ymax * k as f32 / steps as f32;
+        let yy = py(v);
+        draw_line(gx, yy, gx + gw, yy, 1.0, grid);
+        right_text(&format!("{:.0}", v), gx - 6.0, yy + 5.0, 14.0, dim);
+    }
+    // day ticks at a round step
+    let span = d1 - d0;
+    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0].into_iter().find(|s| span / s <= 8.0).unwrap_or(5000.0);
+    let mut d = (d0 / step).ceil() * step;
+    while d <= d1 {
+        let xx = px(d);
+        draw_line(xx, gy, xx, gy + gh, 1.0, grid);
+        let lab = format!("{:.0}", d);
+        let tw = measure_text(&lab, None, 14, 1.0).width;
+        if xx - tw * 0.5 > gx - 4.0 && xx + tw * 0.5 < gx + gw - 24.0 {
+            text(&lab, xx - tw * 0.5, gy + gh + 16.0, 14.0, dim);
+        }
+        d += step;
+    }
+    right_text("now", gx + gw + 4.0, gy + gh + 16.0, 14.0, Color::new(1.0, 0.85, 0.5, 1.0));
+    text("Day", gx - 46.0, gy + gh + 16.0, 14.0, dim);
+    let order: Vec<usize> = (0..NSP).filter(|&sp| Some(sp) != hover_sp).chain(hover_sp).collect();
+    for sp in order {
+        if view.hist_hide[sp] {
+            continue;
+        }
+        let mut col = rgb(SPECIES[sp].color);
+        let thick = if hover_sp == Some(sp) { 3.5 } else { 2.0 };
+        if hover_sp.is_some() && hover_sp != Some(sp) {
+            col.a = 0.35;
+        }
+        if pts.len() == 1 {
+            draw_circle(px(pts[0].0), py(pts[0].1[sp] as f32), 3.0, col);
+        }
+        for win in pts.windows(2) {
+            draw_line(px(win[0].0), py(win[0].1[sp] as f32), px(win[1].0), py(win[1].1[sp] as f32), thick, col);
+        }
+        // a dot where the line ends today
+        draw_circle(px(now_day), py(live[sp] as f32), 3.0, col);
+    }
+    for e in &hist.events {
+        if !view.hist_hide[e.sp] {
+            let col = rgb(SPECIES[e.sp].color);
+            let (ex, ey) = (px(e.day as f32), py(0.0));
+            if e.extinct {
+                draw_line(ex - 5.0, ey - 5.0, ex + 5.0, ey + 5.0, 2.0, col);
+                draw_line(ex - 5.0, ey + 5.0, ex + 5.0, ey - 5.0, 2.0, col);
+            } else {
+                draw_triangle(vec2(ex, ey - 8.0), vec2(ex - 5.0, ey), vec2(ex + 5.0, ey), col);
+            }
+        }
+    }
+    if hist.points.len() < 2 {
+        text("Lines grow as the days pass (one sample a day).", gx + 12.0, gy + 22.0, 16.0, dim);
+    }
+    // read-out under the mouse
+    if Rect::new(gx, gy, gw, gh).contains(mouse) {
+        let md = d0 + (mouse.x - gx) / gw * (d1 - d0);
+        let (pd, pc) = pts.iter().min_by(|a, b| (a.0 - md).abs().partial_cmp(&(b.0 - md).abs()).unwrap()).copied().unwrap();
+        let xx = px(pd);
+        draw_line(xx, gy, xx, gy + gh, 1.0, Color::new(1.0, 0.85, 0.5, 0.6));
+        let mut rows: Vec<usize> = (0..NSP).filter(|&sp| !view.hist_hide[sp]).collect();
+        rows.sort_by(|a, b| pc[*b].cmp(&pc[*a]));
+        let bw = 190.0;
+        let bh = 30.0 + rows.len() as f32 * 17.0;
+        let bx = if xx + 12.0 + bw < gx + gw { xx + 12.0 } else { xx - 12.0 - bw };
+        let byy = gy + 8.0;
+        draw_rectangle(bx, byy, bw, bh, Color::new(0.10, 0.09, 0.07, 0.95));
+        draw_rectangle_lines(bx, byy, bw, bh, 1.0, Color::new(0.96, 0.78, 0.40, 0.7));
+        let lab = if (pd - now_day).abs() < 0.01 { "Now".to_string() } else { format!("Day {:.0}", pd) };
+        text(&lab, bx + 8.0, byy + 19.0, 16.0, Color::new(1.0, 0.85, 0.5, 1.0));
+        for (k, &sp) in rows.iter().enumerate() {
+            let ry = byy + 37.0 + k as f32 * 17.0;
+            draw_circle(bx + 12.0, ry - 5.0, 4.0, rgb(SPECIES[sp].color));
+            text(SPECIES[sp].name, bx + 22.0, ry, 15.0, cream);
+            right_text(&format!("{}", pc[sp]), bx + bw - 8.0, ry, 15.0, cream);
+        }
+    }
+
+    // ---- tabs
+    let ty = gy + gh + 30.0;
+    let tabs = ["Causes of death", "Who killed whom", "Births & deaths", "Age at death"];
+    let mut tx = x + 14.0;
+    for (k, t) in tabs.iter().enumerate() {
+        let tw = measure_text(t, None, 16, 1.0).width + 24.0;
+        let r = Rect::new(tx, ty, tw, 24.0);
+        if view.hist_tab == k {
+            draw_rectangle(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, Color::new(0.96, 0.78, 0.40, 0.9));
+        }
+        if button(r, t, click, out) {
+            view.hist_tab = k;
+        }
+        tx += tw + 8.0;
+    }
+    let cy = ty + 34.0;
+    let cw = w - 28.0;
+    let cx = x + 14.0;
+    let bottom = y + h - 26.0;
+    match view.hist_tab {
+        0 => history_causes(hist, cx, cy, cw, cream, dim),
+        1 => history_kills(hist, cx, cy, cw, cream, dim),
+        2 => history_births(hist, cx, cy, cw, bottom - cy, cream, dim),
+        _ => history_ages(hist, cx, cy, cw, cream, dim),
+    }
+    text(
+        "Hover the graph to read a day. Totals count from the start of the record; saves keep it (F6).",
+        x + 14.0,
+        y + h - 10.0,
+        14.0,
+        dim,
+    );
+}
+
+/// Draw a cell's number with a background as strong as its share.
+fn share_cell(n: u32, share: f32, x: f32, y: f32, w: f32, col: Color, fg: Color) {
+    if n == 0 {
+        right_text("-", x + w - 8.0, y + 14.0, 15.0, Color::new(0.5, 0.5, 0.45, 1.0));
+        return;
+    }
+    draw_rectangle(x + 2.0, y, w - 4.0, 18.0, Color::new(col.r, col.g, col.b, 0.12 + 0.6 * share));
+    right_text(&format!("{}", n), x + w - 8.0, y + 14.0, 15.0, fg);
+}
+
+fn history_causes(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color) {
+    let nw = 150.0;
+    let tw = 64.0;
+    let colw = (w - nw - tw) / NCAUSE as f32;
+    text("Species", x, y + 12.0, 14.0, dim);
+    right_text("Deaths", x + nw + tw - 8.0, y + 12.0, 14.0, dim);
+    for (k, l) in CAUSE_LABELS.iter().enumerate() {
+        right_text(l, x + nw + tw + (k + 1) as f32 * colw - 8.0, y + 12.0, 14.0, dim);
+    }
+    let red = Color::new(0.95, 0.45, 0.35, 1.0);
+    let mut sums = [0u32; NCAUSE];
+    let mut row = 0;
+    for sp in 0..NSP {
+        let tot = hist.total_deaths(sp);
+        let ry = y + 18.0 + row as f32 * 19.0;
+        row += 1;
+        draw_circle(x + 5.0, ry + 9.0, 4.0, rgb(SPECIES[sp].color));
+        text(SPECIES[sp].name, x + 14.0, ry + 14.0, 15.0, if tot > 0 { cream } else { dim });
+        right_text(&format!("{}", tot), x + nw + tw - 8.0, ry + 14.0, 15.0, cream);
+        let worst = (0..NCAUSE).max_by_key(|&k| hist.deaths[sp][k]).unwrap_or(0);
+        for k in 0..NCAUSE {
+            let n = hist.deaths[sp][k];
+            sums[k] += n;
+            let fg = if k == worst && n > 0 { Color::new(1.0, 0.9, 0.6, 1.0) } else { cream };
+            share_cell(n, n as f32 / tot.max(1) as f32, x + nw + tw + k as f32 * colw, ry, colw, red, fg);
+        }
+    }
+    let ry = y + 22.0 + row as f32 * 19.0;
+    let all: u32 = sums.iter().sum();
+    draw_line(x, ry - 2.0, x + w, ry - 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.2));
+    text("Whole island", x + 14.0, ry + 14.0, 15.0, Color::new(1.0, 0.85, 0.5, 1.0));
+    right_text(&format!("{}", all), x + nw + tw - 8.0, ry + 14.0, 15.0, cream);
+    for k in 0..NCAUSE {
+        let pct = if all > 0 { format!("{:.0}%", sums[k] as f32 * 100.0 / all as f32) } else { "-".into() };
+        right_text(&pct, x + nw + tw + (k + 1) as f32 * colw - 8.0, ry + 14.0, 15.0, Color::new(1.0, 0.85, 0.5, 1.0));
+    }
+}
+
+fn history_kills(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color) {
+    let nw = 150.0;
+    let tw = 60.0;
+    let colw = (w - nw - tw) / NSP as f32;
+    let mut killers: Vec<usize> = (0..NSP).filter(|&k| hist.kills[k].iter().any(|&n| n > 0)).collect();
+    killers.sort_by_key(|&k| std::cmp::Reverse(hist.kills[k].iter().sum::<u32>()));
+    if killers.is_empty() {
+        text("No kills recorded yet.", x, y + 20.0, 17.0, cream);
+        return;
+    }
+    text("Killer  \\  killed", x, y + 12.0, 14.0, dim);
+    for v in 0..NSP {
+        let cx = x + nw + v as f32 * colw;
+        draw_rectangle(cx + colw * 0.5 - 4.0, y - 2.0, 8.0, 4.0, rgb(SPECIES[v].color));
+        right_text(SHORT[v], cx + colw - 6.0, y + 12.0, 14.0, dim);
+    }
+    right_text("Total", x + w - 8.0, y + 12.0, 14.0, dim);
+    let mut col_tot = [0u32; NSP];
+    for (row, &k) in killers.iter().take(11).enumerate() {
+        let ry = y + 18.0 + row as f32 * 19.0;
+        let tot: u32 = hist.kills[k].iter().sum();
+        let best = hist.kills[k].iter().copied().max().unwrap_or(1).max(1);
+        draw_circle(x + 5.0, ry + 9.0, 4.0, rgb(SPECIES[k].color));
+        text(SPECIES[k].name, x + 14.0, ry + 14.0, 15.0, cream);
+        for v in 0..NSP {
+            let n = hist.kills[k][v];
+            col_tot[v] += n;
+            share_cell(n, n as f32 / best as f32, x + nw + v as f32 * colw, ry, colw, rgb(SPECIES[v].color), cream);
+        }
+        right_text(&format!("{}", tot), x + w - 8.0, ry + 14.0, 15.0, cream);
+    }
+    let ry = y + 22.0 + killers.len().min(11) as f32 * 19.0;
+    let gold = Color::new(1.0, 0.85, 0.5, 1.0);
+    draw_line(x, ry - 2.0, x + w, ry - 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.2));
+    text("Times killed", x + 14.0, ry + 14.0, 15.0, gold);
+    for v in 0..NSP {
+        if col_tot[v] > 0 {
+            right_text(&format!("{}", col_tot[v]), x + nw + (v + 1) as f32 * colw - 8.0, ry + 14.0, 15.0, gold);
+        }
+    }
+    right_text(&format!("{}", col_tot.iter().sum::<u32>()), x + w - 8.0, ry + 14.0, 15.0, gold);
+    text(
+        "Counts each killing blow: hunts, T. rex killing rivals, and prey that killed the hunter attacking it. Animals that later died of their wounds count under Wounds instead.",
+        x,
+        ry + 38.0,
+        14.0,
+        dim,
+    );
+}
+
+fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, dim: Color) {
+    // left: births and deaths per day across the whole island
+    let gw = w * 0.5 - 80.0;
+    let gx = x + 34.0;
+    let gh = h - 54.0;
+    let mid = y + 14.0 + gh * 0.5;
+    let pts = &hist.points[1.min(hist.points.len())..];
+    text("Births (up) and deaths (down) per day, whole island", x, y + 6.0, 14.0, dim);
+    draw_rectangle(gx, y + 14.0, gw, gh, Color::new(0.0, 0.0, 0.0, 0.25));
+    draw_line(gx, mid, gx + gw, mid, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
+    let per_day = |p: &crate::history::DayPoint, prev_day: u32, f: fn(&crate::history::DayPoint) -> u32| f(p) as f32 / (p.day - prev_day).max(1) as f32;
+    let mut top = 1.0f32;
+    let mut prev = hist.start_day;
+    let mut series: Vec<(f32, f32)> = Vec::new();
+    for p in pts {
+        let b = per_day(p, prev, |p| p.births.iter().sum());
+        let d = per_day(p, prev, |p| p.deaths.iter().sum());
+        top = top.max(b).max(d);
+        series.push((b, d));
+        prev = p.day;
+    }
+    let top = nice_max(top);
+    if series.is_empty() {
+        text("The first full day isn't over yet.", gx + 10.0, mid - 10.0, 15.0, dim);
+    } else {
+        let bw = gw / series.len() as f32;
+        for (i, (b, d)) in series.iter().enumerate() {
+            let bx = gx + i as f32 * bw;
+            let hb = b / top * gh * 0.5;
+            let hd = d / top * gh * 0.5;
+            draw_rectangle(bx, mid - hb, (bw - 1.0).max(1.0), hb, Color::new(0.55, 0.85, 0.45, 0.9));
+            draw_rectangle(bx, mid, (bw - 1.0).max(1.0), hd, Color::new(0.95, 0.45, 0.35, 0.9));
+        }
+    }
+    right_text(&format!("{:.0}", top), gx - 4.0, y + 26.0, 13.0, dim);
+    right_text("0", gx - 4.0, mid + 4.0, 13.0, dim);
+    right_text(&format!("{:.0}", top), gx - 4.0, y + 14.0 + gh, 13.0, dim);
+    text(&format!("Day {}", hist.start_day), gx, y + 30.0 + gh, 13.0, dim);
+    right_text("now", gx + gw, y + 30.0 + gh, 13.0, dim);
+    // extinctions and returns
+    let ev: Vec<String> = hist
+        .events
+        .iter()
+        .rev()
+        .take(4)
+        .map(|e| format!("day {}: {} {}", e.day, SPECIES[e.sp].name, if e.extinct { "died out" } else { "returned" }))
+        .collect();
+    let line = if ev.is_empty() { "No species has died out since the record began.".to_string() } else { ev.join(";  ") };
+    text(&line, x, y + h - 4.0, 15.0, if ev.is_empty() { dim } else { Color::new(1.0, 0.6, 0.5, 1.0) });
+
+    // right: totals and records per species
+    let tx = x + w * 0.5;
+    let cols = [(130.0, "Species"), (60.0, "Born"), (60.0, "Died"), (60.0, "Net"), (115.0, "Peak (day)"), (115.0, "Low (day)")];
+    let mut cx = tx;
+    for (k, (cw, lab)) in cols.iter().enumerate() {
+        if k == 0 {
+            text(lab, cx, y + 6.0, 14.0, dim);
+        } else {
+            right_text(lab, cx + cw - 6.0, y + 6.0, 14.0, dim);
+        }
+        cx += cw;
+    }
+    for sp in 0..NSP {
+        let ry = y + 24.0 + sp as f32 * 19.0;
+        let born = hist.births[sp];
+        let died = hist.total_deaths(sp);
+        let net = born as i64 - died as i64;
+        draw_circle(tx + 5.0, ry - 5.0, 4.0, rgb(SPECIES[sp].color));
+        text(SHORT[sp], tx + 14.0, ry, 15.0, cream);
+        let mut cx = tx + 130.0;
+        let vals = [
+            (format!("{}", born), cream),
+            (format!("{}", died), cream),
+            (format!("{:+}", net), if net < 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else if net > 0 { Color::new(0.6, 0.95, 0.6, 1.0) } else { cream }),
+            (format!("{} ({})", hist.peak[sp].0, hist.peak[sp].1), cream),
+            (format!("{} ({})", hist.low[sp].0, hist.low[sp].1), if hist.low[sp].0 == 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else { cream }),
+        ];
+        for (k, (v, col)) in vals.iter().enumerate() {
+            let cw = cols[k + 1].0;
+            right_text(v, cx + cw - 6.0, ry, 15.0, *col);
+            cx += cw;
+        }
+    }
+    text("Net leaves out animals washed ashore.", tx + 14.0, y + 24.0 + NSP as f32 * 19.0 + 2.0, 13.0, dim);
+}
+
+fn history_ages(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color) {
+    let cols = [(160.0, "Species"), (70.0, "Deaths"), (130.0, "Avg age at death"), (110.0, "Life span"), (0.0, ""), (110.0, "Died young"), (130.0, "Reached old age")];
+    let bar_w = w - cols.iter().map(|c| c.0).sum::<f32>() - 20.0;
+    let mut cx = x;
+    for (k, (cw, lab)) in cols.iter().enumerate() {
+        let cw = if k == 4 { bar_w } else { *cw };
+        if k == 0 {
+            text(lab, cx, y + 12.0, 14.0, dim);
+        } else if k == 4 {
+            text("Average share of a full life lived", cx + 14.0, y + 12.0, 14.0, dim);
+        } else {
+            right_text(lab, cx + cw - 6.0, y + 12.0, 14.0, dim);
+        }
+        cx += cw;
+    }
+    for sp in 0..NSP {
+        let ry = y + 18.0 + sp as f32 * 19.0;
+        let n = hist.total_deaths(sp);
+        let col = rgb(SPECIES[sp].color);
+        draw_circle(x + 5.0, ry + 9.0, 4.0, col);
+        text(SPECIES[sp].name, x + 14.0, ry + 14.0, 15.0, if n > 0 { cream } else { dim });
+        let life = SPECIES[sp].lifespan_s() / DAY_SECONDS;
+        let mut cx = x + cols[0].0;
+        right_text(&format!("{}", n), cx + cols[1].0 - 6.0, ry + 14.0, 15.0, cream);
+        cx += cols[1].0;
+        if n == 0 {
+            right_text("-", cx + cols[2].0 - 6.0, ry + 14.0, 15.0, dim);
+        } else {
+            right_text(&format!("{:.1} days", hist.age_days[sp] / n as f64), cx + cols[2].0 - 6.0, ry + 14.0, 15.0, cream);
+        }
+        cx += cols[2].0;
+        right_text(&format!("{:.0} days", life), cx + cols[3].0 - 6.0, ry + 14.0, 15.0, dim);
+        cx += cols[3].0;
+        let bx = cx + 14.0;
+        let bw = bar_w - 24.0;
+        draw_rectangle(bx, ry + 4.0, bw, 11.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        if n > 0 {
+            let f = (hist.age_frac[sp] / n as f64).clamp(0.0, 1.2) as f32;
+            draw_rectangle(bx, ry + 4.0, bw * f.min(1.0), 11.0, col);
+            text(&format!("{:.0}%", f * 100.0), bx + bw * f.min(1.0) + 4.0, ry + 14.0, 13.0, cream);
+        }
+        cx += bar_w;
+        let pct = |v: u32| if n == 0 { "-".to_string() } else { format!("{:.0}%", v as f32 * 100.0 / n as f32) };
+        right_text(&pct(hist.juv_deaths[sp]), cx + cols[5].0 - 6.0, ry + 14.0, 15.0, cream);
+        cx += cols[5].0;
+        right_text(&pct(hist.deaths[sp][OLD_AGE]), cx + cols[6].0 - 6.0, ry + 14.0, 15.0, cream);
+    }
+    text("Died young: before reaching adult size. Includes the island's first animals, which start at many ages.", x, y + 22.0 + NSP as f32 * 19.0 + 14.0, 14.0, dim);
 }

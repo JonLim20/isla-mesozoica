@@ -17,6 +17,13 @@ switch to the earlier drawn shapes and back; start with `ISLA_ART=classic` to be
 A copy of the drawing code from before the parts art is in `backup/art-before-model-parts/`.
 
 F6 saves the island to `isla_save.bin` beside the program; F9 loads it back.
+
+J opens the island's history: each species' head count once a day up to now (click a species to hide its
+line, hover the graph to read a day), with tabs for causes of death, who killed whom, births and deaths
+with each species' peak and low, and age at death. `src/history.rs` records it; saves keep it in bytes after
+the world, so saves from before it still load (their history starts on the day they are loaded) and older
+builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=history ISLA_TAB=<0-3>` with
+`--screenshot` runs n days first and shows a tab; `ISLA_LOADTEST=1` loads `ISLA_SAVE` and reports it.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
