@@ -77,6 +77,17 @@ pub const SUBSIST_GAIN: f32 = 2.5;
 /// Velociraptor, living on the small game the big hunters leave, 1.3).
 pub const PREY_PER_HUNTER: f32 = 2.2;
 pub const PREY_PER_HUNTER_VELO: f32 = 2.1;
+/// Plant-eaters browse efficiently: they crop this many times faster than before, and get this much more
+/// out of every mouthful (round 26).
+pub const HERB_BITE: f32 = 2.0;
+pub const HERB_GAIN: f32 = 1.5;
+/// A hungry plant-eater with no proper meal in sight smells out food this many times its sight away.
+pub const HERB_SEARCH: f32 = 2.5;
+/// Below hunger 40 a plant-eater crops rough forage (coarse grass, twigs, fallen leaves) wherever it goes,
+/// refilling at this multiple of its resting hunger burn, and always at least 1.25x what it is burning
+/// right then - enough to live on, never enough to breed on (that needs 52+). Not while fleeing or
+/// fighting, nor when it is blind or crippled (it can't find or reach any).
+pub const HERB_SUBSIST: f32 = 3.0;
 /// Island-wide ground food per grazing mouth below which plant eaters stop breeding (was 480 / 520).
 pub const HERB_FOOD: f32 = 540.0;
 pub const HERB_FOOD_PSIT: f32 = 600.0;
@@ -228,6 +239,9 @@ pub enum State {
     /// Creeping up on unaware prey, low and slow: far harder to notice (Agility), until it breaks
     /// cover and charges with a burst of speed (when, Intelligence judges).
     Sneaking,
+    /// Turned on an animal that hurt it (`irate_at`), and fighting it to the death (see `provoke`).
+    /// (Kept last so saves from before it still load.)
+    Vendetta,
 }
 
 impl State {
@@ -264,6 +278,7 @@ impl State {
             State::Searching => "Searching for lost prey",
             State::Duelling => "Fighting a rival",
             State::Freezing => "Frozen still in cover",
+            State::Vendetta => "Fighting to the death",
         }
     }
 }
@@ -748,6 +763,57 @@ pub fn nerve(c: &Creature, pred_fear: f32, pred_radius: f32, pack: usize, herd: 
     }
 }
 
+/// The chance that an animal just hurt by `a` turns on it and fights it to the death. It grows with the
+/// animal's Aggression and falls with how fearsome its attacker is, weighed by size as in fight or
+/// flight: odds = (own fearsomeness x size x fight_weight) / (the attacker's), up to 2.
+/// chance = ((Aggression - 1) / 9)^1.3 x odds^2, at most 95% (rolled for each blow it takes).
+/// Aggression 5 against an equal: about 35% a blow; Aggression 8: 70%; Aggression 2: 6%. Against a foe
+/// twice its weight a quarter of that; against one half its weight, 4x (up to the 95% cap).
+pub fn provoke_chance(v: &Creature, a: &Creature) -> f32 {
+    let odds = ((v.fear() * v.radius() * fight_weight(v)) / (a.fear() * a.radius() * fight_weight(a)).max(1.0)).clamp(0.0, 2.0);
+    let agg = ((v.stat(AGG) - 1.0) / 9.0).clamp(0.0, 1.0).powf(1.3);
+    (agg * odds * odds).min(0.95)
+}
+
+/// How much more a grown Ankylosaurus (armour and tail club) or a grown Brachiosaurus (sheer bulk) weighs
+/// in a fight than its fearsomeness and size alone say (the same animals hunters treat as armoured).
+pub fn fight_weight(c: &Creature) -> f32 {
+    if (c.sp == ANKY && c.growth() > 0.68) || (c.sp == BRACH && c.growth() > 0.8) {
+        3.0
+    } else {
+        1.0
+    }
+}
+
+/// After `v` takes a blow from `a`: roll whether it turns on `a` and fights it to the death (state
+/// Vendetta, foe in `irate_at`). One already fighting to the death keeps to the foe it has; pack- and
+/// herd-mates never turn on each other. Returns true if it did.
+pub fn provoke(rng: &mut Rng, v: &mut Creature, a: &Creature) -> bool {
+    if !v.alive || v.health <= 0.0 || !a.alive || a.health <= 0.0 || v.id == a.id || v.state == State::Vendetta {
+        return false;
+    }
+    if v.group.is_some() && v.group == a.group {
+        return false;
+    }
+    if !rng.chance(provoke_chance(v, a)) {
+        return false;
+    }
+    v.state = State::Vendetta;
+    v.irate_at = Some(a.id);
+    v.irate = 10.0;
+    v.target_id = None;
+    v.committed_to = None;
+    v.flee_t = 0.0;
+    v.sleep_t = 0.0;
+    v.rest_t = 0.0;
+    v.chase_t = 0.0;
+    v.fx = a.x;
+    v.fy = a.y;
+    v.tx = a.x;
+    v.ty = a.y;
+    true
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum GroupState {
     CalmGrazing,
@@ -1053,6 +1119,12 @@ pub struct Probe {
     pub snap_flips: u32,
     /// Flickers by the pair of states involved.
     pub flip_pairs: HashMap<(State, State), u32>,
+    /// Fights to the death, per species of the animal that turned: started, won (it killed its foe),
+    /// lost (it died while fighting) and broken off (the foe got away, or died some other way).
+    pub vendettas: [u32; NSP],
+    pub vendetta_won: [u32; NSP],
+    pub vendetta_lost: [u32; NSP],
+    pub vendetta_off: [u32; NSP],
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2382,8 +2454,12 @@ impl World {
                     // moving on to fresh meadows don't keep breeding while the island is grazed bare (the
                     // fast-breeding Psittacosaurus stop a little sooner, at HERB_FOOD_PSIT (600) food per
                     // grazing mouth; the others at HERB_FOOD (540): at 520/480 herds overshot the meadows)
+                    // (with grazers no longer starving, the herds fill the island right up to the bar; a
+                    // grazer kind below 1.5 x its minPop ignores the island-wide bar - but not its own
+                    // meadow's - so one kind can't crowd another off the island)
+                    let few = (self.count_fast(c.sp) as f32) < def.min_pop as f32 * 1.5;
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
-                        && (scarce || self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD })
+                        && (scarce || few || self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD })
                 }
             }
         }
@@ -3015,12 +3091,17 @@ impl World {
             decided = true;
         }
 
-        // ---------------- being courted: stand still
-        if c.courted_t > 0.0 {
+        // ---------------- being courted: stand still (not mid-fight)
+        if c.courted_t > 0.0 && c.state != State::Vendetta {
             c.state = State::Courting;
             c.tx = c.x;
             c.ty = c.y;
             decided = true;
+        }
+
+        // ---------------- fighting to the death: nothing else matters until one of them is dead
+        if !decided && c.state == State::Vendetta {
+            decided = self.vendetta(&mut c, dt, &mut frac);
         }
 
         let pt0 = crate::clock::Instant::now();
@@ -3126,11 +3207,13 @@ impl World {
                                 }
                                 q.hurt_t = 0.45;
                                 q.chase_t += 4.0;
+                                // it may turn on the animal that struck it and fight to the death
+                                let turned = provoke(&mut self.rng, q, &c);
                                 // a struck predator gives up this herd and backs off for a while,
                                 // unless it is reckless and still strong
                                 // (a raptor in a pack shrugs off more before it backs away)
                                 let pack_raptor = pack_raptor(q.sp) && q.group.is_some();
-                                if q.stat(AGG) < if pack_raptor { 7.0 } else { 9.0 } || q.health < q.max_health() * if pack_raptor { 0.35 } else { 0.5 } {
+                                if !turned && q.state != State::Vendetta && (q.stat(AGG) < if pack_raptor { 7.0 } else { 9.0 } || q.health < q.max_health() * if pack_raptor { 0.35 } else { 0.5 }) {
                                     if q.state != State::Fleeing {
                                         c.drove_off = c.drove_off.saturating_add(1);
                                     }
@@ -3147,6 +3230,9 @@ impl World {
                                 // being driven off by prey teaches caution (sometimes too much)
                                 let phobic = self.rng.chance(0.3) && add_loss(q, c.sp);
                                 let qname = self.name_of(p.id, p.sp);
+                                if turned {
+                                    self.note_vendetta(p.id, p.sp, c.id, c.sp);
+                                }
                                 if let Some(ev) = ev {
                                     self.push_log(format!("{} {} while being mobbed", qname, ev), (230, 170, 120));
                                 }
@@ -3199,6 +3285,7 @@ impl World {
                             // chasing something else nearby)
                             let attacking = p.state != State::Fleeing
                                 && ((matches!(p.state, State::Hunting | State::Duelling) && (p.target_id == Some(c.id) || p.committed_to == Some(c.id)))
+                                    || (p.state == State::Vendetta && p.irate_at == Some(c.id))
                                     || dd < radius + p.radius() + 14.0);
                             if dd < lunge_reach && attacking {
                                 // the lunge: a short rush at it, and a blow when in contact
@@ -3227,7 +3314,9 @@ impl World {
                                         // (a Velociraptor won't be chased off its staple prey until it is badly hurt)
                                         let staple = c.sp == PSIT && q.sp == VELO;
                                         let knocked = if staple { q.health < q.max_health() * 0.2 } else { q.health < q.max_health() * 0.5 && q.stat(AGG) < 9.0 || q.health < q.max_health() * 0.3 };
-                                        if q.state != State::Duelling && knocked {
+                                        // (unless it turns on the animal that struck it, to fight to the death)
+                                        let turned = q.health > 0.0 && provoke(&mut self.rng, q, &c);
+                                        if !turned && !matches!(q.state, State::Duelling | State::Vendetta) && knocked {
                                             if q.state != State::Fleeing {
                                                 c.drove_off = c.drove_off.saturating_add(1);
                                             }
@@ -3253,6 +3342,9 @@ impl World {
                                             q.bleed_t = q.bleed_t.min(((q.health - q.max_health() * 0.12) / rate).max(0.0));
                                         }
                                         let (qid, qsp) = (q.id, q.sp);
+                                        if turned {
+                                            self.note_vendetta(qid, qsp, c.id, c.sp);
+                                        }
                                         if let Some(ev) = ev {
                                             let msg = format!("{} {} fighting a {}", self.name_of(qid, qsp), ev, def.name);
                                             self.push_log(msg, (230, 170, 120));
@@ -3885,7 +3977,7 @@ impl World {
         self.prof[5] += (pt3 - pt2).as_secs_f64();
         // ---------------- movement with terrain effort, depth and personal-space avoidance
         // (plant- and egg-eaters going about their business bend their path round hunters they can see)
-        if def.diet != Diet::Carn && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate) {
+        if def.diet != Diet::Carn && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta) {
             self.detour_round_predators(&mut c);
         }
         self.move_creature(&mut c, frac, dt);
@@ -3932,6 +4024,12 @@ impl World {
         let thirst_rate = def.thirst_burn * thirst_w * (1.0 + def.move_cost_mult * speed_frac * c.effort);
         c.hunger = (c.hunger - hunger_rate * dt).max(0.0);
         c.thirst = (c.thirst - thirst_rate * dt).max(0.0);
+        // a plant-eater able to see and walk never starves while there is rough forage underfoot
+        if c.hunger < 40.0 && !matches!(c.state, State::Fleeing | State::Vendetta | State::Mobbing | State::Defending) && self.rough_forage(&c) {
+            let gain = (HUNGER_MULT * def.hunger_burn * c.calorie_mult() * HERB_SUBSIST).max(hunger_rate * 1.25) * dt;
+            c.hunger = (c.hunger + gain).min(40.0);
+            self.stats.food_eaten += gain;
+        }
         if speed_frac > 0.15 && frac > 0.05 && c.depth < 0.05 {
             let sf = c.speed_now / (def.max_speed * c.speed_mult() * frac);
             if c.grade > 0.06 {
@@ -3947,10 +4045,14 @@ impl World {
         if c.hunger <= 0.0 {
             c.health -= max_h * 0.012 * dt;
             c.cause = "starvation";
+        } else if c.cause == "starvation" {
+            c.cause = ""; // fed again: a later death is put down to whatever causes it
         }
         if c.thirst <= 0.0 {
             c.health -= max_h * 0.02 * dt;
             c.cause = "thirst";
+        } else if c.cause == "thirst" {
+            c.cause = "";
         }
         // Injuries mend with time (twice as fast while sleeping or resting). A broken leg mends if the
         // animal is lucky (60%); otherwise it sets badly and leaves a lifelong limp.
@@ -4458,6 +4560,10 @@ impl World {
             } else {
                 injure(&mut self.rng, p, attacker_r, dmg)
             };
+            // the bitten rival may stop weighing it up and fight to the death
+            if !killed && provoke(&mut self.rng, p, c) {
+                self.note_vendetta(o.id, o.sp, c.id, c.sp);
+            }
             if let Some(ev) = ev {
                 let msg = format!("{} {} fighting {}", self.name_of(o.id, o.sp), ev, self.name_of(c.id, c.sp));
                 self.push_log(msg, (230, 170, 120));
@@ -4471,6 +4577,145 @@ impl World {
                 self.fx(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 4.0);
                 let msg = format!("{} killed its rival {}", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
                 self.push_log(msg, (235, 120, 100));
+            }
+        }
+        true
+    }
+
+    /// Record (and announce) an animal turning on the one that hurt it.
+    fn note_vendetta(&mut self, id: u32, sp: usize, foe_id: u32, foe_sp: usize) {
+        self.probe.vendettas[sp] += 1;
+        let msg = format!("{} turns on {} and fights to the death", self.name_of(id, sp), self.name_of(foe_id, foe_sp));
+        self.push_log(msg, (240, 110, 90));
+    }
+
+    /// Roll `provoke` for the animal at index `vi`, hurt by `a`; announces it if it turns.
+    fn provoke_at(&mut self, vi: usize, a: &Creature) -> bool {
+        let v = &mut self.creatures[vi];
+        if provoke(&mut self.rng, v, a) {
+            let (id, sp) = (v.id, v.sp);
+            self.note_vendetta(id, sp, a.id, a.sp);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Fighting to the death: go for the foe that hurt it and strike it whenever in reach - no
+    /// breaking off for wounds, panic, hunger or other threats - until one of them is dead. It stops
+    /// only when the foe dies, or gets away: out of sight (at least 500 off), or a fleeing foe it hasn't
+    /// caught within 12 + 2 x Aggression seconds.
+    fn vendetta(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
+        let foe = c.irate_at.and_then(|id| self.get(id)).copied();
+        let end = |w: &mut World, c: &mut Creature| {
+            c.state = State::Wandering;
+            c.irate = 0.0;
+            c.irate_at = None;
+            c.chase_t = 0.0;
+            c.wander_t = 0.0;
+            w.probe.vendetta_off[c.sp] += 1;
+        };
+        let Some(o) = foe else {
+            end(self, c);
+            return false;
+        };
+        c.sleep_t = 0.0;
+        c.rest_t = 0.0;
+        c.flee_t = 0.0;
+        let d = dist(c.x, c.y, o.x, o.y);
+        let fleeing = o.state == State::Fleeing && o.flee_t > 0.0;
+        if fleeing {
+            c.chase_t += dt;
+        }
+        if d > c.vision().max(500.0) * 1.1 || (fleeing && c.chase_t > 12.0 + 2.0 * c.stat(AGG)) {
+            let msg = format!("{} lost {}", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
+            self.push_log(msg, (200, 200, 200));
+            end(self, c);
+            return false;
+        }
+        c.fx = o.x;
+        c.fy = o.y;
+        c.tx = o.x + o.vx * 0.3;
+        c.ty = o.y + o.vy * 0.3;
+        c.heading = (o.y - c.y).atan2(o.x - c.x);
+        *frac = 1.0;
+        let reach = c.radius() + o.radius() + if c.is_carn() { 18.0 } else { 16.0 };
+        if d > reach || c.attack_cd > 0.0 {
+            return true;
+        }
+        // a blow: its full bite, butt or club
+        c.attack_cd = if c.sp == TREX { 1.25 } else if c.is_carn() { 0.92 } else { 1.2 };
+        c.lunge_t = 0.35;
+        let mut dmg = c.damage();
+        if o.sp == ANKY && c.is_carn() {
+            dmg *= 0.3; // the armour turns teeth and claws, as in a hunt
+        }
+        if c.sp == VELO && o.sp == PSIT {
+            dmg *= 1.35; // as in a hunt
+        } else if c.sp == PSIT && o.sp == VELO {
+            dmg *= 0.5; // the beak mostly snaps at air, as when standing its ground
+        }
+        self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
+        let Some(&oi) = self.index.get(&o.id) else { return true };
+        let p = &mut self.creatures[oi];
+        p.health -= dmg;
+        p.hurt_t = 0.45;
+        p.sleep_t = 0.0;
+        p.rest_t = 0.0;
+        if c.sp == DEINO {
+            p.bleed_t = p.bleed_t.max(6.5);
+        } else if c.sp == UTAH {
+            p.bleed_t = p.bleed_t.max(5.0);
+        }
+        let killed = p.health <= 0.0 && p.alive;
+        if killed {
+            p.alive = false;
+            // (a hunter killing its prey is a kill like any other; prey killing a hunter that came for
+            // it, and rival rexes, keep their own causes)
+            p.cause = if c.sp == TREX && o.sp == TREX {
+                "a rival T. rex"
+            } else if c.is_carn() && !o.is_carn() {
+                "predation"
+            } else if o.is_carn() && !c.is_carn() {
+                "killed by its prey"
+            } else {
+                "a fight to the death"
+            };
+            self.stats.kills += 1;
+            self.history.on_kill(c.sp, o.sp);
+            c.kills_by[o.sp] = c.kills_by[o.sp].saturating_add(1);
+            self.probe.vendetta_won[c.sp] += 1;
+            if c.is_carn() {
+                c.hunger = (c.hunger + 30.0).min(100.0); // the first gulp, as for any kill
+                remember(c, o.x, o.y, 3);
+            }
+            self.fx(Fx::Takedown, o.x, o.y, o.sp, c.heading, o.radius());
+            self.fx(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 4.0);
+            let msg = format!("{} killed {} in a fight to the death", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
+            self.push_log(msg, (235, 120, 100));
+            c.state = State::Wandering;
+            c.irate = 0.0;
+            c.irate_at = None;
+            c.chase_t = 0.0;
+            return true;
+        }
+        let ev = injure(&mut self.rng, p, c.radius(), dmg);
+        if let Some(ev) = ev {
+            let msg = format!("{} {} fighting {}", self.name_of(o.id, o.sp), ev, self.name_of(c.id, c.sp));
+            self.push_log(msg, (230, 170, 120));
+        }
+        // the foe may turn on it in turn; if it doesn't, and isn't already fighting back, it runs
+        if !self.provoke_at(oi, c) {
+            let p = &mut self.creatures[oi];
+            let fighting_back = matches!(p.state, State::Vendetta | State::Defending | State::Mobbing | State::Duelling)
+                || (p.state == State::Hunting && (p.target_id == Some(c.id) || p.committed_to == Some(c.id)));
+            if !fighting_back {
+                p.state = State::Fleeing;
+                p.flee_t = 6.0;
+                p.fx = c.x;
+                p.fy = c.y;
+                p.target_id = None;
+                p.committed_to = None;
             }
         }
         true
@@ -4653,8 +4898,11 @@ impl World {
             let ev = if self.rng.chance(0.25) { injure(&mut self.rng, p, c.radius(), dmg) } else { None };
             p.bleed_t = p.bleed_t.min(((p.health - p.max_health() * 0.12) / 2.4).max(0.0));
             let mut phobic = false;
+            // it may turn on the shover and fight it to the death; otherwise
             // (a beaten or crippled animal doesn't hit back: it gets clear)
-            if retaliate && p.health > p.max_health() * 0.4 && p.injury_speed() >= 0.7 {
+            let turned = provoke(&mut self.rng, p, c);
+            if turned {
+            } else if retaliate && p.health > p.max_health() * 0.4 && p.injury_speed() >= 0.7 {
                 p.irate = 6.0;
             } else {
                 p.flee_t = 8.0;
@@ -4664,6 +4912,9 @@ impl World {
                 phobic = add_loss(p, c.sp);
             }
             let (pid, psp) = (p.id, p.sp);
+            if turned {
+                self.note_vendetta(pid, psp, c.id, c.sp);
+            }
             if let Some(ev) = ev {
                 let msg = format!("{} {} in a scuffle with a {}", self.name_of(pid, psp), ev, c.def().name);
                 self.push_log(msg, (230, 170, 120));
@@ -4748,11 +4999,11 @@ impl World {
                         remember(c, t.x, t.y, 0);
                     }
                     let fam = familiarity(c, t.x, t.y, 0);
-                    let take = (7.0 * c.calorie_mult() * fam * dt).min(self.trees[ti].foliage);
+                    let take = (7.0 * HERB_BITE * c.calorie_mult() * fam * dt).min(self.trees[ti].foliage);
                     self.trees[ti].foliage -= take;
                     // (leaves flutter down from the crown and pile up round the trunk)
                     self.leaf_fx(t.x, t.y - t.r, c.sp, c.heading, t.r, t.r * 1.2, 2.6, dt);
-                    c.hunger = (c.hunger + take * 0.9).min(100.0);
+                    c.hunger = (c.hunger + take * 0.9 * HERB_GAIN).min(100.0);
                     self.stats.food_eaten += take;
                     c.state = State::Grazing;
                     c.tx = c.x;
@@ -4872,11 +5123,11 @@ impl World {
                     remember(c, p.x, p.y, 0); // a meal found: remember the meadow
                 }
                 // grazing a familiar meadow goes better (knows the best patches)
-                let rate = (3.0 + def.base_radius * 0.25) * familiarity(c, p.x, p.y, 0);
+                let rate = (3.0 + def.base_radius * 0.25) * HERB_BITE * familiarity(c, p.x, p.y, 0);
                 let take = (rate * dt).min(self.plants[pi].food);
                 self.plants[pi].food -= take;
                 self.leaf_fx(p.x, p.y, c.sp, c.heading, radius, radius + 10.0, 2.0, dt);
-                c.hunger = (c.hunger + take * 1.1).min(100.0);
+                c.hunger = (c.hunger + take * 1.1 * HERB_GAIN).min(100.0);
                 self.stats.food_eaten += take;
                 c.state = State::Grazing;
                 c.tx = c.x;
@@ -4902,7 +5153,60 @@ impl World {
                 }
             }
         }
+        // still nothing, and getting hungry: it follows its nose to the nearest food further off (any
+        // plant - or, for a Brachiosaurus, any tree - with a little left), out to HERB_SEARCH x its sight
+        if c.hunger < 45.0 && !omni {
+            let far = (c.vision() * HERB_SEARCH).min(2400.0);
+            let mut out = Vec::new();
+            let mut best: Option<(f32, f32, f32)> = None;
+            if c.sp == BRACH {
+                self.tree_grid.query(c.x, c.y, far, &mut out);
+                for &ti in &out {
+                    let t = &self.trees[ti as usize];
+                    let d = dist(c.x, c.y, t.x, t.y);
+                    if t.foliage >= (t.max * 0.08).max(4.0) && d < far && best.map_or(true, |b| d < b.2) {
+                        best = Some((t.x, t.y, d));
+                    }
+                }
+                out.clear();
+            }
+            self.plant_grid.query(c.x, c.y, far, &mut out);
+            for &pi in &out {
+                let p = &self.plants[pi as usize];
+                let d = dist(c.x, c.y, p.x, p.y);
+                if edible(p) && p.food >= (p.max * 0.08).max(3.0) && d < far && best.map_or(true, |b| d < b.2) {
+                    best = Some((p.x, p.y, d));
+                }
+            }
+            if let Some((x, y, _)) = best {
+                c.state = State::Foraging;
+                c.tx = x;
+                c.ty = y;
+                *frac = if c.hunger < 20.0 { 0.7 } else { 0.55 };
+                return true;
+            }
+        }
+        // and when there is truly nothing about, it lives on rough forage as it wanders
+        let roughing = c.state == State::Foraging && c.hunger < 39.0;
+        if !omni && (c.hunger < 30.0 || roughing) && self.rough_forage(c) {
+            if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
+                let (x, y) = self.near_point_land(c.x, c.y, 300.0);
+                c.tx = x;
+                c.ty = y;
+                c.wander_t = 6.0;
+            }
+            c.state = State::Foraging;
+            *frac = 0.3;
+            return true;
+        }
         false
+    }
+
+    /// Whether a plant-eater can live on rough forage (coarse grass, twigs, fallen leaves) where it is:
+    /// on land, and not blind or crippled (it can't find or reach any). The cropping itself is done
+    /// with its metabolism (see update_creature).
+    fn rough_forage(&self, c: &Creature) -> bool {
+        c.def().diet == Diet::Herb && c.eyes_lost < 2 && c.injury_speed() >= 0.35 && self.terrain.water_at(c.x, c.y) == Water::None
     }
 
     fn omni_forage(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
@@ -5282,7 +5586,7 @@ impl World {
 
     /// Whether prey is going about its business unaware of danger.
     fn prey_unaware(&self, o: &Creature) -> bool {
-        if matches!(o.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing) || o.flee_t > 0.0 {
+        if matches!(o.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Vendetta) || o.flee_t > 0.0 {
             return false;
         }
         match o.group.and_then(|g| self.group_idx(g)) {
@@ -5721,7 +6025,7 @@ impl World {
         // Prey that hits back hard (an adult Ankylosaurus' tail club, a grown Brachiosaurus) is
         // abandoned much sooner, and the cleverer the hunter the sooner it sees the fight is lost.
         let armoured = (prey.sp == ANKY && prey.growth() > 0.68) || (prey.sp == BRACH && prey.growth() > 0.8);
-        let fighting_back = armoured || prey.state == State::Mobbing || prey.state == State::Defending;
+        let fighting_back = armoured || matches!(prey.state, State::Mobbing | State::Defending | State::Vendetta);
         let int_k = c.stat(INT);
         // a raptor pack on a hunt takes courage from its numbers: it fights on against prey that hits
         // back until badly hurt, and the bolder members don't break off at all
@@ -5866,6 +6170,10 @@ impl World {
                         let msg = format!("{} {} fighting a {}", self.name_of(c.id, c.sp), ev, SPECIES[prey.sp].name);
                         self.push_log(msg, (230, 170, 120));
                     }
+                    // struck back, the hunter may stop weighing the cost and fight its prey to the death
+                    if c.alive && c.health > 0.0 && c.state != State::Vendetta && provoke(&mut self.rng, c, &prey) {
+                        self.note_vendetta(c.id, c.sp, prey.id, prey.sp);
+                    }
                 }
                 self.fx(Fx::Bite, prey.x, prey.y, c.sp, c.heading, prey.radius());
                 if c.charge_t > 0.0 {
@@ -5898,10 +6206,16 @@ impl World {
                 }
                 let mut lasting = None;
                 let mut new_phobia = false;
+                let mut turned = false;
                 if !killed {
                     lasting = injure(&mut self.rng, p, attacker_r, dmg);
+                    // the bitten animal may turn on the hunter and fight it to the death; if not,
                     // surviving an attack teaches prey to fear this kind of hunter
-                    new_phobia = add_loss(p, c.sp);
+                    turned = provoke(&mut self.rng, p, c);
+                    new_phobia = !turned && add_loss(p, c.sp);
+                }
+                if turned {
+                    self.note_vendetta(prey.id, prey.sp, c.id, c.sp);
                 }
                 if let Some(ev) = lasting {
                     let msg = format!("{} {} in an attack by a {}", self.name_of(prey.id, prey.sp), ev, def.name);
@@ -5915,6 +6229,13 @@ impl World {
                     self.stats.kills += 1;
                     self.history.on_kill(c.sp, prey.sp);
                     c.kills_by[prey.sp] = c.kills_by[prey.sp].saturating_add(1);
+                    if c.state == State::Vendetta && c.irate_at == Some(prey.id) {
+                        // (struck back by this very blow's counter, and it finished the fight there and then)
+                        c.state = State::Hunting;
+                        c.irate = 0.0;
+                        c.irate_at = None;
+                        self.probe.vendetta_won[c.sp] += 1;
+                    }
                     remember(c, prey.x, prey.y, 3); // a good hunting ground
                     c.hunger = (c.hunger + 30.0).min(100.0); // original first gulp
                     c.target_id = None;
@@ -6089,7 +6410,7 @@ impl World {
             dx /= d;
             dy /= d;
             // personal-space avoidance and predator spacing (not while chasing, eating, courting)
-            if !matches!(c.state, State::Hunting | State::Feeding | State::SeekingMate | State::Courting | State::Irate | State::Drinking | State::SeekingWater | State::Duelling) {
+            if !matches!(c.state, State::Hunting | State::Feeding | State::SeekingMate | State::Courting | State::Irate | State::Drinking | State::SeekingWater | State::Duelling | State::Vendetta) {
                 let reach_q = if c.sp == TREX { 1400.0 } else if c.is_carn() { 500.0 } else { 120.0 };
                 let mut near = Vec::new();
                 self.creature_grid.query(c.x, c.y, reach_q, &mut near);
@@ -6141,7 +6462,7 @@ impl World {
             // fleeing one hunter, it won't run past another. Clever and alert animals react from further
             // off (Intelligence 5, Alertness 5: within about 170; 9 and 9: about 250) and swerve harder,
             // and they steer by where the hunter is heading, not just where it stands.
-            if !c.is_carn() && !matches!(c.state, State::Defending | State::Mobbing | State::Courting | State::Irate | State::Freezing) {
+            if !c.is_carn() && !matches!(c.state, State::Defending | State::Mobbing | State::Courting | State::Irate | State::Freezing | State::Vendetta) {
                 let int = c.stat(INT);
                 let reach = 70.0 + 14.0 * int + 6.0 * c.stat(ALE);
                 let (mut sx, mut sy) = (0.0f32, 0.0f32);
@@ -6234,7 +6555,7 @@ impl World {
         // Animals on the move arc round rather than reversing on the spot: the direction they travel
         // can only swing so fast (small and agile ones faster, fleeing, charging or mobbing ones
         // faster still), and a sharp turn costs speed.
-        let turn_rate = (1.6 + 0.25 * c.stat(AGI) + 18.0 / c.radius().max(4.0)) * if matches!(c.state, State::Fleeing | State::Hunting | State::Mobbing) { 1.5 } else { 1.0 };
+        let turn_rate = (1.6 + 0.25 * c.stat(AGI) + 18.0 / c.radius().max(4.0)) * if matches!(c.state, State::Fleeing | State::Hunting | State::Mobbing | State::Vendetta) { 1.5 } else { 1.0 };
         {
             let cur = (c.vx * c.vx + c.vy * c.vy).sqrt();
             let want_s = (wvx * wvx + wvy * wvy).sqrt();
@@ -6366,6 +6687,9 @@ impl World {
             self.stats.deaths += 1;
             if c.cause == "predation" && !c.is_carn() {
                 self.probe.caught_int[(c.stat(INT).round() as usize).min(10)] += 1;
+            }
+            if c.state == State::Vendetta {
+                self.probe.vendetta_lost[c.sp] += 1;
             }
             let key = format!("{} {} {}", c.def().name, c.cause, if c.growth() < 1.0 { "juv" } else { "adult" });
             *self.causes.entry(key).or_insert(0) += 1;
