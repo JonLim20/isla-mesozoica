@@ -194,6 +194,61 @@ sleep count briefly exceeded its size.
   surf (coast), running water (rivers and lakes in view) and rain (monsoon, which quietens insects and
   birds). Volumes glide over about a second as the view moves.
 
+### Round 26: fights to the death, plant-eaters that don't starve (asked for; all estimated)
+- **Fighting to the death** (new state "Fighting to the death", a red badge). Every blow an animal takes
+  from another - a hunter's bite, prey striking back (counter-blow, mobbing, standing its ground), a
+  temper shove, a rival rex's bite, or a blow in a fight to the death - gives it a chance to turn on
+  the one that hit it and fight it to the death:
+  - chance = ((Aggression - 1) / 9)^1.3 x odds^2, at most 95%, rolled for each blow.
+  - odds = (own fearsomeness x size x weight) / (the attacker's), up to 2. Weight is 3 for a grown
+    Ankylosaurus (armour and club) or Brachiosaurus (bulk), otherwise 1.
+  - Aggression 5 against an equal: 35% a blow; Aggression 8: 70%; Aggression 2: 6%. Against a foe twice
+    its weight a quarter of that; against one half its weight, four times (up to 95%).
+  - It goes for its foe at full speed and strikes its full bite, butt or club (armour, the Velociraptor's
+    edge on Psittacosaurus and the Psittacosaurus' poor beak against Velociraptor count as usual;
+    Deinonychus and Utahraptor bites bleed). No floors: either can die. It ignores wounds, panic, hunger,
+    other threats and its herd until the fight ends.
+  - It stops only when the foe dies, or gets away: beyond its sight (at least 500) x 1.1, or fleeing and
+    not caught within 12 + 2 x Aggression seconds. One already fighting to the death keeps its foe;
+    pack- and herd-mates never turn on each other.
+  - Each blow it lands gives its foe the same roll. A foe that doesn't turn and isn't already fighting
+    back runs for 6 s.
+  - A hunter that turns no longer breaks off at its hurt limit, and a hunter struck by prey that turns
+    isn't driven off. Standing-ground lunges and counter-blows hit a foe fighting it to the death.
+  - Deaths: hunter kills prey = predation (+30 hunger, as for any kill); prey kills hunter = killed by its
+    prey; rex kills rex = a rival T. rex; anything else = "a fight to the death" (Other in the History
+    window). The soak prints fights per species (turned / won / died fighting / foe got away) and who
+    killed each species.
+  - Without the armour weight, hunters fought giants to the death and Brachiosaurus fell to 2 on several
+    islands; with odds^1.2 instead of odds^2, Utahraptor and Velociraptor fell further.
+- **Plant-eaters browse efficiently and don't starve unless crippled** (Dryosaurus, Parasaurolophus,
+  Ankylosaurus, Brachiosaurus, Psittacosaurus):
+  - They crop twice as fast (HERB_BITE) and get 1.5x the hunger from each mouthful (HERB_GAIN).
+  - Below hunger 45, with no meal in sight or remembered, one smells out the nearest plant (or, for a
+    Brachiosaurus, tree) with any food left, out to 2.5x its sight (HERB_SEARCH, at most 2,400).
+  - Below hunger 40, one that can see and walk crops rough forage wherever it goes: max(3x its resting
+    burn, 1.25x what it is burning right then), up to 40 - enough to live on, never enough to breed on.
+    Not while fleeing or fighting, in water, blind (both eyes), or crippled (injury speed under 0.35, such
+    as a broken leg). With truly nothing about it wanders and forages.
+  - So starvation is left to the crippled and blind that can't reach a bush in time.
+  - With grazers no longer starving, the herds filled the island right to the breeding bar, and
+    Parasaurolophus (bar 540) crowded Psittacosaurus (600) off it (Psittacosaurus to 5 on three islands).
+    A grazer kind below 1.5 x its minPop now ignores the island-wide food bar (its meadow's still applies).
+  - "Starvation" and "thirst" no longer stick to an animal that has eaten or drunk again, so a later death
+    is put down to its real cause.
+- Results, `--soak 400`, islands 11-18 (before -> after):
+  - Plant-eaters starved: Brachiosaurus 694 -> 141, Dryosaurus 1576 -> 245, Parasaurolophus 1335 -> 136,
+    Psittacosaurus 1025 -> 207 (nearly all now crippled animals).
+  - A species at 4 or fewer: 7 times (T. rex 2 and 4, Deinonychus 4 and 4, Utahraptor 4, 3 and 3) -> 2
+    times (Utahraptor 3, Psittacosaurus 3 after a Velociraptor boom; both rebounded). Days below a
+    quarter of minPop: 0 -> 2.
+  - Island total: about 460 -> 560 animals; Parasaurolophus roughly doubled (about 140-200 late), and
+    Velociraptor rose with them.
+  - About 7 fights to the death a day per island. Ankylosaurus now die mostly fighting each other (1,464
+    fight deaths, 582 of old age; was 1,279 of old age) but hold 20-24 at their lowest. Hunters killed by
+    their prey: Deinonychus 348 -> 971, Velociraptor 454 -> 1,045, Utahraptor 98 -> 535, T. rex 18 ->
+    439, with their numbers holding (they starve less and win most fights they start).
+
 ### Round 25: sneaking and ambush charges, tighter raptor packs, slower Baryonyx breeding, leaf litter (asked for; all estimated)
 - **Sneaking.** Within 1.9 x 235 = 446 of prey that hasn't noticed it (a pack on a pack hunt: 2.4 x 235
   = 564), a hunter stops stalking and *sneaks*: it creeps in at 0.28 + 0.025 x Agility of top speed
