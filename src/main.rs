@@ -269,7 +269,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 5; // 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus
+const SAVE_VERSION: u32 = 6; // 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
@@ -1017,6 +1017,7 @@ fn soak_inner(days: u32) {
             );
         }
     }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", &SPECIES[s].name[..4], w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
+    println!("ambush: {} sneaks broke into a charge, {} given away first, {} charges ended in a bite", w.stats.ambushes, w.stats.sneaks_spotted, w.stats.ambush_bites);
     println!("panic: {} stumbles, {} blind bolts uphill or into water; {} hunters confused by a scattering troop", w.stats.stumbles, w.stats.blind_bolts, w.stats.confusions);
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX] {
@@ -1175,6 +1176,44 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.y = c.y;
                 game.cam.zoom = 2.2;
                 game.cam.target_zoom = 2.2;
+            }
+        }
+        // ISLA_SNEAK=1 runs the island on until a hunter is sneaking up on prey (ISLA_SNEAK=<species
+        // number> for one of that kind), then pauses beside it (for checking how a sneaking hunter looks,
+        // and the leaf litter round grazing animals)
+        // (ISLA_SNEAK=leaves instead waits for leaf litter to pile up round an animal that is eating)
+        if std::env::var("ISLA_SNEAK").as_deref() == Ok("leaves") {
+            for _ in 0..200_000 {
+                game.world.step(DT);
+                let found = game.world.creatures.iter().find(|c| {
+                    c.alive && c.state == State::Grazing && game.world.effects.iter().filter(|e| e.kind == Fx::LeafLitter && dist(e.x, e.y, c.x, c.y) < 140.0).count() >= 6
+                });
+                if let Some(c) = found.copied() {
+                    game.view.selected = Some(c.id);
+                    game.cam.x = c.x;
+                    game.cam.y = c.y;
+                    game.cam.zoom = 2.2;
+                    game.cam.target_zoom = 2.2;
+                    game.paused = true;
+                    println!("leaf litter round {} #{} at day {}", SPECIES[c.sp].name, c.id, game.world.day());
+                    break;
+                }
+            }
+        } else if let Ok(v) = std::env::var("ISLA_SNEAK") {
+            let want = v.parse::<usize>().ok().filter(|&s| s < NSP);
+            for _ in 0..200_000 {
+                game.world.step(DT);
+                let found = game.world.creatures.iter().find(|c| c.alive && c.state == State::Sneaking && want.map_or(true, |s| c.sp == s) && c.target_id.and_then(|t| game.world.get(t)).map_or(false, |p| dist(c.x, c.y, p.x, p.y) < 160.0)).copied();
+                if let Some(c) = found {
+                    game.view.selected = Some(c.id);
+                    game.cam.x = c.x;
+                    game.cam.y = c.y;
+                    game.cam.zoom = 2.0;
+                    game.cam.target_zoom = 2.0;
+                    game.paused = true;
+                    println!("sneaking: {} #{} at day {}", SPECIES[c.sp].name, c.id, game.world.day());
+                    break;
+                }
             }
         }
         // ISLA_SAVETEST=1 saves the island to ISLA_SAVE, lets it run on, then loads it back (for checking)
