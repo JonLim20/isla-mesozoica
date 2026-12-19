@@ -25,6 +25,42 @@ pub const MOTHER_COOLDOWN: f32 = 46.0 * LIFE_SCALE;
 pub const MOTHER_COOLDOWN_LOW: f32 = 24.0 * LIFE_SCALE;
 pub const FATHER_COOLDOWN: f32 = 44.0 * LIFE_SCALE;
 pub const FATHER_COOLDOWN_LOW: f32 = 22.0 * LIFE_SCALE;
+/// How much a sneaking hunter shrinks the distance at which prey notices it: Agility 1 x0.52,
+/// 5 x0.38, 10 x0.2; holding stock-still x0.75 on top; a big body is harder to hide (T. rex x1.25,
+/// Velociraptor x0.86).
+pub fn sneak_conceal(c: &Creature) -> f32 {
+    let mut k = 0.56 - 0.036 * c.stat(AGI);
+    if c.speed_now < 4.0 {
+        k *= 0.75;
+    }
+    k * (c.radius() / 10.0).clamp(0.6, 2.4).powf(0.3)
+}
+
+/// Extra speed of the charge out of a sneak, on top of the pursuit burst: Agility 1 x1.215, 5 x1.275,
+/// 10 x1.35.
+pub fn burst_mult(c: &Creature) -> f32 {
+    1.2 + 0.015 * c.stat(AGI)
+}
+
+/// How long that burst lasts: Agility 1 1.4 s, 5 1.8 s, 10 2.3 s.
+pub fn charge_secs(c: &Creature) -> f32 {
+    1.3 + 0.1 * c.stat(AGI)
+}
+
+/// The tight-knit pack hunters (Deinonychus and Velociraptor), which keep close and hunt together.
+pub fn close_pack(sp: usize) -> bool {
+    matches!(sp, DEINO | VELO)
+}
+
+/// Longer rests between clutches for some species (Baryonyx breed less often, at the person's request).
+/// Not applied while the species is below its minimum population.
+pub fn breed_cd_mult(sp: usize) -> f32 {
+    if sp == BARY {
+        2.0
+    } else {
+        1.0
+    }
+}
 /// Very rare arrivals washed ashore (per species per day), much likelier with no breeding pair.
 pub const WASHED_CHANCE: f32 = 0.006;
 /// How fast a hungry adult hunter living on small game and scraps refills, as a multiple of its resting
@@ -180,6 +216,9 @@ pub enum State {
     Searching,
     Duelling,
     Freezing,
+    /// Creeping up on unaware prey, low and slow: far harder to notice (Agility), until it breaks
+    /// cover and charges with a burst of speed (when, Intelligence judges).
+    Sneaking,
 }
 
 impl State {
@@ -207,6 +246,7 @@ impl State {
             State::TrackingHerd => "Tracking Herd Scent",
             State::Irate => "Irate",
             State::RaidingNest => "Raiding Nest",
+            State::Sneaking => "Sneaking",
             State::LyingInWait => "Lying in wait",
             State::Sleeping => "Sleeping",
             State::Sentry => "Standing sentry",
@@ -280,6 +320,12 @@ pub struct Creature {
     pub sleep_t: f32,
     pub rest_t: f32,
     pub stealth: bool,
+    /// Seconds left of the burst of speed from breaking a sneak into a charge.
+    pub charge_t: f32,
+    /// This hunt's misjudgment of how close it can creep before it is noticed (0 = spot on; the
+    /// less intelligent, the further off either way: too close and it is spotted, too far and the
+    /// charge falls short).
+    pub judge_err: f32,
     pub washed: bool,
     pub trail: [(f32, f32); TRAIL_LEN],
     pub trail_head: usize,
@@ -715,6 +761,10 @@ pub struct Group {
     pub alarm_y: f32,
     pub hunt_target: Option<u32>,
     pub alarm_pred: Option<u32>,
+    /// The cleverest member: in a pack sneaking up together, it picks the moment to charge.
+    pub leader: Option<u32>,
+    /// Seconds left of a pack's call to charge: every member sneaking on the quarry breaks cover at once.
+    pub charge_t: f32,
     /// Members asleep right now (herds sleep in shifts, keeping sentries awake).
     pub asleep: usize,
     pub food_check_t: f32,
@@ -811,6 +861,8 @@ pub enum Fx {
     BloodSpray,
     /// Leaves scattering as a plant or tree is browsed.
     Leaves,
+    /// Torn leaves lying on the ground where something has been eating, fading over ~20 s.
+    LeafLitter,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -865,6 +917,11 @@ pub struct Stats {
     pub flat_burn: f32,
     pub shoves: u32,
     pub stealth_hunts: u32,
+    /// Charges launched from a sneak, sneaks given away (spotted before the charge), and ambush
+    /// charges that ended in a bite.
+    pub ambushes: u32,
+    pub sneaks_spotted: u32,
+    pub ambush_bites: u32,
     pub mobs: u32,
     pub stampedes: u32,
     pub pack_hunts: u32,
@@ -1201,7 +1258,11 @@ impl World {
     }
 
     pub fn fx(&mut self, kind: Fx, x: f32, y: f32, sp: usize, angle: f32, r: f32) {
-        if self.quiet || self.effects.len() > 500 {
+        if self.quiet || self.effects.len() > 700 {
+            return;
+        }
+        // (litter lingers, so it has its own, lower ceiling)
+        if kind == Fx::LeafLitter && self.effects.iter().filter(|e| e.kind == Fx::LeafLitter).count() > 300 {
             return;
         }
         let dur = match kind {
@@ -1215,6 +1276,7 @@ impl World {
             Fx::Splash => 0.8,
             Fx::BloodSpray => 0.7,
             Fx::Leaves => 1.4,
+            Fx::LeafLitter => 22.0,
         };
         self.effects.push(Effect { kind, x, y, age: 0.0, dur, sp, angle, r });
         // voices: roars of hunters, growls of tempers and defenders, calls, alarms
@@ -1538,6 +1600,8 @@ impl World {
             sleep_t: 0.0,
             rest_t: 0.0,
             stealth: false,
+            charge_t: 0.0,
+            judge_err: 0.0,
             washed: false,
             trail: [(x, y); TRAIL_LEN],
             trail_head: 0,
@@ -1592,6 +1656,8 @@ impl World {
             alarm_y: 0.0,
             hunt_target: None,
             alarm_pred: None,
+            leader: None,
+            charge_t: 0.0,
             asleep: 0,
             food_check_t: 0.0,
             local_food: 100.0,
@@ -1896,6 +1962,13 @@ impl World {
             if self.in_cover(pred.x, pred.y) {
                 r *= 0.65;
             }
+        } else if pred.state == State::Sneaking {
+            // (wary, clever Troodon see through a sneak better than most)
+            let k = sneak_conceal(pred);
+            r *= if prey.sp == TROO { k + (1.0 - k) * 0.4 } else { k };
+            if self.in_cover(pred.x, pred.y) {
+                r *= 0.65;
+            }
         } else if pred.state == State::LyingInWait {
             // a hunter frozen in the undergrowth (or half-submerged) is very hard to spot
             let hidden = self.in_cover(pred.x, pred.y) || self.terrain.water_at(pred.x, pred.y) != Water::None;
@@ -2177,7 +2250,7 @@ impl World {
                     > match c.sp {
                         DEINO => 64.0,
                         UTAH => 68.0,
-                        BARY => 68.0,
+                        BARY => 74.0, // (was 68: Baryonyx breed less often, at the person's request)
                         VELO => 62.0,
                         _ => 60.0,
                     } - if scarce { 8.0 } else { 0.0 };
@@ -2208,7 +2281,7 @@ impl World {
                     UTAH => (2600.0, 4.0),
                     VELO => (2000.0, 2.0),
                     TREX => (3200.0, 6.0),
-                    BARY => (2400.0, 2.0),
+                    BARY => (2400.0, 3.2), // (was 2: Baryonyx breed less often, at the person's request)
                     _ => return true,
                 };
                 let mut near = Vec::new();
@@ -2393,12 +2466,19 @@ impl World {
 
     fn update_groups(&mut self, dt: f32) {
         let mut sums: HashMap<u32, (f32, f32, usize)> = HashMap::new();
+        // each group's cleverest grown member leads (ties go to the older)
+        let mut leaders: HashMap<u32, (f32, u32)> = HashMap::new();
         for c in self.creatures.iter().filter(|c| c.alive) {
             if let Some(g) = c.group {
                 let e = sums.entry(g).or_insert((0.0, 0.0, 0));
                 e.0 += c.x;
                 e.1 += c.y;
                 e.2 += 1;
+                let score = c.stat(INT) + if c.is_adult() { 20.0 } else { 0.0 } + c.age * 1e-6;
+                let l = leaders.entry(g).or_insert((f32::MIN, c.id));
+                if score > l.0 {
+                    *l = (score, c.id);
+                }
             }
         }
         self.groups.retain(|g| sums.contains_key(&g.id));
@@ -2454,6 +2534,8 @@ impl World {
                 g.cy = sy / cnt as f32;
                 g.count = cnt;
                 g.alarm_t = (g.alarm_t - dt).max(0.0);
+                g.charge_t = (g.charge_t - dt).max(0.0);
+                g.leader = leaders.get(&id).map(|l| l.1);
                 g.timer -= dt;
                 g.food_check_t -= dt;
             }
@@ -2756,6 +2838,7 @@ impl World {
         c.wander_t -= dt;
         c.flee_t = (c.flee_t - dt).max(0.0);
         c.lunge_t = (c.lunge_t - dt).max(0.0);
+        c.charge_t = if c.state == State::Hunting { (c.charge_t - dt).max(0.0) } else { 0.0 };
         c.hurt_t = (c.hurt_t - dt).max(0.0);
         c.vocal_cd = (c.vocal_cd - dt).max(0.0);
         c.courted_t = (c.courted_t - dt).max(0.0);
@@ -2893,7 +2976,7 @@ impl World {
                     // them); one that is retreating, resting or just passing is watched, not chased
                     (Nerve::Mob, Some(p))
                         if p.flee_t <= 0.0
-                            && (matches!(p.state, State::Hunting | State::Stalking | State::LyingInWait | State::TrackingBlood)
+                            && (matches!(p.state, State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood)
                                 || dist(c.x, c.y, p.x, p.y) < radius + p.radius() + 60.0) =>
                     {
                         // charge the predator and strike it
@@ -3226,12 +3309,15 @@ impl World {
                     }
                     // an exhausted hunter that isn't starving and hasn't drawn blood sleeps before a new hunt
                     // (one already asleep sleeps on until its sleep is over)
-                    let worn_out = (c.fatigue > 88.0 || (c.state == State::Sleeping && c.sleep_t > 0.0)) && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
+                    // a tight-knit pack hunts as one: when the pack goes after a quarry, every grown member
+                    // that isn't full or spent joins in (and wakes for it, unless very tired)
+                    let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
+                    let worn_out = (c.fatigue > 88.0 || (c.state == State::Sleeping && c.sleep_t > 0.0 && !pack_call)) && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
                     // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
                     // forages for small game and scraps below, rather than chasing herds until it drops
                     // (half of all T. rex deaths were starvation in the middle of a hunt)
                     let gives_up = c.hunger < 12.0 && c.committed_to.is_none() && c.state != State::Feeding;
-                    if !decided && !worn_out && !gives_up && (c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::LyingInWait | State::Hunting | State::Searching))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -3349,8 +3435,10 @@ impl World {
                             generation: gen,
                         });
                         self.creatures[j].nest = Some(nid);
-                        self.creatures[j].breed_cd = if below_min { MOTHER_COOLDOWN_LOW } else { MOTHER_COOLDOWN };
-                        c.breed_cd = if below_min { FATHER_COOLDOWN_LOW } else { FATHER_COOLDOWN };
+                        // (Baryonyx rest longer between clutches, at the person's request)
+                        let slow = if below_min { 1.0 } else { breed_cd_mult(c.sp) };
+                        self.creatures[j].breed_cd = slow * if below_min { MOTHER_COOLDOWN_LOW } else { MOTHER_COOLDOWN };
+                        c.breed_cd = slow * if below_min { FATHER_COOLDOWN_LOW } else { FATHER_COOLDOWN };
                         c.target_id = None;
                         self.fx(Fx::Hearts, f.x, f.y, c.sp, 0.0, 30.0);
                         self.push_log(format!("{} pair laid a clutch of {}", def.name, eggs), (240, 200, 150));
@@ -3493,6 +3581,13 @@ impl World {
                     let g = &self.groups[gi];
                     (g.tx, g.ty, g.state)
                 };
+                // (a tight-knit raptor pack keeps much closer together)
+                let tight = close_pack(c.sp);
+                if tight {
+                    let lim = if c.sp == VELO { 55.0 } else { 70.0 };
+                    c.slot_x = c.slot_x.clamp(-lim, lim);
+                    c.slot_y = c.slot_y.clamp(-lim, lim);
+                }
                 let (tx, ty) = (gtx + c.slot_x, gty + c.slot_y);
                 let d = dist(c.x, c.y, tx, ty);
                 c.tx = tx;
@@ -3512,9 +3607,18 @@ impl World {
                         if off > leash && d > 200.0 {
                             c.tx = gcx + ux * gl.min(120.0) + c.slot_x * 0.5;
                             c.ty = gcy + uy * gl.min(120.0) + c.slot_y * 0.5;
-                            frac = 0.62;
+                            frac = if tight { 0.75 } else { 0.62 };
                         } else {
-                            frac = if d > 200.0 { 0.5 } else if d > 90.0 { 0.42 } else { 0.35 };
+                            // (a tight-knit raptor pack closes up faster still)
+                            frac = if tight {
+                                if d > 150.0 { 0.72 } else if d > 70.0 { 0.5 } else { 0.38 }
+                            } else if d > 200.0 {
+                                0.5
+                            } else if d > 90.0 {
+                                0.42
+                            } else {
+                                0.35
+                            };
                             let ahead = (c.x - gcx) * ux + (c.y - gcy) * uy;
                             if ahead > leash * 0.55 && gl > 200.0 {
                                 frac = 0.22;
@@ -3530,10 +3634,16 @@ impl World {
                         } else {
                             c.state = State::CalmGrazing;
                             // (closer together than before: drifts back sooner and grazes a tighter patch)
-                            frac = if d > 160.0 { 0.45 } else if d > 60.0 { 0.22 } else { 0.0 };
+                            frac = if tight && d > 100.0 { 0.55 } else if d > 160.0 { 0.45 } else if d > 60.0 { 0.22 } else { 0.0 };
                             if frac == 0.0 && c.wander_t <= 0.0 {
-                                c.slot_x = (c.slot_x + self.rng.range(-35.0, 35.0)).clamp(-110.0, 110.0);
-                                c.slot_y = (c.slot_y + self.rng.range(-35.0, 35.0)).clamp(-110.0, 110.0);
+                                // (a tight-knit raptor pack keeps much closer together)
+                                let lim = match c.sp {
+                                    VELO => 55.0,
+                                    DEINO => 70.0,
+                                    _ => 110.0,
+                                };
+                                c.slot_x = (c.slot_x + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
+                                c.slot_y = (c.slot_y + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
                                 c.wander_t = self.rng.range(6.0, 14.0);
                             }
                             if def.diet == Diet::Herb && c.hunger < 95.0 {
@@ -3804,7 +3914,7 @@ impl World {
             if d > notice {
                 continue;
             }
-            let targeted = o.target_id == Some(c.id) && matches!(o.state, State::Hunting | State::Stalking);
+            let targeted = o.target_id == Some(c.id) && matches!(o.state, State::Hunting | State::Stalking | State::Sneaking);
             let hunting = matches!(o.state, State::Hunting) && d < vision * 0.5;
             let hungry_close = o.hunger < 60.0 && d < vision * 0.35;
             // a hungry predator heading this way is a threat even before it charges
@@ -3867,7 +3977,8 @@ impl World {
     /// fight) before it makes its way back: a little more room in a bigger group.
     fn leash(&self, gi: usize) -> f32 {
         let g = &self.groups[gi];
-        (if g.sp == BRACH { 260.0 } else { 200.0 }) + 16.0 * g.count.min(12) as f32
+        // (tight-knit Deinonychus and Velociraptor packs keep a quarter closer)
+        ((if g.sp == BRACH { 260.0 } else { 200.0 }) + 16.0 * g.count.min(12) as f32) * if close_pack(g.sp) { 0.75 } else { 1.0 }
     }
 
     /// This step's view of the hunters for `c` (None for an animal that arrived during the step).
@@ -3913,8 +4024,13 @@ impl World {
             if d > range || !self.can_see(c, o, vision) {
                 continue;
             }
+            // a hunter sneaking up counts only once it has actually been noticed (it is much harder to
+            // spot than one walking about)
+            if o.state == State::Sneaking && d > self.notice_range(c, o, d) {
+                continue;
+            }
             let mut berth = 140.0 + o.radius() * 4.0;
-            let hunting = matches!(o.state, State::Hunting | State::Stalking | State::TrackingBlood) || (o.hunger < 60.0 && o.speed_now > o.def().max_speed * 0.5);
+            let hunting = matches!(o.state, State::Hunting | State::Stalking | State::Sneaking | State::TrackingBlood) || (o.hunger < 60.0 && o.speed_now > o.def().max_speed * 0.5);
             if !matches!(o.state, State::Sleeping | State::Resting | State::Feeding) {
                 berth *= 1.3;
             }
@@ -4324,6 +4440,23 @@ impl World {
         true
     }
 
+    /// Leaves torn loose by an eating animal at (x, y): a flurry now and then, and now and then some
+    /// left lying on the ground about the plant (`r` sizes them, `spread` how far they fall).
+    fn leaf_fx(&mut self, x: f32, y: f32, sp: usize, heading: f32, r: f32, spread: f32, rate: f32, dt: f32) {
+        if self.quiet {
+            return;
+        }
+        if self.rng.chance(rate * dt) {
+            self.fx(Fx::Leaves, x, y, sp, heading, r);
+        }
+        if self.rng.chance(rate * 0.45 * dt) {
+            let a = self.rng.range(0.0, std::f32::consts::TAU);
+            let d = self.rng.range(0.0, spread);
+            let spin = self.rng.range(0.0, std::f32::consts::TAU);
+            self.fx(Fx::LeafLitter, x + a.cos() * d, y + a.sin() * d, sp, spin, r.clamp(10.0, 26.0));
+        }
+    }
+
     fn nibble(&mut self, c: &mut Creature, dt: f32) {
         let mut out = Vec::new();
         self.plant_grid.query(c.x, c.y, 60.0, &mut out);
@@ -4332,8 +4465,10 @@ impl World {
             if p.kind < FISH && p.food > 1.0 && dist(c.x, c.y, p.x, p.y) < c.radius() + 40.0 {
                 let take = (2.0 * dt).min(p.food);
                 p.food -= take;
+                let (px, py) = (p.x, p.y);
                 c.hunger = (c.hunger + take * 0.8).min(100.0);
                 self.stats.food_eaten += take;
+                self.leaf_fx(px, py, c.sp, c.heading, c.radius(), 14.0, 0.5, dt);
                 return;
             }
         }
@@ -4379,9 +4514,8 @@ impl World {
                     let fam = familiarity(c, t.x, t.y, 0);
                     let take = (7.0 * c.calorie_mult() * fam * dt).min(self.trees[ti].foliage);
                     self.trees[ti].foliage -= take;
-                    if self.rng.chance(1.2 * dt) {
-                        self.fx(Fx::Leaves, t.x, t.y - t.r, c.sp, c.heading, t.r);
-                    }
+                    // (leaves flutter down from the crown and pile up round the trunk)
+                    self.leaf_fx(t.x, t.y - t.r, c.sp, c.heading, t.r, t.r * 1.2, 2.6, dt);
                     c.hunger = (c.hunger + take * 0.9).min(100.0);
                     self.stats.food_eaten += take;
                     c.state = State::Grazing;
@@ -4505,9 +4639,7 @@ impl World {
                 let rate = (3.0 + def.base_radius * 0.25) * familiarity(c, p.x, p.y, 0);
                 let take = (rate * dt).min(self.plants[pi].food);
                 self.plants[pi].food -= take;
-                if self.rng.chance(0.9 * dt) {
-                    self.fx(Fx::Leaves, p.x, p.y, c.sp, c.heading, radius);
-                }
+                self.leaf_fx(p.x, p.y, c.sp, c.heading, radius, radius + 10.0, 2.0, dt);
                 c.hunger = (c.hunger + take * 1.1).min(100.0);
                 self.stats.food_eaten += take;
                 c.state = State::Grazing;
@@ -4895,6 +5027,22 @@ impl World {
         })
     }
 
+    /// Where a sneaking hunter means to break into its charge - its own judgment of how close it can
+    /// creep before `prey` notices it, off by its misjudgment - and how far its burst can carry it onto
+    /// the prey before the prey gets away (prey taking half a second to react).
+    fn charge_plan(&self, c: &Creature, prey: &Creature, d: f32) -> (f32, f32) {
+        let mut ghost = *c;
+        ghost.state = State::Sneaking;
+        ghost.speed_now = c.def().max_speed; // (judged as it would be creeping, not holding still)
+        let notice = self.notice_range(prey, &ghost, d);
+        let reach = c.radius() + prey.radius() + 18.0;
+        let charge_d = (notice * (1.0 + c.judge_err) * 1.12 + 12.0).max(reach + 8.0);
+        let v_h = c.def().max_speed * c.speed_mult() * (0.6 + 0.4 * c.growth()) * 1.18 * burst_mult(c);
+        let v_p = prey.def().max_speed * prey.speed_mult() * (0.6 + 0.4 * prey.growth()) * self.water_factor(prey);
+        let catch_d = (v_h - v_p).max(0.0) * charge_secs(c) + v_p * 0.5 + reach;
+        (charge_d, catch_d)
+    }
+
     /// Whether prey is going about its business unaware of danger.
     fn prey_unaware(&self, o: &Creature) -> bool {
         if matches!(o.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing) || o.flee_t > 0.0 {
@@ -5000,6 +5148,12 @@ impl World {
         if pack_hunt {
             target = pack_target;
         }
+        // how far from its pack a Deinonychus or Velociraptor will go after prey on its own
+        let leash = if close_pack(c.sp) && !pack_hunt && pack_size >= 2 {
+            group.map(|gi| (self.groups[gi].cx, self.groups[gi].cy, if c.sp == VELO { 480.0 } else { 620.0 }))
+        } else {
+            None
+        };
         if target.is_none() {
             let hungry = c.hunger < 60.0;
             let mut near = Vec::new();
@@ -5014,6 +5168,12 @@ impl World {
                     continue;
                 }
                 let d = dist(c.x, c.y, o.x, o.y);
+                // a member of a tight-knit pack hunting on its own keeps to prey near the pack
+                if let Some(l) = leash {
+                    if dist(o.x, o.y, l.0, l.1) > l.2 {
+                        continue;
+                    }
+                }
                 // Baryonyx ambush from the water: prey must be in or at the water's edge
                 if c.sp == BARY && self.terrain.water_at(o.x, o.y) == Water::None && d > 120.0 {
                     continue;
@@ -5091,6 +5251,10 @@ impl World {
                     UTAH => 8.0,
                     _ => 0.0,
                 };
+                // how well it will judge the moment to break its sneak and charge: the less intelligent,
+                // the further off its sense of how close it can creep unseen (Intelligence 10: spot on,
+                // 5: up to 28% off, 1: up to 50%)
+                c.judge_err = self.rng.range(-1.0, 1.0) * 0.55 * (1.0 - c.stat(INT).clamp(0.0, 10.0) / 10.0);
                 // stalking from downwind: cleverer hunters more often, raptors especially
                 let p_stealth = (c.stat(INT) / 10.0 * 0.9 + if is_pack || c.sp == TROO { 0.25 } else { 0.0 }).min(0.95);
                 c.stealth = self.rng.chance(p_stealth);
@@ -5103,7 +5267,7 @@ impl World {
                         // Utahraptor bands call each other in less often than Deinonychus packs
                         // (Velociraptor packs hunt together most of all: even a Dryosaurus calls them in)
                         let big = self.get(t).map_or(false, |o| o.max_health() > if c.sp == VELO { 45.0 } else if is_deino { 100.0 } else { 220.0 });
-                        let chance = if c.sp == VELO { if hungry { 0.75 } else { 0.4 } } else if is_deino { if hungry { 0.5 } else { 0.2 } } else if hungry { 0.35 } else { 0.1 };
+                        let chance = if c.sp == VELO { if hungry { 0.9 } else { 0.6 } } else if is_deino { if hungry { 0.7 } else { 0.35 } } else if hungry { 0.35 } else { 0.1 };
                         let scarce_prey = self.get(t).map_or(false, |o| (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15);
                         if !scarce_prey && (big || self.rng.chance(chance)) {
                             self.groups[gi].hunt_target = Some(t);
@@ -5223,7 +5387,7 @@ impl World {
                 c.ty = c.y;
                 return true;
             }
-            if !grace || !matches!(c.state, State::Hunting | State::Stalking) {
+            if !grace || !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking) {
                 c.state = State::Searching;
             }
             let to_last = dist(c.x, c.y, c.last_seen_x, c.last_seen_y);
@@ -5305,6 +5469,13 @@ impl World {
             c.fy = prey.y;
             return false;
         }
+        // a lone member of a tight-knit pack lets its quarry go rather than be drawn far from the pack
+        if let Some(l) = leash {
+            if !committed && dist(prey.x, prey.y, l.0, l.1) > l.2 * 1.5 {
+                give_up(self, c, 6.0);
+                return false;
+            }
+        }
         // a pack drops a target that has got too far from the pack (original: 1050 from the centre)
         if pack_hunt && !committed {
             if let Some(gi) = group {
@@ -5335,6 +5506,48 @@ impl World {
         let reach = radius + prey.radius() + 18.0; // original attackReach (L2097)
         // cleverer hunters aim further ahead of a running target
         let lead = 0.2 + 0.05 * int;
+        // ---- the sneak: inside this range of prey that hasn't noticed it, a hunter creeps in low and
+        // slow (far harder to notice, by Agility) and then breaks into a charge with a burst of speed.
+        // When to charge is judged by Intelligence: too soon and the charge falls short, too late and
+        // it is spotted first and the prey gets away with a head start.
+        let sneak_range = burst_range * if in_pack { 2.4 } else { 1.9 };
+        let was_sneaking = c.state == State::Sneaking;
+        // a pack sneaking up together: its cleverest member (if it is sneaking on this quarry too)
+        // picks the moment, the rest hold their places round the quarry until it goes
+        let leader = if in_pack { group.and_then(|gi| self.groups[gi].leader).filter(|&l| l != c.id).and_then(|l| self.get(l)).filter(|l| l.state == State::Sneaking && l.target_id == Some(tid)).copied() } else { None };
+        let follower = leader.is_some();
+        let pack_call = in_pack && group.map_or(false, |gi| self.groups[gi].charge_t > 0.0);
+        let (charge_d, catch_d) = self.charge_plan(c, &prey, d);
+        let mut charge_now = false;
+        if d > reach && d < sneak_range && !committed && c.charge_t <= 0.0 {
+            if pack_call && matches!(c.state, State::Sneaking | State::Stalking) {
+                // the pack's call: every member breaks cover at once
+                charge_now = true;
+            } else if unaware && was_sneaking && !follower && d <= charge_d {
+                charge_now = true;
+            }
+        }
+        if was_sneaking && !unaware && !charge_now {
+            // given away before it could charge
+            self.stats.sneaks_spotted += 1;
+            if in_pack && d < sneak_range {
+                // (the pack goes in together the moment one of them is seen)
+                if let Some(gi) = group {
+                    self.groups[gi].charge_t = self.groups[gi].charge_t.max(2.0);
+                }
+            }
+        }
+        if charge_now {
+            c.charge_t = charge_secs(c);
+            self.stats.ambushes += 1;
+            if in_pack {
+                if let Some(gi) = group {
+                    self.groups[gi].charge_t = 2.5;
+                }
+            }
+        }
+        // a pack that has been spotted at close quarters rushes in rather than lying in wait
+        let pack_rush = in_pack && !unaware && d < sneak_range;
         if d <= reach {
             c.state = State::Hunting;
             c.tx = prey.x + prey.vx * lead;
@@ -5373,6 +5586,10 @@ impl World {
                     }
                 }
                 self.fx(Fx::Bite, prey.x, prey.y, c.sp, c.heading, prey.radius());
+                if c.charge_t > 0.0 {
+                    self.stats.ambush_bites += 1;
+                    c.charge_t = 0.0;
+                }
                 c.committed_to = Some(tid); // blood drawn: it means to finish the job
                 let attacker_r = radius;
                 let p = &mut self.creatures[ti];
@@ -5434,42 +5651,62 @@ impl World {
             c.tx = prey.x + ang.cos() * keep + prey.vx * lead;
             c.ty = prey.y + ang.sin() * keep + prey.vy * lead;
             *frac = 0.8;
-        } else if unaware && d > burst_range && d < burst_range * if in_pack { 2.4 } else { 1.7 } && !committed && (int >= 3.0 || in_pack) && c.patience > 0.0 && c.hunger > 40.0 && self.opportunity(&prey) < 40.0 + 25.0 * int {
-            // (only a hunter that can afford to wait does: a hungry one goes in)
-            // In striking distance of prey that doesn't know it's there, but the moment isn't right (it
-            // is alert, with its herd, healthy): a patient hunter holds still in the nearest cover and
-            // waits for it to lower its head, stray or tire. Cleverer hunters wait longer and hold out
-            // for a better chance.
-            c.state = State::Stalking;
-            // a waiting pack shares the vigil: each member's patience drains more slowly
-            c.patience -= dt * if in_pack { 1.3 } else { 1.0 };
+        } else if !charge_now && unaware && d > reach && d < sneak_range && !committed {
+            // Sneaking: creep in low and slow, holding still whenever the moment isn't right.
+            c.state = State::Sneaking;
             c.heading = (prey.y - c.y).atan2(prey.x - c.x);
+            let creep = 0.28 + 0.025 * c.stat(AGI);
+            // hold still (and save the creep for a better moment) when:
+            // - the prey is too good a mark to rush yet (alert, with its herd, healthy) and the hunter
+            //   can afford to wait for it to lower its head or stray (as before, cleverer hunters hold
+            //   out for a better chance);
+            // - a clever hunter can see it would be noticed before it got close enough for its burst to
+            //   catch the prey, and waits for the wind, the light or the prey to change;
+            // - it is a pack member that has reached its place round the quarry and waits for the call.
+            let poor_mark = (int >= 3.0 || in_pack) && c.patience > 0.0 && c.hunger > 40.0 && d > burst_range && self.opportunity(&prey) < 40.0 + 25.0 * int;
+            // (not T. rex: an apex hunter trusts its power and closes in)
+            let falls_short = c.sp != TREX && int >= 4.0 && c.patience > 0.0 && c.hunger > 30.0 && charge_d > catch_d * 1.2;
             if in_pack {
-                // ring the herd: each member takes its own bearing on the quarry, out at its edge
-                let role = (c.id % 3) as f32 - 1.0;
-                let a = (c.y - prey.y).atan2(c.x - prey.x) + role * 0.9;
-                let (hx, hy) = (prey.x + a.cos() * burst_range * 1.5, prey.y + a.sin() * burst_range * 1.5);
-                if self.terrain.is_land(hx, hy) {
-                    c.tx = hx;
-                    c.ty = hy;
-                    *frac = 0.3;
-                    return true;
-                }
-            }
-            let mut out = Vec::new();
-            self.cover_grid.query(c.x, c.y, 90.0, &mut out);
-            match out.iter().map(|&i| self.cover[i as usize]).find(|cv| dist(c.x, c.y, cv.x, cv.y) < 90.0 && dist(cv.x, cv.y, prey.x, prey.y) > burst_range * 0.8) {
-                Some(cv) => {
-                    c.tx = cv.x;
-                    c.ty = cv.y;
-                    *frac = 0.25;
-                }
-                None => {
+                // ring the quarry: each member takes its own bearing on it, the leader straight in
+                let role = if follower { (c.id % 3) as f32 - 1.0 } else { 0.0 };
+                let role = if follower && role == 0.0 { if c.id % 2 == 0 { 1.4 } else { -1.4 } } else { role };
+                let a = (c.y - prey.y).atan2(c.x - prey.x) + role * 0.8;
+                let hold = (charge_d * 1.05).max(reach + 10.0);
+                let (hx, hy) = (prey.x + a.cos() * hold, prey.y + a.sin() * hold);
+                let waiting = (follower && d <= hold * 1.1) || poor_mark || falls_short;
+                c.patience -= dt * if waiting { 0.75 } else { 0.0 }; // (a pack shares the vigil)
+                if waiting || !self.terrain.is_land(hx, hy) {
                     c.tx = c.x;
                     c.ty = c.y;
+                } else {
+                    c.tx = hx;
+                    c.ty = hy;
+                    *frac = creep;
                 }
+                return true;
             }
-        } else if unaware && d > burst_range && !committed {
+            if poor_mark || falls_short {
+                c.patience -= dt;
+                // slip into the nearest cover (still well short of the prey) and wait there
+                let mut out = Vec::new();
+                self.cover_grid.query(c.x, c.y, 90.0, &mut out);
+                match out.iter().map(|&i| self.cover[i as usize]).find(|cv| dist(c.x, c.y, cv.x, cv.y) < 90.0 && dist(cv.x, cv.y, prey.x, prey.y) > charge_d.max(burst_range * 0.8)) {
+                    Some(cv) if !self.in_cover(c.x, c.y) => {
+                        c.tx = cv.x;
+                        c.ty = cv.y;
+                        *frac = creep * 0.8;
+                    }
+                    _ => {
+                        c.tx = c.x;
+                        c.ty = c.y;
+                    }
+                }
+            } else {
+                c.tx = prey.x;
+                c.ty = prey.y;
+                *frac = creep;
+            }
+        } else if !charge_now && unaware && d >= sneak_range && !committed {
             // Patient stalk while the prey is unaware (original: stalk at 0.72 speed beyond 235)
             c.state = State::Stalking;
             let (mut px, mut py) = (prey.x, prey.y);
@@ -5498,7 +5735,7 @@ impl World {
             c.tx = px;
             c.ty = py;
             *frac = if c.stealth { 0.45 } else { 0.72 };
-        } else if !unaware && d > burst_range && c.patience > 0.0 && c.sp != TREX && !committed {
+        } else if !charge_now && !pack_rush && !unaware && d > burst_range && c.patience > 0.0 && c.sp != TREX && !committed {
             // Prey spotted it too soon (before any contact): a patient hunter freezes in cover and
             // waits for it to settle. Once it has drawn blood it never does this - it gives chase.
             if c.state != State::LyingInWait {
@@ -5681,6 +5918,10 @@ impl World {
             if c.state == State::Hunting {
                 // original pursuit burst (L2126): T. rex x1.16, others x1.18
                 cond *= if c.sp == TREX { 1.16 } else { 1.18 };
+                // the charge out of a sneak: a short burst faster still
+                if c.charge_t > 0.0 {
+                    cond *= burst_mult(c);
+                }
             }
             if c.fracture_t > 0.0 {
                 cond *= 0.62; // original fractureTimer slowdown

@@ -194,6 +194,59 @@ sleep count briefly exceeded its size.
   surf (coast), running water (rivers and lakes in view) and rain (monsoon, which quietens insects and
   birds). Volumes glide over about a second as the view moves.
 
+### Round 25: sneaking and ambush charges, tighter raptor packs, slower Baryonyx breeding, leaf litter (asked for; all estimated)
+- **Sneaking.** Within 1.9 x 235 = 446 of prey that hasn't noticed it (a pack on a pack hunt: 2.4 x 235
+  = 564), a hunter stops stalking and *sneaks*: it creeps in at 0.28 + 0.025 x Agility of top speed
+  (state "Sneaking"). The prey notices a sneaking hunter only from a fraction of its usual range:
+  0.56 - 0.036 x Agility (Agility 1 x0.52, 5 x0.38, 10 x0.2), x0.75 more while it holds stock-still, x0.65
+  more in cover, and x(radius / 10)^0.3 for its size (Velociraptor x0.86, T. rex about x1.25). Herd mates
+  and sentries each look for themselves, so a herd is still harder to creep up on than a lone animal.
+  Wary Troodon see through a sneak better: they get only 60% of the concealment.
+- **When to charge (Intelligence).** Each hunt the hunter draws a misjudgment of how close it can creep
+  unseen: up to +/-55% x (1 - Intelligence / 10) (Intelligence 10 is spot on, 5 up to 28% off). It plans
+  to charge at 1.12 x (the range the prey would notice it at, as it misjudges it) + 12. Too near and it is
+  spotted first: the prey bolts with a head start and the hunter gets no burst. Too far and the charge
+  falls short and turns into an ordinary chase.
+- **Holding still.** A sneaking hunter holds still (in nearby cover if there is any) while the prey is too
+  good a mark to rush yet (the old patient wait: Intelligence 3+ or a pack, patience left, not hungry), or
+  - with Intelligence 4+, except T. rex - while it can see it would be noticed before its burst could reach
+  the prey (planned charge distance > 1.2 x burst reach), waiting for the wind, light or prey to change.
+  Burst reach = (charging speed - prey's speed) x burst time + prey's speed x 0.5 s + bite reach.
+- **The charge.** Breaking from a sneak gives a burst: x(1.2 + 0.015 x Agility) on top of the pursuit
+  x1.18, for 1.3 + 0.1 x Agility s (Agility 5: x1.275 for 1.8 s). It ends early on the first bite.
+- **Packs sneak together.** On a pack hunt every member sneaks; each pack's cleverest grown member leads.
+  The leader goes straight in, the others creep out to their own bearings round the quarry (about 45
+  or 65 degrees to either side), stop at their own planned charge distance and wait. The leader picks
+  the moment; its charge calls the whole pack in at once (each with its own burst). If any member is
+  spotted at close quarters the whole pack rushes in rather than lying in wait.
+- **Tighter Deinonychus and Velociraptor packs.** Every grown member that isn't full (hunger < 95) or
+  spent (fatigue < 75) joins its pack's hunt, waking for it if need be. Pack-hunt calls are more likely
+  (Deinonychus 70% hungry / 35% not, was 50 / 20; Velociraptor 90 / 60, was 75 / 40). A member hunting
+  alone only takes prey within 620 (Velociraptor 480) of the pack's centre and lets it go past 1.5x that.
+  Members keep closer: slots within +/-70 (Velociraptor +/-55) of the pack's centre (was +/-110), the
+  group leash is a quarter shorter, and stragglers hurry back faster (0.72-0.75 of top speed when far
+  behind, 0.5 beyond 70; 0.55 when resting more than 100 away).
+- **Baryonyx breed less often.** 2x longer rests between clutches, a fuller belly to breed (hunger > 74,
+  was 68) and more prey about (3.2 per Baryonyx within 2400, was 2). None of this applies while Baryonyx
+  are below their minimum population.
+- **Translucent sneakers.** A sneaking hunter is drawn at half opacity (`SNEAK_OPACITY` in render.rs),
+  solid again the moment it charges.
+- **Leaf litter.** Eating animals throw up leaf flurries more often (browsing a tree 2.6/s, was 1.2;
+  grazing 2/s, was 0.9; herd members nibbling 0.5/s, was none) with chewed scraps among the leaves, and
+  leave torn leaves lying on the ground round the plant (at 45% of that rate): green with a dark edge,
+  browning and fading over 22 s (at most 300 patches at once). Litter is drawn under the animals.
+- Checks: `ISLA_SNEAK=1 --screenshot f.png` pauses beside a hunter sneaking up on prey
+  (`ISLA_SNEAK=<species number>` for one kind, `ISLA_SNEAK=leaves` beside leaf litter); `ISLA_SEED=<n>
+  --soak <days>` runs another island; the soak prints ambush counts. Saves from before this round don't load
+  (save version 6).
+- Balance (`--soak 300` on 14 islands, ISLA_SEED 20261217, 7, 42, 1234, 99, 555, 2024, 31337, 11, 23, 77,
+  314, 4096, 8080; days 30-300; before -> after this round): days with 5 or fewer T. rex 185 -> 54,
+  Deinonychus 21 -> 11, Utahraptor 132 -> 146, Velociraptor 2 -> 10 (of 3780); every dip recovered. Mean
+  Baryonyx 65 -> 47, about a quarter fewer Baryonyx clutches island-wide. Prey means: Dryosaurus 47 -> 47,
+  Parasaurolophus 52 -> 74, Ankylosaurus 60 -> 62, Brachiosaurus 26 -> 26, Oviraptor 61 -> 44, Troodon
+  38 -> 35, Psittacosaurus 52 -> 51. About 40% of sneaks are given away before the charge; about a third of
+  charges end in a bite.
+
 ### Round 24: legs hidden, Velociraptor crashes fixed (asked for; all estimated)
 - **Legs and arms are hidden** in the parts art (`SHOW_LIMBS = false` in render.rs brings the painted ones
   back). Each animal shows only its head, torso, tail and, for long necks, its neck. The drawn shapes (R)
