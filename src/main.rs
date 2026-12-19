@@ -1055,6 +1055,16 @@ fn soak_inner(days: u32) {
     }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", &SPECIES[s].name[..4], w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
     println!("ambush: {} sneaks broke into a charge, {} given away first, {} charges ended in a bite", w.stats.ambushes, w.stats.sneaks_spotted, w.stats.ambush_bites);
     println!("panic: {} stumbles, {} blind bolts uphill or into water; {} hunters confused by a scattering troop", w.stats.stumbles, w.stats.blind_bolts, w.stats.confusions);
+    println!(
+        "fights to the death (turned / won / died fighting / foe got away): {}",
+        (0..NSP).map(|s| format!("{} {}/{}/{}/{}", &SPECIES[s].name[..4], w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
+    );
+    for v in 0..NSP {
+        let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", &SPECIES[k].name[..4], w.history.kills[k][v])).collect();
+        if !by.is_empty() {
+            println!("{} killed by: {}", SPECIES[v].name, by.join("  "));
+        }
+    }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();

@@ -217,5 +217,12 @@
 {"name": "Baryonyx breeding cooldown multiplier", "group": "breeding", "value": 2.0, "estimated": true},
 {"name": "Baryonyx breeding hunger and prey bar", "group": "breeding", "value": "hunger > 74; 3.2 prey per head within 2400", "estimated": true},
 {"name": "leaf flurry rate", "group": "art", "value": "tree 2.6/s, graze 2/s, nibble 0.5/s", "estimated": true},
-{"name": "leaf litter", "group": "art", "value": "45% of flurry rate, 22 s, max 300", "estimated": true}
+{"name": "leaf litter", "group": "art", "value": "45% of flurry rate, 22 s, max 300", "estimated": true},
+{"name": "fight to the death chance per blow taken", "group": "combat", "value": "((Aggression - 1) / 9)^1.3 x odds^2, max 0.95; odds = own (fearsomeness x radius x weight) / attacker's, max 2", "estimated": true},
+{"name": "fight weight of grown Ankylosaurus and Brachiosaurus", "group": "combat", "value": 3.0, "estimated": true},
+{"name": "fight to the death: lost foe", "group": "combat", "value": "beyond max(sight, 500) x 1.1, or a fleeing foe not caught in 12 + 2 x Aggression s", "estimated": true},
+{"name": "plant-eater bite rate and food value", "group": "needs", "value": "x2 and x1.5", "estimated": true},
+{"name": "plant-eater far food search", "group": "needs", "value": "2.5 x sight (max 2400) below hunger 45", "estimated": true},
+{"name": "plant-eater rough forage", "group": "needs", "value": "below hunger 40: max(3 x resting burn, 1.25 x current burn), up to 40; not fleeing/fighting, blind or crippled (injury speed < 0.35), or in water", "estimated": true},
+{"name": "grazer breeding exemption from island food bar", "group": "breeding", "value": "below 1.5 x minPop", "estimated": true}
 ]}
