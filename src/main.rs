@@ -86,6 +86,9 @@ enum Mode {
 
 #[derive(Default)]
 struct Input {
+    /// I: hide or show the whole interface; O: the menu for hiding parts of it.
+    hide_ui: bool,
+    ui_menu: bool,
     pan: Vec2,
     zoom_steps: f32,
     zoom_at: Option<Vec2>,
@@ -195,6 +198,8 @@ fn read_input(drag: &mut DragState) -> Input {
         inp.overlay = Some(3);
     }
     inp.mute = is_key_pressed(KeyCode::X);
+    inp.hide_ui = is_key_pressed(KeyCode::I);
+    inp.ui_menu = is_key_pressed(KeyCode::O);
     inp.save_game = is_key_pressed(KeyCode::F6);
     inp.load_game = is_key_pressed(KeyCode::F9);
     inp.next_of_species = is_key_pressed(KeyCode::Tab);
@@ -336,7 +341,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0 },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -909,13 +914,28 @@ fn soak(days: u32) {
 fn soak_inner(days: u32) {
     // ISLA_SEED=<n> starts a different island (for testing balance across several)
     let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
+    w.probe_on = true;
     let mut spread = [(0.0f64, 0u64, 0u64); NSP];
+    let mut fdist = [0u32; 5];
+    let mut hungry_dryo: std::collections::HashMap<sim::State, u32> = std::collections::HashMap::new();
     let mut room = [(0.0f64, 0u64, 0u64); 3];
     let t_start = crate::clock::Instant::now();
     while w.day() <= days {
         let d = w.day();
         while w.day() == d {
             w.step(DT);
+            // test measurement: what hungry Dryosaurus (hunger under 30) are doing
+            if w.step_count % 20 == 0 {
+                for c in w.creatures.iter().filter(|c| c.alive && c.sp == DRYO && c.hunger < 30.0) {
+                    *hungry_dryo.entry(c.state).or_insert(0u32) += 1;
+                    if c.state == sim::State::Foraging {
+                        let d = sim::dist(c.x, c.y, c.tx, c.ty);
+                        let b = if d < 30.0 { 0 } else if d < 100.0 { 1 } else if d < 300.0 { 2 } else { 3 };
+                        fdist[b] += 1;
+                        if c.speed_now < 3.0 { fdist[4] += 1; }
+                    }
+                }
+            }
             // test measurement: how much room plant-eaters on the move keep from the hunters they can see
             if w.step_count % 20 == 0 {
                 for (i, c) in w.creatures.iter().enumerate() {
@@ -953,7 +973,7 @@ fn soak_inner(days: u32) {
         let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", &SPECIES[s].name[..4], w.count(s))).collect();
         let s = w.sample();
         println!(
-            "day {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0}",
+            "day {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0}",
             d,
             w.season().name(),
             w.weather.name(),
@@ -975,7 +995,8 @@ fn soak_inner(days: u32) {
             w.stats.fish_eaten,
             w.food_per_mouth,
             w.prey_per_hunter,
-            w.foliage_per_browser
+            w.foliage_per_browser,
+            w.fish_per_bary
         );
     }
     println!(
@@ -998,6 +1019,21 @@ fn soak_inner(days: u32) {
         (0..11).filter(|&k| w.probe.alive_int[k] > 0).map(|k| format!("INT{} {:.1}%/{:.1}%", k, w.probe.targeted_int[k] as f64 * 100.0 / targeted.max(1) as f64, w.probe.alive_int[k] as f64 * 100.0 / alive.max(1) as f64)).collect::<Vec<_>>().join("  ")
     );
     println!("time: whole run {:.2} s, of which looking round for hunters {:.2} s", t_start.elapsed().as_secs_f64(), w.prof[7]);
+    println!(
+        "flickers (a state, another and back within a second): {} in all, {} through snapping up small prey; Velociraptor kills of Psittacosaurus {}, Baryonyx kills {}",
+        w.probe.flips,
+        w.probe.snap_flips,
+        w.history.kills[VELO][PSIT],
+        w.history.kills[BARY].iter().sum::<u32>()
+    );
+    let mut hd: Vec<_> = hungry_dryo.iter().collect();
+    hd.sort_by(|a, b| b.1.cmp(a.1));
+    let tot: u32 = hd.iter().map(|x| *x.1).sum();
+    println!("hungry Dryosaurus (hunger < 30) were: {}", hd.iter().take(10).map(|(s, n)| format!("{} {:.0}%", s.name(), **n as f64 * 100.0 / tot.max(1) as f64)).collect::<Vec<_>>().join(", "));
+    println!("hungry foraging Dryosaurus, distance to target <30/<100/<300/more: {:?}, standing still {}", &fdist[..4], fdist[4]);
+    let mut pairs: Vec<_> = w.probe.flip_pairs.iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(a.1));
+    println!("commonest flickers: {}", pairs.iter().take(8).map(|((a, b), n)| format!("{:?}<->{:?} {}", a, b, n)).collect::<Vec<_>>().join(", "));
     let mut causes: Vec<(&String, &u32)> = w.causes.iter().collect();
     causes.sort_by(|a, b| b.1.cmp(a.1));
     for (k, v) in causes {
@@ -1257,6 +1293,25 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             _ => {}
         }
+        // ISLA_UI=menu shows the Interface menu; ISLA_UI=<digits> hides those parts (0-6, see UI_PART_NAMES);
+        // ISLA_UI=none hides the whole interface (for checking the art)
+        if let Ok(v) = std::env::var("ISLA_UI") {
+            match v.as_str() {
+                "menu" => game.view.ui_menu = true,
+                "none" => {
+                    game.view.ui_all_hidden = true;
+                    game.view.ui_hint_at = get_time();
+                }
+                _ => {
+                    for ch in v.chars().filter_map(|c| c.to_digit(10)) {
+                        if (ch as usize) < UI_PARTS {
+                            game.view.ui_hidden[ch as usize] = true;
+                        }
+                    }
+                    game.view.ui_menu = v.contains('m');
+                }
+            }
+        }
         // ISLA_WINDOW=elders|bookmarks|forecast|history (ISLA_TAB=0-3) shows that window in the picture (for checking the art)
         match std::env::var("ISLA_WINDOW").as_deref() {
             Ok("elders") => game.view.window = Window::Elders,
@@ -1291,6 +1346,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
             } else {
                 inp = read_input(&mut drag);
             }
+        }
+        if inp.hide_ui {
+            game.view.ui_all_hidden = !game.view.ui_all_hidden;
+            game.view.ui_hint_at = get_time();
+            if game.view.ui_all_hidden {
+                game.view.ui_menu = false;
+            }
+        }
+        if inp.ui_menu {
+            game.view.ui_all_hidden = false;
+            game.view.ui_menu = !game.view.ui_menu;
         }
         if mode == Mode::Play && inp.new_island {
             loading_frame().await;
