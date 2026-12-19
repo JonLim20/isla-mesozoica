@@ -63,9 +63,9 @@
 | Rest | when fatigue > 46, chance 0.03/s, for 8-18 s | F-L2332-2336 |
 | Exhausted | fatigue > 82: speed x0.78 | F-L1770 |
 | Danger wakes | sleep and rest end when a threat appears | F-L1786-1788 |
-| Sentry | herd on alert: 25% of members stand sentry | F-L2348-2350 |
+| Sentry | herd on alert: 25% of members stand sentry (now in turns of 5 s, see below) | F-L2348-2350 |
 | Resting Baryonyx | lies in ambush in the water | F-L2335 |
-| Fish | in rivers and lakes; regrow twice as fast as plants (1.45 vs 0.72); x1.8 below 20% stock | F-L937-956, F-L1442 |
+| Fish | in rivers and lakes; now scarcer and easily fished out (see "Fish, herds, Velociraptor and flicker fixes") | F-L937-956, F-L1442 |
 | Crabs | on half of the coast | F-L946-948 |
 | Baryonyx fishing | nearest fish or crab within 1350 unless prey within 190; eating also quenches thirst | F-L2042-2076 |
 | Oviraptor | also eats crabs (never fish) | F-L2214-2221 |
@@ -990,6 +990,74 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
   island per core, 3 to 8. The browser has no threads, so there everything runs one after another.
 - Message panel: as wide as the button row (742, less on a narrow window), with long messages wrapped.
 
+### Fish, herds, Velociraptor and flicker fixes (asked for by the person; design choices)
+
+- **Fish, a little scarcer and easily fished out.** A quarter of the permanent-water spots hold bank plants
+  instead of a shoal, and a shoal holds 32 (was 40). Shoals regrow 0.15/s (was 0.24, with x1.8 below 20%),
+  scaled by a stock vigour: a shoal fished below 15% loses vigour (0.01/s, never below 0.35), which comes
+  back (0.002/s) only while it is more than a third full, so an overfished pool stays poor for a while.
+  A Baryonyx fishes 9/s (was 7.2). Crabs are unchanged.
+- **Baryonyx and fish.** With fish scarcer, Baryonyx turned on the land animals and boomed (to over 100,
+  hunting Dryosaurus and Psittacosaurus down). They now breed only while the island's fish come to at
+  least 300 per Baryonyx (weighted by size; about 40 of them on a full stock), unless they are fewer than
+  twice their minimum (a hard stop let one big generation grow old together and die off at once).
+- **Small herds (Dryosaurus drifts, Psittacosaurus troops):**
+  - The young keep to the middle: their places in the group are drawn in to 35% of the usual distance
+    for a hatchling, growing out to the full spread; fleeing, they pull 0.25 more towards the centre.
+  - A member cut off on its own (outside the leash, no group-mate within 150) makes for the nearest
+    group-mate rather than the group's centre (after a scatter that may be empty ground, or where the
+    hunter is), calling now and then, so a scattered troop gathers up again.
+  - On the move, the group waits for its stragglers: while its rearmost member trails more than the
+    leash behind, everyone ahead of the centre eases to 0.3 of top speed.
+  - A Dryosaurus drift wheels away as one: each fleeing member turns its line 45% (+3% per Int point, up
+    to 75%) onto the drift's shared escape line, straight away from the alarm from the drift's centre.
+  - A drift or troop moves on when the food within 450 of it on plants worth walking to (a quarter full
+    and at least 4) runs low; bare stubs used to count, which kept drifts on stripped ground where hungry
+    Dryosaurus spent 70% of their time walking 100-300 between meals and 4% eating. (Bigger herds keep
+    the old count: moving them on as readily left T. rex, which track herds by scent, arriving late.)
+- **Dryosaurus band together for safety.** A drift of 4 or fewer within 1600 of another joins it (up to
+  10 together); drifts split above 11 (was 10); a lone Dryosaurus joins a drift up to 3500 away (was
+  1900). A hunter other than T. rex scores a Dryosaurus within 250 of its drift's centre 35 lower per
+  member over 3 (up to -280): many eyes, and too many bodies to single one out.
+- **Sentries take turns.** A quarter of an alerted herd stands sentry at a time, changing every 5 s (they
+  were picked by a fresh roll every step, so each member flicked between watching and grazing).
+- **Velociraptor and Psittacosaurus.** Psittacosaurus are the Velociraptor's staple: +240 to its score,
+  hunted whenever the raptor's hunger is under 82 (not only when hungry or the mark is easy), always
+  calling the pack in, confused by a scattering troop 40% as often, and spotted frozen in cover from 42%
+  of sight (others 30%). In a fight a Velociraptor bites a Psittacosaurus for x1.35, takes 40% of its
+  counter-bite and half its defensive lunges, fights on to 18% health (bold or in a pack: to the end),
+  and is only driven off below 20% health.
+- **Packs finish the job.** When a member of a Deinonychus or Velociraptor pack bites a quarry, the whole
+  pack is called onto it. While a pack-mate has drawn blood, no member drops out over the chase's length,
+  the distance from the pack or a scattering troop, and one member giving up no longer calls off the
+  rest. A pack presses home rather than shadowing a bleeding quarry (a lone clever hunter still does).
+  (A pack would bite once and then drift off: one member giving up ended the hunt for all, and the biter
+  hung back to let the wound bleed.)
+- **Flicker fixes** (an animal switching to something else and back within a second):
+  - Snapping up small prey: an adult hunter started below hunger 30 and stopped at 30, so one mouthful
+    took it over and a moment's hunger brought it back - every step. It now keeps at it up to 39 (young:
+    55 to 72), and a starving hunter that has given up the chase forages on until 22 (was 12 both ways).
+    Snapping flickers in 400-day tests: about 200,000 -> about 500.
+  - A hunter keeps a quarry it is after while its hunger is within 8 of the mark that made it fair game.
+  - A male after a mate keeps at it down to hunger 50 and thirst 45 (starts at 55 and 50), keeps to his
+    chosen female down to her hunger 45, and re-makes the crowding and food check every 2 s.
+  - A hunter sets off along a blood trail for a drop more than 80 away and follows it on to within 25.
+- Results (`--soak 400`, islands 11-14, before -> after): Dryosaurus lowest 24/6/28/15 -> 21/14/29/22,
+  days below minPop 4/34/1/7% -> 5/16/1/3%; Psittacosaurus lowest 22/16/9/35 -> 21/14/23/22, days below
+  minPop 2/14/14/0% -> 1/9/1/1%; Velociraptor kills of Psittacosaurus up about 40%; Baryonyx back to
+  their usual numbers; no species spent a day below a quarter of its minPop (4 before). T. rex fell to 2
+  on one island (6-7 before): still the weak spot the 1000-day tests found.
+- Soak report additions: flickers (all, through snapping, and the commonest pairs), Velociraptor kills of
+  Psittacosaurus, Baryonyx kills, what hungry Dryosaurus were doing, and fish per Baryonyx in the day line.
+
+### Hiding the interface (asked for by the person)
+- I hides the whole interface for a clear view of the island (a reminder shows for 4 s); I again
+  brings it back. O (or the Interface button in the top bar) opens a checklist to hide any of: the top
+  bar, species census, creature panel, island events, buttons and overlays, minimap and the key help bar.
+  The panels left move up when the top bar is hidden. Pop-up windows (H, L, G, J) still open as usual.
+- Test option: `ISLA_UI=menu` (the checklist), `ISLA_UI=none` (all hidden) or digits 0-6 to hide those
+  parts, with `--screenshot`.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
@@ -997,3 +1065,4 @@ Click a census row to jump to that species. Click the minimap to jump there. F5:
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
+I: hide or show the whole interface. O: choose which parts of the interface to show.

@@ -326,6 +326,23 @@ pub struct View {
     pub hist_tab: usize,
     pub hist_hide: [bool; NSP],
     pub hist_log: bool,
+    /// Parts of the interface the person has hidden (see UI_PART_NAMES), and everything at once (I).
+    pub ui_hidden: [bool; UI_PARTS],
+    pub ui_all_hidden: bool,
+    /// The Interface menu (O): a checklist of the parts to show.
+    pub ui_menu: bool,
+    /// When the whole interface was last hidden or shown (for the brief reminder of how to undo it).
+    pub ui_hint_at: f64,
+}
+
+pub const UI_PARTS: usize = 7;
+pub const UI_PART_NAMES: [&str; UI_PARTS] = ["Top bar", "Species census", "Creature panel", "Island events", "Buttons and overlays", "Minimap", "Key help bar"];
+
+impl View {
+    /// Whether part `k` of the interface is showing.
+    pub fn ui_shows(&self, k: usize) -> bool {
+        !self.ui_all_hidden && !self.ui_hidden[k]
+    }
 }
 
 #[derive(Default)]
@@ -2090,7 +2107,19 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     let dim = Color::new(0.72, 0.72, 0.66, 1.0);
     let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
 
+    // Hidden interface: nothing but a brief reminder of how to bring it back
+    if view.ui_all_hidden {
+        let since = get_time() - view.ui_hint_at;
+        if since < 4.0 {
+            let a = (1.0 - ((since - 3.0).max(0.0)) as f32).clamp(0.0, 1.0);
+            text("Interface hidden - press I to show it", 12.0, sh - 12.0, 16.0, Color::new(0.95, 0.91, 0.80, 0.8 * a));
+        }
+    }
+    // (with the top bar hidden, the panels below move up to the top of the screen)
+    let top = if view.ui_shows(0) { 44.0 } else { 10.0 };
+
     // Top bar
+    if view.ui_shows(0) {
     panel(0.0, 0.0, sw, 34.0);
     text("ISLA MESOZOICA", 12.0, 23.0, 24.0, Color::new(0.96, 0.78, 0.40, 1.0));
     let tod = world.time_of_day();
@@ -2120,16 +2149,27 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     let sp = if paused { "PAUSED".to_string() } else { speed_label.to_string() };
     let m = measure_text(&sp, None, 20, 1.0);
     text(&sp, sw - m.width - 14.0, 22.0, 20.0, if paused { Color::new(1.0, 0.6, 0.4, 1.0) } else { cream });
+    // the Interface menu's button, left of the speed
+    let ub = Rect::new(sw - m.width - 14.0 - 124.0, 5.0, 112.0, 24.0);
+    if button(ub, "Interface [O]", click, &mut out) {
+        view.ui_menu = !view.ui_menu;
+    }
+    if in_rect(Rect::new(0.0, 0.0, sw, 34.0)) {
+        out.consumed = true;
+    }
     view.hud_drawn[0] = true;
+    }
 
     // Species census
     let px = sw - PANEL_W - 10.0;
-    let mut y = 44.0;
+    let mut y = top;
+    let census = view.ui_shows(1);
     // with a creature selected the census shrinks to make room for its panel
     let compact = view.selected.and_then(|id| world.get(id)).is_some();
     // (rows packed a little closer now there are twelve species)
     let row_h = if compact { 21.0 } else { 34.0 };
-    let ph = 34.0 + SPECIES.len() as f32 * row_h;
+    let ph = if census { 34.0 + SPECIES.len() as f32 * row_h } else { -8.0 };
+    if census {
     panel(px, y, PANEL_W, ph);
     text("Species census", px + 12.0, y + 22.0, 20.0, cream);
     y += 30.0;
@@ -2160,13 +2200,14 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         draw_rectangle(px + PANEL_W - 82.0, y + 18.0, 70.0 * frac.min(1.0), 3.0, rgb(d.color));
         y += row_h;
     }
-    if in_rect(Rect::new(px, 44.0, PANEL_W, ph)) {
+    if in_rect(Rect::new(px, top, PANEL_W, ph)) {
         out.consumed = true;
     }
     view.hud_drawn[1] = true;
+    }
 
     // Selected creature panel
-    if let Some(c) = view.selected.and_then(|id| world.get(id)) {
+    if let Some(c) = view.selected.and_then(|id| world.get(id)).filter(|_| view.ui_shows(2)) {
         let d = c.def();
         // experience: kills, injuries, fears and remembered places, wrapped to the panel
         let mut extra: Vec<(String, Color)> = Vec::new();
@@ -2193,7 +2234,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
             extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
         }
         let h = 462.0 + extra.len() as f32 * 16.0;
-        let y0 = (44.0 + ph + 8.0).min(sh - h - 34.0);
+        let y0 = (top + ph + 8.0).min(sh - h - if view.ui_shows(6) { 34.0 } else { 6.0 });
         panel(px, y0, PANEL_W, h);
         if in_rect(Rect::new(px, y0, PANEL_W, h)) {
             out.consumed = true;
@@ -2330,7 +2371,8 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
 
     // Event log
     let lx = 10.0;
-    let ly = 44.0;
+    let ly = top;
+    let events = view.ui_shows(3);
     // as wide as the row of buttons below it (narrower only on a small screen, so it never runs under
     // the census panel); a message too long even for that wraps onto an indented second line
     let log_w = (screen_width() - PANEL_W - 40.0).clamp(400.0, 742.0);
@@ -2354,15 +2396,21 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         }
     }
     lines.truncate(10);
-    panel(lx, ly, log_w, 26.0 + lines.len() as f32 * 18.0);
-    text("Island events", lx + 10.0, ly + 19.0, 18.0, cream);
-    for (k, (s, indent, col)) in lines.iter().enumerate() {
-        text(s, lx + 10.0 + indent, ly + 38.0 + k as f32 * 18.0, 15.0, *col);
+    if events {
+        panel(lx, ly, log_w, 26.0 + lines.len() as f32 * 18.0);
+        text("Island events", lx + 10.0, ly + 19.0, 18.0, cream);
+        for (k, (s, indent, col)) in lines.iter().enumerate() {
+            text(s, lx + 10.0 + indent, ly + 38.0 + k as f32 * 18.0, 15.0, *col);
+        }
+        if in_rect(Rect::new(lx, ly, log_w, 26.0 + lines.len() as f32 * 18.0)) {
+            out.consumed = true;
+        }
     }
 
     // Window launchers
     let bx = lx;
-    let by = ly + 32.0 + lines.len() as f32 * 18.0;
+    let by = if events { ly + 32.0 + lines.len() as f32 * 18.0 } else { ly };
+    if view.ui_shows(4) {
     if button(Rect::new(bx, by, 128.0, 24.0), "Elders [H]", click, &mut out) {
         out.open = Some(Window::Elders);
     }
@@ -2415,12 +2463,14 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
             text(name, x + 18.0, y + 2.0, 15.0, cream);
         }
     }
+    }
 
     // Minimap
     let mw = 250.0;
     let mh = mw * WORLD_H / WORLD_W;
     let mx = 10.0;
-    let my = sh - mh - 40.0;
+    let my = sh - mh - if view.ui_shows(6) { 40.0 } else { 12.0 };
+    if view.ui_shows(5) {
     panel(mx - 4.0, my - 4.0, mw + 8.0, mh + 8.0);
     draw_texture_ex(&art.terrain, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(mw, mh)), ..Default::default() });
     draw_texture_ex(&art.veg, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(art.veg.width() * VEG_CELL / WORLD_W * mw, art.veg.height() * VEG_CELL / WORLD_H * mh)), ..Default::default() });
@@ -2440,15 +2490,56 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         }
     }
     view.hud_drawn[3] = true;
+    }
 
-    panel(0.0, sh - 28.0, sw, 28.0);
-    text(
-        "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
-        10.0,
-        sh - 9.0,
-        14.0,
-        Color::new(0.78, 0.78, 0.7, 1.0),
-    );
+    if view.ui_shows(6) {
+        panel(0.0, sh - 28.0, sw, 28.0);
+        text(
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
+            10.0,
+            sh - 9.0,
+            14.0,
+            Color::new(0.78, 0.78, 0.7, 1.0),
+        );
+        if in_rect(Rect::new(0.0, sh - 28.0, sw, 28.0)) {
+            out.consumed = true;
+        }
+    }
+
+    // The Interface menu: tick the parts to show
+    if view.ui_menu && !view.ui_all_hidden {
+        let w = 250.0;
+        let h = 44.0 + UI_PARTS as f32 * 26.0 + 30.0;
+        let x = (sw - PANEL_W - 10.0 - w - 10.0).max(10.0);
+        let y = top;
+        panel(x, y, w, h);
+        text("Interface", x + 12.0, y + 22.0, 20.0, cream);
+        let close = Rect::new(x + w - 30.0, y + 6.0, 24.0, 22.0);
+        if button(close, "x", click, &mut out) {
+            view.ui_menu = false;
+        }
+        for k in 0..UI_PARTS {
+            let r = Rect::new(x + 10.0, y + 36.0 + k as f32 * 26.0, w - 20.0, 22.0);
+            let on = !view.ui_hidden[k];
+            if r.contains(vec2(mouse_position().0, mouse_position().1)) {
+                draw_rectangle(r.x, r.y, r.w, r.h, Color::new(1.0, 1.0, 1.0, 0.06));
+            }
+            draw_rectangle_lines(r.x + 4.0, r.y + 4.0, 14.0, 14.0, 1.5, cream);
+            if on {
+                draw_rectangle(r.x + 7.0, r.y + 7.0, 8.0, 8.0, Color::new(0.45, 0.85, 0.6, 1.0));
+            }
+            text(UI_PART_NAMES[k], r.x + 26.0, r.y + 16.0, 16.0, if on { cream } else { dim });
+            if in_rect(r) {
+                out.consumed = true;
+                view.ui_hidden[k] = !view.ui_hidden[k];
+            }
+        }
+        let note = if view.ui_hidden[0] { "Top bar hidden: O reopens this menu" } else { "I hides everything at once" };
+        text(note, x + 12.0, y + h - 12.0, 14.0, dim);
+        if in_rect(Rect::new(x, y, w, h)) {
+            out.consumed = true;
+        }
+    }
 
     if let Some((frac, d)) = ff {
         let w = 360.0;

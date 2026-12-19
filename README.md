@@ -9,7 +9,7 @@ slower and makes dinosaurs hungrier.
 
 The map uses the person's pixel-art sprite pack (assets/sprites) and the dinosaurs speak with the person's
 dinosaur recordings (assets/sounds); both are the person's own files, listed in CREDITS.md, and must not be
-redistributed. Press X to turn sound off.
+redistributed. Press X to turn sound off. Press I to hide the interface, or O to choose which parts of it to show.
 
 Dinosaur art: the dinosaurs' heads, torsos and tails come from the person's parts sheets (newmodelparts.png,
 and utahraptor.png for Utahraptor); long necks are painted to match, and legs and arms are hidden. Press R to
