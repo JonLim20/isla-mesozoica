@@ -61,6 +61,8 @@ pub struct History {
     pub age_days: [f64; NSP],
     pub age_frac: [f64; NSP],
     pub births: [u32; NSP],
+    /// Animals that washed ashore (migrants), per species.
+    pub arrivals: [u32; NSP],
     /// Highest and lowest head counts seen, with the day.
     pub peak: [(u32, u32); NSP],
     pub low: [(u32, u32); NSP],
@@ -91,6 +93,10 @@ impl History {
         }
         self.age_days[sp] += age_days as f64;
         self.age_frac[sp] += life_frac as f64;
+    }
+
+    pub fn on_arrival(&mut self, sp: usize, n: u32) {
+        self.arrivals[sp] += n;
     }
 
     pub fn on_kill(&mut self, killer: usize, victim: usize) {
@@ -154,5 +160,33 @@ impl History {
 
     pub fn total_deaths(&self, sp: usize) -> u32 {
         self.deaths[sp].iter().sum()
+    }
+
+    /// A balance summary for test runs: per species, the lowest count, average counts early and late,
+    /// the share of days below its minimum and below a quarter of it (near extinction), and births,
+    /// deaths and arrivals.
+    pub fn report(&self, min_pop: &[usize; NSP], names: &[&str; NSP]) -> String {
+        let mut o = String::from("species          min  mean(first 200d) mean(last 200d)  days<min  days<min/4  births deaths arrived\n");
+        let n = self.points.len().max(1);
+        for sp in 0..NSP {
+            let s: Vec<u32> = self.points.iter().map(|p| p.counts[sp]).collect();
+            let mean = |v: &[u32]| v.iter().sum::<u32>() as f32 / v.len().max(1) as f32;
+            let k = s.len().min(200);
+            let below = s.iter().filter(|&&c| (c as usize) < min_pop[sp]).count();
+            let crit = s.iter().filter(|&&c| (c as f32) < min_pop[sp] as f32 * 0.25).count();
+            o += &format!(
+                "SUMMARY {:14} {:4} {:8.1} {:8.1} {:6.0}% {:6} {:7} {:6} {:5}\n",
+                names[sp],
+                s.iter().copied().min().unwrap_or(0),
+                mean(&s[..k]),
+                mean(&s[s.len() - k..]),
+                below as f32 * 100.0 / n as f32,
+                crit,
+                self.births[sp],
+                self.total_deaths(sp),
+                self.arrivals[sp]
+            );
+        }
+        o
     }
 }

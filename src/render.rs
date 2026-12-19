@@ -260,9 +260,10 @@ pub struct View {
     pub window: Window,
     pub renaming: Option<String>,
     pub scroll: usize,
-    /// History window: which tab is open, and which species' lines are hidden.
+    /// History window: which tab is open, which species' lines are hidden, and a log scale.
     pub hist_tab: usize,
     pub hist_hide: [bool; NSP],
+    pub hist_log: bool,
 }
 
 #[derive(Default)]
@@ -2656,6 +2657,10 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     if button(Rect::new(lx + 78.0, by, 70.0, 22.0), "None", click, out) {
         view.hist_hide = [true; NSP];
     }
+    // a log scale lets a dozen T. rex be read beside a hundred Psittacosaurus
+    if button(Rect::new(lx, by + 28.0, 148.0, 22.0), if view.hist_log { "Scale: log" } else { "Scale: linear" }, click, out) {
+        view.hist_log = !view.hist_log;
+    }
     let total: u32 = live.iter().sum();
     right_text(&format!("Total {}", total), lx + lw - 14.0, by + 16.0, 15.0, dim);
 
@@ -2679,12 +2684,17 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     }
     let ymax = nice_max(top as f32);
     let px = |d: f32| gx + (d - d0) / (d1 - d0) * gw;
-    let py = |n: f32| gy + gh - n / ymax * gh;
+    let log = view.hist_log;
+    let py = |n: f32| if log { gy + gh - (1.0 + n).ln() / (1.0 + ymax).ln() * gh } else { gy + gh - n / ymax * gh };
     draw_rectangle(gx, gy, gw, gh, Color::new(0.0, 0.0, 0.0, 0.25));
     // four steps, or five where a quarter wouldn't be a whole number (50 -> 10s, not 12.5s)
     let steps = if (ymax / 4.0).fract() == 0.0 { 4 } else { 5 };
-    for k in 0..=steps {
-        let v = ymax * k as f32 / steps as f32;
+    let marks: Vec<f32> = if log {
+        [0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0].into_iter().filter(|&v| v <= ymax).collect()
+    } else {
+        (0..=steps).map(|k| ymax * k as f32 / steps as f32).collect()
+    };
+    for v in marks {
         let yy = py(v);
         draw_line(gx, yy, gx + gw, yy, 1.0, grid);
         right_text(&format!("{:.0}", v), gx - 6.0, yy + 5.0, 14.0, dim);
@@ -2705,6 +2715,22 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     }
     right_text("now", gx + gw + 4.0, gy + gh + 16.0, 14.0, Color::new(1.0, 0.85, 0.5, 1.0));
     text("Day", gx - 46.0, gy + gh + 16.0, 14.0, dim);
+    // a long record has more days than the graph has room for: draw averages over a few days each (about
+    // one point per 3 pixels) so the lines read as trends instead of a jagged mass; the read-out under the
+    // mouse still shows each day's own counts
+    let per = ((pts.len() as f32 / (gw / 3.0)).ceil() as usize).max(1);
+    let mut line: Vec<(f32, [f32; NSP])> = Vec::with_capacity(pts.len() / per + 2);
+    for chunk in pts[..pts.len() - 1].chunks(per) {
+        let n = chunk.len() as f32;
+        let day = chunk.iter().map(|p| p.0).sum::<f32>() / n;
+        let avg: [f32; NSP] = std::array::from_fn(|sp| chunk.iter().map(|p| p.1[sp] as f32).sum::<f32>() / n);
+        line.push((if per == 1 { chunk[0].0 } else { day }, avg));
+    }
+    if per > 1 {
+        // keep the true starting counts
+        line[0].0 = pts[0].0;
+    }
+    line.push((now_day, std::array::from_fn(|sp| live[sp] as f32)));
     let order: Vec<usize> = (0..NSP).filter(|&sp| Some(sp) != hover_sp).chain(hover_sp).collect();
     for sp in order {
         if view.hist_hide[sp] {
@@ -2713,13 +2739,13 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
         let mut col = rgb(SPECIES[sp].color);
         let thick = if hover_sp == Some(sp) { 3.5 } else { 2.0 };
         if hover_sp.is_some() && hover_sp != Some(sp) {
-            col.a = 0.35;
+            col.a = 0.25;
         }
         if pts.len() == 1 {
             draw_circle(px(pts[0].0), py(pts[0].1[sp] as f32), 3.0, col);
         }
-        for win in pts.windows(2) {
-            draw_line(px(win[0].0), py(win[0].1[sp] as f32), px(win[1].0), py(win[1].1[sp] as f32), thick, col);
+        for win in line.windows(2) {
+            draw_line(px(win[0].0), py(win[0].1[sp]), px(win[1].0), py(win[1].1[sp]), thick, col);
         }
         // a dot where the line ends today
         draw_circle(px(now_day), py(live[sp] as f32), 3.0, col);
@@ -2789,7 +2815,11 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
         _ => history_ages(hist, cx, cy, cw, cream, dim),
     }
     text(
-        "Hover the graph to read a day. Totals count from the start of the record; saves keep it (F6).",
+        &if per > 1 {
+            format!("Lines show {}-day averages; hover the graph to read a single day. Totals count from the start of the record; saves keep it (F6).", per)
+        } else {
+            "Hover the graph to read a day. Totals count from the start of the record; saves keep it (F6).".to_string()
+        },
         x + 14.0,
         y + h - 10.0,
         14.0,
@@ -2902,19 +2932,24 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
     let gh = h - 54.0;
     let mid = y + 14.0 + gh * 0.5;
     let pts = &hist.points[1.min(hist.points.len())..];
-    text("Births (up) and deaths (down) per day, whole island", x, y + 6.0, 14.0, dim);
+    let group_days = ((pts.len() as f32 / 120.0).ceil() as usize).max(1) as u32 * hist.span.max(1);
+    let title = if group_days > 1 { format!("Births (up) and deaths (down) per day, whole island ({}-day averages)", group_days) } else { "Births (up) and deaths (down) per day, whole island".to_string() };
+    text(&title, x, y + 6.0, 14.0, dim);
     draw_rectangle(gx, y + 14.0, gw, gh, Color::new(0.0, 0.0, 0.0, 0.25));
     draw_line(gx, mid, gx + gw, mid, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
-    let per_day = |p: &crate::history::DayPoint, prev_day: u32, f: fn(&crate::history::DayPoint) -> u32| f(p) as f32 / (p.day - prev_day).max(1) as f32;
+    // at most about 120 bars: a long record is shown as averages over several days each
+    let group = ((pts.len() as f32 / 120.0).ceil() as usize).max(1);
     let mut top = 1.0f32;
     let mut prev = hist.start_day;
     let mut series: Vec<(f32, f32)> = Vec::new();
-    for p in pts {
-        let b = per_day(p, prev, |p| p.births.iter().sum());
-        let d = per_day(p, prev, |p| p.deaths.iter().sum());
+    for chunk in pts.chunks(group) {
+        let last = chunk[chunk.len() - 1];
+        let days = (last.day - prev).max(1) as f32;
+        let b = chunk.iter().map(|p| p.births.iter().sum::<u32>()).sum::<u32>() as f32 / days;
+        let d = chunk.iter().map(|p| p.deaths.iter().sum::<u32>()).sum::<u32>() as f32 / days;
         top = top.max(b).max(d);
         series.push((b, d));
-        prev = p.day;
+        prev = last.day;
     }
     let top = nice_max(top);
     if series.is_empty() {
@@ -2947,7 +2982,7 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
 
     // right: totals and records per species
     let tx = x + w * 0.5;
-    let cols = [(130.0, "Species"), (60.0, "Born"), (60.0, "Died"), (60.0, "Net"), (115.0, "Peak (day)"), (115.0, "Low (day)")];
+    let cols = [(120.0, "Species"), (56.0, "Born"), (66.0, "Arrived"), (56.0, "Died"), (56.0, "Net"), (108.0, "Peak (day)"), (108.0, "Low (day)")];
     let mut cx = tx;
     for (k, (cw, lab)) in cols.iter().enumerate() {
         if k == 0 {
@@ -2961,12 +2996,14 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
         let ry = y + 24.0 + sp as f32 * 19.0;
         let born = hist.births[sp];
         let died = hist.total_deaths(sp);
-        let net = born as i64 - died as i64;
+        let arrived = hist.arrivals[sp];
+        let net = born as i64 + arrived as i64 - died as i64;
         draw_circle(tx + 5.0, ry - 5.0, 4.0, rgb(SPECIES[sp].color));
         text(SHORT[sp], tx + 14.0, ry, 15.0, cream);
-        let mut cx = tx + 130.0;
+        let mut cx = tx + cols[0].0;
         let vals = [
             (format!("{}", born), cream),
+            (format!("{}", arrived), if arrived > 0 { Color::new(0.75, 0.85, 1.0, 1.0) } else { cream }),
             (format!("{}", died), cream),
             (format!("{:+}", net), if net < 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else if net > 0 { Color::new(0.6, 0.95, 0.6, 1.0) } else { cream }),
             (format!("{} ({})", hist.peak[sp].0, hist.peak[sp].1), cream),
@@ -2978,7 +3015,7 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
             cx += cw;
         }
     }
-    text("Net leaves out animals washed ashore.", tx + 14.0, y + 24.0 + NSP as f32 * 19.0 + 2.0, 13.0, dim);
+    text("Arrived: washed ashore. A species that needs many arrivals isn't holding on by breeding alone.", tx + 14.0, y + 24.0 + NSP as f32 * 19.0 + 2.0, 13.0, dim);
 }
 
 fn history_ages(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color) {
