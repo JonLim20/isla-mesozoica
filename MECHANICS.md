@@ -823,7 +823,45 @@ neighbour. Rain flows down that slope, so rivers form where enough water collect
 worth; wider past 1600 and 6000). Lakes form in hollows deeper than 0.010, and puddles under 4 cells
 are removed. 9 seasonal ponds are carved into lowland hollows, replacing the original's 7 fixed oases.
 Moisture comes from distance to fresh water plus noise and an east-side rain bias, and it decides jungle
-or plains.
+or plains. (This is now the *classic* generator, `ISLA_TERRAIN=classic`; its seed-20261217 island is the
+reference the natural generator is calibrated to. On it only 2 of the 9 ponds survive: most dents become
+lakes or meet a river.)
+
+### Random natural islands, calibrated to the reference (asked for by the person)
+Every new island (each start, and F5) has its own shape, but the same land area and roughly the same
+proportions of biomes, fresh water and resources as the reference island (the classic generator's island
+for seed 20261217, the one the tests and screenshots use).
+- **Shape** (all from the seed): the landmass is turned to any angle, stretched x0.84-1.2, set off-centre
+  (up to 0.1 of the map), and 0 to 2 lobes are softly joined to it (peninsulas, a second massif). Coast
+  warp and wiggle vary, and its shores fade out along a rounded, ragged line before the map's edge. The
+  shape is sized so its own coastline encloses about the reference's land. Ridges vary in spacing and
+  height; 2-3 volcanic cones are set on solid land. Rain comes from a random quarter (the reference's
+  from the east).
+- **Calibration:**
+  - Heights: every cell's height is replaced by the reference's height at the same rank (257 stored
+    quantiles, `src/ref_elev_q.in`), keeping the island's own order. So land (45.8% of the map), beaches
+    (elevation < 0.232) and highlands (> 0.56) come out the same.
+  - One landmass: stray islets are sunk and the heights matched again, until only one island is left.
+  - Lakes: the hollow depth that floods as many cells as the reference's lakes (556), between 0.004 and
+    0.12 (the reference uses 0.010).
+  - Rivers: the gathering of rain that gives as many river cells as the reference (3598); widths scale
+    with it (the reference: 340, wider past 1600 and 6000).
+  - Seasonal ponds: placed in lowland hollows clear of rivers, lakes and the sea (carved after the
+    lakes are found, so they don't become lakes) until they cover the reference's 82 cells; the last is
+    made just big enough.
+  - Jungle: moisture is shifted so jungle is 57.4% of the lowland, as on the reference.
+- Plants (8200), brush cover (3200), trees, boulders, fish and crabs are set out by biome as before, so
+  they follow. 16 islands (`--terrain-stats 16`): land 45.8% on all; coast 7.6-8.1%, plains 32.8-33.1%,
+  jungle 44.2-44.5%, fresh water 7.0-7.1%, highlands 7.5-7.9% of land; river 3596-3599 cells, lake
+  554-556 (one island with an unusually deep basin keeps 1128), ponds 82-92 cells; fish 396-457, crabs
+  293-346, trees 1369-1522, boulders 184-238 (reference: 394, 324, 1420, 202). The classic generator on the
+  same 16 seeds: land 39.9-49.5%, highlands 0.8-7.9%, lakes 209-5755 cells, 0-6 ponds.
+- A natural island takes about 0.2 s to make. Saves keep their own island.
+- Test options: `--terrain-stats <n>` (the reference and n islands side by side; it also writes the
+  reference's measured heights to `ref_elev_q.measured`, to refresh `src/ref_elev_q.in` if the classic
+  generator ever changes), `--terrain-png <seed> file.png` (a picture of an island, no window needed),
+  `ISLA_TERRAIN=classic` (the old generator, desktop only).
+- Not soak-tested for balance (the person asked to skip a detailed ecological test of it).
 
 ## Time
 | value | number | source |
@@ -1189,6 +1227,52 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
   The panels left move up when the top bar is hidden. Pop-up windows (H, L, G, J) still open as usual.
 - Test option: `ISLA_UI=menu` (the checklist), `ISLA_UI=none` (all hidden) or digits 0-6 to hide those
   parts, with `--screenshot`.
+
+### Psittacosaurus: harder to find, harder to catch (asked for by the person; estimated)
+Before this, about 80% of Psittacosaurus died to hunters, and T. rex - which caught about half of those it
+went after - killed nearly as many as Velociraptor, their specialist hunter.
+- **Countershading.** Psittacosaurus skin (Vinther et al. 2016) was dark above and pale below, shading
+  suited to the dim, diffuse light under a forest canopy. In the jungle, unless it is running, a hunter
+  picks one out from 80% as far.
+- **Freeze or run.** It still freezes in the undergrowth for a hunter that is merely about, but only while
+  that hunter couldn't pick it out there (checked against the hunter's real sight of a frozen animal in
+  cover, not a flat 110). It bolts at once from a hunter that is coming its way and could see it, while it
+  still has a lead, instead of freezing until it is singled out at close range (it was then caught by
+  almost anything faster than itself).
+- **Thicket to thicket.** Fleeing, it makes for the nearest thicket within 280 that doesn't lie back toward
+  the hunter (off its line by at most 100 degrees, not the one it is in) and slips on from one to the next,
+  so the hunter keeps losing sight of it (small forest browsers such as duikers and chevrotains live this
+  way).
+- **Going to ground.** With a hunter on its trail it freezes only once that hunter has lost sight of it and
+  it is more than 140 from where it was last seen (a hunter searches round that spot first).
+- **Cutting aside** (the "turning gambit" of small prey): with the hunter at its heels (within its reach +
+  30 + 0.35 s of its speed) it swerves about 75 degrees off the hunter's line, on the side it is already on.
+  Big hunters can't turn as tightly; Velociraptor turns as tightly as it does. (It did little: bites land
+  by distance, and a sideways dodge mostly lets the hunter close.)
+- **T. rex switches prey.** A grown rex goes after a Psittacosaurus only when hungry (below 40), as it
+  does Troodon, or while they are plentiful (more than twice their minimum, 48), when they are met often
+  enough to be worth taking. A young rex (under half grown) takes them readily, as young tyrannosaurs
+  hunted small game their parents passed over. (Ignoring them outright let an early boom of
+  Psittacosaurus feed a Deinonychus boom that cut them to 2 on island 11; prey switching keeps the rex as
+  a check while they are many and spares them when they are few.)
+- `--soak` prints the escapes (seconds spent cutting aside, dashes for a thicket, times gone to ground) and,
+  per hunter species, Psittacosaurus hunted / killed.
+- Results, `--soak 400` on the classic islands 11-18 (before -> after):
+  - Psittacosaurus: average count 47 -> 52; lowest 21-28 -> 20-30, days below the minimum 0-1% -> 0-2%;
+    killed per 100 head-days 2.84 -> 2.73 (fewer killed for their numbers); dying of old age 10.5% ->
+    12.6% of deaths.
+  - Killed by T. rex 1,059 -> 681; its success on Psittacosaurus it went after is now 40% (53% in a
+    300-day check of islands 11-12 before). Deinonychus took up some of the slack (892 -> 1,282 kills;
+    success 16%, 17% before). Velociraptor kills 1,470 -> 1,669.
+  - Escapes over the 8 runs: about 36,800 dashes for a thicket, 5,000 s cutting aside, 200 times gone to
+    ground out of a pursuer's sight.
+  - Other species: hunters' lows rose (T. rex 5-11 -> 7-11, Velociraptor 5-19 -> 14-20). Utahraptor fell
+    to 3 on island 13 (13% of days below its minimum; it was 9 before this change, but 3 on the same
+    island in rounds 26-27) and Baryonyx dipped to 9-10 on two islands (4-6% of days below its minimum);
+    both recovered. Every other species stayed at or near its earlier lows.
+  - First tries, for the record: freezing wherever the hunter couldn't see it (next to where it was last
+    seen) got it found by the searching hunter, and the plain thicket dash and cutting aside each cut
+    predation only 5-10%.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
