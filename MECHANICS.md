@@ -1124,6 +1124,64 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
 - Soak report additions: flickers (all, through snapping, and the commonest pairs), Velociraptor kills of
   Psittacosaurus, Baryonyx kills, what hungry Dryosaurus were doing, and fish per Baryonyx in the day line.
 
+### Safer ground, rain ponds and straighter paths (asked for by the person; design choices)
+
+- **Memory of danger and good meadows, made sturdier** (so Dryosaurus and Psittacosaurus settle into the
+  safer parts of the island on their own):
+  - Stronger and longer: bitten 10 days (was 6), saw a blow land 5 (was 3), up to 30 (was 15); still
+    fading a day at a time. The berth round a place of danger is 400 + 10 per day of memory left (450 to
+    700; was a flat 450).
+  - Never crowded out: up to 2 of the 4 memory slots hold places of danger, and a new one always gets in
+    (it used to need a slot no stronger than itself, so an animal with four well-used meadows and
+    watering places could learn no danger at all). A new meadow or watering place never pushes out a
+    place of danger.
+  - Learning sours meadows: a remembered meadow inside a newly learned place of danger loses as many
+    visits as the days of fear learned, and a meal eaten inside a feared place doesn't count as a meadow.
+  - Herds learn together: when a plant-eater herd hears a fresh alarm call from its own herd or a herd
+    close by, every waking member remembers the place for 2 days.
+  - Herds steer by what their members know: when a plant-eater herd picks where to go next it pools its
+    members' memories. Each remembered place of danger costs a place 40 per day of memory (fading out to
+    its berth + 700) and a route through it 12 per day; a remembered meadow nobody fears adds up to 22
+    per visit (up to 15 visits, fading out to 700). Its three best known meadows are always among the
+    places it weighs.
+  - Herds leave feared ground: a plant-eater herd (not Brachiosaurus, which hold their feeding grounds)
+    moves on when the days of danger its members remember round its centre add up to more than 3 per
+    member + 6.
+  - Safer water: a plant-eater that isn't parched (thirst 15+) or starving passes up water inside a place
+    it fears for the nearest it doesn't fear, if that is no more than twice as far (+600).
+- **Rain ponds.** Now and then rain fills a shallow pond on open land (plains, jungle or highlands, not in
+  or beside other water, not round a tree or boulder), the best of 14 places, favouring dry country far
+  from rivers and lakes, at least 2500 from another. Chance a day: High Wet 32%, Early Rains 26%, Bloom
+  18%, Dry Migration 2% (x1.6 in a monsoon); at most 4 at once. 70-140 across when full; it fills in half a
+  day, holds, and shrinks over the last 40% of a 19-24 day life (dry weather ages it 1.5x as fast), so most
+  last about 19 days. Animals drink from it (it counts as water for herds choosing where to go, except in
+  the dry season's trek to permanent water); plants under it are drowned until it recedes, and plants
+  within 3x its size grow 1.6x as fast while it is more than a fifth full. Shown on the map, the minimap
+  and the resource overlay (a ring that empties as it dries). Saved after the history, where older builds
+  ignore it. Test option: `ISLA_POND=1` (or a share of its life, e.g. `0.8`) with `--screenshot`.
+- **Straighter paths** (animals took long, roundabout routes to food, water, mates and prey):
+  - Turning was tied to the step size: the wanted heading could swing turn_rate x dt a step, but the
+    velocity then moved only 3 x dt of the way to it, so the real turning speed went with dt squared.
+    At the soak's 0.25 s steps that was 0.75 of the intended rate; at the window's frame-time steps
+    (1/60 s) about a fifteenth (a quarter of a radian a second), so animals swept wide arcs to anything not
+    straight ahead. Direction and speed are now handled apart: the direction turns at the intended rate
+    and the speed eases toward what it wants. Path straightness (net distance / distance walked, trips of
+    200+) at 1/60 s steps, before -> after: foraging 0.81 -> 0.98, hunting 0.91 -> 0.99, seeking a mate
+    0.89 -> 0.99, seeking water 0.91 -> 0.97, wandering 0.94 -> 0.98.
+  - A plant-eater bending its way round a hunter overwrote its goal with the detour's waypoint; the next
+    step's detour was worked out from that waypoint and pushed it aside again, so the goal crept off.
+    The detour now bends only that step's heading.
+  - `--soak` now reports path straightness by activity, and `ISLA_DT=<seconds>` steps a soak at a smaller
+    size (e.g. 0.0166667, as the window does at x1), since behaviour that only shows at small steps is
+    otherwise invisible to the soak.
+- Results, `--soak 400`, islands 11-18 (before -> after): Dryosaurus lowest 30-43 -> 32-42, killed per 100
+  head-days 1.98 -> 1.90; Psittacosaurus lowest 26-29 -> 21-28 (one island a day below its minimum),
+  starved 135 -> 113 in all. Every species stayed above a quarter of its minimum on every island; hunters
+  dipped lower on a few islands (Velociraptor 5 and T. rex 5 once each, against 14 and 7) and rebounded.
+  About 60 rain ponds filled per 400 days, lasting 19 days on average, with about 1,000 visits to drink.
+  At the window's step size (`ISLA_DT=0.0166667 --soak 100`, islands 11-12) every species held, the
+  lowest a Psittacosaurus dip to 21 (3% of days below its minimum), and paths stayed straight (0.94-0.99).
+
 ### Hiding the interface (asked for by the person)
 - I hides the whole interface for a clear view of the island (a reminder shows for 4 s); I again
   brings it back. O (or the Interface button in the top bar) opens a checklist to hide any of: the top

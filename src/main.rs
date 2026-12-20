@@ -296,8 +296,13 @@ fn read_save() -> Result<(SaveMeta, World), String> {
     }
     // the island's history follows the world (saves from before it existed have none: it starts afresh)
     let rest = &bytes[8 + body.position() as usize..];
-    if let Ok(h) = bincode::deserialize::<history::History>(rest) {
+    let mut tail = std::io::Cursor::new(rest);
+    if let Ok(h) = bincode::deserialize_from::<_, history::History>(&mut tail) {
         world.history = h;
+        // then the rain ponds (saves from before them have none)
+        if let Ok(p) = bincode::deserialize_from::<_, Vec<sim::Pool>>(&mut tail) {
+            world.pools = p;
+        }
     }
     Ok((meta, world))
 }
@@ -470,6 +475,8 @@ impl Game {
             out.extend_from_slice(&body);
             // the history goes after the world, where older versions of the game ignore it
             out.extend_from_slice(&bincode::serialize(&self.world.history).map_err(|e| e.to_string())?);
+            // and the rain ponds after it
+            out.extend_from_slice(&bincode::serialize(&self.world.pools).map_err(|e| e.to_string())?);
             write_save_bytes(&out).map(|_| out.len())
         });
         let msg = match result {
@@ -920,10 +927,13 @@ fn soak_inner(days: u32) {
     let mut hungry_dryo: std::collections::HashMap<sim::State, u32> = std::collections::HashMap::new();
     let mut room = [(0.0f64, 0u64, 0u64); 3];
     let t_start = crate::clock::Instant::now();
+    // ISLA_DT=<seconds> steps the soak at that size instead (the window steps at its frame time, e.g.
+    // 1/60 s at x1, for checking that behaviour holds at small steps too)
+    let step_dt = std::env::var("ISLA_DT").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0 && *v <= DT).unwrap_or(DT);
     while w.day() <= days {
         let d = w.day();
         while w.day() == d {
-            w.step(DT);
+            w.step(step_dt);
             // test measurement: what hungry Dryosaurus (hunger under 30) are doing
             if w.step_count % 20 == 0 {
                 for c in w.creatures.iter().filter(|c| c.alive && c.sp == DRYO && c.hunger < 30.0) {
@@ -1059,7 +1069,31 @@ fn soak_inner(days: u32) {
         "fights to the death (turned / won / died fighting / foe got away): {}",
         (0..NSP).map(|s| format!("{} {}/{}/{}/{}", &SPECIES[s].name[..4], w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
     );
-    println!("places of danger learned by plant-eaters: {} attacked there, {} saw an attack", w.probe.danger_attacked, w.probe.danger_seen);
+    let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
+    ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
+    println!("path straightness (trips of 200+ walked: count, mean net/walked, ended by arriving / change of mind / new state, mean walked, mean goal drift, goal shifts of 5-80 per 100 walked):");
+    for (st, p) in ps.iter().take(14) {
+        let n = p.trips.max(1) as f32;
+        println!("  {:22} {:6}  {:.2}  {:5.1}% / {:5.1}% / {:5.1}%  {:5.0}  {:5.0}  {:5.2}", st, p.trips, p.straight / n, p.ends[0] as f32 / n * 100.0, p.ends[1] as f32 / n * 100.0, p.ends[2] as f32 / n * 100.0, p.walked / n, p.drift / n, p.flips as f32 / p.walked.max(1.0) * 100.0);
+    }
+    let mut pb: Vec<(&(&str, &str), &u32)> = w.probe.path_breaks.iter().collect();
+    pb.sort_by(|a, b| b.1.cmp(a.1));
+    println!("trips cut short by a change of state: {}", pb.iter().take(24).map(|((a, b), n)| format!("{}->{} {}", a, b, n)).collect::<Vec<_>>().join(", "));
+    let pd = &w.probe.pool_days;
+    println!(
+        "rain ponds: {} filled, {} holding water now, {} dried up after {:.1} days on average ({:.1}-{:.1}); {} animals came to drink at one",
+        w.probe.pools_filled,
+        w.pools.iter().filter(|p| p.wet()).count(),
+        pd.len(),
+        pd.iter().sum::<f32>() / pd.len().max(1) as f32,
+        pd.iter().cloned().fold(f32::MAX, f32::min).min(99.0),
+        pd.iter().cloned().fold(0.0, f32::max),
+        w.probe.pool_drinks
+    );
+    println!(
+        "places of danger learned by plant-eaters: {} attacked there, {} saw an attack, {} heard their herd's alarm; herds that moved off feared ground {}; bites on Dryosaurus/Psittacosaurus inside a place they feared {} of {}",
+        w.probe.danger_attacked, w.probe.danger_seen, w.probe.danger_heard, w.probe.fear_moves, w.probe.bites_feared, w.probe.bites_small
+    );
     for v in 0..NSP {
         let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", &SPECIES[k].name[..4], w.history.kills[k][v])).collect();
         if !by.is_empty() {
@@ -1225,6 +1259,30 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.target_zoom = 2.2;
             }
         }
+        // ISLA_POND=1 fills a rain pond and runs the island on a day so animals find it, then looks at it
+        // (ISLA_POND=<0-1> how far through its life, for checking how it shrinks)
+        if let Ok(v) = std::env::var("ISLA_POND") {
+            if game.world.pools.is_empty() {
+                game.world.spawn_pool();
+            }
+            let n = (DAY_SECONDS / DT) as usize;
+            for _ in 0..n {
+                game.world.step(DT);
+            }
+            if let (Some(p), Ok(f)) = (game.world.pools.first_mut(), v.parse::<f32>()) {
+                if f > 0.0 && f < 1.0 {
+                    p.age = p.life * f;
+                }
+            }
+            if let Some(p) = game.world.pools.first().copied() {
+                eprintln!("pond at {:.0},{:.0} r {:.0} level {:.2} (of {} ponds)", p.x, p.y, p.radius(), p.level(), game.world.pools.len());
+                game.view.selected = None;
+                game.cam.x = p.x;
+                game.cam.y = p.y;
+                game.cam.zoom = 1.1;
+                game.cam.target_zoom = 1.1;
+            }
+        }
         // ISLA_SNEAK=1 runs the island on until a hunter is sneaking up on prey (ISLA_SNEAK=<species
         // number> for one of that kind), then pauses beside it (for checking how a sneaking hunter looks,
         // and the leaf litter round grazing animals)
@@ -1272,13 +1330,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.world.step(DT);
             }
             let ok = game.load_game();
-            println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals", day, n, ok, game.world.day(), game.world.creatures.len());
+            println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals, {} rain ponds", day, n, ok, game.world.day(), game.world.creatures.len(), game.world.pools.len());
         }
         // ISLA_LOADTEST=1 loads the island in ISLA_SAVE and reports what came back, history included
         if std::env::var("ISLA_LOADTEST").is_ok() {
             let ok = game.load_game();
             game.world.step(DT);
             let h = &game.world.history;
+            println!("load test: {} rain ponds", game.world.pools.len());
             println!(
                 "load test: loaded={} day {} with {} animals; history from day {} with {} samples, {} deaths",
                 ok,
