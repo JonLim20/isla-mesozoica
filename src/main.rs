@@ -1059,6 +1059,7 @@ fn soak_inner(days: u32) {
         "fights to the death (turned / won / died fighting / foe got away): {}",
         (0..NSP).map(|s| format!("{} {}/{}/{}/{}", &SPECIES[s].name[..4], w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
     );
+    println!("places of danger learned by plant-eaters: {} attacked there, {} saw an attack", w.probe.danger_attacked, w.probe.danger_seen);
     for v in 0..NSP {
         let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", &SPECIES[k].name[..4], w.history.kills[k][v])).collect();
         if !by.is_empty() {

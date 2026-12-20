@@ -224,5 +224,8 @@
 {"name": "plant-eater bite rate and food value", "group": "needs", "value": "x2 and x1.5", "estimated": true},
 {"name": "plant-eater far food search", "group": "needs", "value": "2.5 x sight (max 2400) below hunger 45", "estimated": true},
 {"name": "plant-eater rough forage", "group": "needs", "value": "below hunger 40: max(3 x resting burn, 1.25 x current burn), up to 40; not fleeing/fighting, blind or crippled (injury speed < 0.35), or in water", "estimated": true},
-{"name": "grazer breeding exemption from island food bar", "group": "breeding", "value": "below 1.5 x minPop", "estimated": true}
+{"name": "grazer breeding exemption from island food bar", "group": "breeding", "value": "below 1.5 x minPop", "estimated": true},
+{"name": "water from plants", "group": "needs", "value": "hunger gained x 0.25 x thirst burn / hunger burn", "estimated": true},
+{"name": "place of danger memory", "group": "memory", "value": "attacked 6 days, saw an attack 3 days, max 15, fades 1 a day", "estimated": true},
+{"name": "place of danger avoidance", "group": "memory", "value": "no food within 450 unless hunger < 25", "estimated": true}
 ]}
