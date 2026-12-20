@@ -2177,7 +2177,7 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
             text(d.name, pad + 32.0, y + 21.0, 18.0, cream);
             let label = format!("{}", n);
             let m = measure_text(&label, None, 18, 1.0);
-            let col = if n < d.min_pop { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
+            let col = if n < 2 { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
             text(&label, pad + w - 12.0 - m.width, y + 21.0, 18.0, col);
             let frac = n as f32 / biggest as f32;
             draw_rectangle(pad + 32.0, y + 28.0, w - 44.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
@@ -2447,7 +2447,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
         // no population caps: show the count; the bar compares with the most numerous species
         let label = format!("{}", n);
         let m = measure_text(&label, None, 18, 1.0);
-        let col = if n < d.min_pop { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
+        let col = if n < 2 { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
         text(&label, px + PANEL_W - m.width - 12.0, y + 14.0, 18.0, col);
         let biggest = (0..SPECIES.len()).map(|s| world.count(s)).max().unwrap_or(1).max(1);
         let frac = n as f32 / biggest as f32;
@@ -3052,7 +3052,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
         let name: String = SPECIES[sp].name.chars().take(12).collect();
         text(&name, tx + 14.0, ty, 16.0, cream);
         text(&format!("{:3}", now), tx + 120.0, ty, 16.0, cream);
-        let col = if mean < SPECIES[sp].min_pop as f32 { Color::new(1.0, 0.5, 0.45, 1.0) } else { Color::new(0.7, 0.95, 0.7, 1.0) };
+        let col = if mean < 2.0 { Color::new(1.0, 0.5, 0.45, 1.0) } else { Color::new(0.7, 0.95, 0.7, 1.0) };
         text(&format!("{:.0}  ({}-{})", mean, lo, hi), tx + 170.0, ty, 16.0, col);
         ty += 22.0;
     }
@@ -3152,7 +3152,7 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
         let name: String = SPECIES[sp].name.chars().take(17).collect();
         text(&name, r.x + 26.0, ty, 16.0, if on { cream } else { dim });
         let n = live[sp];
-        let ncol = if n == 0 { Color::new(1.0, 0.45, 0.4, 1.0) } else if (n as usize) < SPECIES[sp].min_pop { Color::new(1.0, 0.75, 0.45, 1.0) } else { cream };
+        let ncol = if n == 0 { Color::new(1.0, 0.45, 0.4, 1.0) } else if n < 2 { Color::new(1.0, 0.75, 0.45, 1.0) } else { cream };
         right_text(&format!("{}", n), r.x + lw - 10.0, ty, 16.0, ncol);
     }
     let by = ly + 18.0 + NSP as f32 * 21.0 + 6.0;
