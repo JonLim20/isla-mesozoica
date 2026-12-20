@@ -226,6 +226,8 @@
 {"name": "plant-eater rough forage", "group": "needs", "value": "below hunger 40: max(3 x resting burn, 1.25 x current burn), up to 40; not fleeing/fighting, blind or crippled (injury speed < 0.35), or in water", "estimated": true},
 {"name": "grazer breeding exemption from island food bar", "group": "breeding", "value": "below 1.5 x minPop", "estimated": true},
 {"name": "water from plants", "group": "needs", "value": "hunger gained x 0.25 x thirst burn / hunger burn", "estimated": true},
-{"name": "place of danger memory", "group": "memory", "value": "attacked 6 days, saw an attack 3 days, max 15, fades 1 a day", "estimated": true},
-{"name": "place of danger avoidance", "group": "memory", "value": "no food within 450 unless hunger < 25", "estimated": true}
+{"name": "place of danger memory", "group": "memory", "value": "attacked 10 days, saw an attack 5 days, heard own herd's alarm 2 days, max 30, fades 1 a day; up to 2 of 4 slots, never crowded out", "estimated": true},
+{"name": "place of danger avoidance", "group": "memory", "value": "no food within 400 + 10 per day of memory unless hunger < 25; herds avoid places and routes their members fear, favour known safe meadows, and leave ground feared above 3 days per member + 6", "estimated": true},
+{"name": "rain ponds", "group": "world", "value": "at most 4; daily chance High Wet 0.32, Early Rains 0.26, Bloom 0.18, Dry 0.02 (x1.6 monsoon); 70-140 across; last 19-24 days (dry weather x1.5 ageing)", "estimated": true},
+{"name": "turning", "group": "movement", "value": "direction turns at turn_rate rad/s whatever the step size; speed eases at 3/s", "estimated": true}
 ]}

@@ -394,6 +394,70 @@ pub struct Creature {
     pub last_health: f32,
 }
 
+/// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
+/// on the island, away from other water, and dries up again over about 20 days. Animals drink from it,
+/// and the plants round it grow faster while it holds water.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Pool {
+    pub x: f32,
+    pub y: f32,
+    /// Radius when full.
+    pub r: f32,
+    /// Days since it filled (a dry spell ages it half as fast again), and the days it lasts.
+    pub age: f32,
+    pub life: f32,
+    /// The island's clock when it filled.
+    pub born: f32,
+}
+/// At most this many rain ponds at once.
+pub const POOLS_MAX: usize = 4;
+/// Chance a day that a new rain pond fills, by season (x1.6 in a monsoon, as the day turns).
+pub fn pool_chance(s: Season) -> f32 {
+    match s {
+        Season::HighWet => 0.32,
+        Season::EarlyRains => 0.26,
+        Season::Bloom => 0.18,
+        Season::DrySpell => 0.02,
+    }
+}
+impl Pool {
+    /// How full, 0-1: it fills over its first half day, holds, then shrinks over the last 40% of its life.
+    pub fn level(&self) -> f32 {
+        let fill = (self.age / 0.5).min(1.0);
+        let dry = ((self.life - self.age) / (self.life * 0.4)).clamp(0.0, 1.0);
+        fill.min(dry)
+    }
+    /// The water's edge: a third of full size when nearly dry.
+    pub fn radius(&self) -> f32 {
+        let l = self.level();
+        if l <= 0.0 {
+            0.0
+        } else {
+            self.r * (0.35 + 0.65 * l)
+        }
+    }
+    /// Holds enough water to drink.
+    pub fn wet(&self) -> bool {
+        self.level() > 0.05
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        self.wet() && dist(x, y, self.x, self.y) < self.radius()
+    }
+    /// The nearest place to drink at its edge, from (x, y), and how far that is (0 when standing in it).
+    pub fn drink_point(&self, x: f32, y: f32) -> Option<(f32, f32, f32)> {
+        if !self.wet() {
+            return None;
+        }
+        let d = dist(x, y, self.x, self.y);
+        let edge = self.radius() * 0.85;
+        if d <= edge {
+            return Some((x, y, 0.0));
+        }
+        let (ux, uy) = ((x - self.x) / d, (y - self.y) / d);
+        Some((self.x + ux * edge, self.y + uy * edge, d - edge))
+    }
+}
+
 /// A drop of blood on the ground: fades over about a minute and a half; hunters can follow fresh ones.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct BloodDrop {
@@ -416,12 +480,21 @@ pub struct Spot {
 pub const SPOT_NAMES: [&str; 5] = ["meadow", "watering place", "fishing spot", "hunting ground", "place of danger"];
 /// A place where a plant-eater was attacked, or saw another animal attacked (round 27).
 pub const DANGER: u8 = 4;
-/// How far round a place of danger a plant-eater keeps away from when choosing where to eat.
-pub const DANGER_R: f32 = 450.0;
-/// Strength of the memory: days it lasts (one fades each day), and the most it can build to.
-pub const DANGER_ATTACKED: u8 = 6;
-pub const DANGER_SEEN: u8 = 3;
-pub const DANGER_MAX: u8 = 15;
+/// How far round a place of danger a plant-eater keeps away from when choosing where to eat: 400, plus
+/// 10 per day of memory left (a place it has learned to fear well is given a wider berth), up to 700.
+pub const DANGER_R: f32 = 400.0;
+pub fn danger_r(uses: u8) -> f32 {
+    DANGER_R + 10.0 * uses.min(30) as f32
+}
+/// Strength of the memory: days it lasts (one fades each day), and the most it can build to. (Stronger
+/// since the memory pass: 6 / 3 / 15 before.)
+pub const DANGER_ATTACKED: u8 = 10;
+pub const DANGER_SEEN: u8 = 5;
+/// Hearing its own herd's alarm call: the herd learns the place together.
+pub const DANGER_HEARD: u8 = 2;
+pub const DANGER_MAX: u8 = 30;
+/// At most this many of the four memory slots hold places of danger; the rest stay for meadows and water.
+pub const DANGER_SLOTS: usize = 2;
 /// Below this hunger a plant-eater is desperate, and eats wherever the food is.
 pub const DANGER_DESPERATE: f32 = 25.0;
 /// Plants give a plant-eater a little water too: this share of the water it needs, per the food it gets
@@ -472,6 +545,10 @@ pub fn injure(rng: &mut Rng, v: &mut Creature, attacker_r: f32, dmg: f32) -> Opt
 
 /// Remember a place where something good was found (more visits = a stronger memory).
 pub fn remember(c: &mut Creature, x: f32, y: f32, kind: u8) {
+    // (a meal inside a place it fears doesn't make it a good meadow)
+    if kind == 0 && in_danger(c, x, y) {
+        return;
+    }
     for s in c.spots.iter_mut() {
         if s.uses > 0 && s.kind == kind && dist(s.x, s.y, x, y) < 350.0 {
             s.uses = s.uses.saturating_add(1).min(30);
@@ -480,14 +557,25 @@ pub fn remember(c: &mut Creature, x: f32, y: f32, kind: u8) {
             return;
         }
     }
-    let i = (0..4).min_by_key(|&i| c.spots[i].uses).unwrap_or(0);
-    c.spots[i] = Spot { x, y, kind, uses: 1 };
+    // a good place never pushes out a place of danger (those fade on their own)
+    let i = (0..4).filter(|&i| c.spots[i].uses == 0 || c.spots[i].kind != DANGER).min_by_key(|&i| c.spots[i].uses);
+    if let Some(i) = i {
+        c.spots[i] = Spot { x, y, kind, uses: 1 };
+    }
 }
 
-/// Remember a place of danger (a plant-eater attacked there, or seeing an attack there): `days` more
-/// days of wariness, up to DANGER_MAX, and the place shifts a little toward the newest attack. It takes
-/// the weakest slot when new (a stronger memory than a meadow visited once or twice).
+/// Remember a place of danger (a plant-eater attacked there, seeing an attack there, or hearing its
+/// herd's alarm there): `days` more days of wariness, up to DANGER_MAX, and the place shifts a little
+/// toward the newest attack. Up to DANGER_SLOTS of the four slots can hold places of danger, and a new
+/// one always finds room: it takes the weakest meadow or watering place (so a well-used meadow can no
+/// longer crowd fear out), or, with both danger slots full, the fainter of the two if it is no stronger.
+/// A remembered meadow nearby loses as many visits' worth of fondness as the days of fear learned.
 pub fn remember_danger(c: &mut Creature, x: f32, y: f32, days: u8) {
+    for s in c.spots.iter_mut() {
+        if s.uses > 0 && s.kind == 0 && dist(s.x, s.y, x, y) < danger_r(days) {
+            s.uses = s.uses.saturating_sub(days);
+        }
+    }
     for s in c.spots.iter_mut() {
         if s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < 350.0 {
             s.uses = s.uses.saturating_add(days).min(DANGER_MAX);
@@ -496,16 +584,32 @@ pub fn remember_danger(c: &mut Creature, x: f32, y: f32, days: u8) {
             return;
         }
     }
-    let i = (0..4).min_by_key(|&i| c.spots[i].uses).unwrap_or(0);
-    if c.spots[i].uses <= days {
+    let held = c.spots.iter().filter(|s| s.uses > 0 && s.kind == DANGER).count();
+    let i = (0..4)
+        .filter(|&i| {
+            let s = c.spots[i];
+            if held >= DANGER_SLOTS {
+                s.uses > 0 && s.kind == DANGER
+            } else {
+                s.uses == 0 || s.kind != DANGER
+            }
+        })
+        .min_by_key(|&i| c.spots[i].uses)
+        .unwrap_or(0);
+    if held < DANGER_SLOTS || c.spots[i].uses <= days {
         c.spots[i] = Spot { x, y, kind: DANGER, uses: days };
     }
+}
+
+/// Whether (x, y) lies inside a place this animal remembers as dangerous.
+pub fn in_danger(c: &Creature, x: f32, y: f32) -> bool {
+    c.spots.iter().any(|s| s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < danger_r(s.uses))
 }
 
 /// Whether (x, y) lies in a place this animal remembers as dangerous, and it isn't desperate enough for
 /// food to brave it.
 pub fn shuns(c: &Creature, x: f32, y: f32) -> bool {
-    c.hunger >= DANGER_DESPERATE && c.spots.iter().any(|s| s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < DANGER_R)
+    c.hunger >= DANGER_DESPERATE && in_danger(c, x, y)
 }
 
 /// Feeding or drinking at a well-known place goes better: up to +30% at a spot used 10+ times.
@@ -881,6 +985,10 @@ pub struct Group {
     pub asleep: usize,
     pub food_check_t: f32,
     pub local_food: f32,
+    /// A plant-eater herd's shared fear of where it stands: the days of danger its members remember
+    /// round its centre, summed (worked out with the food check; not saved).
+    #[serde(skip)]
+    pub fear_here: f32,
     /// Display name in the original's style: Herd I, Drift A, Pod 1, Pack Alpha (L455-457).
     pub label: String,
 }
@@ -1143,6 +1251,33 @@ pub struct Sight {
 
 /// Test counters for the --soak report: the Intelligence of plant-eaters caught by hunters (rounded,
 /// 0-10), and how many plant-eaters of each Intelligence were alive, sampled once a day.
+/// A trip toward a goal (soak only): its state, start, distance walked, and the goal as first set and as
+/// last set.
+#[derive(Clone, Copy)]
+pub struct Trip {
+    pub state: State,
+    pub sx: f32,
+    pub sy: f32,
+    pub walked: f32,
+    pub fgx: f32,
+    pub fgy: f32,
+    pub lgx: f32,
+    pub lgy: f32,
+    /// Times the goal shifted 5-80 in a step (a switch to a nearby plant, say).
+    pub flips: u32,
+}
+/// Per state (soak only): trips over 200 walked, sum of their straightness (net distance / walked),
+/// trips ended by arriving / changing its mind / changing state, total walked, and total goal drift.
+#[derive(Clone, Default)]
+pub struct PathStat {
+    pub trips: u32,
+    pub straight: f32,
+    pub ends: [u32; 3],
+    pub walked: f32,
+    pub drift: f32,
+    pub flips: u32,
+}
+
 #[derive(Clone, Default)]
 pub struct Probe {
     pub caught_int: [u32; 11],
@@ -1165,6 +1300,22 @@ pub struct Probe {
     /// Places of danger learned by plant-eaters: attacked there, saw an attack there.
     pub danger_attacked: u32,
     pub danger_seen: u32,
+    pub danger_heard: u32,
+    /// Plant-eater herds that left ground their members feared.
+    pub fear_moves: u32,
+    /// Hunters' first strikes on Dryosaurus and Psittacosaurus (not already fleeing or fighting), and how
+    /// many landed inside a place of danger the victim already remembered.
+    pub bites_small: u32,
+    pub bites_feared: u32,
+    /// Rain ponds filled, the days each lasted, and animals that came to drink at one.
+    /// Path straightness (soak only): each animal's current trip toward a goal, and totals per state.
+    pub trips: HashMap<u32, Trip>,
+    pub path_stats: HashMap<&'static str, PathStat>,
+    /// Trips (of 100+ walked) cut short by a change of state: (from, to) -> count.
+    pub path_breaks: HashMap<(&'static str, &'static str), u32>,
+    pub pools_filled: u32,
+    pub pool_days: Vec<f32>,
+    pub pool_drinks: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1228,6 +1379,9 @@ pub struct World {
     /// Each animal's view of the hunters around it, as of this step's start (by index in `creatures`).
     #[serde(skip)]
     pub sight: Vec<Sight>,
+    /// Rain ponds (saved after the history, where older versions of the game ignore them).
+    #[serde(skip)]
+    pub pools: Vec<Pool>,
     /// Head counts per species as of this step's start (cheap lookups for the hot paths).
     #[serde(skip)]
     pub counts: [usize; NSP],
@@ -1264,6 +1418,14 @@ pub fn with_cores<R: Send>(f: impl FnOnce() -> R + Send) -> R {
 #[cfg(target_arch = "wasm32")]
 pub fn with_cores<R>(f: impl FnOnce() -> R) -> R {
     f()
+}
+
+/// Distance from (px, py) to the segment from (ax, ay) to (bx, by).
+pub fn seg_dist(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
+    let (dx, dy) = (bx - ax, by - ay);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    dist(ax + dx * t, ay + dy * t, px, py)
 }
 
 pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
@@ -1325,6 +1487,7 @@ impl World {
             probe_on: false,
             herd_lag: HashMap::new(),
             sight: Vec::new(),
+            pools: Vec::new(),
             counts: [0; NSP],
             step_count: 0,
             hunted_by: HashMap::new(),
@@ -1807,6 +1970,7 @@ impl World {
             asleep: 0,
             food_check_t: 0.0,
             local_food: 100.0,
+            fear_here: 0.0,
         });
         id
     }
@@ -1982,6 +2146,27 @@ impl World {
     }
 
     pub fn nearest_water(&self, x: f32, y: f32, permanent_only: bool) -> Option<(f32, f32, f32)> {
+        // (rain ponds count unless only permanent water will do)
+        let pool = if permanent_only {
+            None
+        } else {
+            self.pools.iter().filter_map(|p| p.drink_point(x, y)).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
+        };
+        let found = self.nearest_mapped_water(x, y, permanent_only);
+        match (found, pool) {
+            (Some(f), Some(p)) => Some(if p.2 < f.2 { p } else { f }),
+            (f, p) => f.or(p),
+        }
+    }
+
+    /// Whether (x, y) is standing in water an animal can drink: a river, lake, full seasonal pond or rain
+    /// pond.
+    pub fn drinkable_at(&self, x: f32, y: f32) -> bool {
+        let w = self.terrain.water_at(x, y);
+        (w != Water::None && (w != Water::Seasonal || self.ponds_active())) || self.pools.iter().any(|p| p.contains(x, y))
+    }
+
+    fn nearest_mapped_water(&self, x: f32, y: f32, permanent_only: bool) -> Option<(f32, f32, f32)> {
         let mut out = Vec::new();
         let active = self.ponds_active();
         let mut r = 900.0;
@@ -2004,6 +2189,39 @@ impl World {
             r *= 2.0;
         }
         None
+    }
+
+    /// Where an animal goes to drink: the nearest water - but a plant-eater that isn't parched (thirst
+    /// 15+) and isn't starving passes up water inside a place it fears for the nearest it doesn't fear,
+    /// if that is no more than twice as far (plus 600).
+    pub fn water_for(&self, c: &Creature) -> Option<(f32, f32, f32)> {
+        let near = self.nearest_water(c.x, c.y, false)?;
+        if c.def().diet != Diet::Herb || c.thirst < 15.0 || !shuns(c, near.0, near.1) {
+            return Some(near);
+        }
+        let reach = (near.2 * 2.0 + 600.0).min(5000.0);
+        let active = self.ponds_active();
+        let mut out = Vec::new();
+        self.water_grid.query(c.x, c.y, reach, &mut out);
+        let mut best: Option<(f32, f32, f32)> = None;
+        for &i in &out {
+            let wp = self.terrain.water_points[i as usize];
+            if !wp.permanent && !active {
+                continue;
+            }
+            let d = dist(c.x, c.y, wp.x, wp.y);
+            if d <= reach && !shuns(c, wp.x, wp.y) && best.map_or(true, |b| d < b.2) {
+                best = Some((wp.x, wp.y, d));
+            }
+        }
+        for p in &self.pools {
+            if let Some((x, y, d)) = p.drink_point(c.x, c.y) {
+                if d <= reach && !shuns(c, x, y) && best.map_or(true, |b| d < b.2) {
+                    best = Some((x, y, d));
+                }
+            }
+        }
+        best.or(Some(near))
     }
 
     pub fn creature_at(&self, x: f32, y: f32, slack: f32) -> Option<u32> {
@@ -2201,6 +2419,20 @@ impl World {
                 self.push_log(format!("Weather: {}", new_w.name()), (170, 200, 230));
             }
         }
+        // rain ponds age (faster in dry weather) and dry up
+        let evap = if self.weather == Weather::Dry { 1.5 } else { 1.0 };
+        for p in &mut self.pools {
+            p.age += dt / DAY_SECONDS * evap;
+        }
+        if self.pools.iter().any(|p| p.age >= p.life) {
+            let now = self.time;
+            for p in self.pools.iter().filter(|p| p.age >= p.life) {
+                // (days of the clock it lasted, dry weather included)
+                self.probe.pool_days.push((now - p.born) / DAY_SECONDS);
+            }
+            self.pools.retain(|p| p.age < p.life);
+            self.push_log("A rain pond has dried up".to_string(), (150, 190, 220));
+        }
         let target = if self.weather == Weather::Dry { 0.0 } else { 1.0 };
         let rate = dt / (DAY_SECONDS * 2.0);
         if self.pond_level < target {
@@ -2217,8 +2449,17 @@ impl World {
                 Weather::Mild => 1.0,
                 Weather::Dry => 0.68,
             };
+        // the ground round a rain pond greens up: plants within 3x its full size grow 1.6x as fast
+        // (plants under the water itself are drowned until it recedes: no food, no growth)
+        let damp: Vec<(f32, f32, f32)> = self.pools.iter().filter(|p| p.level() > 0.2).map(|p| (p.x, p.y, p.r * 3.0)).collect();
+        let under: Vec<(f32, f32, f32)> = self.pools.iter().filter(|p| p.wet()).map(|p| (p.x, p.y, p.radius() * 0.92)).collect();
         for p in &mut self.plants {
+            if !under.is_empty() && p.kind < FISH && under.iter().any(|w| dist(w.0, w.1, p.x, p.y) < w.2) {
+                p.food = 0.0;
+                continue;
+            }
             let fullness = p.food / p.max;
+            let grow = if !damp.is_empty() && p.kind < FISH && damp.iter().any(|w| dist(w.0, w.1, p.x, p.y) < w.2) { grow * 1.6 } else { grow };
             if p.kind == CRAB {
                 // crabs: twice the plant regrowth (original 1.45 vs 0.72)
                 if p.food < p.max {
@@ -2291,6 +2532,7 @@ impl World {
         self.prof[1] += (t2 - t1).as_secs_f64();
         self.prof[2] += (t3 - t2).as_secs_f64();
         let alerts = std::mem::take(&mut self.alerts);
+        let mut taught: Vec<(u32, f32, f32)> = Vec::new();
         for (gid, x, y, pid) in alerts {
             for gi in 0..self.groups.len() {
                 let (id, sp, cx, cy, active) = {
@@ -2301,6 +2543,10 @@ impl World {
                 let hears = id == gid || (SPECIES[sp].diet != Diet::Carn && dist(cx, cy, x, y) < 700.0);
                 if !hears {
                     continue;
+                }
+                // a plant-eater herd hearing a fresh alarm learns the place together (memory pass)
+                if !active && SPECIES[sp].diet == Diet::Herb {
+                    taught.push((id, x, y));
                 }
                 // a fresh alarm also sends the herd off somewhere away from the threat
                 let mut dest = None;
@@ -2335,6 +2581,18 @@ impl World {
                 }
             }
         }
+        if !taught.is_empty() {
+            for c in self.creatures.iter_mut().filter(|c| c.alive && c.sleep_t <= 0.0) {
+                if let Some(g) = c.group {
+                    for &(id, x, y) in &taught {
+                        if id == g {
+                            remember_danger(c, x, y, DANGER_HEARD);
+                            self.probe.danger_heard += 1;
+                        }
+                    }
+                }
+            }
+        }
         // plant-eaters that see a hunter strike remember the place as dangerous
         let attacks = std::mem::take(&mut self.attacks_seen);
         let mut near = Vec::new();
@@ -2358,6 +2616,13 @@ impl World {
         let v = &mut self.creatures[vi];
         if v.alive && v.def().diet == Diet::Herb {
             let (x, y) = (v.x, v.y);
+            // (first strikes only: a bite while already fleeing or fighting lands where it was just bitten)
+            if (v.sp == DRYO || v.sp == PSIT) && !matches!(v.state, State::Fleeing | State::Defending | State::Mobbing | State::Vendetta) {
+                self.probe.bites_small += 1;
+                if in_danger(v, x, y) {
+                    self.probe.bites_feared += 1;
+                }
+            }
             remember_danger(v, x, y, DANGER_ATTACKED);
             self.probe.danger_attacked += 1;
         }
@@ -2545,6 +2810,62 @@ impl World {
         }
     }
 
+    /// Fill a rain pond: the best of 14 places on open land (plains, jungle or highlands, not in or by
+    /// other water), favouring dry country far from rivers and lakes, and at least 2500 from another
+    /// rain pond. 70-140 across when full; lasts 19-24 days of its own (dry weather ages it faster).
+    pub fn spawn_pool(&mut self) -> bool {
+        let mut best: Option<(f32, f32, f32, f32)> = None;
+        for _ in 0..14 {
+            let (x, y, _) = self.random_land_point(&[Biome::Plains, Biome::Jungle, Biome::Highlands], 4);
+            let r = self.rng.range(70.0, 140.0);
+            let b = self.terrain.biome_at(x, y);
+            if !matches!(b, Biome::Plains | Biome::Jungle | Biome::Highlands) {
+                continue;
+            }
+            let dry = (0..8).all(|k| {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (px, py) = (x + a.cos() * r * 1.5, y + a.sin() * r * 1.5);
+                self.terrain.water_at(px, py) == Water::None && self.terrain.is_land(px, py)
+            }) && self.terrain.water_at(x, y) == Water::None;
+            if !dry || self.pools.iter().any(|p| dist(p.x, p.y, x, y) < 2500.0) {
+                continue;
+            }
+            // (not round a tree or a boulder)
+            let mut near = Vec::new();
+            self.tree_grid.query(x, y, r + 60.0, &mut near);
+            if near.iter().any(|&i| dist(self.trees[i as usize].x, self.trees[i as usize].y, x, y) < r + self.trees[i as usize].r) {
+                continue;
+            }
+            near.clear();
+            self.rock_grid.query(x, y, r + 80.0, &mut near);
+            if near.iter().any(|&i| dist(self.rocks[i as usize].x, self.rocks[i as usize].y, x, y) < r + 40.0) {
+                continue;
+            }
+            let wd = self.nearest_mapped_water(x, y, false).map_or(5000.0, |w| w.2);
+            if wd < 600.0 {
+                continue;
+            }
+            let score = wd.min(4000.0) + self.rng.range(0.0, 1500.0);
+            if best.map_or(true, |b| score > b.3) {
+                best = Some((x, y, r, score));
+            }
+        }
+        if let Some((x, y, r, _)) = best {
+            let life = self.rng.range(19.0, 24.0);
+            self.pools.push(Pool { x, y, r, age: 0.0, life, born: self.time });
+            self.probe.pools_filled += 1;
+            let place = match self.terrain.biome_at(x, y) {
+                Biome::Jungle => "in the jungle",
+                Biome::Highlands => "in the highlands",
+                _ => "on the plains",
+            };
+            self.push_log(format!("Rain has filled a pond {}", place), (150, 200, 240));
+            true
+        } else {
+            false
+        }
+    }
+
     fn new_day(&mut self, day: u32) {
         let season = self.season();
         // memories of danger fade, a day at a time
@@ -2557,6 +2878,11 @@ impl World {
         }
         if (day - 1) % SEASON_DAYS == 0 {
             self.push_log(format!("Season turns: {}", season.name()), (160, 210, 240));
+        }
+        // now and then rain fills a pond somewhere on the island
+        let chance = pool_chance(season) * if self.weather == Weather::Monsoon { 1.6 } else { 1.0 };
+        if self.pools.len() < POOLS_MAX && self.rng.chance(chance) {
+            self.spawn_pool();
         }
         // Very rarely a creature washes ashore; much likelier if the species has no breeding pair.
         for sp in 0..SPECIES.len() {
@@ -2794,13 +3120,16 @@ impl World {
                 // track herds by scent, arriving after they had gone)
                 let sp = self.groups[gi].sp;
                 let f = if small_herd(sp) { self.grazeable_food(cx, cy, 450.0) } else { self.local_food(cx, cy, 450.0) };
+                // (and how much its members fear the ground it stands on)
+                let fear = if SPECIES[sp].diet == Diet::Herb { self.herd_fear(self.groups[gi].id, cx, cy) } else { 0.0 };
                 let g = &mut self.groups[gi];
                 g.food_check_t = 5.0;
                 g.local_food = f;
+                g.fear_here = fear;
             }
-            let (gid, cx, cy, sp, cnt, state, tx, ty, timer, local_food) = {
+            let (gid, cx, cy, sp, cnt, state, tx, ty, timer, local_food, fear_here) = {
                 let g = &self.groups[gi];
-                (g.id, g.cx, g.cy, g.sp, g.count, g.state, g.tx, g.ty, g.timer, g.local_food)
+                (g.id, g.cx, g.cy, g.sp, g.count, g.state, g.tx, g.ty, g.timer, g.local_food, g.fear_here)
             };
             match state {
                 GroupState::Migrating => {
@@ -2819,6 +3148,13 @@ impl World {
                 }
                 GroupState::CalmGrazing => {
                     let mut relocate = timer <= 0.0 || (!pack_raptor(sp) && local_food < (if sp == PSIT { 25.0 } else { 40.0 }) * cnt as f32);
+                    // a plant-eater herd moves off ground its members have learned to fear: on average 3
+                    // days of fear each, plus 6 (so one member's single fright doesn't uproot a herd).
+                    // Giants hold their feeding grounds.
+                    if !relocate && sp != BRACH && fear_here > 3.0 * cnt as f32 + 6.0 {
+                        relocate = true;
+                        self.probe.fear_moves += 1;
+                    }
                     if !(weather == Weather::Dry && self.terrain.biome_at(cx, cy) == Biome::River) {
                         for o in &self.groups {
                             if o.id == gid {
@@ -2916,6 +3252,42 @@ impl World {
         }
     }
 
+    /// A plant-eater herd's shared fear of a place: the days of danger its members remember there, summed.
+    fn herd_fear(&self, gid: u32, x: f32, y: f32) -> f32 {
+        let mut f = 0.0;
+        for c in self.creatures.iter().filter(|c| c.alive && c.group == Some(gid)) {
+            for s in &c.spots {
+                if s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < danger_r(s.uses) {
+                    f += s.uses as f32;
+                }
+            }
+        }
+        f
+    }
+
+    /// What a plant-eater herd knows between its members: every place of danger they remember (with the
+    /// days left), and every meadow they remember that none of them fears.
+    fn herd_lore(&self, gid: u32) -> (Vec<(f32, f32, u8)>, Vec<(f32, f32, u8)>) {
+        let members: Vec<&Creature> = self.creatures.iter().filter(|c| c.alive && c.group == Some(gid)).collect();
+        let mut fears = Vec::new();
+        let mut meadows = Vec::new();
+        for c in &members {
+            for s in &c.spots {
+                if s.uses > 0 && s.kind == DANGER {
+                    fears.push((s.x, s.y, s.uses));
+                }
+            }
+        }
+        for c in &members {
+            for s in &c.spots {
+                if s.uses > 0 && s.kind == 0 && !fears.iter().any(|f| dist(f.0, f.1, s.x, s.y) < danger_r(f.2)) {
+                    meadows.push((s.x, s.y, s.uses));
+                }
+            }
+        }
+        (fears, meadows)
+    }
+
     fn choose_group_target(&mut self, gi: usize) -> (f32, f32) {
         let (gid, cx, cy, sp) = {
             let g = &self.groups[gi];
@@ -2925,8 +3297,23 @@ impl World {
         let h0 = self.terrain.height_at(cx, cy);
         let mut best = (cx, cy);
         let mut best_score = f32::MIN;
-        for _ in 0..22 {
+        // A plant-eater herd steers by what its members remember (memory pass): away from places of
+        // danger (and from routes through them), and back toward meadows that fed them safely - the best
+        // three of which are always among the places it weighs. So herds settle into the safer parts of
+        // the island they know, and drift off ground where they keep being attacked.
+        let (fears, mut meadows) = if def.diet == Diet::Herb { self.herd_lore(gid) } else { (Vec::new(), Vec::new()) };
+        meadows.sort_by(|a, b| b.2.cmp(&a.2));
+        let mut cands: Vec<(f32, f32)> = (0..22).map(|_| {
             let (x, y, _) = self.random_land_point(def.preferred, 4);
+            (x, y)
+        }).collect();
+        for m in meadows.iter().take(3) {
+            let (jx, jy) = (self.rng.range(-150.0, 150.0), self.rng.range(-150.0, 150.0));
+            if self.terrain.is_land(m.0 + jx, m.1 + jy) {
+                cands.push((m.0 + jx, m.1 + jy));
+            }
+        }
+        for (x, y) in cands {
             let travel = dist(x, y, cx, cy);
             let mut score = 0.0;
             if travel < 600.0 {
@@ -2962,6 +3349,23 @@ impl World {
             } else {
                 score += self.local_food(x, y, 400.0) * 1.5;
             }
+            for &(fx, fy, u) in &fears {
+                let reach = danger_r(u) + 700.0;
+                let d = dist(x, y, fx, fy);
+                if d < reach {
+                    score -= u as f32 * 40.0 * (1.0 - d / reach);
+                }
+                let r = danger_r(u);
+                let sd = seg_dist(cx, cy, x, y, fx, fy);
+                if sd < r {
+                    score -= u as f32 * 12.0 * (1.0 - sd / r);
+                }
+            }
+            let fond = meadows.iter().map(|m| {
+                let d = dist(x, y, m.0, m.1);
+                if d < 700.0 { m.2.min(15) as f32 * 22.0 * (1.0 - d / 700.0) } else { 0.0 }
+            }).fold(0.0, f32::max);
+            score += fond;
             // In the Dry Migration season herds trek to permanent rivers; otherwise water is a bonus.
             if self.season() == Season::DrySpell || self.weather == Weather::Dry {
                 match self.nearest_water(x, y, true) {
@@ -3549,11 +3953,13 @@ impl World {
         let heading_to_water = c.state == State::SeekingWater && c.thirst < 85.0 && c.hunger > 12.0;
         let want_water = c.thirst < 35.0 || (c.thirst < 55.0 && c.hunger > 40.0) || (c.state == State::Drinking && c.thirst < 98.0) || heading_to_water;
         if !decided && want_water && !(eating && c.thirst > 18.0) {
-            let w = self.terrain.water_at(c.x, c.y);
-            let in_water = w != Water::None && (w != Water::Seasonal || self.ponds_active());
-            let near = if in_water { None } else { self.nearest_water(c.x, c.y, false) };
+            let in_water = self.drinkable_at(c.x, c.y);
+            let near = if in_water { None } else { self.water_for(&c) };
             if in_water || near.map_or(false, |n| n.2 < 45.0) {
                 if c.state != State::Drinking {
+                    if self.pools.iter().any(|p| p.wet() && dist(p.x, p.y, c.x, c.y) < p.radius() + 50.0) {
+                        self.probe.pool_drinks += 1;
+                    }
                     let (cx, cy) = (c.x, c.y);
                     remember(&mut c, cx, cy, 1); // a watering place worth remembering
                 }
@@ -4056,10 +4462,20 @@ impl World {
         self.prof[5] += (pt3 - pt2).as_secs_f64();
         // ---------------- movement with terrain effort, depth and personal-space avoidance
         // (plant- and egg-eaters going about their business bend their path round hunters they can see)
+        // (the detour only bends this step's heading: the goal itself is kept. It used to be overwritten
+        // with the detour's waypoint, and the next step's detour was then worked out from that waypoint
+        // and pushed it aside again, so the goal crept further off every step - many times faster at the
+        // window's small steps than in the soak - and animals walked long curves to their food or water)
+        let (start_x, start_y, goal_x, goal_y) = (c.x, c.y, c.tx, c.ty);
         if def.diet != Diet::Carn && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta) {
             self.detour_round_predators(&mut c);
         }
         self.move_creature(&mut c, frac, dt);
+        c.tx = goal_x;
+        c.ty = goal_y;
+        if self.probe_on {
+            self.path_probe(&c, start_x, start_y, goal_x, goal_y);
+        }
         self.prof[6] += pt3.elapsed().as_secs_f64();
 
         // ---------------- metabolism (uphill effort raises the movement cost)
@@ -4480,6 +4896,57 @@ impl World {
     /// round on the side it is already on; a clever one (more often the higher its Intelligence) weighs
     /// both sides against every hunter in view and takes the safer, so it doesn't dodge one hunter
     /// straight into another.
+    /// Soak-only: follow each animal's trips toward a goal and score how straight they are. A trip ends
+    /// when it arrives (within 30 of the goal it meant to head for this step), changes its mind (that
+    /// goal jumps 80+ from the last step's), or changes state.
+    fn path_probe(&mut self, c: &Creature, x0: f32, y0: f32, gx: f32, gy: f32) {
+        let moved = dist(x0, y0, c.x, c.y);
+        let finish = |p: &mut Probe, t: Trip, x: f32, y: f32, how: usize| {
+            if t.walked < 200.0 {
+                return;
+            }
+            let e = p.path_stats.entry(t.state.name()).or_default();
+            e.trips += 1;
+            e.straight += (dist(t.sx, t.sy, x, y) / t.walked).min(1.0);
+            e.ends[how] += 1;
+            e.walked += t.walked;
+            e.drift += dist(t.fgx, t.fgy, t.lgx, t.lgy).min(3000.0);
+            e.flips += t.flips;
+        };
+        let fresh = Trip { state: c.state, sx: x0, sy: y0, walked: moved, fgx: gx, fgy: gy, lgx: gx, lgy: gy, flips: 0 };
+        match self.probe.trips.get(&c.id).copied() {
+            Some(mut t) if t.state == c.state => {
+                if dist(gx, gy, t.lgx, t.lgy) > 80.0 {
+                    finish(&mut self.probe, t, x0, y0, 1);
+                    self.probe.trips.insert(c.id, fresh);
+                    return;
+                }
+                if dist(gx, gy, t.lgx, t.lgy) > 5.0 {
+                    t.flips += 1;
+                }
+                t.walked += moved;
+                t.lgx = gx;
+                t.lgy = gy;
+                if dist(c.x, c.y, gx, gy) < 30.0 {
+                    finish(&mut self.probe, t, c.x, c.y, 0);
+                    self.probe.trips.remove(&c.id);
+                } else {
+                    self.probe.trips.insert(c.id, t);
+                }
+            }
+            Some(t) => {
+                if t.walked >= 100.0 {
+                    *self.probe.path_breaks.entry((t.state.name(), c.state.name())).or_insert(0) += 1;
+                }
+                finish(&mut self.probe, t, x0, y0, 2);
+                self.probe.trips.insert(c.id, fresh);
+            }
+            None => {
+                self.probe.trips.insert(c.id, fresh);
+            }
+        }
+    }
+
     fn detour_round_predators(&self, c: &mut Creature) {
         let (dx, dy) = (c.tx - c.x, c.ty - c.y);
         let len = (dx * dx + dy * dy).sqrt();
@@ -6643,20 +7110,32 @@ impl World {
                 want = want.min(d * 1.5);
             }
         }
-        let (mut wvx, mut wvy) = if want > 0.0 { (dx * want, dy * want) } else { (0.0, 0.0) };
         // Animals on the move arc round rather than reversing on the spot: the direction they travel
         // can only swing so fast (small and agile ones faster, fleeing, charging or mobbing ones
-        // faster still), and a sharp turn costs speed.
+        // faster still), and a sharp turn costs speed. Direction and speed are handled apart: the
+        // direction turns at up to turn_rate radians a second, and the speed eases toward what it
+        // wants (3/s). (They used to be one blend - the wanted velocity was turned at most turn_rate x dt
+        // from the current one, and the velocity then moved only 3 x dt of the way to it - so the real
+        // turning speed went with dt squared: about right at the soak's 0.25 s steps, but at the
+        // window's frame-time steps (1/60 s) an animal turned some 15 times too slowly, about a quarter
+        // of a radian a second, and swept wide arcs to anything not straight ahead.)
         let turn_rate = (1.6 + 0.25 * c.stat(AGI) + 18.0 / c.radius().max(4.0)) * if matches!(c.state, State::Fleeing | State::Hunting | State::Mobbing | State::Vendetta) { 1.5 } else { 1.0 };
         {
             let cur = (c.vx * c.vx + c.vy * c.vy).sqrt();
-            let want_s = (wvx * wvx + wvy * wvy).sqrt();
+            let mut want_s = want;
+            let accel = (3.0 * dt).min(1.0);
             // (close to a still target - food, water, a mate - it simply turns to it: arcing there would
             // carry it round and round)
             let near_goal = d < 120.0 && !matches!(c.state, State::Fleeing | State::Hunting);
-            if cur > 4.0 && want_s > 0.1 && !near_goal {
+            let a_want = dy.atan2(dx);
+            let a_new = if want_s <= 0.1 {
+                // stopping: it keeps its line as it slows
+                c.vy.atan2(c.vx)
+            } else if cur <= 4.0 || near_goal {
+                a_want
+            } else {
                 let a_cur = c.vy.atan2(c.vx);
-                let mut diff = wvy.atan2(wvx) - a_cur;
+                let mut diff = a_want - a_cur;
                 while diff > std::f32::consts::PI {
                     diff -= std::f32::consts::TAU;
                 }
@@ -6665,16 +7144,17 @@ impl World {
                 }
                 let max = turn_rate * dt;
                 if diff.abs() > max {
-                    let a = a_cur + max * diff.signum();
-                    let slow = (1.0 - 0.5 * (diff.abs() - max) / std::f32::consts::PI).max(0.45);
-                    wvx = a.cos() * want_s * slow;
-                    wvy = a.sin() * want_s * slow;
+                    // a turn sharper than it can make this moment costs speed
+                    want_s *= (1.0 - 0.5 * (diff.abs() - max) / std::f32::consts::PI).max(0.45);
+                    a_cur + max * diff.signum()
+                } else {
+                    a_want
                 }
-            }
+            };
+            let s_new = cur + (want_s - cur) * accel;
+            c.vx = a_new.cos() * s_new;
+            c.vy = a_new.sin() * s_new;
         }
-        let accel = (3.0 * dt).min(1.0);
-        c.vx += (wvx - c.vx) * accel;
-        c.vy += (wvy - c.vy) * accel;
 
         let mut near = Vec::new();
         self.creature_grid.query(c.x, c.y, 60.0, &mut near);
