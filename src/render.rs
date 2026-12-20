@@ -2209,6 +2209,15 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
         if button(Rect::new(pad + 92.0, row_y, 90.0, 40.0), "+5 days", click, out) {
             out.ff_days = Some(5);
         }
+        // the day, between the skip buttons and Stats (when there is room)
+        let day = format!("Day {}", world.day());
+        let m = measure_text(&day, None, 18, 1.0);
+        let (l, r) = (pad + 190.0, sw - pad - 72.0);
+        if r - l > m.width + 8.0 {
+            let tx = (l + r - m.width) * 0.5;
+            panel(tx - 8.0, row_y + 6.0, m.width + 16.0, 28.0);
+            text(&day, tx, row_y + 26.0, 18.0, cream);
+        }
     }
     let sb = Rect::new(sw - pad - 64.0, row_y, 64.0, 40.0);
     if ff.is_none() {
