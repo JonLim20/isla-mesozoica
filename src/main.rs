@@ -366,7 +366,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true, phone_stats: false },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true, phone_stats: false, confirm_new: false },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -1467,6 +1467,13 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 "menu" => game.view.ui_menu = true,
                 // ISLA_UI=phone / phone-closed: the phone view with its species list open / folded
                 "phone" => game.view.phone = true,
+                // ISLA_UI=confirm-new / phone-confirm-new: the new-island warning (full / phone view)
+                "confirm-new" => game.view.confirm_new = true,
+                "phone-confirm-new" => {
+                    game.view.phone = true;
+                    game.view.phone_list = false;
+                    game.view.confirm_new = true;
+                }
                 "phone-stats" => {
                     game.view.phone = true;
                     game.view.phone_list = false;
@@ -1511,6 +1518,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
     }
 
+    // set when the new-island warning is confirmed; the island is replaced at the top of the loop
+    let mut new_island = false;
     loop {
         let dt = get_frame_time().min(0.1);
         #[cfg(windows)]
@@ -1525,6 +1534,21 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 inp = read_input(&mut drag);
             }
         }
+        // F5 first warns that the island will be lost; F5 again (or Enter) goes ahead, Esc keeps it.
+        // While the warning is up, only taps and clicks (for its buttons) get through.
+        if game.view.confirm_new {
+            if inp.new_island || is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+                game.view.confirm_new = false;
+                new_island = true;
+            } else if inp.escape {
+                game.view.confirm_new = false;
+            }
+            inp = Input { click: inp.click, ..Input::default() };
+        } else if inp.new_island {
+            game.view.confirm_new = true;
+            game.view.phone_stats = false;
+            inp = Input::default();
+        }
         if inp.hide_ui {
             game.view.ui_all_hidden = !game.view.ui_all_hidden;
             game.view.ui_hint_at = get_time();
@@ -1536,7 +1560,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.view.ui_all_hidden = false;
             game.view.ui_menu = !game.view.ui_menu;
         }
-        if mode == Mode::Play && inp.new_island {
+        if new_island {
+            new_island = false;
             loading_frame().await;
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
             let phone = game.view.phone;
@@ -1627,6 +1652,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
         let hud = game.draw(click);
         game.apply(click, &hud);
+        // (the warning's New island button; the island is replaced at the start of the next frame)
+        new_island |= hud.new_island;
         frame += 1;
 
         // ISLA_TIP=<0-6> draws that stat's tooltip into the picture (for checking it)

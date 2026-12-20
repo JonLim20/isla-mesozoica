@@ -104,6 +104,10 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     canvas.focus();
     canvas.addEventListener('mousedown', () => canvas.focus());
     load(URL.createObjectURL(bytes));
+    // F5 inside the game asks before making a new island; a real page reload (F5 when the game
+    // doesn't have the keyboard, Ctrl+R, pull-to-refresh, closing the tab) would lose the island too,
+    // so the browser asks first
+    window.addEventListener('beforeunload', function (e) { e.preventDefault(); e.returnValue = ''; });
   };
 })();
 </script>
