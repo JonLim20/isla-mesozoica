@@ -118,6 +118,8 @@ struct DragState {
     down_at: Option<Vec2>,
     last: Vec2,
     dragging: bool,
+    /// The gap between two fingers last frame, while pinching to zoom on a touch screen.
+    pinch: Option<f32>,
 }
 
 fn read_input(drag: &mut DragState) -> Input {
@@ -172,6 +174,24 @@ fn read_input(drag: &mut DragState) -> Input {
     }
     if is_mouse_button_released(MouseButton::Right) {
         drag.down_at = None;
+    }
+    // two fingers: pinch to zoom about the point between them (and neither pan nor tap)
+    let t = touches();
+    if t.len() >= 2 {
+        let (a, b) = (t[0].position, t[1].position);
+        let gap = a.distance(b);
+        if let Some(prev) = drag.pinch {
+            if prev > 1.0 && gap > 1.0 {
+                inp.zoom_steps += (gap / prev).ln() / 1.18f32.ln();
+                inp.zoom_at = Some((a + b) * 0.5);
+            }
+        }
+        drag.pinch = Some(gap);
+        drag.dragging = true;
+        inp.drag = Vec2::ZERO;
+        inp.click = None;
+    } else {
+        drag.pinch = None;
     }
     inp.pause = is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::P);
     for (k, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4].iter().enumerate() {
@@ -346,7 +366,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0 },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -1265,12 +1285,16 @@ async fn run(mode: Mode, out: String, prev: isize) {
         ((macroquad::miniquad::date::now() * 1000.0) as u64 % 1_000_000) as u32
     };
     let mut game = Game::new(seed);
+    // a narrow screen (a phone) starts in the phone view
+    if mode == Mode::Play && screen_width() < 700.0 {
+        game.view.phone = true;
+    }
     // sounds only when someone is playing (never for pictures or tests)
     let mut sound = if mode == Mode::Play { Some(audio::Audio::load().await) } else { None };
     if let Some(au) = &sound {
         game.world.push_log(format!("Sound ready: {} dinosaur voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
     }
-    let mut drag = DragState { down_at: None, last: Vec2::ZERO, dragging: false };
+    let mut drag = DragState { down_at: None, last: Vec2::ZERO, dragging: false, pinch: None };
     let mut frame: u32 = 0;
 
     let mut steps: Vec<TestStep> = Vec::new();
@@ -1432,6 +1456,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
         if let Ok(v) = std::env::var("ISLA_UI") {
             match v.as_str() {
                 "menu" => game.view.ui_menu = true,
+                // ISLA_UI=phone / phone-closed: the phone view with its species list open / folded
+                "phone" => game.view.phone = true,
+                "phone-closed" => {
+                    game.view.phone = true;
+                    game.view.phone_list = false;
+                }
                 "none" => {
                     game.view.ui_all_hidden = true;
                     game.view.ui_hint_at = get_time();
@@ -1495,7 +1525,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
         if mode == Mode::Play && inp.new_island {
             loading_frame().await;
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
+            let phone = game.view.phone;
             game = Game::new(seed);
+            game.view.phone = phone;
             inp = Input::default();
         }
 
