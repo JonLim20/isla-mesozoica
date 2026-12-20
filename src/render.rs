@@ -84,7 +84,7 @@ pub struct Cam {
 impl Cam {
     pub fn new() -> Cam {
         // original camera: centre (0.52, 0.50), zoom 0.72 (0.065..2.4)
-        Cam { x: WORLD_W * 0.52, y: WORLD_H * 0.50, zoom: 0.72, target_zoom: 0.72, min_zoom: 0.065, max_zoom: 2.4, vx: 0.0, vy: 0.0 }
+        Cam { x: WORLD_W * 0.52, y: WORLD_H * 0.50, zoom: 0.72, target_zoom: 0.72, min_zoom: 0.053, max_zoom: 2.4, vx: 0.0, vy: 0.0 }
     }
     pub fn to_screen(&self, x: f32, y: f32) -> Vec2 {
         vec2((x - self.x) * self.zoom + screen_width() * 0.5, (y - self.y) * self.zoom + screen_height() * 0.5)
@@ -192,11 +192,11 @@ fn make_decor(world: &World) -> Vec<Decor> {
     let plains = |x: f32, y: f32| t.biome_at(x, y) == Biome::Plains;
     // small rocks and boulders on the hills, big formations on the peaks
     // (only pebbles now: the big boulders are real obstacles in the simulation, drawn separately)
-    place(&mut rng, &mut out, 700, &highland, 0, &[(1, 0, 7), (3, 0, 8)], (20.0, 42.0));
+    place(&mut rng, &mut out, by_area(700), &highland, 0, &[(1, 0, 7), (3, 0, 8)], (20.0, 42.0));
     let _ = peak;
     // mushrooms and berries on the jungle floor; flowers on the plains
-    place(&mut rng, &mut out, 700, &jungle, 1, &[(3, 0, 10), (4, 0, 5), (5, 6, 10)], (18.0, 30.0));
-    place(&mut rng, &mut out, 500, &plains, 1, &[(1, 0, 10)], (20.0, 30.0));
+    place(&mut rng, &mut out, by_area(700), &jungle, 1, &[(3, 0, 10), (4, 0, 5), (5, 6, 10)], (18.0, 30.0));
+    place(&mut rng, &mut out, by_area(500), &plains, 1, &[(1, 0, 10)], (20.0, 30.0));
     out
 }
 

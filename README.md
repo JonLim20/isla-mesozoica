@@ -34,6 +34,8 @@ builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=histor
 Rain ponds fill now and then and dry up over about 20 days (`ISLA_POND=1` with `--screenshot` shows one).
 `ISLA_DT=<seconds>` runs `--soak` at a smaller step (the window steps at its frame time); the soak report
 includes path straightness by activity.
+The island is 50% bigger than it used to be (26450 x 18600, see MECHANICS.md) with the same 312 starting
+dinosaurs, so they have more room to grow into. Saves from the smaller map no longer load.
 Every new island (each start, F5) has its own shape but the reference island's land area and roughly its
 proportions of biomes, water and resources (see MECHANICS.md). `--terrain-stats <n>` compares n islands with
 the reference, `--terrain-png <seed> file.png` draws one, and `ISLA_TERRAIN=classic` uses the earlier

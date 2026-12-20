@@ -1716,7 +1716,7 @@ impl World {
     fn populate_flora(&mut self) {
         let mut placed = 0;
         let mut guard = 0;
-        while placed < 8200 && guard < 60000 {
+        while placed < by_area(8200) && guard < by_area(60000) {
             guard += 1;
             let x = 450.0 + self.rng.f() * (WORLD_W - 900.0);
             let y = 400.0 + self.rng.f() * (WORLD_H - 800.0);
@@ -1751,14 +1751,14 @@ impl World {
             self.plant_grid.insert(i, x, y);
             placed += 1;
         }
-        for _ in 0..3200 {
+        for _ in 0..by_area(3200) {
             let (x, y) = self.find_land_point(&[Biome::Jungle, Biome::Plains, Biome::River, Biome::Highlands]);
             let r = 18.0 + self.rng.f() * 20.0;
             let i = self.cover.len() as u32;
             self.cover.push(Cover { x, y, r });
             self.cover_grid.insert(i, x, y);
         }
-        for _ in 0..4600 {
+        for _ in 0..by_area(4600) {
             let x = 500.0 + self.rng.f() * (WORLD_W - 1000.0);
             let y = 420.0 + self.rng.f() * (WORLD_H - 840.0);
             let b = self.terrain.biome_at(x, y);
@@ -1778,7 +1778,7 @@ impl World {
             self.tree_grid.insert(i, x, y);
         }
         // Boulders in every biome (more on the hills, fewer on soft ground): solid, and they block sight.
-        for _ in 0..2600 {
+        for _ in 0..by_area(2600) {
             let x = 500.0 + self.rng.f() * (WORLD_W - 1000.0);
             let y = 420.0 + self.rng.f() * (WORLD_H - 840.0);
             let p = match self.terrain.biome_at(x, y) {
