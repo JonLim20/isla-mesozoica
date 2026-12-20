@@ -7,11 +7,21 @@ use crate::noise::{fbm, ridged, Rng};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-pub const WORLD_W: f32 = 21600.0;
-pub const WORLD_H: f32 = 15200.0;
+// The island was made 50% bigger (by area) on 2026-12-20: both sides x1.225 (sqrt 1.5). It was
+// 21600 x 15200 (432 x 304 cells).
+pub const WORLD_W: f32 = 26450.0;
+pub const WORLD_H: f32 = 18600.0;
 pub const CELL_SIZE: f32 = 50.0;
-pub const GRID_W: usize = 432; // ceil(21600 / 50)
-pub const GRID_H: usize = 304; // ceil(15200 / 50)
+pub const GRID_W: usize = 529; // ceil(26450 / 50)
+pub const GRID_H: usize = 372; // ceil(18600 / 50)
+/// The map's area against the original 432 x 304 cells (about 1.5). Counts of things set out on the
+/// island (plants, trees, boulders, scenery, fresh-water cells) are scaled by it so their density stays
+/// the same; the starting dinosaurs are not.
+pub const AREA_SCALE: f32 = (GRID_W * GRID_H) as f32 / (432.0 * 304.0);
+/// `n` scaled by AREA_SCALE (for counts measured on the original map).
+pub const fn by_area(n: usize) -> usize {
+    (n as f32 * AREA_SCALE + 0.5) as usize
+}
 pub const SEA_LEVEL: f32 = 0.20;
 /// World units of height for elevation 1.0 (estimated; used for slope / uphill effort).
 pub const HEIGHT_SCALE: f32 = 1500.0;
@@ -104,10 +114,11 @@ const N8: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1
 /// beaches (elevation < 0.232) and highlands (> 0.56) - and its fresh water and woodland.
 /// (Measured with `--terrain-stats`; regenerate if the classic generator ever changes.)
 const REF_ELEV_Q: [f32; 257] = include!("ref_elev_q.in");
-/// Fresh-water cells on the reference island: river, lake and seasonal pond.
-const REF_RIVER_CELLS: usize = 3598;
-const REF_LAKE_CELLS: usize = 556;
-const REF_POND_CELLS: usize = 82;
+/// Fresh-water cells on the reference island: river, lake and seasonal pond (measured on the original
+/// 432 x 304 map: 3598, 556 and 82; scaled with the map so fresh water keeps its share of the land).
+const REF_RIVER_CELLS: usize = by_area(3598);
+const REF_LAKE_CELLS: usize = by_area(556);
+const REF_POND_CELLS: usize = by_area(82);
 /// Share of the lowland (neither beach, highland nor water) that is jungle on the reference island.
 const REF_JUNGLE_SHARE: f32 = 0.5740;
 

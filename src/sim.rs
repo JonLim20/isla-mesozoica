@@ -1412,6 +1412,10 @@ pub struct World {
     /// Fish in the island's rivers and lakes per Baryonyx (weighted by size; refreshed with the above).
     #[serde(skip)]
     pub fish_per_bary: f32,
+    /// Psittacosaurus young enough to breed now or later (juveniles and adults not yet past breeding age;
+    /// refreshed with the above).
+    #[serde(skip)]
+    pub psit_breeders: usize,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -1508,6 +1512,7 @@ impl World {
             prey_per_hunter: 0.0,
             foliage_per_browser: 0.0,
             fish_per_bary: 0.0,
+            psit_breeders: 0,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -1719,7 +1724,7 @@ impl World {
     fn populate_flora(&mut self) {
         let mut placed = 0;
         let mut guard = 0;
-        while placed < 8200 && guard < 60000 {
+        while placed < by_area(8200) && guard < by_area(60000) {
             guard += 1;
             let x = 450.0 + self.rng.f() * (WORLD_W - 900.0);
             let y = 400.0 + self.rng.f() * (WORLD_H - 800.0);
@@ -1754,14 +1759,14 @@ impl World {
             self.plant_grid.insert(i, x, y);
             placed += 1;
         }
-        for _ in 0..3200 {
+        for _ in 0..by_area(3200) {
             let (x, y) = self.find_land_point(&[Biome::Jungle, Biome::Plains, Biome::River, Biome::Highlands]);
             let r = 18.0 + self.rng.f() * 20.0;
             let i = self.cover.len() as u32;
             self.cover.push(Cover { x, y, r });
             self.cover_grid.insert(i, x, y);
         }
-        for _ in 0..4600 {
+        for _ in 0..by_area(4600) {
             let x = 500.0 + self.rng.f() * (WORLD_W - 1000.0);
             let y = 420.0 + self.rng.f() * (WORLD_H - 840.0);
             let b = self.terrain.biome_at(x, y);
@@ -1781,7 +1786,7 @@ impl World {
             self.tree_grid.insert(i, x, y);
         }
         // Boulders in every biome (more on the hills, fewer on soft ground): solid, and they block sight.
-        for _ in 0..2600 {
+        for _ in 0..by_area(2600) {
             let x = 500.0 + self.rng.f() * (WORLD_W - 1000.0);
             let y = 420.0 + self.rng.f() * (WORLD_H - 840.0);
             let p = match self.terrain.biome_at(x, y) {
@@ -2405,6 +2410,8 @@ impl World {
             let foliage: f32 = self.trees.iter().map(|t| t.foliage).sum();
             let browsers: f32 = self.creatures.iter().filter(|c| c.alive && c.sp == BRACH).map(|c| c.calorie_mult() * c.size().max(0.3)).sum();
             self.foliage_per_browser = foliage / browsers.max(1.0);
+            let psit_max = SPECIES[PSIT].breed_max_s();
+            self.psit_breeders = self.creatures.iter().filter(|c| c.alive && c.sp == PSIT && c.age <= psit_max).count();
         }
         let day = self.day();
         if !self.history.started {
@@ -2811,7 +2818,12 @@ impl World {
                     // (with grazers no longer starving, the herds fill the island right up to the bar; a
                     // grazer kind below 1.5 x its minPop ignores the island-wide bar - but not its own
                     // meadow's - so one kind can't crowd another off the island)
-                    let few = (self.count_fast(c.sp) as f32) < def.min_pop as f32 * 1.5;
+                    // (Psittacosaurus count only those young enough to breed: on the bigger island the first
+                    // boom's generation, born within a few weeks, grows old together, and while their head
+                    // count still looked healthy the island-wide bar kept them from replacing themselves -
+                    // with the meadows full of Parasaurolophus and Dryosaurus, the troops fell to 2-3)
+                    let n = if c.sp == PSIT { self.psit_breeders } else { self.count_fast(c.sp) };
+                    let few = (n as f32) < def.min_pop as f32 * 1.5;
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
                         && (scarce || few || self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD })
                 }
