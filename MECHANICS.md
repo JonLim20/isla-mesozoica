@@ -1294,22 +1294,18 @@ went after - killed nearly as many as Velociraptor, their specialist hunter.
   map of the wrong size.
 - The classic generator (`ISLA_TERRAIN=classic`) also grows, but its fixed thresholds give it more river
   than 1.5x (the reference shows 6372 river cells); only the natural generator is calibrated.
-- **Psittacosaurus breeders.** With half as much food again and the same starting animals, every plant
-  eater booms in the first month (Psittacosaurus to about 200 by day 25). That generation, born within a
-  few weeks, passes breeding age (day ~50 of a 61-day life) together; while their head count still
-  looked healthy, the island-wide food bar (HERB_FOOD_PSIT, with meadows full of Parasaurolophus and
-  Dryosaurus) kept them from replacing themselves, and on 2 of 8 islands the troops fell to 2-3 by day
-  95. Psittacosaurus now count only animals young enough to breed (juveniles and adults not past
-  breeding age, `World::psit_breeders`) against the "below 1.5 x minPop ignores the island-wide bar"
-  rule. (Counting heads against a 2 x minPop bar, as Baryonyx do, fixed only one of the two islands.)
-- Results, `--soak 120` on natural islands 20261217, 14684, 86351, 25374, 96521, 68248, 90827, 55555
-  (old map -> bigger map; worst low over the 8 islands, islands with any day below minPop, mean late
-  average): Dryosaurus 30 -> 35, 1 -> 0, 92 -> 121; Parasaurolophus 41 -> 37, 0 -> 0, 100 -> 183;
-  Ankylosaurus 17 -> 21, 1 -> 0; Brachiosaurus 13 -> 13, 0 -> 0, 29 -> 41; Oviraptor 16 -> 14, 5 -> 3;
-  Deinonychus 13 -> 17, 2 -> 0; Baryonyx 12 -> 13, 0 -> 0; T. rex 2 -> 4, 4 -> 1, 16 -> 26; Utahraptor
-  9 -> 5, 0 -> 1 (island 14684, back to 13 by day 120); Troodon 9 -> 13, 1 -> 0; Velociraptor 10 -> 14,
-  3 -> 3, 37 -> 58; Psittacosaurus 27 -> 22, 0 -> 1 (one day), 64 -> 90. T. rex on island 20261217 bred
-  poorly (3 young, low 4, 50% of days below its minimum) while it did better than before on the other 7.
+- Results, `--soak 120` on natural islands 20261217, 14684, 86351, 25374, 96521, 68248, 90827, 55555,
+  with no species minimums (old map -> bigger map; worst low over the 8 islands, islands with any day at 4
+  or fewer, islands where the species died out, mean late average):
+  - Psittacosaurus 1 -> 0, 7 -> 5, 0 -> **2** (islands 14684 and 25374), 46 -> 76.
+  - Oviraptor 2 -> 0, 2 -> 3, 0 -> **1** (island 68248), 24 -> 30.
+  - T. rex 2 -> 2, 2 -> 1, 12 -> 23; Deinonychus 3 -> 11, 1 -> 0; Troodon 5 -> 13; Utahraptor 5 -> 9;
+    Velociraptor 13 -> 7; the rest stayed at or near their old lows, and plant eaters settle higher
+    (Parasaurolophus 121 -> 179, Dryosaurus 97 -> 138).
+  - Psittacosaurus were already near the edge on the old map (4 or fewer on 7 of 8 islands) since species
+    minimums were removed. On the bigger island the first boom is bigger (about 200 by day 25), and that
+    generation grows old together; with the meadows full of Parasaurolophus and Dryosaurus the island-wide
+    food bar (HERB_FOOD_PSIT) holds back their replacements.
 
 ### No species minimums or maximums (asked for by the person)
 Every species-wide population limit is gone, along with the `min_pop` value itself. A species' numbers now
