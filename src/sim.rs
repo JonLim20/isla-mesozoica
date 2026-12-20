@@ -21,11 +21,9 @@ pub const DOWNHILL_BOOST: f32 = 0.6;
 pub const UPHILL_HUNGER: f32 = 8.0;
 pub const TRAIL_LEN: usize = 14;
 /// Breeding cooldowns stretched with the longer lives.
-/// Original mateCooldown (L1931, L2003): mother 46 s (24 below minPop), father 44 s (22), stretched.
+/// Original mateCooldown (L1931, L2003): mother 46 s, father 44 s, stretched.
 pub const MOTHER_COOLDOWN: f32 = 46.0 * LIFE_SCALE;
-pub const MOTHER_COOLDOWN_LOW: f32 = 24.0 * LIFE_SCALE;
 pub const FATHER_COOLDOWN: f32 = 44.0 * LIFE_SCALE;
-pub const FATHER_COOLDOWN_LOW: f32 = 22.0 * LIFE_SCALE;
 /// How much a sneaking hunter shrinks the distance at which prey notices it: Agility 1 x0.52,
 /// 5 x0.38, 10 x0.2; holding stock-still x0.75 on top; a big body is harder to hide (T. rex x1.25,
 /// Velociraptor x0.86).
@@ -61,7 +59,6 @@ pub fn small_herd(sp: usize) -> bool {
 }
 
 /// Longer rests between clutches for some species (Baryonyx breed less often, at the person's request).
-/// Not applied while the species is below its minimum population.
 pub fn breed_cd_mult(sp: usize) -> f32 {
     if sp == BARY {
         2.0
@@ -2131,11 +2128,6 @@ impl World {
         }
     }
 
-    /// Head count from the start of this step (no scan of the whole island).
-    pub fn count_fast(&self, sp: usize) -> usize {
-        self.counts[sp]
-    }
-
     pub fn count(&self, sp: usize) -> usize {
         self.creatures.iter().filter(|c| c.alive && c.sp == sp).count()
     }
@@ -2656,17 +2648,11 @@ impl World {
         m && f
     }
 
-    /// Original isBreedingReady (L657-670): never in Dry Migration; in the species' own seasons; and a
-    /// species below minPop may also breed in Early Rains or Bloom.
+    /// Original isBreedingReady (L657-670): never in Dry Migration; otherwise in the species' own seasons.
+    /// (No longer any out-of-season breeding for a scarce species: there are no species minimums.)
     pub fn breeding_season_ok(&self, sp: usize) -> bool {
         let season = self.season();
-        if season == Season::DrySpell {
-            return false;
-        }
-        if SPECIES[sp].breed_seasons.contains(&season) {
-            return true;
-        }
-        self.count_fast(sp) < SPECIES[sp].min_pop && matches!(season, Season::EarlyRains | Season::Bloom)
+        season != Season::DrySpell && SPECIES[sp].breed_seasons.contains(&season)
     }
 
     /// There is no population cap. Instead, crowding and local food decide whether there is room to raise
@@ -2675,8 +2661,7 @@ impl World {
     /// numbers follow their prey).
     pub fn breeding_room(&self, c: &Creature) -> bool {
         let def = c.def();
-        // a species below its minimum is exempt from the island-wide checks, so it can always rebuild
-        let scarce = self.count_fast(c.sp) < def.min_pop;
+        // (every species faces the same checks however many of it are left: there are no minimums)
         // predators range wider, so they feel crowding over a wider area
         let crowd_r = if def.diet == Diet::Carn { 1600.0 } else { 1500.0 };
         let mut near = Vec::new();
@@ -2708,13 +2693,10 @@ impl World {
             // (Troodon keep well apart: more than four others close by and there is no room)
             TROO => 4,
             // (solitary kinds gather when calling mates from across the island, so they tolerate a few
-            // neighbours; four held Ankylosaurus and Baryonyx at about their minimum for good)
+            // neighbours)
             _ if def.solitary => 6,
             _ => 11,
         };
-        // crowding only bites while the species is common on the island: below its minimum, it may
-        // breed with twice as many of its kind about (they gather to find each other)
-        let crowd_limit = if scarce { crowd_limit * 2 } else { crowd_limit };
         if same > crowd_limit {
             return false;
         }
@@ -2729,7 +2711,7 @@ impl World {
                         BARY => 74.0, // (was 68: Baryonyx breed less often, at the person's request)
                         VELO => 62.0,
                         _ => 60.0,
-                    } - if scarce { 8.0 } else { 0.0 };
+                    };
                 if !fed {
                     return false;
                 }
@@ -2737,9 +2719,7 @@ impl World {
                 // (2.2) huntable animals per hunter, so the hunters of every kind together can't outgrow
                 // their prey (each kind only counting its own rivals let T. rex, Baryonyx and Deinonychus
                 // all boom at once and hunt Dryosaurus almost out; at the old 1.5 the island sat right at
-                // the bar and prey were always one bad season from a crash). A hunter kind below 1.5x its
-                // minimum is exempt, so slow-breeding apex hunters keep a margin instead of hovering at
-                // their minimum, where bad luck took T. rex and Utahraptor down to one or two.
+                // the bar and prey were always one bad season from a crash).
                 // (Baryonyx, living mostly on fish, keep the old lower bar of 1.5)
                 let bar = match c.sp {
                     // (Velociraptor live on the small game the big hunters mostly leave)
@@ -2747,18 +2727,14 @@ impl World {
                     BARY => 1.5,
                     _ => PREY_PER_HUNTER,
                 };
-                let few = (self.count_fast(c.sp) as f32) < def.min_pop as f32 * 1.5;
-                if self.prey_per_hunter < bar && !few {
+                if self.prey_per_hunter < bar {
                     return false;
                 }
                 // Baryonyx also need fish: with fish scarcer, a river full of Baryonyx would otherwise
                 // turn on the land animals and breed on them (the island went from ~35 to over 100 and
                 // hunted the Dryosaurus and Psittacosaurus down), so they breed only while the island's
                 // fish come to at least FISH_PER_BARY (300) per Baryonyx - about 40 of them on a full stock.
-                // Below twice their minimum they always may: slow breeders, a hard stop let one big
-                // generation grow old together and die off at once (down to 3 on one island).
-                let few_bary = (self.count_fast(BARY) as f32) < def.min_pop as f32 * 2.0;
-                if c.sp == BARY && self.fish_per_bary < FISH_PER_BARY && !few_bary {
+                if c.sp == BARY && self.fish_per_bary < FISH_PER_BARY {
                     return false;
                 }
                 // territory quality: enough prey around for one more mouth
@@ -2788,13 +2764,13 @@ impl World {
                         prey += 1.0;
                     }
                 }
-                prey / (rivals + 1.0) >= if scarce { need * 0.5 } else { need }
+                prey / (rivals + 1.0) >= need
             }
             _ => {
                 if c.sp == OVI || c.sp == TROO {
                     // omnivores live on eggs, carrion, crabs and plants: well fed, and plants not scarce on
                     // the island (being fed alone let Troodon lay 950 clutches in 1200 days)
-                    c.hunger > 60.0 && (scarce || self.food_per_mouth >= 480.0)
+                    c.hunger > 60.0 && self.food_per_mouth >= 480.0
                 } else if c.sp == BRACH {
                     // browsers need tree foliage
                     let mut out = Vec::new();
@@ -2802,18 +2778,14 @@ impl World {
                     let foliage: f32 = out.iter().map(|&t| self.trees[t as usize].foliage).sum();
                     // ... and on the island as a whole: below 1200 foliage per Brachiosaurus (about half what
                     // a new island has) the pods stop breeding, so long-lived giants can't overrun the forest
-                    foliage / (browsers as f32 + 1.0) >= 40.0 && (scarce || self.foliage_per_browser >= 1200.0)
+                    foliage / (browsers as f32 + 1.0) >= 40.0 && self.foliage_per_browser >= 1200.0
                 } else {
                     // plenty of plant food per mouth in the meadow - and on the island as a whole, so herds
                     // moving on to fresh meadows don't keep breeding while the island is grazed bare (the
                     // fast-breeding Psittacosaurus stop a little sooner, at HERB_FOOD_PSIT (600) food per
                     // grazing mouth; the others at HERB_FOOD (540): at 520/480 herds overshot the meadows)
-                    // (with grazers no longer starving, the herds fill the island right up to the bar; a
-                    // grazer kind below 1.5 x its minPop ignores the island-wide bar - but not its own
-                    // meadow's - so one kind can't crowd another off the island)
-                    let few = (self.count_fast(c.sp) as f32) < def.min_pop as f32 * 1.5;
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
-                        && (scarce || few || self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD })
+                        && self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD }
                 }
             }
         }
@@ -2903,14 +2875,8 @@ impl World {
             self.spawn_pool();
         }
         // Very rarely a creature washes ashore; much likelier if the species has no breeding pair.
+        // (No rescue groups for a species that has fallen low: there are no species minimums.)
         for sp in 0..SPECIES.len() {
-            // Down to under a quarter of its minimum, a species is all but gone even if a pair is left
-            // (two survivors may never find each other): now and then a small group washes up together -
-            // a troop, herd or pack of four, or a pair of a solitary kind - so it can start again.
-            if (self.count_fast(sp) as f32) < SPECIES[sp].min_pop as f32 * 0.25 && self.rng.chance(0.25) {
-                self.wash_ashore_group(sp);
-                continue;
-            }
             let pair = self.has_breeding_pair(sp);
             let chance = if pair { WASHED_CHANCE } else { WASHED_CHANCE_NO_PAIR };
             if self.rng.chance(chance) {
@@ -2945,34 +2911,6 @@ impl World {
         self.push_log(format!("A weary {} washed ashore", def.name), (200, 200, 140));
     }
 
-    /// A small group washes ashore together (a herd, troop or pack of four, or a pair of a solitary kind),
-    /// young adults, tired and hungry.
-    fn wash_ashore_group(&mut self, sp: usize) {
-        let def = &SPECIES[sp];
-        let (x, y) = self.find_land_point(&[Biome::Coast]);
-        let before = self.creatures.len();
-        if def.solitary {
-            self.spawn(sp, x, y, 0.92, true, None);
-            let (x2, y2) = self.near_point_land(x, y, 120.0);
-            self.spawn(sp, x2, y2, 0.92, false, None);
-        } else {
-            self.spawn_group(sp, x, y, 4);
-        }
-        let n = self.creatures.len() - before;
-        for k in before..self.creatures.len() {
-            let age = self.rng.range(def.growth_s(), def.lifespan_s() * 0.45);
-            let hunger = self.rng.range(30.0, 50.0);
-            let c = &mut self.creatures[k];
-            c.age = age;
-            c.hunger = hunger;
-            c.thirst = 40.0;
-            c.health = c.max_health() * 0.8;
-            c.washed = true;
-        }
-        self.stats.migrants += n as u32;
-        self.history.on_arrival(sp, n as u32);
-        self.push_log(format!("A small group of {} washed ashore", def.name), (200, 200, 140));
-    }
 
     fn update_nests(&mut self, dt: f32) {
         let mut hatch = Vec::new();
@@ -4239,16 +4177,15 @@ impl World {
                         c.court_t = 0.0;
                         let nid = self.next_id;
                         self.next_id += 1;
-                        // original egg laying (L1916-1931): one extra egg and shorter cooldowns when
-                        // the species is below minPop; incubation 36 + 0.9 x radius (stretched with life)
-                        let below_min = self.count(c.sp) < def.min_pop;
+                        // original egg laying (L1916-1931): incubation 36 + 0.9 x radius (stretched with
+                        // life); no extra egg or shorter cooldowns for a scarce species (no minimums)
                         // Dryosaurus and Parasaurolophus lay bigger clutches when the island can feed the
                         // young: each extra egg (up to clutch_extra) comes with a chance that rises from none
                         // while plant food is only just enough for every grazer to breed on (HERB_FOOD_PSIT)
-                        // to certain when there is twice that (and always when the species is scarce). Fixed
+                        // to certain when there is twice that. Fixed
                         // extra eggs let the herds outgrow the meadows and starve the Psittacosaurus out.
-                        let mut eggs = def.clutch_size + if below_min { 1 } else { 0 };
-                        let plenty = if below_min { 1.0 } else { ((self.food_per_mouth - HERB_FOOD_PSIT) / HERB_FOOD_PSIT).clamp(0.0, 1.0) };
+                        let mut eggs = def.clutch_size;
+                        let plenty = ((self.food_per_mouth - HERB_FOOD_PSIT) / HERB_FOOD_PSIT).clamp(0.0, 1.0);
                         for _ in 0..clutch_extra(c.sp) {
                             if self.rng.chance(plenty) {
                                 eggs += 1;
@@ -4274,9 +4211,9 @@ impl World {
                         });
                         self.creatures[j].nest = Some(nid);
                         // (Baryonyx rest longer between clutches, at the person's request)
-                        let slow = if below_min { 1.0 } else { breed_cd_mult(c.sp) };
-                        self.creatures[j].breed_cd = slow * if below_min { MOTHER_COOLDOWN_LOW } else { MOTHER_COOLDOWN };
-                        c.breed_cd = slow * if below_min { FATHER_COOLDOWN_LOW } else { FATHER_COOLDOWN };
+                        let slow = breed_cd_mult(c.sp);
+                        self.creatures[j].breed_cd = slow * MOTHER_COOLDOWN;
+                        c.breed_cd = slow * FATHER_COOLDOWN;
                         c.target_id = None;
                         self.fx(Fx::Hearts, f.x, f.y, c.sp, 0.0, 30.0);
                         self.push_log(format!("{} pair laid a clutch of {}", def.name, eggs), (240, 200, 150));
@@ -5906,12 +5843,8 @@ impl World {
             if n.sp == c.sp || n.eggs == 0 {
                 continue;
             }
-            // a hunter's nest is only robbed when its parent is nowhere near, and a scarce species'
-            // eggs are left alone unless the raider is starving
+            // a hunter's nest is only robbed when its parent is nowhere near
             if SPECIES[n.sp].diet == Diet::Carn && self.get(n.mother).map_or(false, |m| dist(m.x, m.y, n.x, n.y) < 450.0) {
-                continue;
-            }
-            if (self.count_fast(n.sp) as f32) <= SPECIES[n.sp].min_pop as f32 * 1.15 && c.hunger > 20.0 {
                 continue;
             }
             let d = dist(c.x, c.y, n.x, n.y);
@@ -6187,13 +6120,11 @@ impl World {
         let mut ok = match c.sp {
             // T. rex take any plant-eater; a Brachiosaurus when it is young, weak, cut off from its pod,
             // or the rex is hungry and bold
-            // (a Psittacosaurus is a mouthful hardly worth a grown rex's chase while they are scarce: it
-            // goes after one then only when hungry, as it does Troodon; while they are plentiful - more
-            // than twice their minimum - they are met so often they are worth taking (predators switch to
-            // whatever prey is common, which spares a dwindling one). A young rex, still quick and small,
-            // takes them readily: young tyrannosaurs hunted small game their parents passed over.)
+            // (a Psittacosaurus is a mouthful hardly worth a grown rex's chase: it goes after one only
+            // when hungry, as it does Troodon. A young rex, still quick and small, takes them readily:
+            // young tyrannosaurs hunted small game their parents passed over.)
             TREX => (o.def().diet == Diet::Herb
-                && (o.sp != PSIT || c.hunger < 40.0 || c.growth() < 0.5 || self.counts[PSIT] > SPECIES[PSIT].min_pop * 2)
+                && (o.sp != PSIT || c.hunger < 40.0 || c.growth() < 0.5)
                 && (o.sp != BRACH || o.growth() < 0.72 || o.health < o.max_health() * 0.7 || self.brach_isolated(o) || (c.hunger < 35.0 && agg >= 6.0))) || (o.sp == OVI && c.hunger < 32.0) || (o.sp == TROO && c.hunger < 40.0),
             // packs take on anything: a pack hunt brings down adult Brachiosaurus and Ankylosaurus too
             DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT) || (matches!(o.sp, ANKY | BRACH) && (o.growth() < 0.65 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))),
@@ -6234,13 +6165,7 @@ impl World {
         if o.sp == ANKY && (c.fracture_t > 0.0 || c.health < c.max_health() * 0.55) {
             ok = false;
         }
-        // optimal foraging: spare scarce species unless desperate (original spares Oviraptor and
-        // Ankylosaurus at minPop; here any species at or below its minPop is spared)
-        // (only a starving hunter, under 20, goes after them: 34 let hungry hunters finish off species
-        // that were down to a handful)
-        if ok && (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15 && c.hunger > 20.0 {
-            ok = false;
-        }
+        // (no sparing of scarce species: hunters take prey however few of its kind are left)
         ok
     }
 
@@ -6521,8 +6446,7 @@ impl World {
                         // (Velociraptor packs hunt together most of all: even a Dryosaurus calls them in)
                         let big = self.get(t).map_or(false, |o| o.max_health() > if c.sp == VELO { 45.0 } else if is_deino { 100.0 } else { 220.0 } || (c.sp == VELO && o.sp == PSIT));
                         let chance = if c.sp == VELO { if hungry { 0.9 } else { 0.6 } } else if is_deino { if hungry { 0.7 } else { 0.35 } } else if hungry { 0.35 } else { 0.1 };
-                        let scarce_prey = self.get(t).map_or(false, |o| (self.count_fast(o.sp) as f32) <= SPECIES[o.sp].min_pop as f32 * 1.15);
-                        if !scarce_prey && (big || self.rng.chance(chance)) {
+                        if big || self.rng.chance(chance) {
                             self.groups[gi].hunt_target = Some(t);
                             self.stats.pack_hunts += 1;
                             self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0);
