@@ -492,18 +492,25 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     let view_max = cam.to_world(screen_width() + 80.0, screen_height() + 80.0);
     let visible = |x: f32, y: f32| x > view_min.x && x < view_max.x && y > view_min.y && y < view_max.y;
 
-    for p in &world.terrain.ponds {
-        if !visible(p.x, p.y) {
+    // seasonal ponds (fixed hollows that fill and empty with the weather) and rain ponds (which fill
+    // now and then and dry up over about 20 days): (centre, radius when full, how full, damp margin)
+    let pond_list = world
+        .terrain
+        .ponds
+        .iter()
+        .map(|p| (p.x, p.y, p.r * (0.35 + 0.75 * world.pond_level), world.pond_level))
+        .chain(world.pools.iter().map(|p| (p.x, p.y, p.radius(), p.level())));
+    for (px, py, pr, lvl) in pond_list {
+        if !visible(px, py) {
             continue;
         }
-        let s = cam.to_screen(p.x, p.y);
-        let lvl = world.pond_level;
+        let s = cam.to_screen(px, py);
         if lvl > 0.02 {
             // soft-edged water: a damp margin, then layers that deepen towards the middle, each a
             // little off-centre and turned so the outline isn't a perfect oval
-            let r = p.r * (0.35 + 0.75 * lvl) * z;
+            let r = pr * z;
             let a = lvl.sqrt();
-            let seed = p.x * 0.013 + p.y * 0.007;
+            let seed = px * 0.013 + py * 0.007;
             draw_ellipse(s.x, s.y, r * 1.25, r * 1.08, seed.to_degrees() % 180.0, Color::new(0.30, 0.36, 0.22, 0.18 * a));
             for k in 0..5 {
                 let f = 1.0 - k as f32 * 0.17;
@@ -523,9 +530,11 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     let rocks_on = z > 0.3;
     let cover_on = z > 0.3;
     let plants_on = z > 0.45;
-    let decor: Vec<&Decor> = if rocks_on { art.decor.iter().filter(|d| visible(d.x, d.y)).collect() } else { Vec::new() };
-    let cover: Vec<&Cover> = if cover_on { world.cover.iter().filter(|c| visible(c.x, c.y)).collect() } else { Vec::new() };
-    let plants: Vec<&Plant> = if plants_on { world.plants.iter().filter(|p| visible(p.x, p.y)).collect() } else { Vec::new() };
+    // (scenery, undergrowth and plants under a rain pond are hidden while it holds water)
+    let flooded = |x: f32, y: f32| world.pools.iter().any(|p| p.wet() && dist(p.x, p.y, x, y) < p.radius() * 0.92);
+    let decor: Vec<&Decor> = if rocks_on { art.decor.iter().filter(|d| visible(d.x, d.y) && !flooded(d.x, d.y)).collect() } else { Vec::new() };
+    let cover: Vec<&Cover> = if cover_on { world.cover.iter().filter(|c| visible(c.x, c.y) && !flooded(c.x, c.y)).collect() } else { Vec::new() };
+    let plants: Vec<&Plant> = if plants_on { world.plants.iter().filter(|p| visible(p.x, p.y) && !flooded(p.x, p.y)).collect() } else { Vec::new() };
     let trees: Vec<&Tree> = {
         let mut v: Vec<&Tree> = world.trees.iter().filter(|tr| visible(tr.x, tr.y)).collect();
         v.sort_by(|a, b| a.y.partial_cmp(&b.y).unwrap());
@@ -768,6 +777,13 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             }
             let s = cam.to_screen(wp.x, wp.y);
             draw_circle(s.x, s.y, (6.0 * z).max(1.5), Color::new(0.45, 0.8, 1.0, if wp.permanent { 0.8 } else { 0.5 }));
+        }
+        // rain ponds: a ring that empties as the pond dries up
+        for p in world.pools.iter().filter(|p| p.wet() && visible(p.x, p.y)) {
+            let s = cam.to_screen(p.x, p.y);
+            let r = (p.r * z).max(6.0);
+            draw_circle_lines(s.x, s.y, r, 2.0, Color::new(0.45, 0.8, 1.0, 0.8));
+            draw_arc(s.x, s.y, 24, r + 3.0, -90.0, 3.0, 360.0 * (1.0 - p.age / p.life).clamp(0.0, 1.0), Color::new(0.7, 0.9, 1.0, 0.9));
         }
         for k in &world.carcasses {
             if !visible(k.x, k.y) {
@@ -2476,6 +2492,10 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     draw_texture_ex(&art.terrain, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(mw, mh)), ..Default::default() });
     draw_texture_ex(&art.veg, mx, my, WHITE, DrawTextureParams { dest_size: Some(vec2(art.veg.width() * VEG_CELL / WORLD_W * mw, art.veg.height() * VEG_CELL / WORLD_H * mh)), ..Default::default() });
     let k = mw / WORLD_W;
+    // rain ponds (the terrain picture doesn't know them)
+    for p in world.pools.iter().filter(|p| p.wet()) {
+        draw_circle(mx + p.x * k, my + p.y * k, (p.radius() * k).max(2.6), Color::new(0.55, 0.85, 1.0, 0.95));
+    }
     for c in &world.creatures {
         draw_rectangle(mx + c.x * k - 1.0, my + c.y * k - 1.0, 2.0, 2.0, rgb(c.def().color));
     }
