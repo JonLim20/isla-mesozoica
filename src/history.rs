@@ -163,17 +163,16 @@ impl History {
     }
 
     /// A balance summary for test runs: per species, the lowest count, average counts early and late,
-    /// the share of days below its minimum and below a quarter of it (near extinction), and births,
-    /// deaths and arrivals.
-    pub fn report(&self, min_pop: &[usize; NSP], names: &[&str; NSP]) -> String {
-        let mut o = String::from("species          min  mean(first 200d) mean(last 200d)  days<min  days<min/4  births deaths arrived\n");
+    /// the share of days with 4 or fewer and the days with none, and births, deaths and arrivals.
+    pub fn report(&self, names: &[&str; NSP]) -> String {
+        let mut o = String::from("species          min  mean(first 200d) mean(last 200d)  days<=4  days=0  births deaths arrived\n");
         let n = self.points.len().max(1);
         for sp in 0..NSP {
             let s: Vec<u32> = self.points.iter().map(|p| p.counts[sp]).collect();
             let mean = |v: &[u32]| v.iter().sum::<u32>() as f32 / v.len().max(1) as f32;
             let k = s.len().min(200);
-            let below = s.iter().filter(|&&c| (c as usize) < min_pop[sp]).count();
-            let crit = s.iter().filter(|&&c| (c as f32) < min_pop[sp] as f32 * 0.25).count();
+            let below = s.iter().filter(|&&c| c <= 4).count();
+            let crit = s.iter().filter(|&&c| c == 0).count();
             o += &format!(
                 "SUMMARY {:14} {:4} {:8.1} {:8.1} {:6.0}% {:6} {:7} {:6} {:5}\n",
                 names[sp],
