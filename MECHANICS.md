@@ -15,11 +15,11 @@
 | First weather change | after 38 s | F-L570 |
 | Thirst by weather | Dry x1.24, Monsoon x0.78 | F-L1606 |
 | Sight in monsoon | x0.85 | F-L1672 |
-| Breeding seasons | never in Dry Migration; own seasons; below minPop also Early Rains / Bloom | F-L657-670 |
-| Clutch | clutchSize, +1 when below minPop | F-L1916-1917 |
+| Breeding seasons | never in Dry Migration; own seasons (the original's out-of-season breeding below minPop is gone: no species minimums) | F-L657-670 |
+| Clutch | clutchSize (no extra egg when scarce: no species minimums) | F-L1916-1917 |
 | Incubation | 36 + 0.9 x base radius s (x2.4 life scale here) | F-L1927 |
-| Mother cooldown | 46 s (24 below minPop), x2.4 here | F-L1931 |
-| Father cooldown | 44 s (22 below minPop), x2.4 here | F-L2003 |
+| Mother cooldown | 46 s, x2.4 here (no shorter cooldown when scarce) | F-L1931 |
+| Father cooldown | 44 s, x2.4 here (no shorter cooldown when scarce) | F-L2003 |
 | Old age | past lifespan, death chance (0.015 + 0.04 x excess/160) per s (excess x2.4 here) | F-L1636-1642 |
 | Attack damage | T. rex 92, Baryonyx 44 (x1.15 in a river), Deinonychus 26, x(0.65 + 0.35 growth); then x Strength here | F-L2105-2107 |
 | Attack cooldown | T. rex 1.25 s, others 0.92 s | F-L2111 |
@@ -31,7 +31,7 @@
 | Deinonychus flanking | aim at prey + 0.45 x velocity -/+ 0.22 x the gap sideways (alternating) beyond 85 | F-L2127-2134 |
 | Pack target | shared by the pack; dropped beyond 1050 from the pack (1300 here) | F-L2079-2090, F-L1367-1373 |
 | Prey lists | T. rex: plant-eaters (healthy adult Brachiosaurus excepted), Oviraptor only below 32 hunger. Deinonychus: Dryosaurus, Parasaurolophus, Oviraptor, young Ankylosaurus. Baryonyx: Dryosaurus, Parasaurolophus, Oviraptor | F-L1710-1721 |
-| Spare scarce prey | at minPop unless hunger < 34 (original: Oviraptor and Ankylosaurus only; here any species, at up to 1.15 x minPop, unless hunger < 20, and never as a pack target: see the balance pass) | F-L1724-1727 |
+| Spare scarce prey | removed: hunters no longer spare a species for being few (the original spared Oviraptor and Ankylosaurus at minPop) | F-L1724-1727 |
 | Hunting appetite | carnivores hunt below 78 hunger (here Deinonychus only; others below 60) | F-L1685 |
 | Scent tracking | T. rex 3800, Deinonychus 2600 (x Alertness here, x2 when very hungry) | F-L2148-2149 |
 | Group split | pods over 5, herds over 9, drifts over 10, packs over 6 split in two | F-L1311-1323, F-L1360-1365 |
@@ -100,8 +100,8 @@ instead (density-dependent breeding, all estimated):
 - Mothers must be above 52 hunger.
 - **Plant regrowth** halved to 0.06/s (`PLANT_REGROW`), so grazing pressure, not a cap, limits
   plant-eaters, and overgrazing shows sooner.
-- minPop still matters as the original uses it: extra eggs and shorter cooldowns when scarce, sparing
-  scarce prey, and creatures washing ashore.
+- (Since removed: minPop used to give scarce species extra eggs, shorter cooldowns and protection from
+  hunters. See "No species minimums or maximums" below.)
 - The census shows plain counts; the bar compares each species with the most numerous one.
 - `--soak 100`, day 100: Dryosaurus 148, Parasaurolophus 172, Ankylosaurus 42, Brachiosaurus 22, Oviraptor
   24, Deinonychus 58, Baryonyx 26, T. rex 32 (524 animals, against 220 at the start). Plant-eaters
@@ -1310,6 +1310,28 @@ went after - killed nearly as many as Velociraptor, their specialist hunter.
   9 -> 5, 0 -> 1 (island 14684, back to 13 by day 120); Troodon 9 -> 13, 1 -> 0; Velociraptor 10 -> 14,
   3 -> 3, 37 -> 58; Psittacosaurus 27 -> 22, 0 -> 1 (one day), 64 -> 90. T. rex on island 20261217 bred
   poorly (3 young, low 4, 50% of days below its minimum) while it did better than before on the other 7.
+
+### No species minimums or maximums (asked for by the person)
+Every species-wide population limit is gone, along with the `min_pop` value itself. A species' numbers now
+come only from food, crowding, predators, age, disease of old age and breeding, the same rules for every
+head count. Removed:
+- Breeding in Early Rains and Bloom outside the species' own seasons while below minPop.
+- The extra egg and shorter cooldowns (mother 24 s, father 22 s) below minPop; Baryonyx's longer rests
+  now always apply.
+- Exemptions while scarce: twice the crowding limit; 8 less hunger and half the territory prey for
+  hunters; the island-wide food, foliage and prey-per-hunter bars (below minPop, or 1.5x minPop for
+  hunters and grazers); the fish-per-Baryonyx bar (below 2x minPop).
+- Sparing scarce prey: hunters no longer pass over a species at up to 1.15x minPop, packs are no longer
+  kept off it, and nest raiders no longer leave its eggs alone.
+- T. rex's switch to Psittacosaurus while they were plentiful (over 2x minPop). A grown rex now takes one
+  only below 40 hunger; young rexes still take them readily.
+- The rescue group that washed ashore with a 25% chance a day below a quarter of minPop.
+- The bigger island's Psittacosaurus-breeders rule (only animals young enough to breed counted toward
+  the 1.5x minPop exemption), since the exemption itself is gone.
+Kept (not limits on a species' numbers): the rare single animal washing ashore (likelier with no breeding
+pair), herd and pack sizes at which groups split, and the local crowding and food checks for breeding.
+The census, History and Forecast windows now mark a species red or orange only with fewer than 2 animals
+(no breeding pair possible). Test reports count days with 4 or fewer and days with none. Not soak-tested.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
