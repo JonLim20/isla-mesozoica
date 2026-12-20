@@ -194,6 +194,25 @@ sleep count briefly exceeded its size.
   surf (coast), running water (rivers and lakes in view) and rain (monsoon, which quietens insects and
   birds). Volumes glide over about a second as the view moves.
 
+### Round 27: water from plants, plant-eaters shun places of danger (asked for; all estimated)
+- **Water from plants.** Every mouthful of leaves, fruit or foliage also quenches a little thirst: the
+  hunger it gives x PLANT_WATER (0.25) x the animal's thirst burn / hunger burn. An animal living on
+  plants alone would get a quarter of the water it needs from them; it still has to drink. (Crabs give
+  none.)
+- **Places of danger** (a fifth kind of remembered place, shown as "place of danger" in the inspector):
+  - A plant-eater bitten by a hunter (in a hunt, or in a fight to the death) remembers the spot for 6
+    days; one that sees a hunter's blow land on any animal within its sight remembers it for 3 (not
+    while asleep). Repeats at the same place (within 350) add up, to at most 15 days; each fades a day
+    at a time.
+  - It uses one of the four memory slots, replacing the weakest memory if that is no stronger.
+  - Unless it is desperate (hunger below 25), a plant-eater won't graze, browse or walk to food within
+    450 of a place of danger, won't head for a remembered meadow inside one, and stops eating and moves
+    on if it learns its plant is in one. Rough forage is unaffected.
+- Results, `--soak 400`, islands 11-18 (round 26 -> 27): a species at 4 or fewer 2 -> 1 times (Utahraptor
+  3 on island 13 in both; the Psittacosaurus bust on island 18 is gone, lowest 29). Each 400-day run,
+  plant-eaters learned about 7,000 places of danger by being attacked and 11,000 by watching.
+  Plant-eater starvation stayed low (Psittacosaurus 207 -> 135, Dryosaurus 245 -> 191).
+
 ### Round 26: fights to the death, plant-eaters that don't starve (asked for; all estimated)
 - **Fighting to the death** (new state "Fighting to the death", a red badge). Every blow an animal takes
   from another - a hunter's bite, prey striking back (counter-blow, mobbing, standing its ground), a
