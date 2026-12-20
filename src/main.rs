@@ -294,7 +294,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 6; // 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 7; // 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
