@@ -339,6 +339,8 @@ pub struct View {
     pub phone_list: bool,
     /// Phone view: the selected creature's stats card is open.
     pub phone_stats: bool,
+    /// The "start a new island?" warning is showing (F5, or Reset island in the phone view).
+    pub confirm_new: bool,
 }
 
 pub const UI_PARTS: usize = 7;
@@ -369,6 +371,8 @@ pub struct HudOut {
     pub load_game: bool,
     /// Skip ahead this many days (the phone view's buttons).
     pub ff_days: Option<u32>,
+    /// The person confirmed the new-island warning: replace this island with a new one.
+    pub new_island: bool,
 }
 
 /// What the forecast window shows.
@@ -2132,10 +2136,15 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
     let dim = Color::new(0.72, 0.72, 0.66, 1.0);
     let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
     let pad = 8.0;
-    // back to the full view, top right
-    let fb = Rect::new(sw - pad - 92.0, pad, 92.0, 36.0);
+    // back to the full view, top right, with Reset island under it
+    let fb = Rect::new(sw - pad - 106.0, pad, 106.0, 36.0);
     if button(fb, "Full view", click, out) {
         view.phone = false;
+    }
+    let rb = Rect::new(fb.x, fb.y + fb.h + 6.0, fb.w, 36.0);
+    if button(rb, "Reset island", click, out) {
+        view.confirm_new = true;
+        view.phone_stats = false;
     }
     // the list sits top left, leaving room for that button
     let w = (sw - pad * 3.0 - fb.w).clamp(170.0, 300.0);
@@ -2185,7 +2194,7 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
             y += row_h;
         }
     }
-    if in_rect(Rect::new(pad, pad, w, h)) || in_rect(fb) {
+    if in_rect(Rect::new(pad, pad, w, h)) || in_rect(fb) || in_rect(rb) {
         out.consumed = true;
     }
 
@@ -2340,6 +2349,59 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
 }
 
 pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
+    // while the new-island warning is up, it alone takes taps and clicks
+    let modal = view.confirm_new;
+    let mut out = draw_hud_panels(world, art, cam, view, speed_label, paused, ff, if modal { None } else { click }, fc);
+    if view.confirm_new {
+        draw_confirm_new(view, if modal { click } else { None }, &mut out);
+    }
+    out
+}
+
+/// The warning before the island is replaced by a new one: everything on it, and its history, is
+/// lost unless it was saved. F5 or Enter (or the button) goes ahead; Esc (or Cancel) keeps the island.
+fn draw_confirm_new(view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+    let sw = screen_width();
+    let sh = screen_height();
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.45));
+    let w = (sw - 24.0).min(400.0);
+    let body = if view.phone {
+        "This island, its dinosaurs and its history will be lost for good."
+    } else {
+        "This island, its dinosaurs and its history will be lost for good. To keep it, press Cancel and save with F6 first."
+    };
+    let lines = wrap_px(body, w - 32.0, 17);
+    let h = 56.0 + lines.len() as f32 * 21.0 + 64.0;
+    let x = (sw - w) * 0.5;
+    let y = ((sh - h) * 0.5).max(8.0);
+    panel(x, y, w, h);
+    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(1.0, 0.55, 0.4, 0.8));
+    text("Start a new island?", x + 16.0, y + 34.0, 24.0, Color::new(1.0, 0.7, 0.5, 1.0));
+    let mut ty = y + 62.0;
+    for l in &lines {
+        text(l, x + 16.0, ty, 17.0, cream);
+        ty += 21.0;
+    }
+    let bw = ((w - 16.0 * 2.0 - 10.0) * 0.5).min(170.0);
+    let by = y + h - 56.0;
+    let (yes, no) = if view.phone { ("New island", "Cancel") } else { ("New island [F5]", "Cancel [Esc]") };
+    let cancel = Rect::new(x + w - 16.0 - bw, by, bw, 40.0);
+    let go = Rect::new(cancel.x - 10.0 - bw, by, bw, 40.0);
+    if button(go, yes, click, out) {
+        out.new_island = true;
+        view.confirm_new = false;
+    }
+    if button(cancel, no, click, out) {
+        view.confirm_new = false;
+    }
+    // a tap anywhere else does nothing to the island underneath
+    if click.is_some() {
+        out.consumed = true;
+    }
+}
+
+fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     let mut out = HudOut::default();
     let mut tooltip: Option<(String, String)> = None;
     let sw = screen_width();
@@ -2754,7 +2816,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,
