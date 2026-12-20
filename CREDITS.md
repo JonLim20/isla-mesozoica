@@ -26,6 +26,12 @@ into `assets/sprites/dino_parts_utah.png` and `dino_parts_utah.txt`. Only the he
 both sheets are used: legs, arms and long necks are painted by the program in each animal's colours. R in
 the game switches every species back to the drawn shapes.
 
+T. rex torsos 2-4 (row 8, columns 5-7 of `dino_parts.png`) were repainted from the person's green T. rex torso
+(column 4) at their request, so all four match it: soft dark cross-bands like the T. rex tails, lighter
+jade with soft mottles, and deep forest green with a darker band down the back. Re-running
+`tools/cut_parts.ps1` on `newmodelparts.png` would bring back the original striped, scarred and red-black
+torsos, so redo or keep these cells if the sheet is ever re-cut.
+
 Dinosaur voices: the person's "Dinosaurs" sound folder by Riria (Ririsaurus), copied into `assets/sounds/`
 and built into the program, pitched per species when the game starts. Terms from
 `W:\ArtCraft\isla_miedo\Dinosaurs\Ririsaurus_Asset_USAGE.txt`: may be used for commercial, non-commercial and
