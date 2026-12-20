@@ -366,7 +366,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true, phone_stats: false },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -705,12 +705,8 @@ impl Game {
                 self.save_selected();
             }
         }
-        if inp.ff_days > 0 && self.ff_left == 0 {
-            self.ff_days = inp.ff_days;
-            self.ff_total = (inp.ff_days as f32 * DAY_SECONDS / DT).round() as usize;
-            self.ff_left = self.ff_total;
-            #[cfg(not(target_arch = "wasm32"))]
-            self.start_skip();
+        if inp.ff_days > 0 {
+            self.skip_days(inp.ff_days);
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -779,6 +775,17 @@ impl Game {
         draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, ff, click, &fc)
     }
 
+    /// Skip `days` ahead (N / M, or the phone view's buttons), unless a skip is already running.
+    fn skip_days(&mut self, days: u32) {
+        if self.ff_left == 0 {
+            self.ff_days = days;
+            self.ff_total = (days as f32 * DAY_SECONDS / DT).round() as usize;
+            self.ff_left = self.ff_total;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.start_skip();
+        }
+    }
+
     fn toggle_overlay(&mut self, k: u8) {
         match k {
             0 => self.view.show_resources = !self.view.show_resources,
@@ -797,6 +804,9 @@ impl Game {
         }
         if let Some(k) = h.toggle {
             self.toggle_overlay(k);
+        }
+        if let Some(d) = h.ff_days {
+            self.skip_days(d);
         }
         if h.close {
             self.view.window = Window::None;
@@ -1458,6 +1468,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 "menu" => game.view.ui_menu = true,
                 // ISLA_UI=phone / phone-closed: the phone view with its species list open / folded
                 "phone" => game.view.phone = true,
+                "phone-stats" => {
+                    game.view.phone = true;
+                    game.view.phone_list = false;
+                    game.view.phone_stats = true;
+                }
                 "phone-closed" => {
                     game.view.phone = true;
                     game.view.phone_list = false;
