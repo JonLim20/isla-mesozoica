@@ -1307,6 +1307,13 @@ pub struct Probe {
     /// many landed inside a place of danger the victim already remembered.
     pub bites_small: u32,
     pub bites_feared: u32,
+    /// Psittacosaurus escapes: steps spent cutting aside from a close pursuer, dashes for the
+    /// undergrowth, and times one went to ground in cover out of its pursuer's sight.
+    pub psit_jinks: f32,
+    pub psit_dashes: u32,
+    pub psit_hid: u32,
+    /// Hunts begun on a Psittacosaurus, by the hunter's species.
+    pub psit_hunted: [u32; NSP],
     /// Rain ponds filled, the days each lasted, and animals that came to drink at one.
     /// Path straightness (soak only): each animal's current trip toward a goal, and totals per state.
     pub trips: HashMap<u32, Trip>,
@@ -1440,7 +1447,11 @@ struct Rule {
 
 impl World {
     pub fn new(seed: u32) -> World {
-        let terrain = Terrain::generate(seed);
+        World::new_on(Terrain::generate(seed), seed)
+    }
+
+    /// A new world on the given island (the animals and plants still come from `seed`).
+    pub fn new_on(terrain: Terrain, seed: u32) -> World {
         let mut rng = Rng::new(seed as u64 * 31 + 5);
         let wind_base = rng.range(0.0, std::f32::consts::TAU);
         let mut w = World {
@@ -2312,7 +2323,13 @@ impl World {
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };
-        let seen = if self.in_cover(o.x, o.y) { vision * if o.state == State::Freezing { frozen } else { 0.5 } } else { vision };
+        let mut seen = if self.in_cover(o.x, o.y) { vision * if o.state == State::Freezing { frozen } else { 0.5 } } else { vision };
+        // Psittacosaurus was countershaded for the dim, diffuse light under a forest canopy (Vinther et
+        // al. 2016, from its preserved skin pigment): in the jungle, unless it is running, it blends in
+        // and is picked out only from 80% as far
+        if o.sp == PSIT && o.state != State::Fleeing && self.terrain.biome_at(o.x, o.y) == Biome::Jungle {
+            seen *= 0.8;
+        }
         d <= seen && self.line_of_sight(c.x, c.y, o.x, o.y) && !self.view_blocked(c.x, c.y, o.x, o.y, o.radius())
     }
 
@@ -3400,6 +3417,76 @@ impl World {
     }
 
     /// Pick a flight direction: dull creatures run straight away; clever ones avoid climbs and the sea.
+    /// Where a fleeing Psittacosaurus runs, given the heading it has scattered on (px, py):
+    /// - **Cutting aside** (the "turning gambit" of small, nimble prey): with a hunter on its heels and
+    ///   about to strike, it swerves hard - about 75 degrees off the hunter's line, on the side it is
+    ///   already on - rather than running straight ahead where a faster hunter simply runs it down. A big
+    ///   hunter can't turn as tightly as a small one (see move_creature), so it overshoots and loses
+    ///   ground; a hunter as nimble as itself (a Velociraptor) is hardly fooled.
+    /// - **Thicket to thicket**: otherwise it makes for the nearest thicket that doesn't lie back toward
+    ///   the hunter (within 280, off its line by at most 100 degrees, not the one it is in), slipping on
+    ///   from one to the next, so the hunter keeps losing sight of it; it goes to ground once out of
+    ///   sight and well away from where it was last seen (see the freeze in update_creature).
+    #[allow(clippy::too_many_arguments)]
+    fn psit_escape(&mut self, c: &Creature, pred: Option<Creature>, tx: f32, ty: f32, px: f32, py: f32, new_flight: bool, dt: f32) -> (f32, f32) {
+        if c.injury_speed() < 0.6 || c.stumble_t > 0.0 {
+            return (px, py);
+        }
+        if let Some(p) = pred.filter(|p| p.alive && p.state == State::Hunting && (p.target_id == Some(c.id) || p.committed_to == Some(c.id))) {
+            let d = dist(c.x, c.y, p.x, p.y);
+            let reach = p.radius() + c.radius() + 18.0;
+            let ps = p.speed_now;
+            if ps > 15.0 && d < reach + 30.0 + ps * 0.35 {
+                let h = p.vy.atan2(p.vx);
+                // which side of the hunter's line it is on (+1 left, -1 right)
+                let side = if p.vx * (c.y - p.y) - p.vy * (c.x - p.x) >= 0.0 { 1.0 } else { -1.0 };
+                for s in [side, -side] {
+                    let a = h + s * 1.3;
+                    let (jx, jy) = (c.x + a.cos() * 200.0, c.y + a.sin() * 200.0);
+                    if self.terrain.is_land(c.x + a.cos() * 60.0, c.y + a.sin() * 60.0) && self.terrain.is_land(jx, jy) {
+                        self.probe.psit_jinks += dt;
+                        return (jx, jy);
+                    }
+                }
+            }
+        }
+        let (fx, fy) = (px - c.x, py - c.y);
+        let fl = (fx * fx + fy * fy).sqrt().max(1.0);
+        let threat_d = dist(c.x, c.y, tx, ty);
+        let mut out = Vec::new();
+        self.cover_grid.query(c.x, c.y, 280.0, &mut out);
+        let mut best: Option<((f32, f32), f32)> = None;
+        for &i in &out {
+            let cv = self.cover[i as usize];
+            let (vx, vy) = (cv.x - c.x, cv.y - c.y);
+            let dcv = (vx * vx + vy * vy).sqrt();
+            // (not the thicket it is already in: from there it slips on to the next)
+            if dcv > 280.0 || dcv < cv.r + 8.0 {
+                continue;
+            }
+            let ang = ((vx * fx + vy * fy) / (dcv * fl)).clamp(-1.0, 1.0).acos();
+            if ang > 1.75 || (dist(cv.x, cv.y, tx, ty) < threat_d * 0.9 && dcv > 50.0) {
+                continue;
+            }
+            if self.terrain.water_at(cv.x, cv.y) != Water::None {
+                continue;
+            }
+            let s = dcv * (1.0 + ang) - cv.r * 2.0;
+            if best.map_or(true, |b| s < b.1) {
+                best = Some(((cv.x, cv.y), s));
+            }
+        }
+        match best {
+            Some((spot, _)) => {
+                if new_flight {
+                    self.probe.psit_dashes += 1;
+                }
+                spot
+            }
+            None => (px, py),
+        }
+    }
+
     fn flee_point(&mut self, c: &Creature) -> (f32, f32) {
         let dx = c.x - c.fx;
         let dy = c.y - c.fy;
@@ -3609,14 +3696,44 @@ impl World {
             // Psittacosaurus: freeze, then scatter. In the undergrowth a troop member that hasn't been
             // singled out goes stock-still and trusts its cover (a frozen animal in cover is very hard to
             // spot); once flushed - the hunter is on it, or right on top of it - it bolts (below).
+            // Psittacosaurus: freeze or run. Stock-still in the undergrowth it is very hard to see, so it
+            // freezes for a hunter that is merely about - but only while the hunter is too far off to pick
+            // it out there (otherwise freezing just lets it walk up). A hunter coming its way that could
+            // spot it, it runs from early, while it still has a lead (small prey slower than their hunters
+            // live by fleeing early or not at all). Once running it makes from thicket to thicket (see
+            // psit_escape) and goes to ground only when the hunter has lost sight of it and it has got
+            // well away from where it was last seen - a hunter searches round that spot first.
             let mut frozen = false;
-            if c.sp == PSIT && c.state != State::Fleeing && self.in_cover(c.x, c.y) {
+            if c.sp == PSIT && self.in_cover(c.x, c.y) {
                 let seen = danger.map(|(tx, ty, _, pid)| (tx, ty, pid)).or(wary.filter(|_| c.hunger > 30.0 && c.thirst > 25.0).map(|(wx, wy, _)| (wx, wy, None)));
                 if let Some((tx, ty, pid)) = seen {
                     let p = pid.and_then(|id| self.get(id)).copied();
                     let close = p.map_or(dist(c.x, c.y, tx, ty), |p| dist(c.x, c.y, p.x, p.y));
-                    let singled_out = p.map_or(false, |p| p.target_id == Some(c.id) && p.state == State::Hunting && close < 220.0);
-                    if !singled_out && close > 110.0 {
+                    let mut still = c;
+                    still.state = State::Freezing;
+                    let (freeze, hidden) = match p {
+                        // a hunter merely about (no hunter singled out): as before
+                        None => (c.state != State::Fleeing && close > 110.0, false),
+                        Some(p) => {
+                            let vis = p.vision() * self.vision_mult();
+                            let after_me = p.target_id == Some(c.id) || p.committed_to == Some(c.id);
+                            if after_me {
+                                // on its trail: only once it has lost sight of it, well away from the spot
+                                let lost = c.injury_speed() >= 0.35
+                                    && close > 90.0
+                                    && !self.can_see(&p, &still, vis * 1.3)
+                                    && dist(c.x, c.y, p.last_seen_x, p.last_seen_y) > 140.0;
+                                (lost, lost)
+                            } else {
+                                // about, not after it: freeze only where it can't be picked out
+                                (c.state != State::Fleeing && !self.can_see(&p, &still, vis), false)
+                            }
+                        }
+                    };
+                    if freeze {
+                        if hidden && c.state == State::Fleeing {
+                            self.probe.psit_hid += 1;
+                        }
                         frozen = true;
                         if c.state != State::Freezing {
                             c.sleep_t = 0.0;
@@ -3726,6 +3843,7 @@ impl World {
                         }
                     }
                     (Nerve::Flee, _) => {
+                        let was_fleeing = c.state == State::Fleeing;
                         c.state = State::Fleeing;
                         c.fx = tx;
                         c.fy = ty;
@@ -3739,6 +3857,8 @@ impl World {
                             let (dx, dy) = (px - c.x, py - c.y);
                             px = c.x + dx * a.cos() - dy * a.sin();
                             py = c.y + dx * a.sin() + dy * a.cos();
+                            // ...and then makes for the undergrowth, cutting aside when caught up with
+                            (px, py) = self.psit_escape(&c, pred, tx, ty, px, py, !was_fleeing, dt);
                         } else if let Some(gi) = group {
                             // run with the herd, not alone (the cleverer, the more it keeps with the others:
                             // a lone runner is the easy catch)
@@ -6066,7 +6186,14 @@ impl World {
         let mut ok = match c.sp {
             // T. rex take any plant-eater; a Brachiosaurus when it is young, weak, cut off from its pod,
             // or the rex is hungry and bold
-            TREX => (o.def().diet == Diet::Herb && (o.sp != BRACH || o.growth() < 0.72 || o.health < o.max_health() * 0.7 || self.brach_isolated(o) || (c.hunger < 35.0 && agg >= 6.0))) || (o.sp == OVI && c.hunger < 32.0) || (o.sp == TROO && c.hunger < 40.0),
+            // (a Psittacosaurus is a mouthful hardly worth a grown rex's chase while they are scarce: it
+            // goes after one then only when hungry, as it does Troodon; while they are plentiful - more
+            // than twice their minimum - they are met so often they are worth taking (predators switch to
+            // whatever prey is common, which spares a dwindling one). A young rex, still quick and small,
+            // takes them readily: young tyrannosaurs hunted small game their parents passed over.)
+            TREX => (o.def().diet == Diet::Herb
+                && (o.sp != PSIT || c.hunger < 40.0 || c.growth() < 0.5 || self.counts[PSIT] > SPECIES[PSIT].min_pop * 2)
+                && (o.sp != BRACH || o.growth() < 0.72 || o.health < o.max_health() * 0.7 || self.brach_isolated(o) || (c.hunger < 35.0 && agg >= 6.0))) || (o.sp == OVI && c.hunger < 32.0) || (o.sp == TROO && c.hunger < 40.0),
             // packs take on anything: a pack hunt brings down adult Brachiosaurus and Ankylosaurus too
             DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT) || (matches!(o.sp, ANKY | BRACH) && (o.growth() < 0.65 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))),
             // Baryonyx: anything clearly smaller than itself that isn't a hunter
@@ -6478,6 +6605,9 @@ impl World {
         if c.target_id != Some(tid) {
             if !prey.is_carn() {
                 self.probe.targeted_int[(prey.stat(INT).round() as usize).min(10)] += 1;
+            }
+            if prey.sp == PSIT {
+                self.probe.psit_hunted[c.sp] += 1;
             }
             c.committed_to = None;
             c.last_seen_x = prey.x;
