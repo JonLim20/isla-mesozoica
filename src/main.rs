@@ -918,6 +918,50 @@ fn soak(days: u32) {
     with_cores(|| soak_inner(days))
 }
 
+/// `--terrain-stats <n>`: the reference island and n random ones side by side - land area, biomes,
+/// fresh water and the resources set out on them - so the generator's spread can be checked.
+fn terrain_stats(n: u32) {
+    let row = |label: String, w: &World| {
+        let t = &w.terrain;
+        let cells = (GRID_W * GRID_H) as f32;
+        let land = t.biome.iter().filter(|&&b| b != Biome::Ocean).count() as f32;
+        let pct = |b: Biome| t.biome.iter().filter(|&&x| x == b).count() as f32 / land.max(1.0) * 100.0;
+        let wc = |k: Water| t.water.iter().filter(|&&x| x == k).count();
+        let kind = |k: u8| w.plants.iter().filter(|p| p.kind == k).count();
+        println!(
+            "{:<10} land {:5.1}% | coast {:4.1} plains {:4.1} jungle {:4.1} water {:4.1} high {:4.1} (% of land) | river {:5} lake {:5} pond {:4} ({:2} ponds) drink {:4} | fish {:4} crab {:4} trees {:4} rocks {:4}",
+            label,
+            land / cells * 100.0,
+            pct(Biome::Coast),
+            pct(Biome::Plains),
+            pct(Biome::Jungle),
+            pct(Biome::River),
+            pct(Biome::Highlands),
+            wc(Water::River),
+            wc(Water::Lake),
+            wc(Water::Seasonal),
+            t.ponds.len(),
+            t.water_points.len(),
+            kind(sim::FISH),
+            kind(sim::CRAB),
+            w.trees.len(),
+            w.rocks.len()
+        );
+    };
+    let (q, rv, lk, pd, js) = terrain::reference_measures(20261217);
+    let qs: Vec<String> = q.iter().map(|v| format!("{:.5}", v)).collect();
+    std::fs::write("ref_elev_q.measured", format!("[{}]\n", qs.join(", "))).ok();
+    println!("reference (classic, seed 20261217): river {} lake {} pond {} cells, jungle share of lowland {:.4}; heights written to ref_elev_q.measured", rv, lk, pd, js);
+    row("reference".into(), &World::new_on(Terrain::generate_classic(20261217), 20261217));
+    let t0 = crate::clock::Instant::now();
+    let _ = Terrain::generate_natural(1);
+    println!("(a natural island generates in {:.2} s)", t0.elapsed().as_secs_f32());
+    for s in 1..=n {
+        let seed = s.wrapping_mul(2_654_435_761) ^ 0x5eed;
+        row(format!("seed {}", seed % 100000), &World::new(seed));
+    }
+}
+
 fn soak_inner(days: u32) {
     // ISLA_SEED=<n> starts a different island (for testing balance across several)
     let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
@@ -1094,6 +1138,14 @@ fn soak_inner(days: u32) {
         "places of danger learned by plant-eaters: {} attacked there, {} saw an attack, {} heard their herd's alarm; herds that moved off feared ground {}; bites on Dryosaurus/Psittacosaurus inside a place they feared {} of {}",
         w.probe.danger_attacked, w.probe.danger_seen, w.probe.danger_heard, w.probe.fear_moves, w.probe.bites_feared, w.probe.bites_small
     );
+    println!(
+        "Psittacosaurus escapes: {:.0} s cutting aside from a hunter at their heels, {} dashes for the undergrowth, {} went to ground out of a pursuer's sight",
+        w.probe.psit_jinks, w.probe.psit_dashes, w.probe.psit_hid
+    );
+    println!(
+        "Psittacosaurus hunted / killed by: {}",
+        (0..NSP).filter(|&k| w.probe.psit_hunted[k] > 0).map(|k| format!("{} {}/{}", &SPECIES[k].name[..4], w.probe.psit_hunted[k], w.history.kills[k][PSIT])).collect::<Vec<_>>().join("  ")
+    );
     for v in 0..NSP {
         let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", &SPECIES[k].name[..4], w.history.kills[k][v])).collect();
         if !by.is_empty() {
@@ -1148,6 +1200,18 @@ fn main() {
             }
             "--soak" if i + 1 < args.len() => {
                 soak(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--terrain-png" if i + 2 < args.len() => {
+                // a picture of the island for a seed, as the map draws its ground (no window needed)
+                let seed: u32 = args[i + 1].parse().unwrap_or(1);
+                let t = if std::env::var("ISLA_TERRAIN").map_or(false, |v| v == "classic") { Terrain::generate_classic(seed) } else { Terrain::generate_natural(seed) };
+                let (w, h, buf) = t.render_rgba();
+                Image { bytes: buf, width: w as u16, height: h as u16 }.export_png(&args[i + 2]);
+                return;
+            }
+            "--terrain-stats" if i + 1 < args.len() => {
+                terrain_stats(args[i + 1].parse().unwrap_or(10));
                 return;
             }
             "--self-test" if i + 1 < args.len() => {

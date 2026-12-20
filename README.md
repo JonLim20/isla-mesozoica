@@ -27,6 +27,11 @@ builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=histor
 Rain ponds fill now and then and dry up over about 20 days (`ISLA_POND=1` with `--screenshot` shows one).
 `ISLA_DT=<seconds>` runs `--soak` at a smaller step (the window steps at its frame time); the soak report
 includes path straightness by activity.
+Every new island (each start, F5) has its own shape but the reference island's land area and roughly its
+proportions of biomes, water and resources (see MECHANICS.md). `--terrain-stats <n>` compares n islands with
+the reference, `--terrain-png <seed> file.png` draws one, and `ISLA_TERRAIN=classic` uses the earlier
+generator (whose seed-20261217 island is the reference; the balance tests in MECHANICS.md before this were
+run on classic islands).
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).

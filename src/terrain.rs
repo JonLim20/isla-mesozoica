@@ -98,71 +98,476 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 const N8: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
+/// The reference island the natural generator is calibrated to: the classic generator's island for
+/// seed 20261217 (the one the tests and screenshots use). Elevation quantiles of the whole map after
+/// smoothing (257 points, lowest to highest) - matching them gives a new island the same land area,
+/// beaches (elevation < 0.232) and highlands (> 0.56) - and its fresh water and woodland.
+/// (Measured with `--terrain-stats`; regenerate if the classic generator ever changes.)
+const REF_ELEV_Q: [f32; 257] = include!("ref_elev_q.in");
+/// Fresh-water cells on the reference island: river, lake and seasonal pond.
+const REF_RIVER_CELLS: usize = 3598;
+const REF_LAKE_CELLS: usize = 556;
+const REF_POND_CELLS: usize = 82;
+/// Share of the lowland (neither beach, highland nor water) that is jungle on the reference island.
+const REF_JUNGLE_SHARE: f32 = 0.5740;
+
+/// The classic island's height quantiles for `seed` (257 points), as REF_ELEV_Q stores them for the
+/// reference, plus that island's river, lake and pond cells and the jungle share of its lowland.
+pub fn reference_measures(seed: u32) -> (Vec<f32>, usize, usize, usize, f32) {
+    let mut rng = Rng::new(seed as u64 + 17);
+    let mut e = classic_elevation(seed, &mut rng);
+    e.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+    let q: Vec<f32> = (0..257).map(|k| e[((k as f32 / 256.0) * (e.len() - 1) as f32).round() as usize]).collect();
+    let t = Terrain::generate_classic(seed);
+    let count = |k: Water| t.water.iter().filter(|&&x| x == k).count();
+    let low = t.biome.iter().filter(|&&b| matches!(b, Biome::Plains | Biome::Jungle)).count();
+    let jungle = t.biome.iter().filter(|&&b| b == Biome::Jungle).count();
+    (q, count(Water::River), count(Water::Lake), count(Water::Seasonal), jungle as f32 / low.max(1) as f32)
+}
+
+/// Elevation of the classic island before ponds are carved (warped radial landmass, ridges, cones,
+/// one blur pass, sea round the border).
+fn classic_elevation(seed: u32, rng: &mut Rng) -> Vec<f32> {
+    let n = GRID_W * GRID_H;
+    let mut elev = vec![0.0f32; n];
+
+    // A few volcanic cones placed at random inland spots (not fixed positions).
+    let mut cones: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for _ in 0..(2 + rng.below(2)) {
+        let cu = rng.range(-0.55, 0.55);
+        let cv = rng.range(-0.5, 0.5);
+        cones.push((cu, cv, rng.range(0.09, 0.15), rng.range(0.22, 0.34)));
+    }
+
+    for gy in 0..GRID_H {
+        for gx in 0..GRID_W {
+            let u = (gx as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
+            let v = (gy as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
+            let s = seed;
+            let wx = u + 0.30 * fbm(u * 1.3 + 5.2, v * 1.3 + 1.3, s + 1, 4);
+            let wy = v + 0.30 * fbm(u * 1.3 + 9.1, v * 1.3 + 7.7, s + 2, 4);
+            let d = (wx * wx + wy * wy).sqrt();
+            let coast_noise = fbm(wx * 2.6, wy * 2.6, s + 3, 5) * 0.20;
+            let dd = d + coast_noise;
+            let mask = 1.0 - smoothstep(0.50, 1.02, dd);
+            let inland = smoothstep(0.15, 0.62, 1.0 - dd);
+            let hills = fbm(wx * 3.1, wy * 3.1, s + 4, 6) * 0.5 + 0.5;
+            let ridge = ridged(wx * 2.3 + 3.0, wy * 2.3 - 1.7, s + 5, 5);
+            let region = smoothstep(-0.15, 0.45, fbm(wx * 1.15 + 2.0, wy * 1.15, s + 6, 3));
+            let mountain = ridge.powf(1.7) * inland * region;
+            let mut e = 0.07 + mask * 0.19 + mask * hills * 0.17 + mountain * 0.48;
+            for &(cu, cv, r, h) in &cones {
+                let rr = ((u - cu).powi(2) + (v - cv).powi(2) * 0.6).sqrt();
+                e += h * (-(rr / r).powi(2)).exp() * inland;
+            }
+            // gentle seafloor texture
+            e += fbm(u * 6.0, v * 6.0, s + 9, 3) * 0.012;
+            elev[gy * GRID_W + gx] = e.clamp(0.0, 1.0);
+        }
+    }
+    soften_and_border(&mut elev);
+    elev
+}
+
+/// One blur pass (natural rounded hills, no grid artefacts), then sea round the map border.
+fn soften_and_border(elev: &mut Vec<f32>) {
+    let mut blurred = elev.clone();
+    for gy in 1..GRID_H - 1 {
+        for gx in 1..GRID_W - 1 {
+            let i = gy * GRID_W + gx;
+            let mut s = elev[i] * 4.0;
+            for &(dx, dy) in &N8 {
+                let j = ((gy as i32 + dy) as usize) * GRID_W + (gx as i32 + dx) as usize;
+                s += elev[j];
+            }
+            blurred[i] = elev[i] * 0.4 + (s / 12.0) * 0.6;
+        }
+    }
+    *elev = blurred;
+    for gy in 0..GRID_H {
+        for gx in 0..GRID_W {
+            let edge = gx.min(GRID_W - 1 - gx).min(gy).min(GRID_H - 1 - gy) as f32;
+            if edge < 6.0 {
+                let i = gy * GRID_W + gx;
+                elev[i] = elev[i].min(0.05 + edge * 0.02);
+            }
+        }
+    }
+}
+
+/// Elevation of a natural island: a different shape for every seed - turned any way, longer or
+/// rounder, off-centre, sometimes with one or two lobes (peninsulas, a second massif) - with ridged
+/// mountain chains, volcanic cones on land, and its shores fading out before the map's edge.
+fn natural_elevation(seed: u32, rng: &mut Rng) -> Vec<f32> {
+    use std::f32::consts::TAU;
+    let n = GRID_W * GRID_H;
+    let s = seed;
+    let rot = rng.range(0.0, TAU);
+    let (cr, sr) = (rot.cos(), rot.sin());
+    let stretch = rng.range(0.84, 1.2);
+    let (ox, oy) = (rng.range(-0.10, 0.10), rng.range(-0.08, 0.08));
+    let warp = rng.range(0.22, 0.40);
+    let coast_amp = rng.range(0.15, 0.27);
+    let wiggle = rng.range(2.0, 3.4);
+    let lobes: Vec<(f32, f32, f32)> = (0..rng.below(3))
+        .map(|_| {
+            let a = rng.range(0.0, TAU);
+            let r = rng.range(0.35, 0.60);
+            (ox + a.cos() * r, oy + a.sin() * r * 0.85, rng.range(0.50, 0.78))
+        })
+        .collect();
+    let ridge_freq = rng.range(1.8, 2.8);
+    let relief = rng.range(0.85, 1.15);
+    // the landmass: distance from the centre in the island's own (turned, stretched) frame, softly joined
+    // to its lobes, with a warped, noisy coast
+    let mut dds = vec![0.0f32; n];
+    let mut rims = vec![0.0f32; n];
+    let mut warped = vec![(0.0f32, 0.0f32); n];
+    for gy in 0..GRID_H {
+        for gx in 0..GRID_W {
+            let i = gy * GRID_W + gx;
+            let u = (gx as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
+            let v = (gy as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
+            let dwx = warp * fbm(u * 1.3 + 5.2, v * 1.3 + 1.3, s + 1, 4);
+            let dwy = warp * fbm(u * 1.3 + 9.1, v * 1.3 + 7.7, s + 2, 4);
+            let (pu, pv) = (u - ox + dwx, v - oy + dwy);
+            let ru = (pu * cr + pv * sr) / stretch;
+            let rv = (-pu * sr + pv * cr) * stretch;
+            let mut d = (ru * ru + rv * rv).sqrt();
+            for &(lx, ly, ls) in &lobes {
+                let dl = ((u - lx + dwx).powi(2) + (v - ly + dwy).powi(2)).sqrt() / ls;
+                // smooth union: no seam where a lobe meets the main body
+                let k = 0.18;
+                let h = (0.5 + 0.5 * (dl - d) / k).clamp(0.0, 1.0);
+                d = dl + (d - dl) * h - k * h * (1.0 - h);
+            }
+            let (wx, wy) = (u + dwx, v + dwy);
+            dds[i] = d + fbm(wx * wiggle, wy * wiggle, s + 3, 5) * coast_amp;
+            // shores fade out well before the edge of the map, along a rounded, ragged line, so no
+            // coast is cut straight along it
+            rims[i] = 1.0 - (u.abs().powi(4) + v.abs().powi(4)).powf(0.25) + fbm(u * 2.6 + 11.0, v * 2.6, s + 7, 4) * 0.11;
+            warped[i] = (wx, wy);
+        }
+    }
+    // size the shape so its own coastline (where dd is 0.76) encloses about the reference's land, so the
+    // coast follows the shape rather than the fade at the map's edge
+    let scale = {
+        let mut sorted = dds.clone();
+        let k = (0.46 * n as f32) as usize;
+        let (_, q, _) = sorted.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+        0.76 / q.max(0.05)
+    };
+    let mut mask = vec![0.0f32; n];
+    let mut inland = vec![0.0f32; n];
+    for i in 0..n {
+        let dd = dds[i] * scale;
+        let edge = smoothstep(0.0, 0.30, rims[i]);
+        mask[i] = (1.0 - smoothstep(0.50, 1.02, dd)) * edge;
+        inland[i] = smoothstep(0.15, 0.62, 1.0 - dd) * edge;
+    }
+    // volcanic cones, set on solid land
+    let mut cones: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let want = 2 + rng.below(2);
+    let mut tries = 0;
+    while cones.len() < want && tries < 2000 {
+        tries += 1;
+        let i = rng.below(n);
+        if inland[i] < 0.6 {
+            continue;
+        }
+        let u = ((i % GRID_W) as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
+        let v = ((i / GRID_W) as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
+        if cones.iter().any(|c| (c.0 - u).hypot(c.1 - v) < 0.35) {
+            continue;
+        }
+        cones.push((u, v, rng.range(0.09, 0.15), rng.range(0.22, 0.34)));
+    }
+    let mut elev = vec![0.0f32; n];
+    for gy in 0..GRID_H {
+        for gx in 0..GRID_W {
+            let i = gy * GRID_W + gx;
+            let u = (gx as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
+            let v = (gy as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
+            let (wx, wy) = warped[i];
+            let hills = fbm(wx * 3.1, wy * 3.1, s + 4, 6) * 0.5 + 0.5;
+            let ridge = ridged(wx * ridge_freq + 3.0, wy * ridge_freq - 1.7, s + 5, 5);
+            let region = smoothstep(-0.15, 0.45, fbm(wx * 1.15 + 2.0, wy * 1.15, s + 6, 3));
+            let mountain = ridge.powf(1.7) * inland[i] * region * relief;
+            let mut e = 0.07 + mask[i] * 0.19 + mask[i] * hills * 0.17 + mountain * 0.48;
+            for &(cu, cv, r, h) in &cones {
+                let rr = ((u - cu).powi(2) + (v - cv).powi(2) * 0.6).sqrt();
+                e += h * (-(rr / r).powi(2)).exp() * inland[i];
+            }
+            e += fbm(u * 6.0, v * 6.0, s + 9, 3) * 0.012;
+            elev[i] = e.clamp(0.0, 1.0);
+        }
+    }
+    soften_and_border(&mut elev);
+    elev
+}
+
+/// Give `elev` exactly the reference island's distribution of heights, keeping its own order (what is
+/// higher stays higher), so its land area, beaches and highlands match the reference.
+fn match_heights(elev: &mut [f32]) {
+    let n = elev.len();
+    let mut idx: Vec<u32> = (0..n as u32).collect();
+    idx.sort_unstable_by(|&a, &b| elev[a as usize].partial_cmp(&elev[b as usize]).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
+    let m = REF_ELEV_Q.len() - 1;
+    for (rank, &i) in idx.iter().enumerate() {
+        let t = rank as f32 / (n - 1) as f32 * m as f32;
+        let k = (t as usize).min(m - 1);
+        let f = t - k as f32;
+        elev[i as usize] = REF_ELEV_Q[k] + (REF_ELEV_Q[k + 1] - REF_ELEV_Q[k]) * f;
+    }
+}
+
+/// Land cells (as a component id per cell, usize::MAX for sea) joined edge to edge, and each one's size.
+fn land_components(elev: &[f32]) -> (Vec<usize>, Vec<usize>) {
+    let n = GRID_W * GRID_H;
+    let mut comp = vec![usize::MAX; n];
+    let mut sizes = Vec::new();
+    for s0 in 0..n {
+        if elev[s0] < SEA_LEVEL || comp[s0] != usize::MAX {
+            continue;
+        }
+        let id = sizes.len();
+        let mut size = 0;
+        let mut stack = vec![s0];
+        comp[s0] = id;
+        while let Some(c) = stack.pop() {
+            size += 1;
+            let (gx, gy) = ((c % GRID_W) as i32, (c / GRID_W) as i32);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (x, y) = (gx + dx, gy + dy);
+                if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                    continue;
+                }
+                let j = y as usize * GRID_W + x as usize;
+                if elev[j] >= SEA_LEVEL && comp[j] == usize::MAX {
+                    comp[j] = id;
+                    stack.push(j);
+                }
+            }
+        }
+        sizes.push(size);
+    }
+    (comp, sizes)
+}
+
+/// Priority-flood: fill depressions, find each cell's downhill receiver. Returns the filled heights,
+/// receivers and the order cells were reached in (sea first, then uphill).
+fn flood(elev: &[f32]) -> (Vec<f32>, Vec<usize>, Vec<usize>) {
+    let n = GRID_W * GRID_H;
+    let mut filled = elev.to_vec();
+    let mut visited = vec![false; n];
+    let mut receiver = vec![usize::MAX; n];
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    let mut heap = BinaryHeap::new();
+    for i in 0..n {
+        if elev[i] < SEA_LEVEL {
+            visited[i] = true;
+            heap.push(Item(elev[i], i));
+        }
+    }
+    while let Some(Item(h, i)) = heap.pop() {
+        order.push(i);
+        let gx = (i % GRID_W) as i32;
+        let gy = (i / GRID_W) as i32;
+        for &(dx, dy) in &N8 {
+            let x = gx + dx;
+            let y = gy + dy;
+            if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                continue;
+            }
+            let j = y as usize * GRID_W + x as usize;
+            if visited[j] {
+                continue;
+            }
+            visited[j] = true;
+            filled[j] = elev[j].max(h + 1e-5);
+            receiver[j] = i;
+            heap.push(Item(filled[j], j));
+        }
+    }
+    (filled, receiver, order)
+}
+
+/// Rain on the land (wetter on the windward side, `windward` 0..1, and in noisy rain belts), run down
+/// to the sea along the receivers: each cell's flow is the rain gathered above it.
+fn rain_flow(elev: &[f32], receiver: &[usize], order: &[usize], seed: u32, windward: &dyn Fn(usize) -> f32) -> Vec<f32> {
+    let n = GRID_W * GRID_H;
+    let mut flow = vec![0.0f32; n];
+    for i in 0..n {
+        if elev[i] >= SEA_LEVEL {
+            let gx = (i % GRID_W) as f32;
+            let gy = (i / GRID_W) as f32;
+            let r = fbm(gx * 0.02, gy * 0.02, seed + 21, 3) * 0.5 + 0.5;
+            flow[i] = 0.6 + r + windward(i) * 0.4;
+        }
+    }
+    for &i in order.iter().rev() {
+        let r = receiver[i];
+        if r != usize::MAX && elev[i] >= SEA_LEVEL {
+            flow[r] += flow[i];
+        }
+    }
+    flow
+}
+
+/// Lakes where a filled hollow is deeper than `depth_t`.
+fn mark_lakes(elev: &[f32], filled: &[f32], water: &mut [Water], depth_t: f32) {
+    for i in 0..elev.len() {
+        if elev[i] >= SEA_LEVEL && filled[i] - elev[i] > depth_t {
+            water[i] = Water::Lake;
+        }
+    }
+}
+
+/// Rivers wherever more than `t` cells' worth of rain has gathered (wider past 4.7x and 17.6x that).
+fn mark_rivers(elev: &[f32], flow: &[f32], water: &mut [Water], t: f32) {
+    for i in 0..elev.len() {
+        if elev[i] < SEA_LEVEL || flow[i] < t {
+            continue;
+        }
+        let width = if flow[i] > t * (6000.0 / 340.0) {
+            2
+        } else if flow[i] > t * (1600.0 / 340.0) {
+            1
+        } else {
+            0
+        };
+        let gx = (i % GRID_W) as i32;
+        let gy = (i / GRID_W) as i32;
+        for dy in -width..=width {
+            for dx in -width..=width {
+                if dx * dx + dy * dy > width * width + 1 {
+                    continue;
+                }
+                let x = gx + dx;
+                let y = gy + dy;
+                if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                    continue;
+                }
+                let j = y as usize * GRID_W + x as usize;
+                if elev[j] >= SEA_LEVEL && water[j] == Water::None {
+                    water[j] = Water::River;
+                }
+            }
+        }
+    }
+}
+
+/// Remove tiny lakes (puddles under 4 cells) by turning them into marsh land.
+fn remove_puddles(water: &mut [Water]) {
+    let n = water.len();
+    let mut seen = vec![false; n];
+    for i in 0..n {
+        if water[i] != Water::Lake || seen[i] {
+            continue;
+        }
+        let mut stack = vec![i];
+        let mut comp = vec![];
+        seen[i] = true;
+        while let Some(c) = stack.pop() {
+            comp.push(c);
+            let gx = (c % GRID_W) as i32;
+            let gy = (c / GRID_W) as i32;
+            for &(dx, dy) in &N8 {
+                let x = gx + dx;
+                let y = gy + dy;
+                if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                    continue;
+                }
+                let j = y as usize * GRID_W + x as usize;
+                if !seen[j] && water[j] == Water::Lake {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        if comp.len() < 4 {
+            for c in comp {
+                water[c] = Water::None;
+            }
+        }
+    }
+}
+
+/// Fill each pond's basin with seasonal water.
+fn mark_ponds(elev: &[f32], water: &mut [Water], ponds: &[Pond]) {
+    for p in ponds {
+        let gx = (p.x / CELL_SIZE) as i32;
+        let gy = (p.y / CELL_SIZE) as i32;
+        let r = (p.r / CELL_SIZE) as i32 + 1;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let d = ((dx * dx + dy * dy) as f32).sqrt() * CELL_SIZE;
+                if d > p.r {
+                    continue;
+                }
+                let j = (gy + dy) as usize * GRID_W + (gx + dx) as usize;
+                if water[j] == Water::None && elev[j] >= SEA_LEVEL {
+                    water[j] = Water::Seasonal;
+                }
+            }
+        }
+    }
+}
+
+/// Whether a pond's hollow (with 3 cells to spare) is clear of rivers, lakes and the sea.
+fn pond_clear(elev: &[f32], water: &[Water], p: &Pond) -> bool {
+    let gx = (p.x / CELL_SIZE) as i32;
+    let gy = (p.y / CELL_SIZE) as i32;
+    let r = (p.r / CELL_SIZE) as i32 + 3;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let (x, y) = (gx + dx, gy + dy);
+            if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                return false;
+            }
+            let j = y as usize * GRID_W + x as usize;
+            if matches!(water[j], Water::River | Water::Lake) || elev[j] < SEA_LEVEL + 0.01 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Carve a pond's shallow hollow.
+fn carve_pond(elev: &mut [f32], gx: usize, gy: usize, r: f32) {
+    let ri = r.ceil() as i32 + 2;
+    for dy in -ri..=ri {
+        for dx in -ri..=ri {
+            let cx = gx as i32 + dx;
+            let cy = gy as i32 + dy;
+            let dist = ((dx * dx + dy * dy) as f32).sqrt();
+            let j = cy as usize * GRID_W + cx as usize;
+            let dent = 0.018 * (1.0 - (dist / (r + 2.0)).min(1.0));
+            elev[j] -= dent;
+        }
+    }
+}
+
 impl Terrain {
+    /// A new island. The natural generator (the default) shapes a different island for every seed and
+    /// calibrates it to the reference island's land area, biome shares, fresh water and ponds;
+    /// `ISLA_TERRAIN=classic` (desktop) uses the earlier generator, whose seed-20261217 island is that
+    /// reference.
     pub fn generate(seed: u32) -> Terrain {
+        if std::env::var("ISLA_TERRAIN").map_or(false, |v| v == "classic") {
+            Terrain::generate_classic(seed)
+        } else {
+            Terrain::generate_natural(seed)
+        }
+    }
+
+    /// The earlier generator: one warped round landmass, rain from the east, fixed thresholds, so land,
+    /// highlands, lakes and ponds vary a good deal from island to island.
+    pub fn generate_classic(seed: u32) -> Terrain {
         let n = GRID_W * GRID_H;
         let mut rng = Rng::new(seed as u64 + 17);
-        let mut elev = vec![0.0f32; n];
-
-        // A few volcanic cones placed at random inland spots (not fixed positions).
-        let mut cones: Vec<(f32, f32, f32, f32)> = Vec::new();
-        for _ in 0..(2 + rng.below(2)) {
-            let cu = rng.range(-0.55, 0.55);
-            let cv = rng.range(-0.5, 0.5);
-            cones.push((cu, cv, rng.range(0.09, 0.15), rng.range(0.22, 0.34)));
-        }
-
-        for gy in 0..GRID_H {
-            for gx in 0..GRID_W {
-                let u = (gx as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
-                let v = (gy as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
-                let s = seed;
-                let wx = u + 0.30 * fbm(u * 1.3 + 5.2, v * 1.3 + 1.3, s + 1, 4);
-                let wy = v + 0.30 * fbm(u * 1.3 + 9.1, v * 1.3 + 7.7, s + 2, 4);
-                let d = (wx * wx + wy * wy).sqrt();
-                let coast_noise = fbm(wx * 2.6, wy * 2.6, s + 3, 5) * 0.20;
-                let dd = d + coast_noise;
-                let mask = 1.0 - smoothstep(0.50, 1.02, dd);
-                let inland = smoothstep(0.15, 0.62, 1.0 - dd);
-                let hills = fbm(wx * 3.1, wy * 3.1, s + 4, 6) * 0.5 + 0.5;
-                let ridge = ridged(wx * 2.3 + 3.0, wy * 2.3 - 1.7, s + 5, 5);
-                let region = smoothstep(-0.15, 0.45, fbm(wx * 1.15 + 2.0, wy * 1.15, s + 6, 3));
-                let mountain = ridge.powf(1.7) * inland * region;
-                let mut e = 0.07 + mask * 0.19 + mask * hills * 0.17 + mountain * 0.48;
-                for &(cu, cv, r, h) in &cones {
-                    let rr = ((u - cu).powi(2) + (v - cv).powi(2) * 0.6).sqrt();
-                    e += h * (-(rr / r).powi(2)).exp() * inland;
-                }
-                // gentle seafloor texture
-                e += fbm(u * 6.0, v * 6.0, s + 9, 3) * 0.012;
-                elev[gy * GRID_W + gx] = e.clamp(0.0, 1.0);
-            }
-        }
-
-        // Soften with one blur pass (natural rounded hills, no grid artefacts).
-        let mut blurred = elev.clone();
-        for gy in 1..GRID_H - 1 {
-            for gx in 1..GRID_W - 1 {
-                let i = gy * GRID_W + gx;
-                let mut s = elev[i] * 4.0;
-                for &(dx, dy) in &N8 {
-                    let j = ((gy as i32 + dy) as usize) * GRID_W + (gx as i32 + dx) as usize;
-                    s += elev[j];
-                }
-                blurred[i] = elev[i] * 0.4 + (s / 12.0) * 0.6;
-            }
-        }
-        elev = blurred;
-        // Force the map border to be sea.
-        for gy in 0..GRID_H {
-            for gx in 0..GRID_W {
-                let edge = gx.min(GRID_W - 1 - gx).min(gy).min(GRID_H - 1 - gy) as f32;
-                if edge < 6.0 {
-                    let i = gy * GRID_W + gx;
-                    elev[i] = elev[i].min(0.05 + edge * 0.02);
-                }
-            }
-        }
+        let mut elev = classic_elevation(seed, &mut rng);
 
         // Seasonal ponds: shallow hollows carved in lowland plains.
         let mut ponds = Vec::new();
@@ -182,184 +587,148 @@ impl Terrain {
             }
             let r = rng.range(2.6, 4.2);
             ponds.push(Pond { x, y, r: r * CELL_SIZE });
-            let ri = r.ceil() as i32 + 2;
-            for dy in -ri..=ri {
-                for dx in -ri..=ri {
-                    let cx = gx as i32 + dx;
-                    let cy = gy as i32 + dy;
-                    let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                    let j = cy as usize * GRID_W + cx as usize;
-                    let dent = 0.018 * (1.0 - (dist / (r + 2.0)).min(1.0));
-                    elev[j] -= dent;
-                }
-            }
+            carve_pond(&mut elev, gx, gy, r);
         }
 
-        // Priority-flood: fill depressions, find each cell's downhill receiver.
-        let mut filled = elev.clone();
-        let mut visited = vec![false; n];
-        let mut receiver = vec![usize::MAX; n];
-        let mut order: Vec<usize> = Vec::with_capacity(n);
-        let mut heap = BinaryHeap::new();
-        for i in 0..n {
-            if elev[i] < SEA_LEVEL {
-                visited[i] = true;
-                heap.push(Item(elev[i], i));
-            }
-        }
-        while let Some(Item(h, i)) = heap.pop() {
-            order.push(i);
-            let gx = (i % GRID_W) as i32;
-            let gy = (i / GRID_W) as i32;
-            for &(dx, dy) in &N8 {
-                let x = gx + dx;
-                let y = gy + dy;
-                if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
-                    continue;
-                }
-                let j = y as usize * GRID_W + x as usize;
-                if visited[j] {
-                    continue;
-                }
-                visited[j] = true;
-                filled[j] = elev[j].max(h + 1e-5);
-                receiver[j] = i;
-                heap.push(Item(filled[j], j));
-            }
-        }
-
-        // Rain: wetter on the windward (east) side and in noisy rain belts.
-        let mut flow = vec![0.0f32; n];
-        for i in 0..n {
-            if elev[i] >= SEA_LEVEL {
-                let gx = (i % GRID_W) as f32;
-                let gy = (i / GRID_W) as f32;
-                let r = fbm(gx * 0.02, gy * 0.02, seed + 21, 3) * 0.5 + 0.5;
-                flow[i] = 0.6 + r + gx / GRID_W as f32 * 0.4;
-            }
-        }
-        for &i in order.iter().rev() {
-            let r = receiver[i];
-            if r != usize::MAX && elev[i] >= SEA_LEVEL {
-                flow[r] += flow[i];
-            }
-        }
-
+        let (filled, receiver, order) = flood(&elev);
+        let flow = rain_flow(&elev, &receiver, &order, seed, &|i| (i % GRID_W) as f32 / GRID_W as f32);
         // Water: rivers from drainage, lakes where depressions are deep enough.
         let mut water = vec![Water::None; n];
-        let river_t = 340.0;
-        for i in 0..n {
-            if elev[i] < SEA_LEVEL {
-                continue;
-            }
-            let depth = filled[i] - elev[i];
-            if depth > 0.010 {
-                water[i] = Water::Lake;
-            }
-        }
-        for i in 0..n {
-            if elev[i] < SEA_LEVEL || flow[i] < river_t {
-                continue;
-            }
-            let width = if flow[i] > 6000.0 {
-                2
-            } else if flow[i] > 1600.0 {
-                1
-            } else {
-                0
-            };
-            let gx = (i % GRID_W) as i32;
-            let gy = (i / GRID_W) as i32;
-            for dy in -width..=width {
-                for dx in -width..=width {
-                    if dx * dx + dy * dy > width * width + 1 {
-                        continue;
-                    }
-                    let x = gx + dx;
-                    let y = gy + dy;
-                    if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
-                        continue;
-                    }
-                    let j = y as usize * GRID_W + x as usize;
-                    if elev[j] >= SEA_LEVEL && water[j] == Water::None {
-                        water[j] = Water::River;
-                    }
-                }
-            }
-        }
-        // Remove tiny lakes (puddles under 4 cells) by turning them into marsh land.
-        {
-            let mut seen = vec![false; n];
-            for i in 0..n {
-                if water[i] != Water::Lake || seen[i] {
-                    continue;
-                }
-                let mut stack = vec![i];
-                let mut comp = vec![];
-                seen[i] = true;
-                while let Some(c) = stack.pop() {
-                    comp.push(c);
-                    let gx = (c % GRID_W) as i32;
-                    let gy = (c / GRID_W) as i32;
-                    for &(dx, dy) in &N8 {
-                        let x = gx + dx;
-                        let y = gy + dy;
-                        if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
-                            continue;
-                        }
-                        let j = y as usize * GRID_W + x as usize;
-                        if !seen[j] && water[j] == Water::Lake {
-                            seen[j] = true;
-                            stack.push(j);
-                        }
-                    }
-                }
-                if comp.len() < 4 {
-                    for c in comp {
-                        water[c] = Water::None;
-                    }
-                }
-            }
-        }
+        mark_lakes(&elev, &filled, &mut water, 0.010);
+        mark_rivers(&elev, &flow, &mut water, 340.0);
+        remove_puddles(&mut water);
         // A pond hollow that a river or lake has swallowed (or that sits by the sea) is no pond: it would
         // only draw as a ring of mud in open water, so it is dropped.
-        ponds.retain(|p: &Pond| {
-            let gx = (p.x / CELL_SIZE) as i32;
-            let gy = (p.y / CELL_SIZE) as i32;
-            let r = (p.r / CELL_SIZE) as i32 + 3;
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    let (x, y) = (gx + dx, gy + dy);
-                    if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
-                        return false;
-                    }
-                    let j = y as usize * GRID_W + x as usize;
-                    if matches!(water[j], Water::River | Water::Lake) || elev[j] < SEA_LEVEL + 0.01 {
-                        return false;
-                    }
+        ponds.retain(|p| pond_clear(&elev, &water, p));
+        // Seasonal ponds override (they dry out in dry spells).
+        mark_ponds(&elev, &mut water, &ponds);
+        Terrain::finish(elev, filled, flow, water, ponds, seed, &|i| (i % GRID_W) as f32 / GRID_W as f32, None)
+    }
+
+    /// The natural generator: a fresh island shape for every seed, rain from a random quarter, then
+    /// calibrated to the reference island - the same heights (so the same land area, beaches and
+    /// highlands), one landmass with no stray islets, rivers, lakes and seasonal ponds covering the same
+    /// ground, and the same share of jungle to plains. The plants, trees, boulders, fish and crabs set
+    /// out on it follow the biomes, so they come out in the same proportions too.
+    pub fn generate_natural(seed: u32) -> Terrain {
+        let n = GRID_W * GRID_H;
+        let mut rng = Rng::new(seed as u64 * 7 + 1013);
+        let mut elev = natural_elevation(seed, &mut rng);
+        // heights matched to the reference; stray islets are sunk and the heights matched again (the
+        // main island grows a little to make up the land), until there is a single landmass
+        for _ in 0..6 {
+            match_heights(&mut elev);
+            let (comp, sizes) = land_components(&elev);
+            let Some(main) = (0..sizes.len()).max_by_key(|&k| sizes[k]) else { break };
+            if sizes.len() <= 1 {
+                break;
+            }
+            for i in 0..n {
+                if comp[i] != usize::MAX && comp[i] != main {
+                    elev[i] *= 0.3;
                 }
             }
-            true
-        });
-        // Seasonal ponds override (they dry out in dry spells).
-        for p in &ponds {
-            let gx = (p.x / CELL_SIZE) as i32;
-            let gy = (p.y / CELL_SIZE) as i32;
-            let r = (p.r / CELL_SIZE) as i32 + 1;
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    let d = ((dx * dx + dy * dy) as f32).sqrt() * CELL_SIZE;
-                    if d > p.r {
-                        continue;
-                    }
-                    let j = (gy + dy) as usize * GRID_W + (gx + dx) as usize;
-                    if water[j] == Water::None && elev[j] >= SEA_LEVEL {
-                        water[j] = Water::Seasonal;
+        }
+        // whatever the last pass left over (a cell or two) goes under too
+        {
+            let (comp, sizes) = land_components(&elev);
+            if let Some(main) = (0..sizes.len()).max_by_key(|&k| sizes[k]) {
+                for i in 0..n {
+                    if comp[i] != usize::MAX && comp[i] != main {
+                        elev[i] = SEA_LEVEL - 0.005;
                     }
                 }
             }
         }
+        // the prevailing wind: rain falls heaviest on the windward side
+        let wind = rng.range(0.0, std::f32::consts::TAU);
+        let (wc, ws) = (wind.cos(), wind.sin());
+        let windward = move |i: usize| -> f32 {
+            let u = ((i % GRID_W) as f32 + 0.5) / GRID_W as f32 * 2.0 - 1.0;
+            let v = ((i / GRID_W) as f32 + 0.5) / GRID_H as f32 * 2.0 - 1.0;
+            (0.5 + (u * wc + v * ws) * 0.42).clamp(0.0, 1.0)
+        };
 
+        let (filled, receiver, order) = flood(&elev);
+        let flow = rain_flow(&elev, &receiver, &order, seed, &windward);
+        // Lakes: the hollow depth that floods as much ground as the reference's lakes (within natural
+        // bounds - a dry island keeps its few shallow lakes, a pitted one only its deepest)
+        let lakes_with = |t: f32| {
+            let mut w = vec![Water::None; n];
+            mark_lakes(&elev, &filled, &mut w, t);
+            remove_puddles(&mut w);
+            w
+        };
+        let count = |w: &[Water], k: Water| w.iter().filter(|&&x| x == k).count();
+        let (mut lo, mut hi) = (0.004f32, 0.12f32);
+        for _ in 0..18 {
+            let mid = (lo * hi).sqrt();
+            if count(&lakes_with(mid), Water::Lake) > REF_LAKE_CELLS {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let lake_t = if (count(&lakes_with(lo), Water::Lake) as i64 - REF_LAKE_CELLS as i64).abs() < (count(&lakes_with(hi), Water::Lake) as i64 - REF_LAKE_CELLS as i64).abs() { lo } else { hi };
+        let lakes = lakes_with(lake_t);
+        // Rivers: the gathering of rain that gives as much river as the reference's
+        let rivers_with = |t: f32| {
+            let mut w = lakes.clone();
+            mark_rivers(&elev, &flow, &mut w, t);
+            w
+        };
+        let (mut lo, mut hi) = (40.0f32, 8000.0f32);
+        for _ in 0..22 {
+            let mid = (lo * hi).sqrt();
+            if count(&rivers_with(mid), Water::River) > REF_RIVER_CELLS {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let river_t = if (count(&rivers_with(lo), Water::River) as i64 - REF_RIVER_CELLS as i64).abs() < (count(&rivers_with(hi), Water::River) as i64 - REF_RIVER_CELLS as i64).abs() { lo } else { hi };
+        let mut water = rivers_with(river_t);
+        if std::env::var("ISLA_TERRAIN_DEBUG").is_ok() {
+            println!("seed {}: lake depth {:.4}, river gathering {:.0}", seed, lake_t, river_t);
+        }
+        // Seasonal ponds: shallow hollows in the lowlands, clear of rivers, lakes and the sea, until they
+        // cover as much ground as the reference's
+        let mut ponds: Vec<Pond> = Vec::new();
+        let mut tries = 0;
+        let mut pond_cells = 0;
+        while pond_cells < REF_POND_CELLS && tries < 6000 {
+            tries += 1;
+            let gx = 20 + rng.below(GRID_W - 40);
+            let gy = 20 + rng.below(GRID_H - 40);
+            let e = elev[gy * GRID_W + gx];
+            if !(0.25..0.40).contains(&e) {
+                continue;
+            }
+            let x = gx as f32 * CELL_SIZE + 25.0;
+            let y = gy as f32 * CELL_SIZE + 25.0;
+            if ponds.iter().any(|p: &Pond| ((p.x - x).powi(2) + (p.y - y).powi(2)).sqrt() < 2400.0) {
+                continue;
+            }
+            // (the last one is made just big enough to make up the area)
+            let room = ((REF_POND_CELLS - pond_cells) as f32 / std::f32::consts::PI).sqrt();
+            let r = rng.range(2.6, 4.2).min(room.max(2.0));
+            let p = Pond { x, y, r: r * CELL_SIZE };
+            if !pond_clear(&elev, &water, &p) {
+                continue;
+            }
+            carve_pond(&mut elev, gx, gy, r);
+            mark_ponds(&elev, &mut water, std::slice::from_ref(&p));
+            pond_cells = count(&water, Water::Seasonal);
+            ponds.push(p);
+        }
+        Terrain::finish(elev, filled, flow, water, ponds, seed, &windward, Some(REF_JUNGLE_SHARE))
+    }
+
+    /// Shared last steps: water depth, moisture (from fresh water, noise and the windward side; shifted
+    /// to give `jungle_share` of the lowland as jungle when asked), biomes and drinking spots.
+    #[allow(clippy::too_many_arguments)]
+    fn finish(elev: Vec<f32>, filled: Vec<f32>, flow: Vec<f32>, water: Vec<Water>, ponds: Vec<Pond>, seed: u32, windward: &dyn Fn(usize) -> f32, jungle_share: Option<f32>) -> Terrain {
+        let n = GRID_W * GRID_H;
         // Bathymetry: rivers deepen with the water they carry, lakes with the hollow they fill.
         let mut depth = vec![0.0f32; n];
         for i in 0..n {
@@ -415,15 +784,31 @@ impl Terrain {
             }
         }
         let mut moisture = vec![0.0f32; n];
-        let mut biome = vec![Biome::Ocean; n];
         for i in 0..n {
             let gx = (i % GRID_W) as f32;
             let gy = (i / GRID_W) as f32;
-            let m = (fbm(gx * 0.028, gy * 0.028, seed + 333, 3) * 0.5 + 0.5) * 0.55
+            moisture[i] = (fbm(gx * 0.028, gy * 0.028, seed + 333, 3) * 0.5 + 0.5) * 0.55
                 + 0.45 * (-dist[i].min(60.0) / 13.0).exp()
-                + (gx / GRID_W as f32 - 0.5) * 0.12
+                + (windward(i) - 0.5) * 0.12
                 - (elev[i] - 0.4).max(0.0) * 0.5;
-            moisture[i] = m.clamp(0.0, 1.0);
+        }
+        let lowland = |i: usize| elev[i] >= 0.232 && elev[i] <= 0.56 && water[i] == Water::None;
+        let shift = match jungle_share {
+            Some(share) => {
+                let mut m: Vec<f32> = (0..n).filter(|&i| lowland(i)).map(|i| moisture[i].clamp(0.0, 1.0)).collect();
+                if m.is_empty() {
+                    0.0
+                } else {
+                    let k = (((1.0 - share) * m.len() as f32) as usize).min(m.len() - 1);
+                    let (_, q, _) = m.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                    0.5 - *q
+                }
+            }
+            None => 0.0,
+        };
+        let mut biome = vec![Biome::Ocean; n];
+        for i in 0..n {
+            moisture[i] = (moisture[i] + shift).clamp(0.0, 1.0);
             let e = elev[i];
             biome[i] = if e < SEA_LEVEL {
                 Biome::Ocean
