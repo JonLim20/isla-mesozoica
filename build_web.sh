@@ -2,7 +2,8 @@
 # Builds the browser version into web/ (index.html + mq_js_bundle.js + isla.wasm).
 # Needs the wasm target once:  rustup target add wasm32-unknown-unknown
 # If that target can't be installed but the rust-src component can, set ISLA_BUILD_STD=1 to build
-# Rust's standard library from source instead.
+# Rust's standard library from source instead. If neither can (static.rust-lang.org blocked, as in
+# Claude's cloud workspace), run tools/fetch_std_src.sh first: it fetches the source from GitHub.
 set -e
 cd "$(dirname "$0")"
 if [ -n "$ISLA_BUILD_STD" ]; then
