@@ -333,6 +333,10 @@ pub struct View {
     pub ui_menu: bool,
     /// When the whole interface was last hidden or shown (for the brief reminder of how to undo it).
     pub ui_hint_at: f64,
+    /// Phone view: the rest of the interface gives way to a collapsible species list with the
+    /// population (for small touch screens); `phone_list` is whether that list is open.
+    pub phone: bool,
+    pub phone_list: bool,
 }
 
 pub const UI_PARTS: usize = 7;
@@ -2115,6 +2119,72 @@ fn days(age: f32) -> f32 {
     age / DAY_SECONDS
 }
 
+/// The phone view's whole interface: a species list that folds away behind a population header,
+/// and a button back to the full view. Sized for fingers rather than a mouse.
+fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+    let sw = screen_width();
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.72, 0.72, 0.66, 1.0);
+    let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
+    let pad = 8.0;
+    // back to the full view, top right
+    let fb = Rect::new(sw - pad - 92.0, pad, 92.0, 36.0);
+    if button(fb, "Full view", click, out) {
+        view.phone = false;
+    }
+    // the list sits top left, leaving room for that button
+    let w = (sw - pad * 3.0 - fb.w).clamp(170.0, 300.0);
+    let head_h = 40.0;
+    let row_h = 32.0;
+    let open = view.phone_list;
+    let h = head_h + if open { SPECIES.len() as f32 * row_h + 6.0 } else { 0.0 };
+    panel(pad, pad, w, h);
+    // header: the population, with a chevron that shows whether the list is open
+    let head = Rect::new(pad, pad, w, head_h);
+    text("Population", pad + 12.0, pad + 26.0, 20.0, dim);
+    let total = format!("{}", world.creatures.len());
+    let tm = measure_text(&total, None, 22, 1.0);
+    text(&total, pad + w - 40.0 - tm.width, pad + 27.0, 22.0, cream);
+    let c = vec2(pad + w - 20.0, pad + head_h * 0.5);
+    if open {
+        draw_triangle(c + vec2(-6.0, -3.0), c + vec2(6.0, -3.0), c + vec2(0.0, 4.0), cream);
+    } else {
+        draw_triangle(c + vec2(-3.0, -6.0), c + vec2(-3.0, 6.0), c + vec2(4.0, 0.0), cream);
+    }
+    if in_rect(head) {
+        view.phone_list = !open;
+    }
+    if open {
+        draw_line(pad + 8.0, pad + head_h, pad + w - 8.0, pad + head_h, 1.0, Color::new(0.85, 0.75, 0.5, 0.25));
+        let biggest = (0..SPECIES.len()).map(|s| world.count(s)).max().unwrap_or(1).max(1);
+        let mut y = pad + head_h + 3.0;
+        for (i, d) in SPECIES.iter().enumerate() {
+            let n = world.count(i);
+            let row = Rect::new(pad + 2.0, y, w - 4.0, row_h);
+            // a tap on a species goes to one of them and follows it, folding the list out of the way
+            if in_rect(row) {
+                out.jump_species = Some(i);
+                view.phone_list = false;
+                draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.08));
+            }
+            draw_circle(pad + 18.0, y + 16.0, 7.0, rgb(d.color));
+            draw_circle(pad + 21.0, y + 14.0, 2.5, rgb(d.accent));
+            text(d.name, pad + 32.0, y + 21.0, 18.0, cream);
+            let label = format!("{}", n);
+            let m = measure_text(&label, None, 18, 1.0);
+            let col = if n < d.min_pop { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
+            text(&label, pad + w - 12.0 - m.width, y + 21.0, 18.0, col);
+            let frac = n as f32 / biggest as f32;
+            draw_rectangle(pad + 32.0, y + 28.0, w - 44.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
+            draw_rectangle(pad + 32.0, y + 28.0, (w - 44.0) * frac.min(1.0), 2.0, rgb(d.color));
+            y += row_h;
+        }
+    }
+    if in_rect(Rect::new(pad, pad, w, h)) || in_rect(fb) {
+        out.consumed = true;
+    }
+}
+
 pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     let mut out = HudOut::default();
     let mut tooltip: Option<(String, String)> = None;
@@ -2123,6 +2193,13 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
     let dim = Color::new(0.72, 0.72, 0.66, 1.0);
     let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
+
+    if view.phone {
+        if !view.ui_all_hidden {
+            draw_phone_hud(world, view, click, &mut out);
+        }
+        return out;
+    }
 
     // Hidden interface: nothing but a brief reminder of how to bring it back
     if view.ui_all_hidden {
@@ -2170,6 +2247,13 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
     let ub = Rect::new(sw - m.width - 14.0 - 124.0, 5.0, 112.0, 24.0);
     if button(ub, "Interface [O]", click, &mut out) {
         view.ui_menu = !view.ui_menu;
+    }
+    // and left of that, the switch to the phone view
+    if button(Rect::new(ub.x - 112.0, 5.0, 104.0, 24.0), "Phone view", click, &mut out) {
+        view.phone = true;
+        view.phone_list = true;
+        view.ui_menu = false;
+        view.window = Window::None;
     }
     if in_rect(Rect::new(0.0, 0.0, sw, 34.0)) {
         out.consumed = true;
