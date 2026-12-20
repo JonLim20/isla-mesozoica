@@ -12,6 +12,7 @@ use std::collections::{HashMap, VecDeque};
 pub const DT: f32 = 0.25; // original fast-forward step
 pub const DAY_SECONDS: f32 = 45.0; // original: totalSeconds = days * 45
 pub const STEPS_PER_CHUNK: usize = 75; // original fast-forward chunk
+pub const CARCASS_DAYS: f32 = 3.0; // a carcass lasts at most this many in-game days (one season)
 pub const SEASON_DAYS: u32 = 3; // original getCurrentSeason (L642-646): (day % 12) / 3
 /// Uphill: speed divided by (1 + UPHILL_SLOW * grade). Requested by the person.
 pub const UPHILL_SLOW: f32 = 3.0;
@@ -2518,7 +2519,7 @@ impl World {
             c.age += dt;
             c.meat -= 0.14 * dt; // rots away faster (was 0.08)
         }
-        self.carcasses.retain(|c| c.meat > 0.5 && c.age < 420.0);
+        self.carcasses.retain(|c| c.meat > 0.5 && c.age < CARCASS_DAYS * DAY_SECONDS); // gone after 3 in-game days (was 420 s)
         for e in &mut self.effects {
             e.age += dt;
         }
