@@ -24,6 +24,9 @@ with each species' peak and low, and age at death. `src/history.rs` records it; 
 the world, so saves from before it still load (their history starts on the day they are loaded) and older
 builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=history ISLA_TAB=<0-3>` with
 `--screenshot` runs n days first and shows a tab; `ISLA_LOADTEST=1` loads `ISLA_SAVE` and reports it.
+Rain ponds fill now and then and dry up over about 20 days (`ISLA_POND=1` with `--screenshot` shows one).
+`ISLA_DT=<seconds>` runs `--soak` at a smaller step (the window steps at its frame time); the soak report
+includes path straightness by activity.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
