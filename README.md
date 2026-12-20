@@ -15,7 +15,8 @@ redistributed. Press X to turn sound off. Press I to hide the interface, or O to
 species' population, folded behind a Population header (tap it to open or close the list). Tapping a
 species follows one of them; Full view brings the whole interface back. Along the bottom, +1 day and
 +5 days skip ahead, and Stats opens a card with the selected dinosaur's condition, what it is doing and
-its six stats (x closes it). Drag to pan and pinch to zoom.
+its six stats (x closes it). Reset island, under Full view, starts a new island after a warning. Drag to pan
+and pinch to zoom.
 Screens under 700 pixels wide (phones) start in the phone view.
 
 Dinosaur art: the dinosaurs' heads, torsos and tails come from the person's parts sheets (newmodelparts.png,
@@ -24,6 +25,9 @@ switch to the earlier drawn shapes and back; start with `ISLA_ART=classic` to be
 A copy of the drawing code from before the parts art is in `backup/art-before-model-parts/`.
 
 F6 saves the island to `isla_save.bin` beside the program; F9 loads it back.
+F5 starts a new island, but first warns that the current one (and its history) will be lost: F5 again or Enter
+goes ahead, Esc or Cancel keeps the island. `ISLA_UI=confirm-new` (or `phone-confirm-new`) with `--screenshot`
+shows the warning.
 
 J opens the island's history: each species' head count once a day up to now (click a species to hide its
 line, hover the graph to read a day), with tabs for causes of death, who killed whom, births and deaths
@@ -58,6 +62,8 @@ won't load the game.
 
 What differs in the browser:
 - F6/F9 keep the save in the browser's own storage (IndexedDB) instead of `isla_save.bin`.
+- Once the game has started, the browser asks before leaving or reloading the page (a real F5 when the game
+  doesn't have the keyboard, Ctrl+R, pull-to-refresh), since that would lose the island.
 - The forecast (G) runs a slice at a time between frames, since browsers give the game no threads. For the
   same reason the browser runs everything on one core; the desktop version spreads each step, day-skipping
   and the forecast over all of them.
