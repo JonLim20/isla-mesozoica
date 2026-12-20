@@ -789,23 +789,24 @@ Sources below cite **line numbers in that file** (`L14`) in place of function ad
 ## World
 | value | number | source |
 |---|---|---|
-| World size | 21600 x 15200 | L6-7 WORLD_W / WORLD_H |
+| World size | 26450 x 18600 (was 21600 x 15200; made 50% bigger by area, see below) | L6-7 WORLD_W / WORLD_H |
 | Terrain cell | 50 | L8 CELL_SIZE |
-| Grid | 432 x 304 | L9-10 ceil(W/50), ceil(H/50) |
+| Grid | 529 x 372 (was 432 x 304) | L9-10 ceil(W/50), ceil(H/50) |
 | Sea level (elevation) | 0.20 | L132 `if (elev > 0.20)` |
 | Coast band | elevation < 0.232 | changed on purpose: the original's L142 `elev < 0.30` is narrowed for natural beaches, as the person asked |
 | Highlands | elevation > 0.56 | estimated (the threshold line was cut from the excerpt) |
 | Height of elevation 1.0 | 1500 world units | estimated (used for slopes; the original has no slope rule) |
 | Drinking spots | every 6th fresh-water cell (`(gx+gy)%6==0`) | L135-140 |
-| Plants | 8200 | L151 |
-| Brush cover | 3200, radius 18-38 | L157-159 |
-| Trees | 4600 placement attempts | L165 |
+| Plants | 8200 x area scale (12,287) | L151 |
+| Brush cover | 3200 x area scale, radius 18-38 | L157-159 |
+| Trees | 4600 x area scale placement attempts | L165 |
 | Spatial hashes | plants 280, trees 300, cover 280, creatures 340 | L108-111 |
 | Original water layout (replaced) | 7 oases (r 4.0-4.5 cells), 4 permanent springs (r 3.8-4.2 cells) at fixed spots, one peak at 0.24 of the grid | L114-128; replaced by the natural generator below, as the person asked |
 
 ### Line references for the other sections
 - Species table: L14-95 (SPECIES_DEF). Every per-species number below is copied exactly.
-- Camera: L97-106 (start 0.52/0.50, zoom 0.72, min 0.065, max 2.4, vx/vy).
+- Camera: L97-106 (start 0.52/0.50, zoom 0.72, min 0.065, max 2.4, vx/vy). Min zoom is now 0.053 so the
+  bigger island still fits on screen.
 - Starting groups: L172-193. Baryonyx spacing L199-210, T. rex L212-223, Ankylosaurus L226-234,
   Oviraptor L236-245. Spawn scale 0.86 + rand x 0.14 (T. rex 0.88 + rand x 0.12), L208/221/232/243.
   Sexes alternate as in the original: Baryonyx even index male, the others even index female.
@@ -1277,6 +1278,38 @@ went after - killed nearly as many as Velociraptor, their specialist hunter.
 ### Carcasses last 3 days (asked for by the person)
 - A carcass now disappears after at most **3 in-game days** (135 s, one season), down from 420 s
   (about 9.3 days). It still rots at 0.14 meat a second and goes sooner if eaten or rotted down.
+
+### A 50% bigger island, same starting dinosaurs (asked for by the person)
+- The map's sides are x1.225 (sqrt 1.5): 26450 x 18600 world units, 529 x 372 cells, so the island's
+  land area is about 1.5x (`AREA_SCALE` = 1.4985 in `terrain.rs`). The generator works in map
+  fractions, so the shape keeps its proportions (land is still 45.8% of the map).
+- Everything set out on the land is scaled by `AREA_SCALE` so its density is unchanged: plants (12,287),
+  brush cover, tree and boulder placement attempts, the scenery, and the fresh water the natural
+  generator aims for (river 5391, lake 833, pond 123 cells). Drinking spots, fish and crabs follow.
+  `--terrain-stats 6`: fish 584-676, crabs 477-501, trees 2076-2199, boulders 280-327.
+- The starting dinosaurs are **unchanged** (312, the same groups and head counts), so the island opens
+  at two thirds of the old density. Ranges in world units (sight, scent, mating calls, crowding) are
+  unchanged too.
+- Saves are now version 7: saves from the smaller map are turned away cleanly instead of loading onto a
+  map of the wrong size.
+- The classic generator (`ISLA_TERRAIN=classic`) also grows, but its fixed thresholds give it more river
+  than 1.5x (the reference shows 6372 river cells); only the natural generator is calibrated.
+- **Psittacosaurus breeders.** With half as much food again and the same starting animals, every plant
+  eater booms in the first month (Psittacosaurus to about 200 by day 25). That generation, born within a
+  few weeks, passes breeding age (day ~50 of a 61-day life) together; while their head count still
+  looked healthy, the island-wide food bar (HERB_FOOD_PSIT, with meadows full of Parasaurolophus and
+  Dryosaurus) kept them from replacing themselves, and on 2 of 8 islands the troops fell to 2-3 by day
+  95. Psittacosaurus now count only animals young enough to breed (juveniles and adults not past
+  breeding age, `World::psit_breeders`) against the "below 1.5 x minPop ignores the island-wide bar"
+  rule. (Counting heads against a 2 x minPop bar, as Baryonyx do, fixed only one of the two islands.)
+- Results, `--soak 120` on natural islands 20261217, 14684, 86351, 25374, 96521, 68248, 90827, 55555
+  (old map -> bigger map; worst low over the 8 islands, islands with any day below minPop, mean late
+  average): Dryosaurus 30 -> 35, 1 -> 0, 92 -> 121; Parasaurolophus 41 -> 37, 0 -> 0, 100 -> 183;
+  Ankylosaurus 17 -> 21, 1 -> 0; Brachiosaurus 13 -> 13, 0 -> 0, 29 -> 41; Oviraptor 16 -> 14, 5 -> 3;
+  Deinonychus 13 -> 17, 2 -> 0; Baryonyx 12 -> 13, 0 -> 0; T. rex 2 -> 4, 4 -> 1, 16 -> 26; Utahraptor
+  9 -> 5, 0 -> 1 (island 14684, back to 13 by day 120); Troodon 9 -> 13, 1 -> 0; Velociraptor 10 -> 14,
+  3 -> 3, 37 -> 58; Psittacosaurus 27 -> 22, 0 -> 1 (one day), 64 -> 90. T. rex on island 20261217 bred
+  poorly (3 young, low 4, 50% of days below its minimum) while it did better than before on the other 7.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
