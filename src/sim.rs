@@ -404,7 +404,7 @@ pub struct BloodDrop {
 }
 pub const BLOOD_LIFE: f32 = 90.0;
 
-/// A remembered place. kind: 0 meadow, 1 water, 2 fishing spot, 3 hunting ground.
+/// A remembered place. kind: 0 meadow, 1 water, 2 fishing spot, 3 hunting ground, 4 place of danger.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Spot {
     pub x: f32,
@@ -413,7 +413,20 @@ pub struct Spot {
     pub uses: u8,
 }
 
-pub const SPOT_NAMES: [&str; 4] = ["meadow", "watering place", "fishing spot", "hunting ground"];
+pub const SPOT_NAMES: [&str; 5] = ["meadow", "watering place", "fishing spot", "hunting ground", "place of danger"];
+/// A place where a plant-eater was attacked, or saw another animal attacked (round 27).
+pub const DANGER: u8 = 4;
+/// How far round a place of danger a plant-eater keeps away from when choosing where to eat.
+pub const DANGER_R: f32 = 450.0;
+/// Strength of the memory: days it lasts (one fades each day), and the most it can build to.
+pub const DANGER_ATTACKED: u8 = 6;
+pub const DANGER_SEEN: u8 = 3;
+pub const DANGER_MAX: u8 = 15;
+/// Below this hunger a plant-eater is desperate, and eats wherever the food is.
+pub const DANGER_DESPERATE: f32 = 25.0;
+/// Plants give a plant-eater a little water too: this share of the water it needs, per the food it gets
+/// (scaled by its own thirst and hunger burn, so a quarter of its water needs if it lived on plants alone).
+pub const PLANT_WATER: f32 = 0.25;
 
 /// Roll for injuries from a hit of `dmg` by an attacker of body radius `attacker_r`. Every hit leaves a
 /// wound (serious when it takes 18%+ of max health, or by chance). Heavier attackers break legs far
@@ -471,6 +484,30 @@ pub fn remember(c: &mut Creature, x: f32, y: f32, kind: u8) {
     c.spots[i] = Spot { x, y, kind, uses: 1 };
 }
 
+/// Remember a place of danger (a plant-eater attacked there, or seeing an attack there): `days` more
+/// days of wariness, up to DANGER_MAX, and the place shifts a little toward the newest attack. It takes
+/// the weakest slot when new (a stronger memory than a meadow visited once or twice).
+pub fn remember_danger(c: &mut Creature, x: f32, y: f32, days: u8) {
+    for s in c.spots.iter_mut() {
+        if s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < 350.0 {
+            s.uses = s.uses.saturating_add(days).min(DANGER_MAX);
+            s.x = s.x * 0.7 + x * 0.3;
+            s.y = s.y * 0.7 + y * 0.3;
+            return;
+        }
+    }
+    let i = (0..4).min_by_key(|&i| c.spots[i].uses).unwrap_or(0);
+    if c.spots[i].uses <= days {
+        c.spots[i] = Spot { x, y, kind: DANGER, uses: days };
+    }
+}
+
+/// Whether (x, y) lies in a place this animal remembers as dangerous, and it isn't desperate enough for
+/// food to brave it.
+pub fn shuns(c: &Creature, x: f32, y: f32) -> bool {
+    c.hunger >= DANGER_DESPERATE && c.spots.iter().any(|s| s.uses > 0 && s.kind == DANGER && dist(s.x, s.y, x, y) < DANGER_R)
+}
+
 /// Feeding or drinking at a well-known place goes better: up to +30% at a spot used 10+ times.
 pub fn familiarity(c: &Creature, x: f32, y: f32, kind: u8) -> f32 {
     c.spots
@@ -482,7 +519,7 @@ pub fn familiarity(c: &Creature, x: f32, y: f32, kind: u8) -> f32 {
 
 /// The best-known place of a kind.
 pub fn best_spot(c: &Creature, kind: u8) -> Option<Spot> {
-    c.spots.iter().filter(|s| s.uses > 0 && s.kind == kind).max_by_key(|s| s.uses).copied()
+    c.spots.iter().filter(|s| s.uses > 0 && s.kind == kind && (kind == DANGER || !shuns(c, s.x, s.y))).max_by_key(|s| s.uses).copied()
 }
 
 /// Count a lost fight against a species; after 3 + Aggression/2 losses the animal becomes afraid of
@@ -1125,6 +1162,9 @@ pub struct Probe {
     pub vendetta_won: [u32; NSP],
     pub vendetta_lost: [u32; NSP],
     pub vendetta_off: [u32; NSP],
+    /// Places of danger learned by plant-eaters: attacked there, saw an attack there.
+    pub danger_attacked: u32,
+    pub danger_seen: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1166,6 +1206,9 @@ pub struct World {
     pub quiet: bool,
     last_day: u32,
     alerts: Vec<(u32, f32, f32, Option<u32>)>,
+    /// Hunters' blows landed this step (where, and on whom), for plant-eaters that see them (not saved).
+    #[serde(skip)]
+    attacks_seen: Vec<(f32, f32, u32)>,
     pub causes: HashMap<String, u32>,
     /// The recorded past for the History window (saved separately, after the world: see history.rs).
     #[serde(skip)]
@@ -1274,6 +1317,7 @@ impl World {
             quiet: false,
             last_day: 1,
             alerts: Vec::new(),
+            attacks_seen: Vec::new(),
             causes: HashMap::new(),
             history: History::default(),
             prof: [0.0; 8],
@@ -2291,7 +2335,34 @@ impl World {
                 }
             }
         }
+        // plant-eaters that see a hunter strike remember the place as dangerous
+        let attacks = std::mem::take(&mut self.attacks_seen);
+        let mut near = Vec::new();
+        for (x, y, vid) in attacks {
+            near.clear();
+            self.creature_grid.query(x, y, 900.0, &mut near);
+            for &j in &near {
+                let c = &mut self.creatures[j as usize];
+                if c.alive && c.id != vid && c.def().diet == Diet::Herb && c.sleep_t <= 0.0 && dist(c.x, c.y, x, y) < c.vision() {
+                    remember_danger(c, x, y, DANGER_SEEN);
+                    self.probe.danger_seen += 1;
+                }
+            }
+        }
         self.handle_deaths();
+    }
+
+    /// A hunter's blow lands on `v` at its position: a plant-eater remembers being attacked there, and
+    /// any plant-eater that sees it (processed at the end of the step) remembers the place too.
+    fn note_attack(&mut self, vi: usize) {
+        let v = &mut self.creatures[vi];
+        if v.alive && v.def().diet == Diet::Herb {
+            let (x, y) = (v.x, v.y);
+            remember_danger(v, x, y, DANGER_ATTACKED);
+            self.probe.danger_attacked += 1;
+        }
+        let v = &self.creatures[vi];
+        self.attacks_seen.push((v.x, v.y, v.id));
     }
 
     fn has_breeding_pair(&self, sp: usize) -> bool {
@@ -2476,6 +2547,14 @@ impl World {
 
     fn new_day(&mut self, day: u32) {
         let season = self.season();
+        // memories of danger fade, a day at a time
+        for c in self.creatures.iter_mut() {
+            for s in c.spots.iter_mut() {
+                if s.kind == DANGER && s.uses > 0 {
+                    s.uses -= 1;
+                }
+            }
+        }
         if (day - 1) % SEASON_DAYS == 0 {
             self.push_log(format!("Season turns: {}", season.name()), (160, 210, 240));
         }
@@ -4686,6 +4765,9 @@ impl World {
             c.kills_by[o.sp] = c.kills_by[o.sp].saturating_add(1);
             self.probe.vendetta_won[c.sp] += 1;
             if c.is_carn() {
+                self.note_attack(oi);
+            }
+            if c.is_carn() {
                 c.hunger = (c.hunger + 30.0).min(100.0); // the first gulp, as for any kill
                 remember(c, o.x, o.y, 3);
             }
@@ -4703,6 +4785,9 @@ impl World {
         if let Some(ev) = ev {
             let msg = format!("{} {} fighting {}", self.name_of(o.id, o.sp), ev, self.name_of(c.id, c.sp));
             self.push_log(msg, (230, 170, 120));
+        }
+        if c.is_carn() {
+            self.note_attack(oi);
         }
         // the foe may turn on it in turn; if it doesn't, and isn't already fighting back, it runs
         if !self.provoke_at(oi, c) {
@@ -4976,7 +5061,7 @@ impl World {
                 // browses on until only 8% is left, so it never takes one mouthful and moves on)
                 let browsing = c.state == State::Grazing && dist(c.x, c.y, t.x, t.y) < radius + t.r + 14.0;
                 let need = if browsing { (t.max * 0.08).max(4.0) } else { (t.max * if c.hunger < 35.0 { 0.1 } else { 0.25 }).max(8.0) };
-                if t.foliage < need {
+                if t.foliage < need || shuns(c, t.x, t.y) {
                     continue;
                 }
                 let d = dist(c.x, c.y, t.x, t.y);
@@ -5004,6 +5089,7 @@ impl World {
                     // (leaves flutter down from the crown and pile up round the trunk)
                     self.leaf_fx(t.x, t.y - t.r, c.sp, c.heading, t.r, t.r * 1.2, 2.6, dt);
                     c.hunger = (c.hunger + take * 0.9 * HERB_GAIN).min(100.0);
+                    c.thirst = (c.thirst + take * 0.9 * HERB_GAIN * PLANT_WATER * def.thirst_burn / def.hunger_burn).min(100.0);
                     self.stats.food_eaten += take;
                     c.state = State::Grazing;
                     c.tx = c.x;
@@ -5044,8 +5130,9 @@ impl World {
                 .map(|&pi| pi as usize)
                 .filter(|&pi| {
                     let p = &self.plants[pi];
-                    // (it eats on until the plant is nearly bare: 8% left, at least 2)
-                    edible(p) && p.food > (p.max * 0.08).max(2.0) && dist(c.x, c.y, p.x, p.y) < radius + 18.0
+                    // (it eats on until the plant is nearly bare: 8% left, at least 2; but not in a place
+                    // it has just learned is dangerous)
+                    edible(p) && p.food > (p.max * 0.08).max(2.0) && dist(c.x, c.y, p.x, p.y) < radius + 18.0 && !shuns(c, p.x, p.y)
                 })
                 .max_by(|&a, &b| self.plants[a].food.partial_cmp(&self.plants[b].food).unwrap());
         }
@@ -5061,7 +5148,7 @@ impl World {
                 break;
             }
             let p = &self.plants[pi as usize];
-            if p.food < (p.max * worth).max(4.0) || !edible(p) {
+            if p.food < (p.max * worth).max(4.0) || !edible(p) || (!omni && shuns(c, p.x, p.y)) {
                 continue;
             }
             let d = dist(c.x, c.y, p.x, p.y);
@@ -5128,6 +5215,10 @@ impl World {
                 self.plants[pi].food -= take;
                 self.leaf_fx(p.x, p.y, c.sp, c.heading, radius, radius + 10.0, 2.0, dt);
                 c.hunger = (c.hunger + take * 1.1 * HERB_GAIN).min(100.0);
+                if p.kind != CRAB {
+                    // (leaves and fruit hold a little water)
+                    c.thirst = (c.thirst + take * 1.1 * HERB_GAIN * PLANT_WATER * def.thirst_burn / def.hunger_burn).min(100.0);
+                }
                 self.stats.food_eaten += take;
                 c.state = State::Grazing;
                 c.tx = c.x;
@@ -5164,7 +5255,7 @@ impl World {
                 for &ti in &out {
                     let t = &self.trees[ti as usize];
                     let d = dist(c.x, c.y, t.x, t.y);
-                    if t.foliage >= (t.max * 0.08).max(4.0) && d < far && best.map_or(true, |b| d < b.2) {
+                    if t.foliage >= (t.max * 0.08).max(4.0) && d < far && !shuns(c, t.x, t.y) && best.map_or(true, |b| d < b.2) {
                         best = Some((t.x, t.y, d));
                     }
                 }
@@ -5174,7 +5265,7 @@ impl World {
             for &pi in &out {
                 let p = &self.plants[pi as usize];
                 let d = dist(c.x, c.y, p.x, p.y);
-                if edible(p) && p.food >= (p.max * 0.08).max(3.0) && d < far && best.map_or(true, |b| d < b.2) {
+                if edible(p) && p.food >= (p.max * 0.08).max(3.0) && d < far && !shuns(c, p.x, p.y) && best.map_or(true, |b| d < b.2) {
                     best = Some((p.x, p.y, d));
                 }
             }
@@ -6217,6 +6308,7 @@ impl World {
                 if turned {
                     self.note_vendetta(prey.id, prey.sp, c.id, c.sp);
                 }
+                self.note_attack(ti);
                 if let Some(ev) = lasting {
                     let msg = format!("{} {} in an attack by a {}", self.name_of(prey.id, prey.sp), ev, def.name);
                     self.push_log(msg, (230, 170, 120));
