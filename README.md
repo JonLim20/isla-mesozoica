@@ -13,7 +13,9 @@ redistributed. Press X to turn sound off. Press I to hide the interface, or O to
 
 **Phone view.** The Phone view button in the top bar swaps the interface for a species list with each
 species' population, folded behind a Population header (tap it to open or close the list). Tapping a
-species follows one of them; Full view brings the whole interface back. Drag to pan and pinch to zoom.
+species follows one of them; Full view brings the whole interface back. Along the bottom, +1 day and
++5 days skip ahead, and Stats opens a card with the selected dinosaur's condition, what it is doing and
+its six stats (x closes it). Drag to pan and pinch to zoom.
 Screens under 700 pixels wide (phones) start in the phone view.
 
 Dinosaur art: the dinosaurs' heads, torsos and tails come from the person's parts sheets (newmodelparts.png,

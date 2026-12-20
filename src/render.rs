@@ -337,6 +337,8 @@ pub struct View {
     /// population (for small touch screens); `phone_list` is whether that list is open.
     pub phone: bool,
     pub phone_list: bool,
+    /// Phone view: the selected creature's stats card is open.
+    pub phone_stats: bool,
 }
 
 pub const UI_PARTS: usize = 7;
@@ -365,6 +367,8 @@ pub struct HudOut {
     pub toggle: Option<u8>,
     pub save_game: bool,
     pub load_game: bool,
+    /// Skip ahead this many days (the phone view's buttons).
+    pub ff_days: Option<u32>,
 }
 
 /// What the forecast window shows.
@@ -2121,8 +2125,9 @@ fn days(age: f32) -> f32 {
 
 /// The phone view's whole interface: a species list that folds away behind a population header,
 /// and a button back to the full view. Sized for fingers rather than a mouse.
-fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
+fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Option<(f32, u32)>, out: &mut HudOut) {
     let sw = screen_width();
+    let sh = screen_height();
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
     let dim = Color::new(0.72, 0.72, 0.66, 1.0);
     let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
@@ -2183,6 +2188,155 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, out: &mut
     if in_rect(Rect::new(pad, pad, w, h)) || in_rect(fb) {
         out.consumed = true;
     }
+
+    // Bottom row: skip 1 or 5 days on the left, the stats card's small button on the right
+    let row_y = sh - pad - 40.0;
+    if let Some((frac, d)) = ff {
+        // while skipping ahead, its progress takes the place of the buttons
+        let pw = (sw - pad * 2.0).min(360.0);
+        let px = (sw - pw) * 0.5;
+        panel(px, row_y - 8.0, pw, 48.0);
+        text(&format!("Skipping {} day{}...", d, if d == 1 { "" } else { "s" }), px + 12.0, row_y + 12.0, 18.0, cream);
+        draw_rectangle(px + 12.0, row_y + 22.0, pw - 24.0, 10.0, Color::new(1.0, 1.0, 1.0, 0.1));
+        draw_rectangle(px + 12.0, row_y + 22.0, (pw - 24.0) * frac, 10.0, Color::new(0.96, 0.78, 0.40, 1.0));
+        if in_rect(Rect::new(px, row_y - 8.0, pw, 48.0)) {
+            out.consumed = true;
+        }
+    } else {
+        if button(Rect::new(pad, row_y, 84.0, 40.0), "+1 day", click, out) {
+            out.ff_days = Some(1);
+        }
+        if button(Rect::new(pad + 92.0, row_y, 90.0, 40.0), "+5 days", click, out) {
+            out.ff_days = Some(5);
+        }
+        // the day, between the skip buttons and Stats (when there is room)
+        let day = format!("Day {}", world.day());
+        let m = measure_text(&day, None, 18, 1.0);
+        let (l, r) = (pad + 190.0, sw - pad - 72.0);
+        if r - l > m.width + 8.0 {
+            let tx = (l + r - m.width) * 0.5;
+            panel(tx - 8.0, row_y + 6.0, m.width + 16.0, 28.0);
+            text(&day, tx, row_y + 26.0, 18.0, cream);
+        }
+    }
+    let sb = Rect::new(sw - pad - 64.0, row_y, 64.0, 40.0);
+    if ff.is_none() {
+        if view.phone_stats {
+            draw_rectangle(sb.x - 1.0, sb.y - 1.0, sb.w + 2.0, sb.h + 2.0, Color::new(0.25, 0.7, 0.5, 0.9));
+        }
+        if button(sb, "Stats", click, out) {
+            view.phone_stats = !view.phone_stats;
+        }
+    }
+    if view.phone_stats {
+        draw_phone_stats(world, view, click, row_y - 8.0, out);
+    }
+}
+
+/// The phone view's stats card for the selected creature: condition, what it is doing, its six
+/// stats and any injuries, in a card that sits just above the bottom row and closes with its x.
+fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom: f32, out: &mut HudOut) {
+    let sw = screen_width();
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.72, 0.72, 0.66, 1.0);
+    let warn = Color::new(1.0, 0.6, 0.5, 1.0);
+    let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
+    let pad = 8.0;
+    let w = (sw - pad * 2.0).min(360.0);
+    let x = pad;
+    let Some(c) = view.selected.and_then(|id| world.get(id)) else {
+        let h = 52.0;
+        let y = bottom - h;
+        panel(x, y, w, h);
+        text("Tap a dinosaur to see its stats", x + 12.0, y + 32.0, 17.0, dim);
+        if button(Rect::new(x + w - 38.0, y + 10.0, 32.0, 32.0), "x", click, out) {
+            view.phone_stats = false;
+        }
+        if in_rect(Rect::new(x, y, w, h)) {
+            out.consumed = true;
+        }
+        return;
+    };
+    let d = c.def();
+    let mut tags = format!("{} {}", if c.male { "Male" } else { "Female" }, if c.growth() < 1.0 { "juvenile" } else if c.is_elder() { "elder" } else { "adult" });
+    if c.generation > 0 {
+        tags += &format!(", gen {}", c.generation);
+    }
+    if c.bleed_t > 0.0 {
+        tags += ", BLEEDING";
+    }
+    if c.fracture_t > 0.0 {
+        tags += ", fractured";
+    }
+    let tag_lines = wrap_px(&tags, w - 24.0, 14);
+    let mut extra: Vec<(String, Color)> = Vec::new();
+    let inj = c.injury_text();
+    if !inj.is_empty() {
+        extra.extend(wrap_px(&format!("Injuries: {}", inj), w - 24.0, 14).into_iter().take(2).map(|l| (l, warn)));
+    }
+    let k = c.total_kills();
+    if k > 0 {
+        extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
+    }
+    let h = 40.0 + tag_lines.len() as f32 * 16.0 + 5.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
+    let y = bottom - h;
+    panel(x, y, w, h);
+    if in_rect(Rect::new(x, y, w, h)) {
+        out.consumed = true;
+    }
+    draw_circle(x + 18.0, y + 20.0, 9.0, vary(rgb(d.color), c.look.hue, c.look.light));
+    let star = if world.is_bookmarked(c.id) { "* " } else { "" };
+    text(&format!("{}{}", star, world.name_of(c.id, c.sp)), x + 34.0, y + 26.0, 20.0, Color::new(1.0, 0.88, 0.55, 1.0));
+    if button(Rect::new(x + w - 38.0, y + 6.0, 32.0, 30.0), "x", click, out) {
+        view.phone_stats = false;
+    }
+    let mut yy = y + 40.0;
+    for l in &tag_lines {
+        text(l, x + 12.0, yy + 6.0, 14.0, dim);
+        yy += 16.0;
+    }
+    yy += 2.0;
+    let bw = (w * 0.42).min(150.0);
+    bar(x + 12.0, yy, bw, c.health / c.max_health(), Color::new(0.85, 0.3, 0.28, 1.0), &format!("Health {:.0}/{:.0}", c.health, c.max_health()));
+    yy += 16.0;
+    bar(x + 12.0, yy, bw, c.hunger / 100.0, Color::new(0.9, 0.7, 0.25, 1.0), &format!("Hunger {:.0}", c.hunger));
+    yy += 16.0;
+    bar(x + 12.0, yy, bw, c.thirst / 100.0, Color::new(0.3, 0.6, 0.95, 1.0), &format!("Thirst {:.0}", c.thirst));
+    yy += 16.0;
+    bar(x + 12.0, yy, bw, c.fatigue / 100.0, Color::new(0.65, 0.5, 0.95, 1.0), &format!("Fatigue {:.0}", c.fatigue));
+    yy += 16.0;
+    bar(x + 12.0, yy, bw, c.panic / 100.0, Color::new(0.95, 0.95, 0.4, 1.0), &format!("Panic {:.0}", c.panic));
+    yy += 30.0;
+    let doing = if c.stumble_t > 0.0 { format!("{} (stumbling)", c.state.name()) } else if c.panic > 75.0 { format!("{} (panicking)", c.state.name()) } else { c.state.name().to_string() };
+    text(&format!("Doing: {}", doing), x + 12.0, yy, 17.0, Color::new(0.98, 0.85, 0.55, 1.0));
+    yy += 16.0;
+    text(&format!("Age {:.1} days ({:.0}% of its life)", days(c.age), c.life_frac() * 100.0), x + 12.0, yy, 14.0, dim);
+    yy += 8.0;
+    // the six stats, two to a row, each with its value and a small bar out of 10
+    let cols = [
+        Color::new(0.75, 0.45, 0.35, 1.0),
+        Color::new(0.85, 0.35, 0.30, 1.0),
+        Color::new(0.45, 0.75, 0.45, 1.0),
+        Color::new(0.45, 0.6, 0.95, 1.0),
+        Color::new(0.95, 0.55, 0.25, 1.0),
+        Color::new(0.85, 0.8, 0.35, 1.0),
+    ];
+    let cw = (w - 24.0) / 2.0;
+    for k in 0..6 {
+        let cx = x + 12.0 + (k % 2) as f32 * cw;
+        let cy = yy + (k / 2) as f32 * 22.0;
+        text(STAT_NAMES[k], cx, cy + 14.0, 14.0, Color::new(0.8, 0.8, 0.74, 1.0));
+        let v = format!("{:.1}", c.stat(k));
+        let m = measure_text(&v, None, 14, 1.0);
+        text(&v, cx + cw - 12.0 - m.width, cy + 14.0, 14.0, cream);
+        draw_rectangle(cx, cy + 17.0, cw - 12.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        draw_rectangle(cx, cy + 17.0, (cw - 12.0) * (c.stat(k) / 10.0).clamp(0.0, 1.0), 2.0, cols[k]);
+    }
+    yy += 3.0 * 22.0;
+    for (line, col) in &extra {
+        yy += 16.0;
+        text(line, x + 12.0, yy, 14.0, *col);
+    }
 }
 
 pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
@@ -2196,7 +2350,7 @@ pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_labe
 
     if view.phone {
         if !view.ui_all_hidden {
-            draw_phone_hud(world, view, click, &mut out);
+            draw_phone_hud(world, view, click, ff, &mut out);
         }
         return out;
     }
