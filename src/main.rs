@@ -1123,9 +1123,8 @@ fn soak_inner(days: u32) {
     for (k, v) in causes {
         println!("  {:4}  {}", v, k);
     }
-    let mins: [usize; NSP] = std::array::from_fn(|s| SPECIES[s].min_pop);
     let names: [&str; NSP] = std::array::from_fn(|s| SPECIES[s].name);
-    print!("{}", w.history.report(&mins, &names));
+    print!("{}", w.history.report(&names));
     let overgrazed = w.plants.iter().filter(|p| p.vigor < 0.3).count();
     println!("plants with vigour < 0.3: {} of {}", overgrazed, w.plants.len());
     if std::env::var("ISLA_REX_DEBUG").is_ok() {
