@@ -1274,6 +1274,10 @@ went after - killed nearly as many as Velociraptor, their specialist hunter.
     seen) got it found by the searching hunter, and the plain thicket dash and cutting aside each cut
     predation only 5-10%.
 
+### Carcasses last 3 days (asked for by the person)
+- A carcass now disappears after at most **3 in-game days** (135 s, one season), down from 420 s
+  (about 9.3 days). It still rots at 0.14 meat a second and goes sooner if eaten or rotted down.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
