@@ -415,6 +415,9 @@ const PLAN: [(f32, f32, &[usize], &[usize], &[usize]); NSP] = [
     (1.35, 0.55, &[SOFT[5], SOFT[2]], &[GRUNT], &[GROWL4]),               // Protoceratops: hoarse barks
     (2.1, 0.5, &[SOFT[3], SOFT[6]], &[GRUNT], &[SOFT[4]]),                // Struthiomimus: high booming chirrups
     (0.5, 0.9, &[GROWL, MULTI], &[GRUNT], &[GROWL, GROWL2]),               // Deinosuchus: low hisses and rumbles
+    (0.75, 0.8, &[SOFT[5], SOFT[1]], &[GRUNT], &[GROWL2]),                 // Stegosaurus: low grunting moans
+    (1.4, 0.6, &[SOFT[2], SOFT[5]], &[GRUNT], &[GROWL4]),                  // Pachycephalosaurus: hooting calls
+    (0.95, 0.9, &[BELLOW2, GROWL3], &[GRUNT], &[GROWL, GROWL3]),            // Carnotaurus: harsh barking roars
 ];
 
 pub struct Audio {

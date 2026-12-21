@@ -295,7 +295,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 9; // 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 10; // 10: wave 3 (Stegosaurus, Pachycephalosaurus, Carnotaurus); 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
@@ -1320,7 +1320,7 @@ fn soak_inner(days: u32) {
         println!("WAVE1 heat maps written to {}", dir);
     }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
-    for sp in [DEINO, UTAH, VELO, BARY, TREX] {
+    for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
         let n = cs.len().max(1) as f32;
         println!(
@@ -1488,7 +1488,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.y = c.y;
             }
         }
-        // ISLA_SPECIES=<0-15> selects one of that species, zoomed in (for checking its look); ISLA_PICK=<n>
+        // ISLA_SPECIES=<0-18> selects one of that species, zoomed in (for checking its look); ISLA_PICK=<n>
         // takes its n-th adult instead of the one with the most kills
         if let Some(sp) = std::env::var("ISLA_SPECIES").ok().and_then(|v| v.parse::<usize>().ok()) {
             let pick = std::env::var("ISLA_PICK").ok().and_then(|v| v.parse::<usize>().ok());
@@ -1509,7 +1509,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         // looks at them (for checking the carcass art)
         if std::env::var("ISLA_CARCASS").is_ok() {
             let (sx, sy) = (game.world.stage_x, game.world.stage_y);
-            for (i, sp) in [TRIC, PARA, DSUC, STRU].iter().enumerate() {
+            for (i, sp) in [TRIC, STEG, CARN, PACH].iter().enumerate() {
                 let meat_full = SPECIES[*sp].max_health * 0.8;
                 for (j, f) in [1.0f32, 0.6, 0.25, 0.05].iter().enumerate() {
                     game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0 });

@@ -67,6 +67,9 @@ pub enum Body {
     Protoceratops,
     Struthiomimus,
     Deinosuchus,
+    Stegosaurus,
+    Pachycephalosaurus,
+    Carnotaurus,
 }
 
 pub struct SpeciesDef {
@@ -125,8 +128,9 @@ use Biome::*;
 use Season::*;
 
 /// Number of species (the original's eight plus Utahraptor, Troodon, Velociraptor and Psittacosaurus,
-/// added at the person's request, and wave 2's Triceratops, Protoceratops, Struthiomimus and Deinosuchus).
-pub const NSP: usize = 16;
+/// added at the person's request, wave 2's Triceratops, Protoceratops, Struthiomimus and Deinosuchus, and
+/// wave 3's Stegosaurus, Pachycephalosaurus and Carnotaurus).
+pub const NSP: usize = 19;
 
 pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
@@ -293,6 +297,41 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         mating_call_range: 14000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
         solitary: true, territorial_radius: 220.0, temperament: 0.35, clutch_size: 3, body: Body::Deinosuchus,
     },
+    // ---- wave 3 of the next update (docs/NEXT_UPDATE_PLAN.md; all values estimated)
+    // the plated browser of the jungle edges: cycads and shrubs, low down, in small herds; a grown one turns
+    // its spiked tail (the thagomizer) on an attacker
+    SpeciesDef {
+        id: "stegosaurus", name: "Stegosaurus", role: "Spiked Jungle-Edge Browser", diet: Diet::Herb,
+        color: (0x86, 0x8a, 0x52), accent: (0xb4, 0x5c, 0x36), scent: (150, 140, 80, 0.5),
+        base_radius: 18.0, max_speed: 34.0, max_health: 470.0, hunger_burn: 0.14, thirst_burn: 0.13,
+        move_cost_mult: 0.22, vision: 230.0, initial_count: 14,
+        growth_time: 175.0, breed_min_age: 175.0, breed_max_age: 1400.0, lifespan: 1700.0,
+        // (one breeding season, as Triceratops: a slow-living giant)
+        mating_call_range: 9000.0, breed_seasons: &[Bloom], preferred: &[Jungle, Plains],
+        solitary: false, territorial_radius: 85.0, temperament: 0.5, clutch_size: 2, body: Body::Stegosaurus,
+    },
+    // the dome-headed forager of the uplands: tough highland plants, seeds and fruit, and the insects and
+    // lizards it snaps up on the way; keen-eyed and quick, in small bands, and it butts what corners it
+    SpeciesDef {
+        id: "pachycephalosaurus", name: "Pachycephalosaurus", role: "Dome-Headed Upland Forager", diet: Diet::Herb,
+        color: (0x9a, 0x80, 0x5c), accent: (0x5c, 0x4a, 0x3a), scent: (170, 140, 100, 0.45),
+        base_radius: 11.0, max_speed: 58.0, max_health: 115.0, hunger_burn: 0.22, thirst_burn: 0.15,
+        move_cost_mult: 0.28, vision: 290.0, initial_count: 16,
+        growth_time: 95.0, breed_min_age: 95.0, breed_max_age: 900.0, lifespan: 1100.0,
+        mating_call_range: 6000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Highlands, Plains],
+        solitary: false, territorial_radius: 60.0, temperament: 0.4, clutch_size: 2, body: Body::Pachycephalosaurus,
+    },
+    // the horned abelisaur: a long-legged sprinter that runs down mid-sized prey on open ground, alone;
+    // its stiff tail makes it a poor turner, and it is slow going in thick forest (estimated)
+    SpeciesDef {
+        id: "carnotaurus", name: "Carnotaurus", role: "Open-Plains Sprint Hunter", diet: Diet::Carn,
+        color: (0xa2, 0x4c, 0x36), accent: (0x3c, 0x2c, 0x26), scent: (190, 80, 60, 0.55),
+        base_radius: 15.5, max_speed: 96.0, max_health: 290.0, hunger_burn: 0.10, thirst_burn: 0.12,
+        move_cost_mult: 0.24, vision: 440.0, initial_count: 6,
+        growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1300.0, lifespan: 1600.0,
+        mating_call_range: 12000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
+        solitary: true, territorial_radius: 240.0, temperament: 0.5, clutch_size: 2, body: Body::Carnotaurus,
+    },
 ];
 
 pub const DRYO: usize = 0;
@@ -311,6 +350,9 @@ pub const TRIC: usize = 12;
 pub const PROTO: usize = 13;
 pub const STRU: usize = 14;
 pub const DSUC: usize = 15;
+pub const STEG: usize = 16;
+pub const PACH: usize = 17;
+pub const CARN: usize = 18;
 
 /// The pack-hunting raptors.
 /// Extra eggs a clutch may hold on top of `clutch_size`, each more likely the more plant food the
@@ -376,6 +418,11 @@ pub fn digest(sp: usize, kind: u8) -> f32 {
         PROTO => [0.8, 1.05, 0.85, 1.15, 1.3, 1.0, 0.85, 1.15, 0.9],
         // fruit, seeds and soft shoots of the plains
         STRU => [0.9, 1.1, 0.9, 0.9, 0.9, 1.05, 1.0, 0.9, 1.3],
+        // (wave 3) cycads and shrubs at the jungle edge, cropped low with a small beak
+        // (a narrow diet: little else suits it as well)
+        STEG => [0.95, 0.85, 0.85, 0.8, 0.8, 1.0, 0.85, 1.3, 1.15],
+        // tough highland plants above all, then seeds and fruit (the soft jungle understorey suits it poorly)
+        PACH => [0.75, 1.0, 0.85, 1.3, 0.85, 0.95, 0.85, 1.05, 1.1],
         _ => [1.0; PLANT_KINDS],
     };
     t.get(kind as usize).copied().unwrap_or(1.0)
@@ -398,7 +445,9 @@ pub fn food_water(sp: usize) -> f32 {
         VELO | OVI => 0.55,
         ANKY | PROTO => 0.5,
         STRU => 0.35,
-        DRYO | PSIT | BRACH | TROO | TRIC => 0.25,
+        // (wave 3) an upland forager eating seeds, fruit and insects
+        PACH => 0.4,
+        DRYO | PSIT | BRACH | TROO | TRIC | STEG => 0.25,
         PARA => 0.15,
         // other hunters get a little from meat
         _ => 0.1,
@@ -412,7 +461,8 @@ pub fn dry_country(sp: usize) -> bool {
 
 /// The species that hunt small game (lizards, small mammals, frogs, large insects).
 pub fn eats_small_game(sp: usize) -> bool {
-    matches!(sp, TROO | VELO | OVI | STRU)
+    // (wave 3: Pachycephalosaurus, a plant-eater that snaps up insects and lizards)
+    matches!(sp, TROO | VELO | OVI | STRU | PACH)
 }
 
 /// How much a species likes a place, from the literature (-1 shuns it .. +1 seeks it out). `dry` = far
@@ -501,6 +551,29 @@ pub fn habitat(sp: usize, b: Biome, season: Season, dry: bool, pond: bool) -> f3
             River => 1.0,
             Coast => 0.4,
             _ => -0.8,
+        },
+        // (wave 3) Stegosaurus: the jungle edge, where forest meets open ground (low browse on both sides)
+        STEG => match b {
+            Jungle => 0.7,
+            Plains => 0.6,
+            Highlands => 0.2,
+            River => 0.1,
+            _ => -0.3,
+        },
+        // Pachycephalosaurus: the uplands, then open plains near them; it shuns the closed jungle
+        PACH => match b {
+            Highlands => 1.0,
+            Plains => 0.2,
+            Jungle => -0.6,
+            _ => -0.3,
+        },
+        // Carnotaurus: open plains, where its speed counts; poor going in the jungle
+        CARN => match b {
+            Plains => 1.0,
+            Highlands | Coast => 0.4,
+            River => -0.2,
+            Jungle => -0.6,
+            _ => -0.3,
         },
         // (Troodon, Deinonychus, Utahraptor and T. rex: no preference of their own in wave 1; they go where
         // their food is)
