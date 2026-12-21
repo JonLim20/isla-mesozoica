@@ -131,7 +131,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 8.0, max_speed: 66.0, max_health: 54.0, hunger_burn: 0.28, thirst_burn: 0.25,
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
-        mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Jungle],
+        mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
         // (a clutch is 2 eggs plus up to 3 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 2, body: Body::Dryosaurus,
     },
@@ -141,7 +141,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 13.5, max_speed: 54.0, max_health: 136.0, hunger_burn: 0.24, thirst_burn: 0.22,
         move_cost_mult: 0.34, vision: 250.0, initial_count: 48,
         growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
-        mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[Plains, River],
+        mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[River, Coast, Plains],
         // (a clutch is 2 eggs plus up to 2 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 2, body: Body::Parasaurolophus,
     },
@@ -152,7 +152,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 14.5, max_speed: 39.0, max_health: 420.0, hunger_burn: 0.10, thirst_burn: 0.10,
         move_cost_mult: 0.20, vision: 230.0, initial_count: 24,
         growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1350.0, lifespan: 1650.0,
-        mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Jungle, Highlands, Plains],
+        mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Highlands, Plains],
         solitary: true, territorial_radius: 145.0, temperament: 0.55, clutch_size: 2, body: Body::Ankylosaurus,
     },
     SpeciesDef {
@@ -161,7 +161,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 24.0, max_speed: 30.0, max_health: 560.0, hunger_burn: 0.16, thirst_burn: 0.15,
         move_cost_mult: 0.26, vision: 310.0, initial_count: 16,
         growth_time: 165.0, breed_min_age: 165.0, breed_max_age: 1650.0, lifespan: 2050.0,
-        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains],
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Highlands, Plains],
         solitary: false, territorial_radius: 96.0, temperament: 0.15, clutch_size: 2, body: Body::Brachiosaurus,
     },
     SpeciesDef {
@@ -171,7 +171,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 7.5, max_speed: 112.0, max_health: 88.0, hunger_burn: 0.39, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
-        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains, Highlands, Coast],
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands, Coast],
         solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 2, body: Body::Oviraptor,
     },
     SpeciesDef {
@@ -189,7 +189,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 15.0, max_speed: 60.0, max_health: 245.0, hunger_burn: 0.09, thirst_burn: 0.08,
         move_cost_mult: 0.20, vision: 360.0, initial_count: 16,
         growth_time: 130.0, breed_min_age: 130.0, breed_max_age: 1320.0, lifespan: 1620.0,
-        mating_call_range: 12500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
+        mating_call_range: 12500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River, Coast],
         solitary: true, territorial_radius: 195.0, temperament: 0.62, clutch_size: 2, body: Body::Baryonyx,
     },
     SpeciesDef {
@@ -229,7 +229,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 6.0, max_speed: 122.0, max_health: 48.0, hunger_burn: 0.115, thirst_burn: 0.13,
         move_cost_mult: 0.24, vision: 400.0, initial_count: 20,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 920.0,
-        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Coast, Jungle],
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands],
         solitary: false, territorial_radius: 50.0, temperament: 0.32, clutch_size: 2, body: Body::Velociraptor,
     },
     // an abundant, fast-breeding troop browser of the jungle floor and river banks: hides by freezing in
@@ -240,7 +240,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 6.5, max_speed: 60.0, max_health: 50.0, hunger_burn: 0.26, thirst_burn: 0.22,
         move_cost_mult: 0.3, vision: 235.0, initial_count: 42,
         growth_time: 50.0, breed_min_age: 50.0, breed_max_age: 620.0, lifespan: 760.0,
-        mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, River],
+        mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle],
         solitary: false, territorial_radius: 34.0, temperament: 0.1, clutch_size: 4, body: Body::Psittacosaurus,
     },
 ];
@@ -272,4 +272,144 @@ pub fn clutch_extra(sp: usize) -> usize {
 
 pub fn pack_raptor(sp: usize) -> bool {
     matches!(sp, DEINO | UTAH | VELO)
+}
+
+// ------------------------------------------------------------------ wave 1: plants, water and habitat
+// Ground-plant kinds (Plant::kind). Fish and crabs are animal food and are kept in sim.rs (FISH, CRAB).
+/// Jungle understorey (soft leaves and shoots).
+pub const P_JUNGLE: u8 = 0;
+/// Plains forbs and low shrubs.
+pub const P_PLAINS: u8 = 1;
+/// River-bank plants.
+pub const P_BANK: u8 = 2;
+/// Tough highland scrub.
+pub const P_HIGHLAND: u8 = 3;
+/// Coastal plants.
+pub const P_COAST: u8 = 4;
+/// Fern prairie, out on the plains.
+pub const P_FERN: u8 = 5;
+/// Horsetails and soft herbs at river and pond margins.
+pub const P_HORSETAIL: u8 = 6;
+/// Cycads, at jungle edges and in the highlands.
+pub const P_CYCAD: u8 = 7;
+/// Fruiting shrubs (berries and seeds).
+pub const P_FRUIT: u8 = 8;
+pub const PLANT_KINDS: usize = 9;
+pub const PLANT_NAMES: [&str; PLANT_KINDS] =
+    ["jungle understorey", "plains forbs", "river-bank plants", "highland scrub", "coastal plants", "fern prairie", "horsetails and soft herbs", "cycads", "fruiting shrubs"];
+/// Tree kinds (Tree::kind): 0 jungle, 1 plains, 2 highland, 3 coast, and conifers (high browse).
+pub const T_CONIFER: u8 = 4;
+
+/// How well a species digests a ground-plant kind: a multiple of what it gets out of each mouthful.
+/// Each plant kind suits some species better than others (wave 1); 1.0 is the old, single rate.
+pub fn digest(sp: usize, kind: u8) -> f32 {
+    //            jungle plains bank  highl coast fern  horse cycad fruit
+    let t: [f32; PLANT_KINDS] = match sp {
+        // best shoots on the open plains: fern prairie and forbs
+        DRYO => [0.85, 1.1, 0.9, 0.7, 0.8, 1.25, 0.95, 0.6, 0.95],
+        // riverside herbs: horsetails above all
+        PARA => [1.0, 0.9, 1.2, 0.8, 1.0, 1.0, 1.3, 0.8, 0.9],
+        // tough ground plants: highland scrub and cycads
+        ANKY => [0.85, 1.0, 0.85, 1.25, 0.9, 1.1, 0.85, 1.2, 0.85],
+        // jungle floor: understorey, cycads (a parrot beak for tough seeds) and fruit
+        PSIT => [1.1, 0.85, 1.0, 0.85, 0.9, 0.9, 1.0, 1.15, 1.05],
+        // eggs, shellfish and seeds: fruit and cycad seeds
+        OVI => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.15, 1.3],
+        TROO => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.25],
+        _ => [1.0; PLANT_KINDS],
+    };
+    t.get(kind as usize).copied().unwrap_or(1.0)
+}
+
+/// How much more a Brachiosaurus gets out of each mouthful of a tree kind (conifers are its staple).
+pub fn digest_tree(sp: usize, kind: u8) -> f32 {
+    if sp == BRACH && kind == T_CONIFER {
+        1.3
+    } else {
+        1.0
+    }
+}
+
+/// Water a species gets from its food: each unit of food also quenches this share of a unit of thirst
+/// (scaled by its thirst/hunger burn). Dry-country animals get much more water from their food
+/// (wave 1; the old single value was 0.25 for plant-eaters and nothing from meat).
+pub fn food_water(sp: usize) -> f32 {
+    match sp {
+        VELO | OVI => 0.55,
+        ANKY => 0.5,
+        DRYO | PSIT | BRACH | TROO => 0.25,
+        PARA => 0.15,
+        // other hunters get a little from meat
+        _ => 0.1,
+    }
+}
+
+/// Dry-country species: they get by on rain ponds in the dry season instead of trekking to rivers.
+pub fn dry_country(sp: usize) -> bool {
+    matches!(sp, VELO | OVI | ANKY)
+}
+
+/// The species that hunt small game (lizards, small mammals, frogs, large insects).
+pub fn eats_small_game(sp: usize) -> bool {
+    matches!(sp, TROO | VELO | OVI)
+}
+
+/// How much a species likes a place, from the literature (-1 shuns it .. +1 seeks it out). `dry` = far
+/// from permanent water; `pond` = a rain pond holding water nearby. Herds and loners weigh this when
+/// choosing where to go (wave 1).
+pub fn habitat(sp: usize, b: Biome, season: Season, dry: bool, pond: bool) -> f32 {
+    let open = matches!(b, Plains | Highlands);
+    match sp {
+        // open plains
+        DRYO => match b {
+            Plains => 1.0,
+            Highlands => 0.1,
+            Jungle => -0.3,
+            _ => -0.2,
+        },
+        // rivers and coasts
+        PARA | BARY => match b {
+            River => 1.0,
+            Coast => 0.7,
+            Plains => if sp == PARA { 0.1 } else { -0.5 },
+            _ => -0.5,
+        },
+        // highlands and dry inland
+        ANKY => match b {
+            Highlands => 1.0,
+            Plains if dry => 0.6,
+            Plains => 0.1,
+            _ => -0.4,
+        },
+        // to the highlands in the Dry Migration season (sauropod isotope evidence); forest otherwise
+        BRACH => match (season, b) {
+            (Season::DrySpell, Highlands) => 1.0,
+            (Season::DrySpell, _) => -0.3,
+            (_, Jungle) => 0.6,
+            (_, Highlands) => 0.3,
+            (_, Plains) => 0.2,
+            _ => -0.3,
+        },
+        // dry country and rain ponds (the Djadokhta dune fields)
+        VELO | OVI => {
+            let base = match b {
+                _ if open && dry => 1.0,
+                Plains | Highlands => 0.4,
+                Coast => if sp == OVI { 0.4 } else { 0.0 },
+                Jungle => -0.4,
+                _ => -0.4,
+            };
+            base + if pond && open { 0.4 } else { 0.0 }
+        }
+        // forest floor / jungle floor
+        PSIT => match b {
+            Jungle => 1.0,
+            River => 0.3,
+            Plains => -0.6,
+            _ => -0.3,
+        },
+        TROO => if b == Jungle { 0.5 } else { 0.0 },
+        UTAH => if b == Jungle { 0.5 } else { 0.0 },
+        _ => 0.0,
+    }
 }

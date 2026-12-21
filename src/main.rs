@@ -5,6 +5,7 @@ mod parts;
 mod render;
 mod history;
 mod sim;
+mod smallgame;
 mod species;
 mod audio;
 mod clock;
@@ -294,7 +295,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 7; // 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 8; // 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
@@ -1004,10 +1005,20 @@ fn soak_inner(days: u32) {
     // ISLA_DT=<seconds> steps the soak at that size instead (the window steps at its frame time, e.g.
     // 1/60 s at x1, for checking that behaviour holds at small steps too)
     let step_dt = std::env::var("ISLA_DT").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0 && *v <= DT).unwrap_or(DT);
+    // (wave 1) where each species spends its time: a heat map per species (one cell per 50 x 50 of
+    // ground), sampled every 20 steps; ISLA_SOAK_MAPS=<folder> writes them out as pictures at the end
+    let (mw, mh) = ((WORLD_W / CELL_SIZE) as usize, (WORLD_H / CELL_SIZE) as usize);
+    let mut heat = vec![vec![0u32; mw * mh]; NSP];
     while w.day() <= days {
         let d = w.day();
         while w.day() == d {
             w.step(step_dt);
+            if w.step_count % 20 == 0 {
+                for c in w.creatures.iter().filter(|c| c.alive) {
+                    let (cx, cy) = (((c.x / CELL_SIZE) as usize).min(mw - 1), ((c.y / CELL_SIZE) as usize).min(mh - 1));
+                    heat[c.sp][cy * mw + cx] += 1;
+                }
+            }
             // test measurement: what hungry Dryosaurus (hunger under 30) are doing
             if w.step_count % 20 == 0 {
                 for c in w.creatures.iter().filter(|c| c.alive && c.sp == DRYO && c.hunger < 30.0) {
@@ -1036,6 +1047,27 @@ fn soak_inner(days: u32) {
                     }
                 }
             }
+        }
+        // (wave 1) calibration: what breeding-age adults sense of their home range, and the island figure
+        if std::env::var("ISLA_LOCAL_DEBUG").is_ok() {
+            let mut acc = [(0.0f64, 0u32); NSP];
+            for c in w.creatures.iter().filter(|c| c.alive && c.is_adult()) {
+                let v = match c.sp {
+                    BRACH => w.local_foliage_per_browser(c.x, c.y, sim::HOME_RANGE_BRACH),
+                    BARY => w.local_fish_per_bary(c.x, c.y, sim::HOME_RANGE_CARN),
+                    _ if c.is_carn() => w.local_prey_per_hunter(c.x, c.y, sim::HOME_RANGE_CARN),
+                    _ => w.local_food_per_mouth(c.x, c.y, sim::HOME_RANGE_HERB),
+                };
+                acc[c.sp].0 += v as f64;
+                acc[c.sp].1 += 1;
+            }
+            println!("LOCAL day {} island food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0} | {}", w.day(), w.food_per_mouth, w.prey_per_hunter, w.foliage_per_browser, w.fish_per_bary,
+                (0..NSP).filter(|&s| acc[s].1 > 0).map(|s| format!("{} {:.1}", &SPECIES[s].name[..4], acc[s].0 / acc[s].1 as f64)).collect::<Vec<_>>().join(" "));
+        }
+        // (wave 1) where each species is, once a day, by biome
+        for c in w.creatures.iter().filter(|c| c.alive) {
+            let b = w.terrain.biome_at(c.x, c.y) as usize;
+            w.probe.biome_time[c.sp][b.min(5)] += 1;
         }
         // test measurements: how spread out each herd/pack is, and the Intelligence of living plant-eaters
         for c in w.creatures.iter().filter(|c| c.alive && !c.is_carn()) {
@@ -1181,6 +1213,88 @@ fn soak_inner(days: u32) {
             println!("{} killed by: {}", SPECIES[v].name, by.join("  "));
         }
     }
+    // ---- wave 1 reports
+    println!("WAVE1 recolonisation ({}):", if w.immigration { "on" } else { "off" });
+    for sp in 0..NSP {
+        let recs: Vec<&sim::RecolRecord> = w.recol_log.iter().filter(|r| r.sp == sp).collect();
+        if recs.is_empty() {
+            continue;
+        }
+        println!(
+            "  {}: {} time(s), {} newcomers; {}",
+            SPECIES[sp].name,
+            recs.len(),
+            recs.iter().map(|r| r.arrivals).sum::<u32>(),
+            recs.iter().map(|r| format!("day {}-{} {} beach x{}", r.start_day, r.end_day.map_or("now".to_string(), |d| d.to_string()), sim::BEACH_NAMES[r.beach as usize], r.arrivals)).collect::<Vec<_>>().join(", ")
+        );
+    }
+    let first_seen: Vec<String> = (0..NSP).filter_map(|sp| w.recol_log.iter().find(|r| r.sp == sp).map(|r| format!("{} {}", &SPECIES[sp].name[..4], r.start_day))).collect();
+    println!("WAVE1 first lost its last breeding pair on day: {}", if first_seen.is_empty() { "none".to_string() } else { first_seen.join("  ") });
+    const BIOMES: [&str; 6] = ["ocean", "coast", "plains", "jungle", "river", "highl"];
+    println!("WAVE1 time spent by biome (share of daily samples):");
+    for sp in 0..NSP {
+        let t = &w.probe.biome_time[sp];
+        let n: u32 = t.iter().sum();
+        if n == 0 {
+            continue;
+        }
+        println!("  {:18} {}", SPECIES[sp].name, (1..6).map(|b| format!("{} {:4.1}%", BIOMES[b], t[b] as f64 * 100.0 / n as f64)).collect::<Vec<_>>().join("  "));
+    }
+    println!("WAVE1 plant food eaten by kind (share of each species' ground-plant food):");
+    for sp in 0..NSP {
+        let e = &w.probe.plant_eaten[sp];
+        let n: f32 = e.iter().sum();
+        if n < 1.0 {
+            continue;
+        }
+        println!("  {:18} {}", SPECIES[sp].name, (0..PLANT_KINDS).filter(|&k| e[k] > n * 0.01).map(|k| format!("{} {:.0}%", PLANT_NAMES[k], e[k] * 100.0 / n)).collect::<Vec<_>>().join(", "));
+    }
+    println!(
+        "WAVE1 drinking places: {} lone hunters lay in wait by water, {} bites landed on animals caught drinking",
+        w.probe.water_ambushes, w.probe.drinker_bites
+    );
+    let busy = w.colonies.iter().filter(|c| c.count >= 1.0).count();
+    println!(
+        "WAVE1 small game: {} colonies ({} holding animals, {:.0} animals), {} flushes, {} colonies spread; pounces/catches {}",
+        w.colonies.len(),
+        busy,
+        w.colonies.iter().map(|c| c.count).sum::<f32>(),
+        w.probe.sg_flushes,
+        w.probe.sg_spread,
+        (0..NSP).filter(|&s| w.probe.sg_pounces[s] > 0).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.probe.sg_pounces[s], w.probe.sg_catches[s])).collect::<Vec<_>>().join("  ")
+    );
+    if let Ok(dir) = std::env::var("ISLA_SOAK_MAPS") {
+        let _ = std::fs::create_dir_all(&dir);
+        let seed = std::env::var("ISLA_SEED").unwrap_or_else(|_| "default".into());
+        for sp in 0..NSP {
+            let mx = heat[sp].iter().copied().max().unwrap_or(0).max(1) as f32;
+            let mut buf = vec![0u8; mw * mh * 4];
+            for cy in 0..mh {
+                for cx in 0..mw {
+                    let (x, y) = ((cx as f32 + 0.5) * CELL_SIZE, (cy as f32 + 0.5) * CELL_SIZE);
+                    let base: [u8; 3] = match w.terrain.biome_at(x, y) {
+                        Biome::Ocean => [40, 60, 90],
+                        Biome::Coast => [150, 140, 110],
+                        Biome::Plains => [120, 130, 90],
+                        Biome::Jungle => [60, 90, 60],
+                        Biome::River => [70, 110, 140],
+                        Biome::Highlands => [110, 100, 95],
+                    };
+                    let h = (heat[sp][cy * mw + cx] as f32 / mx).sqrt();
+                    let i = (cy * mw + cx) * 4;
+                    let hot = [255.0, 230.0 - 180.0 * h, 40.0];
+                    for k in 0..3 {
+                        let b = base[k] as f32 * 0.6;
+                        buf[i + k] = if h > 0.0 { (b + (hot[k] - b) * (0.25 + 0.75 * h)).min(255.0) as u8 } else { b as u8 };
+                    }
+                    buf[i + 3] = 255;
+                }
+            }
+            let path = format!("{}/seed{}_{}.png", dir, seed, SPECIES[sp].id);
+            Image { bytes: buf, width: mw as u16, height: mh as u16 }.export_png(&path);
+        }
+        println!("WAVE1 heat maps written to {}", dir);
+    }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
@@ -1226,6 +1340,10 @@ fn main() {
             "--audit" if i + 1 < args.len() => {
                 audit(args[i + 1].parse().unwrap_or(10));
                 return;
+            }
+            "--no-immigration" => {
+                // recolonisation from the sea switched off (true extinction runs); same as ISLA_IMMIGRATION=off
+                std::env::set_var("ISLA_IMMIGRATION", "off");
             }
             "--soak" if i + 1 < args.len() => {
                 soak(args[i + 1].parse().unwrap_or(10));
@@ -1354,6 +1472,30 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.y = c.y;
                 game.cam.zoom = 2.2;
                 game.cam.target_zoom = 2.2;
+            }
+        }
+        // ISLA_SMALLGAME=1 looks at a busy small-game colony and its neighbours, with a few residents just
+        // burst out (for checking the small-game art)
+        if std::env::var("ISLA_SMALLGAME").is_ok() {
+            let (sx, sy) = (game.world.stage_x, game.world.stage_y);
+            let pick = game.world.colonies.iter().enumerate().filter(|(_, c)| c.busy()).min_by(|a, b| dist(a.1.x, a.1.y, sx, sy).partial_cmp(&dist(b.1.x, b.1.y, sx, sy)).unwrap()).map(|(i, c)| (i, c.x, c.y));
+            if let Some((ci, x, y)) = pick {
+                game.world.flush_colony(ci, x - 60.0, y - 30.0);
+                for _ in 0..2 {
+                    game.world.step(0.2);
+                }
+                // (held where they are for the picture: the window runs two seconds before it is taken)
+                for r in game.world.runners.iter_mut() {
+                    r.speed = 0.0;
+                    r.life = 1.0e6;
+                }
+                eprintln!("small game: {} animals burst out of colony {}", game.world.runners.len(), ci);
+                game.view.selected = None;
+                game.view.follow = false;
+                game.cam.x = x;
+                game.cam.y = y;
+                game.cam.zoom = 3.0;
+                game.cam.target_zoom = 3.0;
             }
         }
         // ISLA_POND=1 fills a rain pond and runs the island on a day so animals find it, then looks at it
@@ -1619,6 +1761,13 @@ async fn run(mode: Mode, out: String, prev: isize) {
 
         let click = inp.click;
         game.update(&inp, dt);
+        // F7 switches recolonisation from the sea on or off (off: true extinction runs)
+        if is_key_pressed(KeyCode::F7) {
+            let on = !game.world.immigration;
+            game.world.set_immigration(on);
+            let msg = if on { "Recolonisation from the sea: on (F7 to switch it off)" } else { "Recolonisation from the sea: off - extinctions are final (F7 to switch it back on)" };
+            game.world.push_log(msg.to_string(), (200, 220, 255));
+        }
         // R switches between the person's parts art and the drawn shapes
         if is_key_pressed(KeyCode::R) {
             let msg = if parts::toggle() { "Dinosaur art: parts sheet (R for the drawn shapes)" } else { "Dinosaur art: drawn shapes (R for the parts sheet)" };

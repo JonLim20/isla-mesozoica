@@ -24,6 +24,21 @@ impl Sheet {
         (Sheet { tex, rows }, img)
     }
 
+    /// Load a sheet laid out on a fixed grid of `cell` x `cell` pixel cells (the small-game sheets).
+    pub fn load_grid(bytes: &[u8], cell: u32) -> Sheet {
+        let img = Image::from_file_with_format(bytes, Some(ImageFormat::Png)).expect("sprite sheet");
+        let (cols, rows) = (img.width as u32 / cell, img.height as u32 / cell);
+        let rows = (0..rows).map(|r| (0..cols).map(|c| Rect::new((c * cell) as f32, (r * cell) as f32, cell as f32, cell as f32)).collect()).collect();
+        let tex = Texture2D::from_image(&img);
+        tex.set_filter(FilterMode::Nearest);
+        Sheet { tex, rows }
+    }
+
+    /// Draw a sprite centred on (x, y), `size` across, turned by `rot` radians.
+    pub fn draw_rotated(&self, r: Rect, x: f32, y: f32, size: f32, rot: f32, tint: Color) {
+        draw_texture_ex(&self.tex, x - size * 0.5, y - size * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(size, size)), source: Some(r), rotation: rot, ..Default::default() });
+    }
+
     /// Sprite `i` of row `r` (wrapping), or None if the row doesn't exist.
     pub fn get(&self, r: usize, i: usize) -> Option<Rect> {
         let row = self.rows.get(r)?;
@@ -281,6 +296,9 @@ pub struct Sprites {
     pub plants: Sheet,
     pub rocks: Sheet,
     pub soft: SoftTiles,
+    /// (wave 1) Small game: the animals (64 px cells) and their homes (128 px cells).
+    pub small_animals: Sheet,
+    pub small_homes: Sheet,
 }
 
 impl Sprites {
@@ -296,6 +314,8 @@ impl Sprites {
             plants: Sheet::load(include_bytes!("../assets/sprites/plants.png"), 212),
             rocks: Sheet::load(include_bytes!("../assets/sprites/rocks.png"), 175),
             soft,
+            small_animals: Sheet::load_grid(include_bytes!("../assets/sprites/small_game_animals.png"), 64),
+            small_homes: Sheet::load_grid(include_bytes!("../assets/sprites/small_game_homes.png"), 128),
         }
     }
 
