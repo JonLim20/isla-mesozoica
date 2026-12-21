@@ -1507,6 +1507,149 @@ islands), islands where the species needed recolonising, and the plan's long-run
 
 SAVE_VERSION 8 (new plant and tree kinds, colonies, recolonisations): older saves no longer load.
 
+### Wave 2 of the next update: Triceratops, Protoceratops, Struthiomimus, Deinosuchus (agreed plan; all estimated)
+The second of three waves in `docs/NEXT_UPDATE_PLAN.md`: four new species (16 in all, 406 at the start), each
+meant to make it on its own merits. Booms, busts and extinctions are results.
+
+| | Triceratops | Protoceratops | Struthiomimus | Deinosuchus |
+|---|---|---|---|---|
+| diet, way of life | plant-eater, herds (split over 8) | plant-eater, herds (split over 10) | omnivore, flocks (split over 10) | hunter, solitary, in the water |
+| start | 24 (4 herds of 6, plains) | 40 (5 herds of 8, coast and dry country) | 24 (4 flocks of 6, plains) | 6 (rivers, 2400 apart, 1000 from Baryonyx) |
+| radius, top speed, health | 19, 42, 520 | 9, 50, 96 | 9, 126 (fastest runner), 72 | 19, 50 (x1.15 in water), 600 |
+| hunger, thirst burn | 0.15, 0.13 | 0.24, 0.14 | 0.32, 0.16 | 0.05, 0.04 |
+| sight | 240 | 250 | 400 | 340 |
+| grown and breeding at, lifespan | 190, 1800 | 70, 940 | 75, 860 | 170, 2100 |
+| breeding seasons, clutch | Bloom only, 2 (rests 1.8x between clutches) | Bloom and Early Rains, 3 | Bloom and Early Rains, 2 (rests 2.5x) | High Wet and Early Rains, 3 |
+| bite | horns 78 x (0.65 + 0.35 growth) | beak 22 x ... | 1.6 x radius (as other plant-eaters) | 105 x ..., x1.25 from the water |
+| starting stats | | Hardiness +1, Aggression +2 | Agility +2, Alertness +2 | Hardiness, Strength, Intelligence +1 |
+
+**Diets and habitat** (`species::digest`, `species::habitat`, `species::food_water`):
+- Triceratops: fern prairie 1.3, cycads 1.25 (plants on the plains); habitat plains +1, highlands +0.2, river 0,
+  jungle -0.5, elsewhere -0.3; water from food 0.25.
+- Protoceratops: coastal plants 1.3, highland scrub and cycads 1.15, plains forbs 1.05; habitat dry open ground
+  +1, coast +0.9, other open ground +0.3, jungle -0.6, elsewhere -0.3, +0.3 on open ground near a rain pond
+  (the Djadokhta dunes, beside Velociraptor and Oviraptor); a dry-country species with water from food 0.5.
+- Struthiomimus: fruit 1.3, plains forbs 1.1, fern 1.05; habitat plains +1, highlands +0.3, coast +0.1,
+  jungle -0.6; water from food 0.35. It hunts small game (as Troodon and Oviraptor do) and takes eggs only
+  below 35 hunger. Since it lives mostly on plants and seeds in flocks, it counts as a grazing mouth and
+  faces the grazers' breeding check (430 food per grazing mouth within 2000), not the solitary omnivores'.
+- Deinosuchus: river +1, coast +0.4, elsewhere -0.8; it keeps to the water at any hunger.
+
+**Defences.**
+- Grown Triceratops (70%+) are armoured (`sim::armoured`, with grown Ankylosaurus and Brachiosaurus): not
+  counted as huntable in breeding checks, weigh x3 in a fight, fear only T. rex and Deinosuchus, and gore an
+  attacker for 85 x (0.6 + 0.08 Strength) (a pack member 50% of the time). Its wounds land x0.8.
+- Protoceratops stand their ground: they count as brave in fight or flight (+0.5 courage, as defenders and
+  nesting parents do), so a herd faces raptors and flees T. rex.
+- Struthiomimus outrun everything on open ground (126; Velociraptor 122 before its burst). Protoceratops herds
+  and Struthiomimus flocks keep together as Dryosaurus drifts do (`small_herd`).
+- Deinosuchus' wounds land x0.6 (bony armour in its hide).
+
+**Who hunts whom.** T. rex: Triceratops above all (+150 to its score), Protoceratops only when under 40 hunger
+or still under half grown (as with Psittacosaurus), Struthiomimus only when under 40 hunger. Deinonychus and
+Utahraptor: Protoceratops and Struthiomimus, young Triceratops, or grown ones in a pack hunt. Baryonyx:
+Protoceratops and Struthiomimus. Velociraptor: Protoceratops, young Struthiomimus, or grown ones in a pack
+hunt. Every hunter keeps at least two kinds of prey.
+
+**Deinosuchus, the river ambusher.** It hunts below 50 hunger. Its prey must be in the water, drinking, or
+within 160 of it; it takes anything that comes but a grown Brachiosaurus or a big hunter. With nothing in sight
+it lies in wait in the water for 60-150 s (a hunter lying in wait half-submerged is noticed at x0.4 range, a
+drinking animal notices at x0.75), then moves on to the water nearest a point 600-1800 away. It lets go of a
+quarry that gets more than 200 from water. A bite from the water does x1.25, and the bitten animal is held
+(speed x0.62) for 4 s. Below 35 hunger, with no prey near, it fishes and scavenges at the water as Baryonyx
+does. It rests lying in wait in the water. It breeds only when fed over 55, with 2.9 prey per hunter in its
+home range, 4 prey per rival within 2600, and no more than 2 others of its kind within 1600 (territorial).
+
+**Jon's rule: aggressive herd plant-eaters break away (21 Dec 2026).** A grown (80%+) member of a plant-eater
+herd or flock of 4+ (Dryosaurus, Parasaurolophus, Brachiosaurus, Psittacosaurus, Triceratops, Protoceratops,
+Struthiomimus) with Aggression 7+ breaks away with a chance a day of 0.5 x ((Aggression - 6) / 4)^2:
+Aggression 7 3%, 8 12.5%, 9 28%, 10 50% (`FISSION_DAY`). Not while the herd is alarmed. Its nearest herd-mates
+go with it, up to a third of the herd (at least one), and they set off as a new herd; it is logged ("X breaks
+away from its herd with 2 others"). So that herds don't only ever shrink, the Dryosaurus rule for joining up
+now applies to every herd plant-eater: a herd of up to half its kind's split size joins a bigger herd of its
+kind within 1600 if together they are no more than the split size (Dryosaurus as before: 4 or fewer, up to 10),
+unless a grown member of Aggression 7+ is in it: the breakaways keep apart. The soak report prints a FISSION
+line (breakaways, herds at the end and their mean size).
+
+**Art.** Jon's sheet (`assets/sprites/source/new_species_parts.png`) is cut by `tools/cut_new_parts.py` into
+`assets/sprites/dino_parts_new.png` (rows 12-18, all seven species, so wave 3's are ready). The tail fix (plan
+section 8): tails start at the torso's width and taper along the curve (`draw_tail`, TAIL_TAPER 1.45); the
+fourth (spiky or feathered) tails of the new sheet are never slimmed; Deinosuchus' and Stegosaurus' torsos carry
+a `bodyw` in the index, the width at the waist (between the legs), which the tail root is sized from instead of
+the leg span.
+
+**Interface.** The census packs its rows to fit 16 species (with a creature selected, rows of 16-21 px).
+`ISLA_SPECIES=<0-15>` with `ISLA_PICK=<n>` picks a species' n-th adult for a screenshot. The soak report tags
+Deinosuchus "Dsuc" (Deinonychus keeps "Dein").
+
+**Herd members no longer swing back and forth (Jon saw animals vacillating, 21 Dec 2026).** Measured with a new
+soak line ("target reversals": the animal's target swings round behind it within a second while its state
+stays the same), the commonest cause by far was a herd or pack member on the edge of its group's leash: one
+step it was past the leash and headed for the body of the group, the next it was inside and headed for its
+own place ahead, and so on many times a second (about 11,000 times in 20 days on one island), and in a drift
+or troop the same between a nearby group-mate and its place. A member now counts as straggling from when it
+passes the leash until it is back within 60% of it (`Creature::straggling`), and a straggler that has reached
+a group-mate (within 80) stays with the group until it falls 250 behind one (`Creature::with_mate`). Target
+reversals fell by about 85% (20 days, island 2: Velociraptor packs on the move 2,941 to 286, Parasaurolophus
+herds 1,621 to 281, Deinonychus packs 1,245 to 143). Baryonyx traced while fishing (at the soak step and at a
+60 fps step) move smoothly to a shoal, eat their fill in about 2 s and leave; no back-and-forth was found there.
+
+**Stumbling** of panicking animals is slightly rarer: (panic - 60) / 40 x 0.35 a second (`STUMBLE_RATE`, was
+0.45).
+
+**Carcasses look like the dead animal (Jon, 21 Dec 2026).** With the parts art on, a carcass is drawn from its
+own species' head, torso and tail (versions picked by where it lies), made plainly dead: drained of colour and
+greyed (more as it ages), the tail limp and still, the head flopped to one side, a dark pool of blood under it
+that spreads and dries brown over its 3 days, torn red flesh as it is fed on, the spine and ribs showing once
+it is about half eaten, the whole body fading as the meat goes, and flies circling over it. Far out, or with the
+drawn shapes (R), the old drawing is used. `ISLA_CARCASS=1` with `--screenshot` lays out four species' carcasses
+at full, 60%, 25% and 5% meat.
+
+**Small game checked (Jon asked whether small hunters struggle to catch it).** A new soak line counts the
+runners each hunter goes after, its pounces, its catches and the runners that reach cover. Over 60 days on two
+islands Velociraptor went after 900 and 1,075 runners, pounced 742 and 877 times and caught 376 and 485 (about
+51-55% of pounces, 42-45% of runners chased); 521 and 588 reached cover. Troodon, Oviraptor and Struthiomimus
+almost never hunt small game (a handful of pounces in 1,000 days), because they turn to it only with no eggs,
+carrion or plants in reach, not because it outruns them. Small game was left at its speed.
+
+**Results: 16 islands, 1,000 days each (seeds 1-16, recolonisation on, 21 Dec 2026).** Mean of each island's
+last 200 days, then the range of those island means, the lowest count on day 1,000, and how many islands needed
+recolonising from the sea (and how many landings in all):
+
+| Species | mean | island range | lowest on day 1,000 | recolonised (islands / landings) |
+|---|---|---|---|---|
+| Dryosaurus | 24 | 9-79 | 3 | 13 / 74 |
+| Parasaurolophus | 104 | 8-199 | 7 | 2 / 12 |
+| Ankylosaurus | 12 | 9-17 | 6 | 15 / 48 |
+| Brachiosaurus | 35 | 9-68 | 7 | 4 / 7 |
+| Oviraptor | 48 | 20-85 | 4 | 7 / 16 |
+| Deinonychus | 26 | 8-77 | 4 | 13 / 59 |
+| Baryonyx | 19 | 9-51 | 5 | 8 / 14 |
+| Tyrannosaurus rex | 64 | 12-113 | 18 | 9 / 17 |
+| Utahraptor | 31 | 9-92 | 4 | 11 / 33 |
+| Troodon | 38 | 8-87 | 7 | 7 / 9 |
+| Velociraptor | 29 | 11-71 | 3 | 13 / 42 |
+| Psittacosaurus | 69 | 14-157 | 10 | 9 / 37 |
+| **Triceratops** | 35 | 10-141 | 5 | 11 / 25 |
+| **Protoceratops** | 107 | 9-243 | 2 | 4 / 17 |
+| **Struthiomimus** | 237 | 85-365 | 124 | 5 / 6 |
+| **Deinosuchus** | 8 | 6-11 | 4 | 16 / 102 |
+
+- Struthiomimus does best of the four: mostly old age (21,818 deaths), then raptors and T. rex (15,926 kills).
+- Protoceratops is the island's main prey (28,631 kills: T. rex 8,306, Utahraptor 8,041, Deinonychus 7,043,
+  Velociraptor 3,618, Deinosuchus 1,036) and mostly holds on without help.
+- Triceratops swings widely; old age leads, then T. rex (1,290 kills) and its own rivals (820).
+- Deinosuchus only just hangs on (needed help on every island); its main killer is its own kind (480, in fights
+  to the death), then T. rex (300). Jon asked for calmer rivals that keep well apart outside mating (next change).
+- Breakaways (Jon's rule), per island on average: Struthiomimus 443, Protoceratops 446, Parasaurolophus 353,
+  Psittacosaurus 327, Dryosaurus 188, Triceratops 78, Brachiosaurus 64; herds still average 3.5-5.4 animals.
+- Small game over 1,000 days on island 1: Velociraptor chased 34,081 runners, pounced 29,096 times and caught
+  14,633 (50% of pounces).
+- Target reversals still left over 1,000 days come mostly from Protoceratops foraging and Struthiomimus on the
+  move (about 100 a day on an island), far fewer per animal than the herd flicker that was fixed.
+
+Saves: `SAVE_VERSION` 9 (wave 2 saves don't load older ones).
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
