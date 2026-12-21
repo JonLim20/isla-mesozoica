@@ -43,6 +43,11 @@ Three waves, with a population test after each:
    offered and not done: predators growl every 2-4 s even while stalking, and kills play the prey's voice.
 6. Many merged branches are still on GitHub; they can be deleted.
 7. Before release: phone performance check with 650-950 animals.
+8. **Wave 1 balance follow-up** (1,000-day results in MECHANICS.md): Parasaurolophus and Psittacosaurus boom
+   past their plan ranges, hunters follow, and Dryosaurus is squeezed to 10-20 on most islands (recolonised on
+   11 of 16). Brachiosaurus rarely reach the highlands in the dry season. Tune before or with wave 2.
+9. **GitHub Pages**: the repo is private on a free plan, so Pages has to be switched on by hand (route A or B
+   in the publishing notes); Jon asked for it on 21 Dec 2026.
 
 ## Setting up the other Claude account
 1. **GitHub access.** In the new account, connect GitHub when Claude asks (or in its connector settings),
