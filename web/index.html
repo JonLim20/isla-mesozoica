@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- iPhone Safari can't make a page full screen; opened from the Home Screen it runs without browser bars -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Isla Mesozoica">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Isla Mesozoica</title>
 <meta name="claude:search" content="A pixel-art dinosaur ecosystem simulator played in the browser. Twelve dinosaur species roam a generated island while you pan, zoom, follow individual animals, fast-forward and run population forecasts. Top-down sprite art with a species census, minimap and event log; a god-game or ecology sim in the style of a dino survival game.">
 
@@ -20,6 +26,16 @@
   #play { display: none; margin-top: 6px; font: 600 17px system-ui, sans-serif; padding: 12px 34px; border-radius: 8px; border: 0;
           background: #9fd36b; color: #10200f; cursor: pointer; }
   #play:hover { background: #b6e486; }
+  /* left edge, a little below the middle: clear of the game's panels, minimap and buttons on desktop and phone */
+  #fs { position: fixed; z-index: 3; left: calc(8px + env(safe-area-inset-left)); top: 60%;
+        width: 40px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: #0d1a12b3; color: #e8f0de;
+        cursor: pointer; opacity: .75; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  #fs:hover, #fs:focus-visible { opacity: 1; }
+  #fs svg { width: 22px; height: 22px; }
+  #fs.on .grow, #fs:not(.on) .shrink { display: none; }
+  #fstip { position: fixed; z-index: 3; left: calc(56px + env(safe-area-inset-left)); top: 60%;
+           max-width: min(300px, 80vw); padding: 10px 12px; border-radius: 8px; background: #0d1a12eb; color: #e8f0de;
+           font: 14px/1.4 system-ui, -apple-system, sans-serif; display: none; }
 </style>
 </head>
 <body>
@@ -31,6 +47,11 @@
   <div id="status">Loading the island…</div>
   <button id="play">Start</button>
 </div>
+<button id="fs" title="Full screen" aria-label="Full screen">
+  <svg class="grow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  <svg class="shrink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+</button>
+<div id="fstip"></div>
 <script>var register_plugin; // the bundle's unused websocket helper assigns this global</script>
 <script src="mq_js_bundle.js"></script>
 <script>
@@ -70,6 +91,48 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
   o.env.isla_save_len = () => { const c = SaveStore.get(); return c ? c.length : 0; };
   o.env.isla_save_get = (ptr, len) => { const c = SaveStore.get(); if (c) new Uint8Array(wasm_memory.buffer, ptr, len).set(c.subarray(0, len)); };
 }});
+</script>
+<script>
+// Full screen button. Desktop browsers, Android and iPad use the Fullscreen API on the whole page (so the
+// button stays on top); iPhone Safari only allows it for videos, so there the button explains Add to Home Screen.
+(function () {
+  const btn = document.getElementById('fs'), tip = document.getElementById('fstip'), root = document.documentElement;
+  const standalone = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  const canFs = !!(root.requestFullscreen || root.webkitRequestFullscreen) &&
+                (document.fullscreenEnabled || document.webkitFullscreenEnabled);
+  if (standalone && !canFs) { btn.style.display = 'none'; return; }   // already running from the Home Screen
+  function refocus() { if (document.getElementById('veil').style.display === 'none') document.getElementById('glcanvas').focus(); }
+  function sync() {
+    const on = !!fsElement();
+    btn.classList.toggle('on', on);
+    btn.title = on ? 'Leave full screen' : 'Full screen'; btn.setAttribute('aria-label', btn.title);
+    refocus();
+  }
+  document.addEventListener('fullscreenchange', sync);
+  document.addEventListener('webkitfullscreenchange', sync);
+  let tipTimer;
+  function showTip(text) {
+    tip.textContent = text; tip.style.display = 'block';
+    clearTimeout(tipTimer); tipTimer = setTimeout(() => { tip.style.display = 'none'; }, 9000);
+  }
+  tip.addEventListener('click', () => { tip.style.display = 'none'; });
+  btn.addEventListener('click', function () {
+    if (!canFs) {
+      showTip(/iPhone|iPod/.test(navigator.userAgent)
+        ? 'iPhone Safari can\u2019t make web pages full screen. Tap Share, then Add to Home Screen, and open the game from its icon: it runs without the browser bars. Turning the phone sideways also hides most of them.'
+        : 'This browser doesn\u2019t allow full screen here. Try its own full screen option (F11 on a PC).');
+      return;
+    }
+    let p;
+    try {
+      if (fsElement()) p = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else p = (root.requestFullscreen || root.webkitRequestFullscreen).call(root, { navigationUI: 'hide' });
+    } catch (e) { showTip('Full screen was refused by the browser.'); }
+    if (p && p.catch) p.catch(() => showTip('Full screen was refused by the browser.'));
+    refocus();
+  });
+})();
 </script>
 <script>
 (async function () {

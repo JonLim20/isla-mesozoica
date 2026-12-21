@@ -1,0 +1,9 @@
+{
+  "name": "Isla Mesozoica",
+  "short_name": "Isla",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#0d1a12",
+  "theme_color": "#0d1a12"
+}
