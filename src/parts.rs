@@ -146,9 +146,12 @@ impl Parts {
             Body::Velociraptor => 9,
             Body::Psittacosaurus => 10,
             Body::Utahraptor => 11,
-            // (wave 2, Jon's new sheet: row 13 Stegosaurus, 14 Pachycephalosaurus and 16 Carnotaurus wait for wave 3)
+            // (wave 2 and 3, Jon's new sheet)
             Body::Triceratops => 12,
+            Body::Stegosaurus => 13,
+            Body::Pachycephalosaurus => 14,
             Body::Struthiomimus => 15,
+            Body::Carnotaurus => 16,
             Body::Deinosuchus => 17,
             Body::Protoceratops => 18,
         })

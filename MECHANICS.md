@@ -1661,6 +1661,63 @@ Protoceratops 92 to 121, Psittacosaurus 46 to 124, Troodon 37 to 68, Triceratops
 
 Saves: `SAVE_VERSION` 9 (wave 2 saves don't load older ones).
 
+### Wave 3 of the next update: Stegosaurus, Pachycephalosaurus, Carnotaurus (agreed plan; all estimated)
+The last of the three waves in `docs/NEXT_UPDATE_PLAN.md`: three new species (19 in all, 442 at the start), each
+meant to make it on its own merits. Nothing caps or rescues any species; recolonisation from the sea is the only
+outside help, as before.
+
+| | Stegosaurus | Pachycephalosaurus | Carnotaurus |
+|---|---|---|---|
+| diet, way of life | plant-eater, small herds (split over 6) | plant-eater that also takes small game, bands (split over 7) | hunter, solitary |
+| start | 14 (herds of 5, 5 and 4, jungle edge) | 16 (4 bands of 4, highlands) | 6 (plains, 2400 apart, 1200 from T. rex) |
+| radius, top speed, health | 18, 34, 470 | 11, 58, 115 | 15.5, 96, 290 |
+| hunger, thirst burn | 0.14, 0.13 | 0.22, 0.15 | 0.10, 0.12 |
+| sight | 230 | 290 | 440 |
+| grown and breeding at, lifespan | 175, 1700 | 95, 1100 | 135, 1600 |
+| breeding seasons, clutch | Bloom only, 2 (rests 2x between clutches) | Bloom and Early Rains, 2 | High Wet and Early Rains, 2 |
+| bite | tail 60 x (0.65 + 0.35 growth) | dome 34 x ... | 64 x ... |
+| starting stats | Hardiness, Strength +1 | Hardiness, Agility, Alertness +1 | Strength +1, Agility +2 |
+
+**Diets and habitat** (`species::digest`, `species::habitat`, `species::food_water`):
+- Stegosaurus: cycads 1.3, fruiting shrubs 1.15, fern 1.0, everything else 0.8-0.95 (a narrow diet of low
+  browse at the jungle edge); habitat jungle +0.7, plains +0.6, highlands +0.2, river +0.1, elsewhere -0.3, so herds settle where the
+  two meet; water from food 0.25.
+- Pachycephalosaurus: highland scrub 1.3, fruit 1.1, cycads 1.05, jungle understorey 0.75; habitat highlands +1,
+  plains +0.2, jungle -0.6, elsewhere -0.3; water from food 0.4. It snaps up a small animal that bursts out within half its sight when it is under
+  70 hunger, and works a small-game colony under 60 hunger when no plants are in reach (`eats_small_game`). Its
+  bands keep together as Dryosaurus drifts do (`small_herd`).
+- Carnotaurus: habitat plains +1, highlands and coast +0.4, river -0.2, jungle -0.6 (its wandering follows it).
+
+**Defences.**
+- A grown Stegosaurus (70%+) is armoured (`sim::armoured`, with Ankylosaurus, Brachiosaurus and Triceratops):
+  it stands its ground, fears only T. rex and, at the water, Deinosuchus, and swings its thagomizer at an
+  attacker for 90 x (0.6 + 0.08 Strength) (a pack member 50% of the time). The spikes go deep: the hunter bleeds
+  for 8 s and limps (x0.62) for 8 s. Its own wounds land x0.85 (bony studs over its throat and hips).
+- Pachycephalosaurus run from hunters (the dome was most likely for sparring with rivals), but a butt landed when
+  cornered and standing its ground dazes the hunter (x0.62 speed) for 2.5 s.
+- Carnotaurus, chasing, runs x1.08 on plains, coast and highlands and x0.85 in jungle, and turns at x0.8 (a
+  stiff tail). Grown Carnotaurus keep 900 apart (T. rex 1300).
+
+**Who hunts whom.** Carnotaurus: Dryosaurus, Parasaurolophus, Protoceratops, Pachycephalosaurus, Psittacosaurus,
+Oviraptor, Troodon, the giants (Ankylosaurus, Brachiosaurus, Triceratops, Stegosaurus) under 55% grown, and
+Struthiomimus only under 45 hunger or young. Carnotaurus' temperament is 0.5 (temper rises more slowly than T. rex's
+0.68). T. rex: Stegosaurus and Pachycephalosaurus as any plant-eater. Deinonychus and Utahraptor: Pachycephalosaurus, and Stegosaurus as
+Triceratops (young, or grown in a pack hunt by a bold one). Baryonyx: Pachycephalosaurus. Velociraptor: young
+Pachycephalosaurus, or grown ones in a pack hunt. Deinonychus now fear Carnotaurus. Carnotaurus breeds only fed
+over 60, with 2.9 prey per hunter in its home range and 5 prey per rival within 3000.
+
+**Art.** Rows 13 (Stegosaurus), 14 (Pachycephalosaurus) and 16 (Carnotaurus) of `dino_parts_new.png`, cut from
+Jon's sheet in wave 2. Every Stegosaurus tail is left unslimmed (as Ankylosaurus' club), alive or dead, so the
+spikes keep their shape; its torso's tail root is sized from its `bodyw` (the body between the plates).
+
+**Interface.** With a creature selected, the census goes to two columns of short names when 19 rows would be
+under 16 px (on most screens), so the creature panel no longer covers the last rows. `ISLA_SPECIES` runs 0-18.
+`ISLA_CARCASS=1` lays out Triceratops, Stegosaurus, Carnotaurus and Pachycephalosaurus carcasses.
+
+Saves: `SAVE_VERSION` 10 (wave 3 saves don't load older ones).
+
+WAVE3_RESULTS_PLACEHOLDER
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
