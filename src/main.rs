@@ -295,7 +295,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 8; // 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 9; // 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
@@ -1062,7 +1062,7 @@ fn soak_inner(days: u32) {
                 acc[c.sp].1 += 1;
             }
             println!("LOCAL day {} island food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0} | {}", w.day(), w.food_per_mouth, w.prey_per_hunter, w.foliage_per_browser, w.fish_per_bary,
-                (0..NSP).filter(|&s| acc[s].1 > 0).map(|s| format!("{} {:.1}", &SPECIES[s].name[..4], acc[s].0 / acc[s].1 as f64)).collect::<Vec<_>>().join(" "));
+                (0..NSP).filter(|&s| acc[s].1 > 0).map(|s| format!("{} {:.1}", tag(s), acc[s].0 / acc[s].1 as f64)).collect::<Vec<_>>().join(" "));
         }
         // (wave 1) where each species is, once a day, by biome
         for c in w.creatures.iter().filter(|c| c.alive) {
@@ -1086,7 +1086,7 @@ fn soak_inner(days: u32) {
                 }
             }
         }
-        let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", &SPECIES[s].name[..4], w.count(s))).collect();
+        let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", tag(s), w.count(s))).collect();
         let s = w.sample();
         println!(
             "day {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0}",
@@ -1117,7 +1117,7 @@ fn soak_inner(days: u32) {
     }
     println!(
         "group spread (mean distance from the group's centre, share more than 400 away): {}",
-        (0..NSP).filter(|&s| spread[s].1 > 0).map(|s| format!("{} {:.0}/{:.1}%", &SPECIES[s].name[..4], spread[s].0 / spread[s].1 as f64, spread[s].2 as f64 * 100.0 / spread[s].1 as f64)).collect::<Vec<_>>().join("  ")
+        (0..NSP).filter(|&s| spread[s].1 > 0).map(|s| format!("{} {:.0}/{:.1}%", tag(s), spread[s].0 / spread[s].1 as f64, spread[s].2 as f64 * 100.0 / spread[s].1 as f64)).collect::<Vec<_>>().join("  ")
     );
     let alive: u64 = w.probe.alive_int.iter().sum();
     let caught: u32 = w.probe.caught_int.iter().sum();
@@ -1171,12 +1171,12 @@ fn soak_inner(days: u32) {
                 println!("    local food/mouth (omnivore) {:.0}  Troodon within 1600: {}  biome {:?}", w.local_food_per_mouth_omni(c.x, c.y, sim::HOME_RANGE_HERB), same, w.terrain.biome_at(c.x, c.y));
             }
         }
-    }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", &SPECIES[s].name[..4], w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
+    }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", tag(s), w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
     println!("ambush: {} sneaks broke into a charge, {} given away first, {} charges ended in a bite", w.stats.ambushes, w.stats.sneaks_spotted, w.stats.ambush_bites);
     println!("panic: {} stumbles, {} blind bolts uphill or into water; {} hunters confused by a scattering troop", w.stats.stumbles, w.stats.blind_bolts, w.stats.confusions);
     println!(
         "fights to the death (turned / won / died fighting / foe got away): {}",
-        (0..NSP).map(|s| format!("{} {}/{}/{}/{}", &SPECIES[s].name[..4], w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
+        (0..NSP).map(|s| format!("{} {}/{}/{}/{}", tag(s), w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
     );
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
     ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
@@ -1209,10 +1209,10 @@ fn soak_inner(days: u32) {
     );
     println!(
         "Psittacosaurus hunted / killed by: {}",
-        (0..NSP).filter(|&k| w.probe.psit_hunted[k] > 0).map(|k| format!("{} {}/{}", &SPECIES[k].name[..4], w.probe.psit_hunted[k], w.history.kills[k][PSIT])).collect::<Vec<_>>().join("  ")
+        (0..NSP).filter(|&k| w.probe.psit_hunted[k] > 0).map(|k| format!("{} {}/{}", tag(k), w.probe.psit_hunted[k], w.history.kills[k][PSIT])).collect::<Vec<_>>().join("  ")
     );
     for v in 0..NSP {
-        let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", &SPECIES[k].name[..4], w.history.kills[k][v])).collect();
+        let by: Vec<String> = (0..NSP).filter(|&k| w.history.kills[k][v] > 0).map(|k| format!("{} {}", tag(k), w.history.kills[k][v])).collect();
         if !by.is_empty() {
             println!("{} killed by: {}", SPECIES[v].name, by.join("  "));
         }
@@ -1232,7 +1232,7 @@ fn soak_inner(days: u32) {
             recs.iter().map(|r| format!("day {}-{} {} beach x{}", r.start_day, r.end_day.map_or("now".to_string(), |d| d.to_string()), sim::BEACH_NAMES[r.beach as usize], r.arrivals)).collect::<Vec<_>>().join(", ")
         );
     }
-    let first_seen: Vec<String> = (0..NSP).filter_map(|sp| w.recol_log.iter().find(|r| r.sp == sp).map(|r| format!("{} {}", &SPECIES[sp].name[..4], r.start_day))).collect();
+    let first_seen: Vec<String> = (0..NSP).filter_map(|sp| w.recol_log.iter().find(|r| r.sp == sp).map(|r| format!("{} {}", tag(sp), r.start_day))).collect();
     println!("WAVE1 first lost its last breeding pair on day: {}", if first_seen.is_empty() { "none".to_string() } else { first_seen.join("  ") });
     const BIOMES: [&str; 6] = ["ocean", "coast", "plains", "jungle", "river", "highl"];
     println!("WAVE1 time spent by biome (share of daily samples):");
@@ -1265,7 +1265,20 @@ fn soak_inner(days: u32) {
         w.colonies.iter().map(|c| c.count).sum::<f32>(),
         w.probe.sg_flushes,
         w.probe.sg_spread,
-        (0..NSP).filter(|&s| w.probe.sg_pounces[s] > 0).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.probe.sg_pounces[s], w.probe.sg_catches[s])).collect::<Vec<_>>().join("  ")
+        (0..NSP).filter(|&s| w.probe.sg_pounces[s] > 0).map(|s| format!("{} {}/{}", tag(s), w.probe.sg_pounces[s], w.probe.sg_catches[s])).collect::<Vec<_>>().join("  ")
+    );
+    // (Jon's rule: aggressive herd plant-eaters break away) breakaways, and herds now: count and mean size
+    println!(
+        "FISSION breakaways (herds now, mean size): {}",
+        (0..NSP)
+            .filter(|&s| !SPECIES[s].solitary && SPECIES[s].diet != Diet::Carn)
+            .map(|s| {
+                let gs: Vec<usize> = w.groups.iter().filter(|g| g.sp == s && g.count > 0).map(|g| g.count).collect();
+                let mean = if gs.is_empty() { 0.0 } else { gs.iter().sum::<usize>() as f32 / gs.len() as f32 };
+                format!("{} {} ({}, {:.1})", tag(s), w.probe.fissions[s], gs.len(), mean)
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
     );
     if let Ok(dir) = std::env::var("ISLA_SOAK_MAPS") {
         let _ = std::fs::create_dir_all(&dir);
@@ -1299,7 +1312,7 @@ fn soak_inner(days: u32) {
         }
         println!("WAVE1 heat maps written to {}", dir);
     }
-    println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", &SPECIES[s].name[..4], w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
+    println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
         let n = cs.len().max(1) as f32;
@@ -1468,9 +1481,16 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.y = c.y;
             }
         }
-        // ISLA_SPECIES=<0-7> selects one of that species, zoomed in (for checking its look)
+        // ISLA_SPECIES=<0-15> selects one of that species, zoomed in (for checking its look); ISLA_PICK=<n>
+        // takes its n-th adult instead of the one with the most kills
         if let Some(sp) = std::env::var("ISLA_SPECIES").ok().and_then(|v| v.parse::<usize>().ok()) {
-            if let Some(c) = game.world.creatures.iter().filter(|c| c.sp == sp && c.is_adult()).max_by(|a, b| a.total_kills().cmp(&b.total_kills())).copied() {
+            let pick = std::env::var("ISLA_PICK").ok().and_then(|v| v.parse::<usize>().ok());
+            let adults = || game.world.creatures.iter().filter(|c| c.sp == sp && c.is_adult());
+            let chosen = match pick {
+                Some(n) => adults().nth(n).copied(),
+                None => adults().max_by(|a, b| a.total_kills().cmp(&b.total_kills())).copied(),
+            };
+            if let Some(c) = chosen {
                 game.view.selected = Some(c.id);
                 game.cam.x = c.x;
                 game.cam.y = c.y;

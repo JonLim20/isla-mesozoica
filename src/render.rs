@@ -1176,7 +1176,9 @@ fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::P
     // the tip ends where the old stiff tail's did; the extra length is the root hidden under the torso
     let len = tail.src.h * tk + (0.42 - TAIL_ROOT) * body_len;
     // the torso's width where the tail comes out from under it (a little in, so its edge covers the seam)
-    let root_w = torso.width_at(0.5 + TAIL_ROOT + 0.04) * torso.src.w * k * 0.9;
+    // (a torso drawn with its legs or plates standing out - Deinosuchus, Stegosaurus - is measured at its
+    // waist instead, so the tail isn't as wide as the leg span: plan section 8)
+    let root_w = torso.body_w.unwrap_or_else(|| torso.width_at(0.5 + TAIL_ROOT + 0.04)) * torso.src.w * k * 0.9;
     let cell_w = tail.src.w * tk;
     let amp = if moving { 0.32 } else { 0.08 };
     let (tw, th) = (tex.width(), tex.height());
@@ -1241,6 +1243,10 @@ fn leg_style(body: Body) -> (bool, f32, f32, f32, f32, bool, bool) {
         Body::Utahraptor => (true, 1.0, 0.34, 0.62, 0.15, true, true),
         Body::Velociraptor => (true, 1.05, 0.26, 0.6, 0.11, true, true),
         Body::Psittacosaurus => (true, 0.82, 0.32, 0.45, 0.14, false, false),
+        Body::Triceratops => (false, 0.55, 0.44, 0.5, 0.42, false, false),
+        Body::Protoceratops => (false, 0.6, 0.34, 0.5, 0.3, false, false),
+        Body::Struthiomimus => (true, 1.15, 0.26, 0.5, 0.1, false, false),
+        Body::Deinosuchus => (false, 0.55, 0.36, 0.5, 0.34, false, false),
     }
 }
 
@@ -1353,6 +1359,11 @@ fn draw_textured_neck(from: Vec2, to: Vec2, w0: f32, w1: f32, col: Color, seed: 
     }
 }
 
+/// Which of the four tails an animal's inherited tail length picks (0 shortest .. 3).
+fn look_tail_col(tail: f32) -> usize {
+    (((tail - 0.85) / (1.2 - 0.85) * 4.0).floor() as i32).clamp(0, 3) as usize
+}
+
 /// Put an animal together from the person's parts art: tail, torso and head from the sheets (sized to its
 /// body and turned to its heading, the tail swinging as it walks), with painted legs and arms in the
 /// animal's own colours stepping in time, and a painted, textured neck for the long-necked. Each animal's
@@ -1369,7 +1380,7 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         let bucket = |v: f32, lo: f32, hi: f32| (((v - lo) / (hi - lo) * 4.0).floor() as i32).clamp(0, 3) as usize;
         let torso = pp.get(row, TORSO + look.pattern as usize % 4)?;
         let head = pp.get(row, HEAD + bucket(look.crest, 0.7, 1.4))?;
-        let tail = pp.get(row, TAIL + bucket(look.tail, 0.85, 1.2))?;
+        let tail = pp.get(row, TAIL + look_tail_col(look.tail))?;
         let tex = |p: &Part| &pp.texs[p.tex];
         let fwd = vec2(h.cos(), h.sin());
         let side = vec2(-h.sin(), h.cos());
@@ -1389,8 +1400,10 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         // tail: a bending strip that starts well under the torso as wide as the torso is there and tapers
         // along a curve, so it flows out of the body instead of sticking out as a stiff cone
         let tk = k * 0.95 * look.tail.clamp(0.9, 1.15);
-        // (Ankylosaurus' segmented club tail was never a cone: it is only widened, never narrowed)
-        let narrow = c.def().body != Body::Ankylosaurus;
+        // (Ankylosaurus' segmented club tail was never a cone: it is only widened, never narrowed; nor are
+        // the spiky or feathered fourth tails on Jon's wave 2/3 sheet, rows 12 on, or the spikes get squeezed)
+        let spiky = row >= 12 && look_tail_col(look.tail) == 3;
+        let narrow = c.def().body != Body::Ankylosaurus && !spiky;
         draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, tint);
         // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
         if SHOW_LIMBS && !swimming {
@@ -1529,6 +1542,13 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
         Body::Velociraptor => (0.9, 0.44, 0.5, 0.4, 1.75, true),
         // stocky little browser: round body, big beaked head, short bristled tail
         Body::Psittacosaurus => (0.95, 0.68, 0.32, 0.48, 1.1, true),
+        // (wave 2) heavy horned grazer: broad body, huge frilled head, short thick tail
+        Body::Triceratops => (1.1, 0.85, 0.15, 0.7, 1.0, false),
+        Body::Protoceratops => (0.95, 0.7, 0.2, 0.55, 0.95, false),
+        // ostrich-mimic: small body, long neck, long tail
+        Body::Struthiomimus => (0.85, 0.5, 0.8, 0.3, 1.5, true),
+        // the giant crocodylian: long low body, long snout, long heavy tail
+        Body::Deinosuchus => (1.3, 0.62, 0.1, 0.65, 1.6, false),
     };
     let neck = neck0 * look.neck;
     let head = head0 * look.head;
@@ -1806,6 +1826,8 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
         Body::Troodon => 0.85,
         Body::Velociraptor => 1.1,
         Body::Psittacosaurus => 0.4,
+        Body::Deinosuchus => 1.5,
+        Body::Struthiomimus => 0.9,
         _ => 0.7,
     };
     if open {
@@ -2521,8 +2543,10 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     let census = view.ui_shows(1);
     // with a creature selected the census shrinks to make room for its panel
     let compact = view.selected.and_then(|id| world.get(id)).is_some();
-    // (rows packed a little closer now there are twelve species)
-    let row_h = if compact { 21.0 } else { 34.0 };
+    // (rows packed closer as the species list grows: with a creature selected they share the height with
+    // its panel, about 470 tall; otherwise they fill the height down to the key help bar)
+    let n_sp = SPECIES.len() as f32;
+    let row_h = if compact { ((sh - top - 34.0 - 8.0 - 470.0 - 40.0) / n_sp).clamp(16.0, 21.0) } else { ((sh - top - 34.0 - 50.0) / n_sp).clamp(21.0, 34.0) };
     let ph = if census { 34.0 + SPECIES.len() as f32 * row_h } else { -8.0 };
     if census {
     panel(px, y, PANEL_W, ph);
@@ -2541,7 +2565,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         draw_circle(px + 22.0, y + if compact { 9.0 } else { 15.0 }, if compact { 7.0 } else { 9.0 }, rgb(d.color));
         draw_circle(px + 26.0, y + if compact { 7.0 } else { 13.0 }, 3.0, rgb(d.accent));
         text(d.name, px + 40.0, y + 14.0, 18.0, cream);
-        if !compact {
+        if !compact && row_h >= 30.0 {
             text(d.role, px + 40.0, y + 28.0, 14.0, dim);
         }
         // no population caps: show the count; the bar compares with the most numerous species
@@ -3188,7 +3212,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
 // ------------------------------------------------------------------ history window
 
 /// Short species names for table headings.
-const SHORT: [&str; NSP] = ["Dryosaur", "Parasaur", "Ankylo", "Brachio", "Oviraptor", "Deinony", "Baryonyx", "T. rex", "Utahrap", "Troodon", "Velocir", "Psittaco"];
+const SHORT: [&str; NSP] = ["Dryosaur", "Parasaur", "Ankylo", "Brachio", "Oviraptor", "Deinony", "Baryonyx", "T. rex", "Utahrap", "Troodon", "Velocir", "Psittaco", "Tricera", "Protoc", "Struthio", "Deinosu"];
 
 /// A round number at or above `v`, for graph scales.
 fn nice_max(v: f32) -> f32 {

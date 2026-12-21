@@ -411,6 +411,10 @@ const PLAN: [(f32, f32, &[usize], &[usize], &[usize]); NSP] = [
     (2.3, 0.4, &[SOFT[6], SOFT[2]], &[GRUNT], &[SOFT[4]]),                // Troodon: soft high chirps
     (1.85, 0.6, &[GROWL4, SOFT[3]], &[GRUNT], &[PANT, GROWL4]),           // Velociraptor: quick high rasps and chitters
     (1.6, 0.45, &[SOFT[4], SOFT[6]], &[GRUNT], &[SOFT[0]]),               // Psittacosaurus: chirruping squeaks
+    (0.7, 0.9, &[SOFT[5], SOFT[0]], &[GRUNT], &[GROWL2]),                  // Triceratops: deep snorting bellows
+    (1.35, 0.55, &[SOFT[5], SOFT[2]], &[GRUNT], &[GROWL4]),               // Protoceratops: hoarse barks
+    (2.1, 0.5, &[SOFT[3], SOFT[6]], &[GRUNT], &[SOFT[4]]),                // Struthiomimus: high booming chirrups
+    (0.5, 0.9, &[GROWL, MULTI], &[GRUNT], &[GROWL, GROWL2]),               // Deinosuchus: low hisses and rumbles
 ];
 
 pub struct Audio {
