@@ -92,6 +92,8 @@ pub struct Runner {
     pub life: f32,
     pub animal: u8,
     pub colony: u32,
+    /// The species (+1) of the first hunter to go after it, 0 if none has (for the soak report).
+    pub chased_by: u8,
 }
 
 impl World {
@@ -183,6 +185,9 @@ impl World {
                 r.y += r.heading.sin() * r.speed * dt;
             }
         }
+        for r in self.runners.iter().filter(|r| r.age >= r.life && r.chased_by > 0) {
+            self.probe.sg_escaped[r.chased_by as usize - 1] += 1;
+        }
         self.runners.retain(|r| r.age < r.life);
         // intruders: a hunter, egg thief or large animal close to a colony with residents flushes a few
         let mut near = Vec::new();
@@ -233,6 +238,7 @@ impl World {
                 life: SG_ALERT + self.rng.range(1.4, 2.8),
                 animal: col.animal,
                 colony: ci as u32,
+                chased_by: 0,
             });
         }
         self.colonies[ci].rest_t = SG_REST;
@@ -275,6 +281,10 @@ impl World {
             .filter(|&(_, d)| d < vision * 0.5)
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         if let Some((ri, d)) = near_runner {
+            if self.runners[ri].chased_by == 0 {
+                self.runners[ri].chased_by = c.sp as u8 + 1;
+                self.probe.sg_chased[c.sp] += 1;
+            }
             let r = self.runners[ri];
             c.state = State::HuntingSmallGame;
             c.heading = (r.y - c.y).atan2(r.x - c.x);

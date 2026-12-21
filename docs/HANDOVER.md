@@ -8,7 +8,7 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
 
 | Thing | Where | Notes |
 |---|---|---|
-| Code | github.com/JonLim20/isla-mesozoica (private), branch `main` | Last merged: PR #18 (wave 1 of the next update) |
+| Code | github.com/JonLim20/isla-mesozoica (public), branch `main` | Last merged: wave 2 of the next update (after PR #18, wave 1) |
 | Rules of the simulation | `MECHANICS.md`, `mechanics.json` | Kept in step with every code change |
 | Next phase plan | `docs/NEXT_UPDATE_PLAN.md` | Agreed 20 Dec 2026; wave 1 built 21 Dec 2026 (PR #18) |
 | Sound plan | `docs/SOUND_PLAN.md` | Export of the "Isla Mesozoica sound plan" doc |
@@ -16,8 +16,10 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
 | Old shared build | Claude artifact "Isla Mesozoica" on the old account (org-visible) | The new account can't update it; GitHub Pages replaces it |
 
 ## State of the game today
-- 12 species: Brachiosaurus, Parasaurolophus, Ankylosaurus, Dryosaurus, Psittacosaurus, Oviraptor, Troodon,
-  Velociraptor, Deinonychus, Utahraptor, T. rex, Baryonyx. 312 at the start.
+- 16 species: Brachiosaurus, Parasaurolophus, Ankylosaurus, Dryosaurus, Psittacosaurus, Oviraptor, Troodon,
+  Velociraptor, Deinonychus, Utahraptor, T. rex, Baryonyx, and wave 2's Triceratops, Protoceratops,
+  Struthiomimus and Deinosuchus. 406 at the start. Aggressive herd plant-eaters break away from their herds
+  (Jon's rule, 21 Dec 2026).
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, 3-day carcass decay,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
@@ -34,7 +36,8 @@ Three waves, with a population test after each:
 
 ## Open items to sort out first
 1. Done (21 Dec 2026): Jon's new dinosaur sprite sheet is in the repo at
-   `assets/sprites/source/new_species_parts.png`, ready for wave 2.
+   `assets/sprites/source/new_species_parts.png`; wave 2 uses it (cut by `tools/cut_new_parts.py` into
+   `assets/sprites/dino_parts_new.png`, which already holds the wave 3 rows too).
 2. Done (21 Dec 2026): the original small-game art (Jon had a copy) is in `assets/sprites/` and used in wave 1.
 3. **PR #14** (MECHANICS.md soak notes for the bigger island) is still open. Merge or close it.
 4. **README's first line** says the build "must not be shared or published". You said earlier to ignore it,

@@ -1,6 +1,6 @@
 # Isla Mesozoica: the next big update (plan, not yet built)
 
-Agreed with Jon on 20 Dec 2026. **Wave 1 was built on 21 Dec 2026 (PR #18; details and test results in MECHANICS.md, "Wave 1 of the next update"). Waves 2 and 3 are not built yet.** Copied into the repo on 21 Dec 2026
+Agreed with Jon on 20 Dec 2026. **Wave 1 was built on 21 Dec 2026 (PR #18; details and test results in MECHANICS.md, "Wave 1 of the next update"). Wave 2 was built on 21 Dec 2026 (MECHANICS.md, "Wave 2 of the next update"), with Jon's breakaway rule for aggressive herd plant-eaters. Wave 3 is not built yet.** Copied into the repo on 21 Dec 2026
 from the Claude project docs `next-update-plan.md` and `big-update-plan.md` (which said the same thing).
 
 ## Aim
