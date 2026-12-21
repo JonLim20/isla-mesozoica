@@ -8,9 +8,9 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
 
 | Thing | Where | Notes |
 |---|---|---|
-| Code | github.com/JonLim20/isla-mesozoica (private), branch `main` | Last merged: PR #16 (F5 warning, Reset island) |
+| Code | github.com/JonLim20/isla-mesozoica (private), branch `main` | Last merged: PR #18 (wave 1 of the next update) |
 | Rules of the simulation | `MECHANICS.md`, `mechanics.json` | Kept in step with every code change |
-| Next phase plan | `docs/NEXT_UPDATE_PLAN.md` | Agreed 20 Dec 2026, nothing built yet |
+| Next phase plan | `docs/NEXT_UPDATE_PLAN.md` | Agreed 20 Dec 2026; wave 1 built 21 Dec 2026 (PR #18) |
 | Sound plan | `docs/SOUND_PLAN.md` | Export of the "Isla Mesozoica sound plan" doc |
 | Browser build | `web/` + `./build_web.sh`; published by `.github/workflows/pages.yml` | See "Publishing on GitHub Pages" |
 | Old shared build | Claude artifact "Isla Mesozoica" on the old account (org-visible) | The new account can't update it; GitHub Pages replaces it |
@@ -33,11 +33,9 @@ Three waves, with a population test after each:
 3. **Wave 3:** Stegosaurus, Carnotaurus, Pachycephalosaurus.
 
 ## Open items to sort out first
-1. **Jon's new dinosaur sprite sheet** (1344x756, 7 species, heads/torsos/tails) is **not in the repo**.
-   Upload it to the new chat or commit it (e.g. `assets/sprites/source/new_species_parts.png`) before wave 2.
-2. **Claude's small-game art** (`small_game_animals.png`, `small_game_homes.png`) was never committed and
-   the workspace it lived in has expired. If you downloaded it, add it to the repo; otherwise ask Claude to
-   redraw it to the spec in the plan (section 4) during wave 1.
+1. Done (21 Dec 2026): Jon's new dinosaur sprite sheet is in the repo at
+   `assets/sprites/source/new_species_parts.png`, ready for wave 2.
+2. Done (21 Dec 2026): the original small-game art (Jon had a copy) is in `assets/sprites/` and used in wave 1.
 3. **PR #14** (MECHANICS.md soak notes for the bigger island) is still open. Merge or close it.
 4. **README's first line** says the build "must not be shared or published". You said earlier to ignore it,
    but it is still there; decide before the game goes public (see the licence note below).

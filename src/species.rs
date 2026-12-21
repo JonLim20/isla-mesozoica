@@ -408,8 +408,8 @@ pub fn habitat(sp: usize, b: Biome, season: Season, dry: bool, pond: bool) -> f3
             Plains => -0.6,
             _ => -0.3,
         },
-        TROO => if b == Jungle { 0.5 } else { 0.0 },
-        UTAH => if b == Jungle { 0.5 } else { 0.0 },
+        // (Troodon, Deinonychus, Utahraptor and T. rex: no preference of their own in wave 1; they go where
+        // their food is)
         _ => 0.0,
     }
 }

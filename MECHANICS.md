@@ -1379,12 +1379,15 @@ home range by habitat (+0.3 in a preferred biome, + a random 0-0.6). "Dry" = ove
 - Dryosaurus: plains +1, highlands +0.1, jungle -0.3, elsewhere -0.2 (open plains).
 - Parasaurolophus and Baryonyx: river +1, coast +0.7, plains +0.1 (Baryonyx -0.5), elsewhere -0.5.
 - Ankylosaurus: highlands +1, dry plains +0.6, other plains +0.1, elsewhere -0.4 (highlands and dry inland).
-- Brachiosaurus: in Dry Migration highlands +1, elsewhere -0.3 (sauropod isotope evidence); otherwise
-  jungle +0.6, highlands +0.3, plains +0.2, elsewhere -0.3.
+- Brachiosaurus: in Dry Migration (and from the last day of High Wet, since the hills are a long walk)
+  highlands +1, elsewhere -0.3 (sauropod isotope evidence); otherwise jungle +0.6, highlands +0.3, plains
+  +0.2, elsewhere -0.3. In that time a pod also weighs highland places for half its 22 candidates, minds the
+  climb x0.3 instead of x1.2, and a pod grazing calmly on the wrong ground (lowland then, highland after)
+  looks for a new place about every 10 s.
 - Velociraptor and Oviraptor: dry plains or highlands +1, other plains/highlands +0.4, coast +0.4 for
   Oviraptor (0 for Velociraptor), jungle and river -0.4; +0.4 on open ground near a rain pond (Djadokhta).
 - Psittacosaurus: jungle +1, river +0.3, plains -0.6, elsewhere -0.3 (forest floor).
-- Troodon and Utahraptor: jungle +0.5. Deinonychus, T. rex: no preference.
+- Troodon, Deinonychus, Utahraptor, T. rex: no preference of their own (they go where their food is).
 The starting biomes (`preferred`) follow the same lists.
 
 **Risky drinking places and open ground.** An animal drinking has its head down: the range at which it
@@ -1403,7 +1406,9 @@ hunters keep to where the prey is (x1.3).
 - Grazers: food per grazing mouth (weighted by appetite and size) in the home range >= HERB_FOOD 430
   (was 540 island-wide); Psittacosaurus HERB_FOOD_PSIT 540 (was 600). The meadow check (55 / 64 within 500)
   is unchanged.
-- Omnivores (Oviraptor, Troodon): >= OMNI_FOOD 390 (was 480 island-wide), and hunger over 60.
+- Omnivores (Oviraptor, Troodon): plant food per mouth in the home range, counting grazers and omnivores
+  as mouths, >= OMNI_FOOD 250 (was 480 food per grazing mouth island-wide; lower than a grazer's bar since an
+  omnivore also lives on eggs, carrion, shellfish and small game), and hunger over 60.
 - Brachiosaurus: foliage per Brachiosaurus in the home range >= FOLIAGE_PER_BRACH 480 (was 1200 island-wide),
   plus the 40-per-browser check within 600 as before.
 - Hunters: huntable animals per appetite-weighted hunter of every kind in the home range >= PREY_PER_HUNTER
@@ -1422,7 +1427,9 @@ The island-wide figures are still worked out, but only for the soak report.
 - Newcomers come ashore one at a time within 260 of that point, the first 2-6 s after it starts and then every
   8-16 s, alternating sexes (whichever the newcomers are short of). Herd and pack kinds form a new group there.
   Each is a grown adult under its breeding limit, Hardiness normal(8, 1.2) clamped to 6-10, hunger 30-45,
-  thirst 35-50, 80% health, marked "washed ashore".
+  thirst 35-50, 80% health, marked "washed ashore". A solitary newcomer makes its home 1500-4500 inland from
+  the beach (in its preferred country if one of 12 tries finds it), so newcomers spread out instead of
+  crowding each other out of breeding on the one beach.
 - It ends when the newcomers alone (not the island's survivors) make 5 breeding pairs (RECOL_PAIRS): at least
   5 living adult males and 5 females of breeding age from this recolonisation. Usually 10-12 come ashore over
   2-3 days. The end is logged too. Every recolonisation is kept in `World::recol_log` (species, start and end
