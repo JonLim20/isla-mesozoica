@@ -60,6 +60,10 @@ which writes `web/isla.wasm` beside `web/index.html` and `web/mq_js_bundle.js` (
 The page has to be served over http (e.g. `python3 -m http.server -d web 8000`); opening the file directly
 won't load the game.
 
+GitHub Actions (`.github/workflows/pages.yml`) builds the browser version on every pull request and publishes
+it to GitHub Pages on every merge to main. Pages has to be switched on once; see "Publishing on GitHub Pages"
+in `docs/HANDOVER.md` (including the route for keeping this repo private on GitHub Free).
+
 What differs in the browser:
 - F6/F9 keep the save in the browser's own storage (IndexedDB) instead of `isla_save.bin`.
 - Once the game has started, the browser asks before leaving or reloading the page (a real F5 when the game
