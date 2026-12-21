@@ -291,7 +291,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.16, vision: 340.0, initial_count: 6,
         growth_time: 170.0, breed_min_age: 170.0, breed_max_age: 1700.0, lifespan: 2100.0,
         mating_call_range: 14000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
-        solitary: true, territorial_radius: 220.0, temperament: 0.6, clutch_size: 3, body: Body::Deinosuchus,
+        solitary: true, territorial_radius: 220.0, temperament: 0.35, clutch_size: 3, body: Body::Deinosuchus,
     },
 ];
 
