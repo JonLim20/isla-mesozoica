@@ -556,10 +556,15 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     let plant_sprite = |p: &Plant| -> Option<(bool, Rect)> {
         let h = hash2(p.x as i32, p.y as i32);
         match p.kind {
-            0 => sp.plants.pick(0, 0, 4, h).map(|r| (false, r)),
-            1 => sp.plants.pick(0, 5, 10, h).map(|r| (false, r)),
-            2 => sp.plants.pick(2, 0, 10, h).map(|r| (false, r)),
-            3 => sp.trees.pick(4, 0, 11, h).map(|r| (true, r)),
+            P_JUNGLE => sp.plants.pick(0, 0, 4, h).map(|r| (false, r)),
+            P_PLAINS => sp.plants.pick(0, 5, 10, h).map(|r| (false, r)),
+            P_BANK => sp.plants.pick(2, 0, 4, h).map(|r| (false, r)),
+            P_HIGHLAND => sp.trees.pick(4, 0, 11, h).map(|r| (true, r)),
+            // (wave 1 plant kinds)
+            P_FERN => sp.trees.pick(3, 7, 11, h).map(|r| (true, r)),
+            P_HORSETAIL => sp.plants.pick(2, 6, 9, h).map(|r| (false, r)),
+            P_CYCAD => sp.plants.pick(2, 5, 5, h).map(|r| (false, r)),
+            P_FRUIT => sp.plants.pick(5, 6, 9, h).map(|r| (false, r)),
             _ => sp.trees.pick(2, 0, 11, h).map(|r| (true, r)),
         }
     };
@@ -640,6 +645,33 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         if let Some((true, rc)) = plant_sprite(p) {
             let s = cam.to_screen(p.x, p.y);
             sp.trees.draw_centred(rc, s.x, s.y, (12.0 + 22.0 * (p.food / p.max).clamp(0.0, 1.0)) * z, plant_tint(p));
+        }
+    }
+    // 4b. (wave 1) small game: colony homes (busy or quiet), and the animals bursting out of them
+    if z > 0.3 {
+        for col in world.colonies.iter().filter(|c| visible(c.x, c.y) && !flooded(c.x, c.y)) {
+            let s = cam.to_screen(col.x, col.y);
+            let col_i = if col.busy() { 0 } else { 1 };
+            if let Some(rc) = sp.small_homes.get(col.home as usize, col_i) {
+                let a = if col.count < 0.5 { 0.7 } else { 0.95 };
+                sp.small_homes.draw_centred(rc, s.x, s.y, 54.0 * z, Color::new(1.0, 1.0, 1.0, a));
+            }
+        }
+    }
+    if z > 0.25 {
+        for r in world.runners.iter().filter(|r| visible(r.x, r.y)) {
+            let s = cam.to_screen(r.x, r.y);
+            // alert pose while it freezes, then three running frames
+            let frame = if r.age < crate::smallgame::SG_ALERT { 0 } else { 1 + ((r.age * 12.0) as usize) % 3 };
+            if let Some(rc) = sp.small_animals.get(r.animal as usize, frame) {
+                let size = match r.animal {
+                    0..=3 => 22.0,
+                    4 | 5 => 18.0,
+                    _ => 14.0,
+                } * z;
+                // (the sheet's animals face up the picture)
+                sp.small_animals.draw_rotated(rc, s.x, s.y, size, r.heading + std::f32::consts::FRAC_PI_2, WHITE);
+            }
         }
     }
     // 5. shapes: fish shoals, crabs and grazed-down stubs
@@ -761,13 +793,19 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             }
             1 => sp.trees.pick(1, 0, 2, h >> 1),
             2 => sp.trees.pick(0, 4, 7, h >> 1),
+            // conifers (high browse): the pack has no conifer, so its tallest crowns, darkened
+            T_CONIFER => sp.trees.pick(1, 4, 9, h >> 1),
             _ => sp.trees.pick(0, 0, 3, h >> 1),
         };
         if let Some(rc) = rect {
             let height = (r * if tr.kind == 2 { 2.8 } else { 3.3 }).max(4.0);
             let foot = s.y + r * 1.5;
             let l = 0.6 + 0.4 * lush;
-            let tint = if tr.kind == 2 { Color::new(0.78 * l, 0.86 * l, 0.84 * l, canopy_alpha) } else { Color::new(l, l, l * 0.95, canopy_alpha) };
+            let tint = if tr.kind == 2 {
+                Color::new(0.78 * l, 0.86 * l, 0.84 * l, canopy_alpha)
+            } else if tr.kind == T_CONIFER {
+                Color::new(0.55 * l, 0.72 * l, 0.68 * l, canopy_alpha)
+            } else { Color::new(l, l, l * 0.95, canopy_alpha) };
             sp.trees.draw_standing(rc, s.x + sway, foot, height, tint);
         }
     }
