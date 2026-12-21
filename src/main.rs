@@ -1160,12 +1160,16 @@ fn soak_inner(days: u32) {
     let overgrazed = w.plants.iter().filter(|p| p.vigor < 0.3).count();
     println!("plants with vigour < 0.3: {} of {}", overgrazed, w.plants.len());
     if std::env::var("ISLA_REX_DEBUG").is_ok() {
-        for c in w.creatures.iter().filter(|c| c.sp == TREX || c.sp == UTAH) {
+        for c in w.creatures.iter().filter(|c| c.sp == TREX || c.sp == UTAH || c.sp == TROO) {
             println!(
                 "  {} #{} {} adult {} old {} cd {:.0} hunger {:.0} thirst {:.0} health {:.0}% room {} season {} state {:?}",
                 SPECIES[c.sp].name, c.id, if c.male { "M" } else { "F" }, c.is_adult(), c.age > c.def().breed_max_s(), c.breed_cd, c.hunger, c.thirst,
                 c.health / c.max_health() * 100.0, w.breeding_room(c), w.breeding_season_ok(c.sp), c.state
             );
+            if c.sp == TROO {
+                let same = w.creatures.iter().filter(|o| o.alive && o.sp == TROO && o.id != c.id && sim::dist(o.x, o.y, c.x, c.y) < 1600.0).count();
+                println!("    local food/mouth (omnivore) {:.0}  Troodon within 1600: {}  biome {:?}", w.local_food_per_mouth_omni(c.x, c.y, sim::HOME_RANGE_HERB), same, w.terrain.biome_at(c.x, c.y));
+            }
         }
     }    println!("breeding steps (no female / seeking / courting): {}", (0..NSP).map(|s| format!("{} {}/{}/{}", &SPECIES[s].name[..4], w.stats.no_mate[s], w.stats.mate_seek[s], w.stats.courting[s])).collect::<Vec<_>>().join("  "));
     println!("ambush: {} sneaks broke into a charge, {} given away first, {} charges ended in a bite", w.stats.ambushes, w.stats.sneaks_spotted, w.stats.ambush_bites);

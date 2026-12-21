@@ -100,8 +100,9 @@ pub const CLUTCH_PLENTY: f32 = 480.0;
 pub const FISH_PER_BARY: f32 = 180.0;
 /// Tree foliage per Brachiosaurus over its home range below which a pod stops breeding.
 pub const FOLIAGE_PER_BRACH: f32 = 480.0;
-/// Plant food per mouth over its home range below which an omnivore stops breeding.
-pub const OMNI_FOOD: f32 = 390.0;
+/// Plant food per mouth (plant-eaters and omnivores) over its home range below which an omnivore stops
+/// breeding. Lower than a grazer's bar: an omnivore also lives on eggs, carrion, shellfish and small game.
+pub const OMNI_FOOD: f32 = 250.0;
 /// (wave 1) The home range over which an animal judges food and rivals when it comes to breeding: what it
 /// meets on its rounds, instead of island-wide totals no animal could know. The bars above were the
 /// island-wide ones (540 / 600 food per mouth, 2.2 prey per hunter, 300 fish per Baryonyx, 1200 foliage
@@ -1615,6 +1616,12 @@ impl World {
     pub fn season_day(&self) -> u32 {
         (self.day() - 1) % SEASON_DAYS + 1
     }
+    /// (wave 1) Whether Brachiosaurus pods are heading up into the highlands: in the Dry Migration season,
+    /// setting off a day early (the last day of High Wet), since the hills are a long walk for a sauropod.
+    pub fn brach_uphill(&self) -> bool {
+        self.season() == Season::DrySpell || (self.season() == Season::HighWet && self.season_day() == SEASON_DAYS)
+    }
+
     pub fn ponds_active(&self) -> bool {
         self.pond_level > 0.35
     }
@@ -2315,7 +2322,9 @@ impl World {
         let b = self.terrain.biome_at(x, y);
         let dry = self.nearest_mapped_water(x, y, true).map_or(true, |w| w.2 > 1500.0);
         let pond = self.pools.iter().any(|p| p.wet() && dist(p.x, p.y, x, y) < 1500.0);
-        habitat(sp, b, self.season(), dry, pond)
+        // (pods set off for the hills a day before the Dry Migration season: see brach_uphill)
+        let season = if sp == BRACH && self.brach_uphill() { Season::DrySpell } else { self.season() };
+        habitat(sp, b, season, dry, pond)
     }
 
     fn nearest_mapped_water(&self, x: f32, y: f32, permanent_only: bool) -> Option<(f32, f32, f32)> {
@@ -2928,7 +2937,7 @@ impl World {
                     // omnivores live on eggs, carrion, crabs and plants: well fed, and plants not scarce on
                     // the island (being fed alone let Troodon lay 950 clutches in 1200 days)
                     // (wave 1: the plants of its own home range, not the island's)
-                    c.hunger > 60.0 && self.local_food_per_mouth(c.x, c.y, HOME_RANGE_HERB) >= OMNI_FOOD
+                    c.hunger > 60.0 && self.local_food_per_mouth_omni(c.x, c.y, HOME_RANGE_HERB) >= OMNI_FOOD
                 } else if c.sp == BRACH {
                     // browsers need tree foliage
                     let mut out = Vec::new();
@@ -3115,8 +3124,27 @@ impl World {
             c.washed = true;
             c.wave = r.id;
             c.group = r.group.filter(|&g| self.group_idx(g).is_some());
-            c.home_x = x;
-            c.home_y = y;
+            // a loner then makes its home somewhere inland, 1500-4500 from the beach (in its own kind of
+            // country if it finds some), so the newcomers spread out instead of crowding each other
+            // (and each other's breeding) on the one beach
+            let (mut hx, mut hy) = (x, y);
+            if def.solitary {
+                for _ in 0..12 {
+                    let a = self.rng.range(0.0, std::f32::consts::TAU);
+                    let d = self.rng.range(1500.0, 4500.0);
+                    let (px, py) = (r.x + a.cos() * d, r.y + a.sin() * d);
+                    if !self.terrain.is_land(px, py) || self.terrain.water_at(px, py) != Water::None {
+                        continue;
+                    }
+                    hx = px;
+                    hy = py;
+                    if def.preferred.contains(&self.terrain.biome_at(px, py)) {
+                        break;
+                    }
+                }
+            }
+            c.home_x = hx;
+            c.home_y = hy;
             self.creatures.push(c);
             self.stats.migrants += 1;
             self.history.on_arrival(r.sp, 1);
@@ -3196,6 +3224,21 @@ impl World {
             .iter()
             .map(|&j| &self.creatures[j as usize])
             .filter(|o| o.alive && o.def().diet == Diet::Herb && o.sp != BRACH && dist(x, y, o.x, o.y) < r)
+            .map(|o| o.calorie_mult() * o.size().max(0.3))
+            .sum();
+        food / mouths.max(1.0)
+    }
+
+    /// (wave 1) Ground-plant food per mouth within `r` as an omnivore sees it: grazers and omnivores both
+    /// count as mouths (weighted by appetite and size).
+    pub fn local_food_per_mouth_omni(&self, x: f32, y: f32, r: f32) -> f32 {
+        let food = self.local_food(x, y, r);
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let mouths: f32 = near
+            .iter()
+            .map(|&j| &self.creatures[j as usize])
+            .filter(|o| o.alive && o.def().diet != Diet::Carn && o.sp != BRACH && dist(x, y, o.x, o.y) < r)
             .map(|o| o.calorie_mult() * o.size().max(0.3))
             .sum();
         food / mouths.max(1.0)
@@ -3389,6 +3432,11 @@ impl World {
                     // a plant-eater herd moves off ground its members have learned to fear: on average 3
                     // days of fear each, plus 6 (so one member's single fright doesn't uproot a herd).
                     // Giants hold their feeding grounds.
+                    // (wave 1) Brachiosaurus pods move up into the highlands for the Dry Migration season and
+                    // back down after it (checked now and then, about every 10 s)
+                    if !relocate && sp == BRACH && self.brach_uphill() != (self.terrain.biome_at(cx, cy) == Biome::Highlands) && self.rng.chance(dt / 10.0) {
+                        relocate = true;
+                    }
                     if !relocate && sp != BRACH && fear_here > 3.0 * cnt as f32 + 6.0 {
                         relocate = true;
                         self.probe.fear_moves += 1;
@@ -3541,8 +3589,11 @@ impl World {
         // the island they know, and drift off ground where they keep being attacked.
         let (fears, mut meadows) = if def.diet == Diet::Herb { self.herd_lore(gid) } else { (Vec::new(), Vec::new()) };
         meadows.sort_by(|a, b| b.2.cmp(&a.2));
-        let mut cands: Vec<(f32, f32)> = (0..22).map(|_| {
-            let (x, y, _) = self.random_land_point(def.preferred, 4);
+        // (wave 1) in the Dry Migration season a Brachiosaurus pod weighs places up in the hills too
+        let uphill = sp == BRACH && self.brach_uphill();
+        let mut cands: Vec<(f32, f32)> = (0..22).map(|k| {
+            let prefs: &[Biome] = if uphill && k % 2 == 0 { &[Biome::Highlands] } else { def.preferred };
+            let (x, y, _) = self.random_land_point(prefs, 4);
             (x, y)
         }).collect();
         for m in meadows.iter().take(3) {
@@ -3626,7 +3677,8 @@ impl World {
                 }
             }
             let climb = (self.terrain.height_at(x, y) - h0).max(0.0);
-            score -= climb * 1.2;
+            // (a pod migrating up into the hills for the dry season minds the climb far less)
+            score -= climb * if uphill { 0.3 } else { 1.2 };
             if score > best_score {
                 best_score = score;
                 best = (x, y);
