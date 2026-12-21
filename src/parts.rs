@@ -1,4 +1,4 @@
-// The person's dinosaur parts art (newmodelparts.png, and utahraptor.png for Utahraptor): for 12 species, four versions each of head,
+// The person's dinosaur parts art (newmodelparts.png, utahraptor.png for Utahraptor, and new_species_parts.png for the wave 2/3 species): for 12 species, four versions each of head,
 // torso, forelimb, hindlimb and tail, seen from above. tools/cut_parts.ps1 cut them out of the sheet
 // into assets/sprites/dino_parts.png with an index (dino_parts.txt); the game puts each animal
 // together from its parts. Press R in the game to switch between this art and the drawn shapes
@@ -10,7 +10,8 @@ use macroquad::prelude::*;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const ROWS: usize = 12;
+/// 12 rows on the first two sheets, then rows 12-18 on Jon's wave 2/3 sheet (dino_parts_new.png).
+pub const ROWS: usize = 19;
 pub const COLS: usize = 20;
 pub const HEAD: usize = 0;
 pub const TORSO: usize = 4;
@@ -20,7 +21,7 @@ pub const TAIL: usize = 16;
 
 #[derive(Clone, Copy)]
 pub struct Part {
-    /// Which sheet it is on (0 the big parts sheet, 1 the Utahraptor sheet).
+    /// Which sheet it is on (0 the big parts sheet, 1 the Utahraptor sheet, 2 Jon's wave 2/3 sheet).
     pub tex: usize,
     pub src: Rect,
     /// Average colour (for drawing necks between the parts).
@@ -28,6 +29,9 @@ pub struct Part {
     /// How wide the drawn part is (opaque width as a share of its cell's width) in PROF_N bands from its
     /// top edge to its bottom edge, so tails can be reshaped to flow out of the torso.
     pub prof: [f32; PROF_N],
+    /// For a torso drawn with its legs or plates standing out (Deinosuchus, Stegosaurus): the share of
+    /// its cell's width that is body alone, which the tail's root is sized from (plan section 8).
+    pub body_w: Option<f32>,
 }
 
 pub const PROF_N: usize = 32;
@@ -90,9 +94,11 @@ thread_local! {
 
 impl Parts {
     fn load() -> Parts {
-        let sheets: [(&[u8], &str); 2] = [
+        let sheets: [(&[u8], &str); 3] = [
             (include_bytes!("../assets/sprites/dino_parts.png"), include_str!("../assets/sprites/dino_parts.txt")),
             (include_bytes!("../assets/sprites/dino_parts_utah.png"), include_str!("../assets/sprites/dino_parts_utah.txt")),
+            // Jon's wave 2/3 sheet (tools/cut_new_parts.py cuts it from assets/sprites/source/new_species_parts.png)
+            (include_bytes!("../assets/sprites/dino_parts_new.png"), include_str!("../assets/sprites/dino_parts_new.txt")),
         ];
         let mut texs = Vec::new();
         let mut cells = vec![None; ROWS * COLS];
@@ -118,7 +124,8 @@ impl Parts {
             let mean = Color::new(((rgb >> 16) & 255) as f32 / 255.0, ((rgb >> 8) & 255) as f32 / 255.0, (rgb & 255) as f32 / 255.0, 1.0);
             let src = Rect::new(n(2), n(3), n(4), n(5));
             let prof = img.as_ref().map_or([1.0; PROF_N], |im| profile(im, src));
-            cells[row * COLS + col] = Some(Part { tex: ti, src, mean, prof });
+            let body_w = v.get(7).and_then(|b| b.parse::<f32>().ok());
+            cells[row * COLS + col] = Some(Part { tex: ti, src, mean, prof, body_w });
         }
         }
         Parts { texs, cells }
@@ -139,6 +146,11 @@ impl Parts {
             Body::Velociraptor => 9,
             Body::Psittacosaurus => 10,
             Body::Utahraptor => 11,
+            // (wave 2, Jon's new sheet: row 13 Stegosaurus, 14 Pachycephalosaurus and 16 Carnotaurus wait for wave 3)
+            Body::Triceratops => 12,
+            Body::Struthiomimus => 15,
+            Body::Deinosuchus => 17,
+            Body::Protoceratops => 18,
         })
     }
 

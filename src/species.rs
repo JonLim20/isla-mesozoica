@@ -63,6 +63,10 @@ pub enum Body {
     Troodon,
     Velociraptor,
     Psittacosaurus,
+    Triceratops,
+    Protoceratops,
+    Struthiomimus,
+    Deinosuchus,
 }
 
 pub struct SpeciesDef {
@@ -121,8 +125,8 @@ use Biome::*;
 use Season::*;
 
 /// Number of species (the original's eight plus Utahraptor, Troodon, Velociraptor and Psittacosaurus,
-/// added at the person's request).
-pub const NSP: usize = 12;
+/// added at the person's request, and wave 2's Triceratops, Protoceratops, Struthiomimus and Deinosuchus).
+pub const NSP: usize = 16;
 
 pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
@@ -243,6 +247,52 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle],
         solitary: false, territorial_radius: 34.0, temperament: 0.1, clutch_size: 4, body: Body::Psittacosaurus,
     },
+    // ---- wave 2 of the next update (docs/NEXT_UPDATE_PLAN.md; all values estimated)
+    // the horned grazer of the open plains: fern prairie and cycads, in herds; a grown one stands and
+    // fights with its horns, and is T. rex's chief quarry
+    SpeciesDef {
+        id: "triceratops", name: "Triceratops", role: "Horned Prairie Herd", diet: Diet::Herb,
+        color: (0xb0, 0x7a, 0x44), accent: (0x6e, 0x45, 0x22), scent: (176, 122, 68, 0.5),
+        base_radius: 19.0, max_speed: 42.0, max_health: 520.0, hunger_burn: 0.15, thirst_burn: 0.13,
+        move_cost_mult: 0.22, vision: 240.0, initial_count: 24,
+        growth_time: 190.0, breed_min_age: 190.0, breed_max_age: 1450.0, lifespan: 1800.0,
+        // (one breeding season: a slow-living giant)
+        mating_call_range: 9000.0, breed_seasons: &[Bloom], preferred: &[Plains],
+        solitary: false, territorial_radius: 90.0, temperament: 0.5, clutch_size: 2, body: Body::Triceratops,
+    },
+    // a sheep-sized horned browser of coastal dunes and dry scrub (the Djadokhta beds, beside Velociraptor
+    // and Oviraptor): gets most of its water from tough plants, and stands its ground with its beak
+    SpeciesDef {
+        id: "protoceratops", name: "Protoceratops", role: "Dune Herd Browser", diet: Diet::Herb,
+        color: (0xd2, 0xa8, 0x72), accent: (0x8c, 0x5c, 0x36), scent: (210, 168, 114, 0.45),
+        base_radius: 9.0, max_speed: 50.0, max_health: 96.0, hunger_burn: 0.24, thirst_burn: 0.14,
+        move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
+        growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
+        mating_call_range: 5000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Coast, Plains, Highlands],
+        solitary: false, territorial_radius: 40.0, temperament: 0.45, clutch_size: 3, body: Body::Protoceratops,
+    },
+    // the ostrich-mimic: the fastest runner on the island, in loose flocks on the open plains; fruit,
+    // seeds, shoots, eggs and small game (estimated)
+    SpeciesDef {
+        id: "struthiomimus", name: "Struthiomimus", role: "Swift Plains Omnivore", diet: Diet::Omni,
+        color: (0xcc, 0xa8, 0x62), accent: (0x6e, 0x55, 0x3a), scent: (204, 168, 98, 0.45),
+        base_radius: 9.0, max_speed: 126.0, max_health: 72.0, hunger_burn: 0.32, thirst_burn: 0.16,
+        move_cost_mult: 0.22, vision: 400.0, initial_count: 24,
+        growth_time: 75.0, breed_min_age: 75.0, breed_max_age: 700.0, lifespan: 860.0,
+        mating_call_range: 8000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
+        solitary: false, territorial_radius: 50.0, temperament: 0.15, clutch_size: 2, body: Body::Struthiomimus,
+    },
+    // the giant crocodylian: lies half-submerged in rivers and lakes and takes animals that come to drink;
+    // eats seldom (a cold-blooded giant burns little), fishes when nothing comes (estimated)
+    SpeciesDef {
+        id: "deinosuchus", name: "Deinosuchus", role: "River Ambush Giant", diet: Diet::Carn,
+        color: (0x55, 0x66, 0x3c), accent: (0x2c, 0x34, 0x20), scent: (85, 102, 60, 0.5),
+        base_radius: 19.0, max_speed: 50.0, max_health: 600.0, hunger_burn: 0.05, thirst_burn: 0.04,
+        move_cost_mult: 0.16, vision: 340.0, initial_count: 6,
+        growth_time: 170.0, breed_min_age: 170.0, breed_max_age: 1700.0, lifespan: 2100.0,
+        mating_call_range: 14000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
+        solitary: true, territorial_radius: 220.0, temperament: 0.6, clutch_size: 3, body: Body::Deinosuchus,
+    },
 ];
 
 pub const DRYO: usize = 0;
@@ -257,6 +307,10 @@ pub const UTAH: usize = 8;
 pub const TROO: usize = 9;
 pub const VELO: usize = 10;
 pub const PSIT: usize = 11;
+pub const TRIC: usize = 12;
+pub const PROTO: usize = 13;
+pub const STRU: usize = 14;
+pub const DSUC: usize = 15;
 
 /// The pack-hunting raptors.
 /// Extra eggs a clutch may hold on top of `clutch_size`, each more likely the more plant food the
@@ -316,6 +370,12 @@ pub fn digest(sp: usize, kind: u8) -> f32 {
         // eggs, shellfish and seeds: fruit and cycad seeds
         OVI => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.15, 1.3],
         TROO => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.25],
+        // (wave 2) fern prairie and cycads on the plains: shearing teeth for tough fronds
+        TRIC => [0.8, 1.0, 0.85, 1.0, 0.85, 1.3, 0.9, 1.25, 0.85],
+        // coastal dunes and dry scrub: tough, low plants
+        PROTO => [0.8, 1.05, 0.85, 1.15, 1.3, 1.0, 0.85, 1.15, 0.9],
+        // fruit, seeds and soft shoots of the plains
+        STRU => [0.9, 1.1, 0.9, 0.9, 0.9, 1.05, 1.0, 0.9, 1.3],
         _ => [1.0; PLANT_KINDS],
     };
     t.get(kind as usize).copied().unwrap_or(1.0)
@@ -336,8 +396,9 @@ pub fn digest_tree(sp: usize, kind: u8) -> f32 {
 pub fn food_water(sp: usize) -> f32 {
     match sp {
         VELO | OVI => 0.55,
-        ANKY => 0.5,
-        DRYO | PSIT | BRACH | TROO => 0.25,
+        ANKY | PROTO => 0.5,
+        STRU => 0.35,
+        DRYO | PSIT | BRACH | TROO | TRIC => 0.25,
         PARA => 0.15,
         // other hunters get a little from meat
         _ => 0.1,
@@ -346,12 +407,12 @@ pub fn food_water(sp: usize) -> f32 {
 
 /// Dry-country species: they get by on rain ponds in the dry season instead of trekking to rivers.
 pub fn dry_country(sp: usize) -> bool {
-    matches!(sp, VELO | OVI | ANKY)
+    matches!(sp, VELO | OVI | ANKY | PROTO)
 }
 
 /// The species that hunt small game (lizards, small mammals, frogs, large insects).
 pub fn eats_small_game(sp: usize) -> bool {
-    matches!(sp, TROO | VELO | OVI)
+    matches!(sp, TROO | VELO | OVI | STRU)
 }
 
 /// How much a species likes a place, from the literature (-1 shuns it .. +1 seeks it out). `dry` = far
@@ -408,8 +469,51 @@ pub fn habitat(sp: usize, b: Biome, season: Season, dry: bool, pond: bool) -> f3
             Plains => -0.6,
             _ => -0.3,
         },
+        // (wave 2) Triceratops: open plains, fern prairie (Hell Creek floodplains), a little upland
+        TRIC => match b {
+            Plains => 1.0,
+            Highlands => 0.2,
+            River => 0.0,
+            Jungle => -0.5,
+            _ => -0.3,
+        },
+        // Protoceratops: coastal dunes and dry scrub (Djadokhta), near rain ponds in the dry season
+        PROTO => {
+            let base = match b {
+                Coast => 0.9,
+                _ if open && dry => 1.0,
+                Plains | Highlands => 0.3,
+                Jungle => -0.6,
+                _ => -0.3,
+            };
+            base + if pond && open { 0.3 } else { 0.0 }
+        }
+        // Struthiomimus: open plains, where its speed counts
+        STRU => match b {
+            Plains => 1.0,
+            Highlands => 0.3,
+            Coast => 0.1,
+            Jungle => -0.6,
+            _ => -0.2,
+        },
+        // Deinosuchus: rivers and lakes, then coasts (it stays in the water; see sim.rs)
+        DSUC => match b {
+            River => 1.0,
+            Coast => 0.4,
+            _ => -0.8,
+        },
         // (Troodon, Deinonychus, Utahraptor and T. rex: no preference of their own in wave 1; they go where
         // their food is)
         _ => 0.0,
+    }
+}
+
+/// A four-letter tag for the soak report (the name's first four letters; Deinosuchus is "Dsuc", since
+/// Deinonychus has "Dein").
+pub fn tag(sp: usize) -> &'static str {
+    if sp == DSUC {
+        "Dsuc"
+    } else {
+        &SPECIES[sp].name[..4]
     }
 }
