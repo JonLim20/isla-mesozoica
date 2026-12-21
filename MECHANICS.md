@@ -1765,6 +1765,34 @@ recolonising from the sea (recolonisation events in all, and newcomers):
 - Compared with the wave 2 results above: Psittacosaurus is lower (64; 69 in wave 2, 124 after PR #21), Deinonychus
   lower (14, was 26), Triceratops about the same (35).
 
+### Backing away, T. rex the apex predator, a rounder Stegosaurus (Jon, 21 Dec 2026; all estimated)
+**Standing its ground, it sometimes gives a little ground.** An animal standing its ground now and then backs
+away slowly, still facing the threat: each animal keeps its own 7-second clock and, in about one spell in three,
+backs off for the first 2 s at 18% of its top speed (`backing_off`, `BACK_AWAY_FRAC`), but only onto land. It
+lunges as before the moment a hunter coming for it is in reach, backing off or not. While standing its ground its
+body keeps facing the threat instead of turning to the way it moves.
+
+**T. rex is the apex predator.** Before this, the commonest death of a T. rex was the prey it tackled (3,100 of
+about 6,800 deaths on the 16 wave 3 islands: Triceratops 1,316, Stegosaurus 789, Ankylosaurus 774), and
+Deinosuchus (468), Brachiosaurus and even Carnotaurus (71) killed grown rexes. Now:
+- nothing hunts a grown (70%+) T. rex: no hunter counts one as prey, the croc and hungry hunters included
+  (rival rexes still fight, and any animal it provokes may still fight it to the death);
+- a grown rex takes 60% of a prey animal's counter-blow (horns, tail club, thagomizer) and of a defender's lunge
+  (`REX_HIDE`);
+- a Carnotaurus fears a grown T. rex and gives way to it (it joins the threat scan, as the pack raptors do).
+
+Over 16 islands x 1,000 days (seeds 1-16, against the wave 3 results above): T. rex deaths from the prey it
+tackled fell from 3,100 to 2,415 (Ankylosaurus 827, Triceratops 817, Stegosaurus 615), now level with old age
+(2,005); Carnotaurus kills on rexes 71 to 40. Deinosuchus kills rose (468 to 676): with grown rexes no longer
+its prey, these are now fights a rex picks or is provoked into at the water. T. rex mean of the last 200 days
+55 to 59 (island range 19-104, lowest on day 1,000 20, was 8), needing help from the sea on 11 islands (was 12).
+Other species stayed close to the wave 3 results: Stegosaurus 32 (10-107), Pachycephalosaurus 21 (9-75),
+Carnotaurus 15 (8-24), Parasaurolophus 81 (10-203), Triceratops 31, Psittacosaurus 74, Deinonychus 16.
+
+**A rounder Stegosaurus.** Jon's Stegosaurus torso read as a block. It is now drawn as a strip of slices
+(`draw_torso_rounded`) whose width eases from full over the middle of the back to 74% at the shoulders and 80% at
+the hips, alive and as a carcass. The art itself is unchanged.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.

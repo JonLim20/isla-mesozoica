@@ -1024,7 +1024,11 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
         let tint = Color::new(g * 0.92, g * 0.86, g * 0.84, alpha);
         // the tail lies limp: no swing, a slight bend to one side
         draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), tint);
-        draw_part(tex(&torso), &torso, s, k_, h + std::f32::consts::FRAC_PI_2, false, tint);
+        if def.body == Body::Stegosaurus {
+            draw_torso_rounded(tex(&torso), &torso, s, k_, h, tint);
+        } else {
+            draw_part(tex(&torso), &torso, s, k_, h + std::f32::consts::FRAC_PI_2, false, tint);
+        }
         // the head flopped over to one side
         let front = s + fwd * body_len * 0.4;
         let slump = h + 0.75 * flop;
@@ -1250,6 +1254,38 @@ fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot:
         tint,
         DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(p.src), rotation: rot, flip_x, ..Default::default() },
     );
+}
+
+/// (Jon, 21 Dec 2026) Draw a torso with a rounded outline instead of its cell's straight sides: the
+/// picture is cut into slices from front to back and each slice is narrowed toward the shoulders (to 74%) and
+/// the hips (to 80%), easing to full width over the middle of the back. Used for Stegosaurus, whose torso on
+/// Jon's sheet reads as a block; the art itself is unchanged, only reshaped as it is drawn.
+fn draw_torso_rounded(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, h: f32, tint: Color) {
+    const N: usize = 16;
+    let (tw, th) = (tex.width(), tex.height());
+    let u0 = (p.src.x + 0.5) / tw;
+    let u1 = (p.src.x + p.src.w - 0.5) / tw;
+    let len = p.src.h * k;
+    let half_w = p.src.w * k * 0.5;
+    let fwd = vec2(h.cos(), h.sin());
+    let side = vec2(-h.sin(), h.cos());
+    let mut verts = Vec::with_capacity((N + 1) * 2);
+    let mut idx = Vec::with_capacity(N * 6);
+    for i in 0..=N {
+        let f = i as f32 / N as f32;
+        let end = if f < 0.5 { 0.74 } else { 0.8 };
+        let g = 1.0 - (1.0 - end) * (2.0 * f - 1.0).abs().powf(1.8);
+        let c = centre + fwd * (0.5 - f) * len;
+        let v = (p.src.y + 0.5 + (p.src.h - 1.0) * f) / th;
+        let (a, b) = (c - side * half_w * g, c + side * half_w * g);
+        verts.push(Vertex::new(a.x, a.y, 0.0, u0, v, tint));
+        verts.push(Vertex::new(b.x, b.y, 0.0, u1, v, tint));
+        if i < N {
+            let j = (i * 2) as u16;
+            idx.extend_from_slice(&[j, j + 1, j + 2, j + 1, j + 3, j + 2]);
+        }
+    }
+    draw_mesh(&Mesh { vertices: verts, indices: idx, texture: Some(tex.clone()) });
 }
 
 /// Where the tail starts, behind the body's centre (in body lengths): far enough forward that the torso
@@ -1521,7 +1557,11 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
                 draw_painted_limb(shoulder, rot(fdir, fsw), fl * r, fw * r, skin, if biped { 3 } else { 4 }, false, feather);
             }
         }
-        draw_part(tex(&torso), &torso, s, k, up_fwd, false, tint);
+        if c.def().body == Body::Stegosaurus {
+            draw_torso_rounded(tex(&torso), &torso, s, k, h, tint);
+        } else {
+            draw_part(tex(&torso), &torso, s, k, up_fwd, false, tint);
+        }
         // neck, for the long-necked: painted and textured, tapering to the head
         let front = s + fwd * body_len * 0.4;
         let neck_end = if neck > 0.6 {

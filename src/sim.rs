@@ -125,6 +125,20 @@ pub const RECOL_PAIRS: usize = 5;
 pub const FISSION_DAY: f32 = 0.5;
 /// A panicking runner (panic over 60) stumbles with a chance a second of (panic - 60) / 40 x this
 /// (0.35, lowered slightly from 0.45 at Jon's request on 21 Dec 2026).
+/// (Jon, 21 Dec 2026: T. rex the apex predator) The share of a prey animal's counter-blow or defensive lunge
+/// that lands on a grown T. rex.
+pub const REX_HIDE: f32 = 0.6;
+/// (Jon, 21 Dec 2026) An animal standing its ground backs away at this share of its top speed during its
+/// backing-off spells (see backing_off).
+pub const BACK_AWAY_FRAC: f32 = 0.18;
+/// Whether an animal standing its ground is in one of its occasional spells of backing away: each animal
+/// keeps its own 7-second clock, and in about one spell in three it gives ground for the first 2 s.
+pub fn backing_off(id: u32, time: f32) -> bool {
+    let t = time + (id % 1000) as f32 * 0.731;
+    let spell = (t / 7.0).floor() as u32;
+    let roll = spell.wrapping_mul(2_654_435_761) ^ id.wrapping_mul(40_503);
+    (roll >> 7) % 3 == 0 && t.rem_euclid(7.0) < 2.0
+}
 /// (Jon, 21 Dec 2026) how far apart grown Deinosuchus keep outside mating
 pub const DSUC_APART: f32 = 1200.0;
 pub const STUMBLE_RATE: f32 = 0.35;
@@ -4176,7 +4190,7 @@ impl World {
         // normal speed - while one already fleeing, wary or fighting keeps watching every step)
         let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || c.flee_t > 0.0 || dt > 0.1;
         let scan_now = alert || (c.id as u64 + self.step_count) % 3 == 0;
-        if !decided && scan_now && (def.diet != Diet::Carn || pack_raptor(c.sp)) {
+        if !decided && scan_now && (def.diet != Diet::Carn || pack_raptor(c.sp) || c.sp == CARN) {
             let (mut danger, wary) = match self.sight_of(&c).filter(|s| s.scanned) {
                 Some(s) => (s.danger, s.wary),
                 None => self.scan_threats(&c, vision),
@@ -4373,6 +4387,15 @@ impl World {
                         c.heading = (fy - c.y).atan2(fx - c.x);
                         c.tx = c.x;
                         c.ty = c.y;
+                        // (Jon, 21 Dec 2026) now and then it gives a little ground: it backs away slowly,
+                        // still facing the threat, for about 2 s in roughly one 7-second spell in three
+                        // (each animal on its own clock). A lunge below overrides it.
+                        let (bx, by) = (c.x - c.heading.cos() * 60.0, c.y - c.heading.sin() * 60.0);
+                        if backing_off(c.id, self.time) && self.terrain.is_land(bx, by) {
+                            c.tx = bx;
+                            c.ty = by;
+                            frac = BACK_AWAY_FRAC;
+                        }
                         if let Some(p) = threat {
                             let dd = dist(c.x, c.y, p.x, p.y);
                             let lunge_reach = radius + p.radius() + 35.0 + radius * 0.8;
@@ -4396,7 +4419,9 @@ impl World {
                                     c.attack_cd = 1.2;
                                     c.lunge_t = 0.35;
                                     // (a Psittacosaurus' beak mostly snaps at air against a darting Velociraptor)
-                                    let dmg = c.damage() * if defender { 0.55 } else { 0.4 } * if c.sp == PSIT && p.sp == VELO { 0.5 } else { 1.0 };
+                                    let dmg = c.damage() * if defender { 0.55 } else { 0.4 } * if c.sp == PSIT && p.sp == VELO { 0.5 } else { 1.0 }
+                                        // (a grown T. rex shrugs off much of a defender's blow: the apex predator)
+                                        * if p.sp == TREX && p.growth() > 0.7 { REX_HIDE } else { 1.0 };
                                     self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
                                     if let Some(&pi) = self.index.get(&p.id) {
                                         let attacker_r = radius;
@@ -5363,6 +5388,10 @@ impl World {
             if c.sp == UTAH && !matches!(o.sp, TREX | BARY) {
                 continue;
             }
+            // (Jon, 21 Dec 2026: T. rex the apex predator) a Carnotaurus gives way to a T. rex
+            if c.sp == CARN && o.sp != TREX {
+                continue;
+            }
             let d = dist(c.x, c.y, o.x, o.y);
             if d > vision * 1.4 {
                 continue;
@@ -5401,7 +5430,7 @@ impl World {
         let one = |i: usize| -> Sight {
             let c = &me.creatures[i];
             let mut s = Sight { id: c.id, ..Default::default() };
-            if !c.alive || !(c.def().diet != Diet::Carn || pack_raptor(c.sp)) {
+            if !c.alive || !(c.def().diet != Diet::Carn || pack_raptor(c.sp) || c.sp == CARN) {
                 return s;
             }
             // (the same rule update_creature uses to decide whether it looks round this step)
@@ -5499,6 +5528,8 @@ impl World {
         match c.sp {
             DEINO => matches!(o.sp, TREX | BARY | UTAH | CARN),
             UTAH => matches!(o.sp, TREX | BARY),
+            // (Jon, 21 Dec 2026: T. rex the apex predator) a Carnotaurus fears a grown T. rex
+            CARN => o.sp == TREX && o.growth() > 0.7,
             _ if c.is_carn() && !pack_raptor(c.sp) => false,
             // (wave 3) a grown Stegosaurus likewise
             STEG if c.growth() > 0.7 => matches!(o.sp, TREX | DSUC),
@@ -6772,6 +6803,10 @@ impl World {
         if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) {
             return false;
         }
+        // (Jon, 21 Dec 2026: T. rex the apex predator) nothing hunts a grown T. rex
+        if o.sp == TREX && o.growth() > 0.7 {
+            return false;
+        }
         let agg = c.stat(AGG);
         let small = o.radius() < c.radius() * 0.8 && o.def().diet != Diet::Carn;
         let mut ok = match c.sp {
@@ -7576,6 +7611,11 @@ impl World {
                     }
                 }
                 if counter > 0.0 {
+                    // (Jon, 21 Dec 2026: T. rex the apex predator) a grown rex's bulk and hide blunt the blows
+                    // of the prey it tackles
+                    if c.sp == TREX && c.growth() > 0.7 {
+                        counter *= REX_HIDE;
+                    }
                     c.health -= counter;
                     c.hurt_t = 0.4;
                     if let Some(ev) = injure(&mut self.rng, c, prey.radius(), counter) {
@@ -8087,7 +8127,8 @@ impl World {
         if c.speed_now < 1.0 {
             c.grade *= 0.9;
         }
-        if c.speed_now > 2.0 && c.lunge_t <= 0.0 {
+        // (an animal standing its ground keeps facing its threat, even while it backs away)
+        if c.speed_now > 2.0 && c.lunge_t <= 0.0 && c.state != State::Defending {
             let target = c.vy.atan2(c.vx);
             let mut diff = target - c.heading;
             while diff > std::f32::consts::PI {
