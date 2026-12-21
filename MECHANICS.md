@@ -1640,13 +1640,24 @@ recolonising from the sea (and how many landings in all):
   Velociraptor 3,618, Deinosuchus 1,036) and mostly holds on without help.
 - Triceratops swings widely; old age leads, then T. rex (1,290 kills) and its own rivals (820).
 - Deinosuchus only just hangs on (needed help on every island); its main killer is its own kind (480, in fights
-  to the death), then T. rex (300). Jon asked for calmer rivals that keep well apart outside mating (next change).
+  to the death), then T. rex (300). Jon then asked for calmer rivals that keep well apart outside mating (below).
 - Breakaways (Jon's rule), per island on average: Struthiomimus 443, Protoceratops 446, Parasaurolophus 353,
   Psittacosaurus 327, Dryosaurus 188, Triceratops 78, Brachiosaurus 64; herds still average 3.5-5.4 animals.
 - Small game over 1,000 days on island 1: Velociraptor chased 34,081 runners, pounced 29,096 times and caught
   14,633 (50% of pounces).
 - Target reversals still left over 1,000 days come mostly from Protoceratops foraging and Struthiomimus on the
   move (about 100 a day on an island), far fewer per animal than the herd flicker that was fixed.
+
+**Deinosuchus keep apart (Jon, 21 Dec 2026).** Outside mating (not looking for a mate or courting, and not the
+one it courts) a grown Deinosuchus keeps well clear of grown ones of its own kind: it picks its next stretch of
+water with no grown rival within 1,200 (`DSUC_APART`; up to 8 tries, else the best it found), cuts a wait short
+when one is within 900, and when one comes inside its personal space it slips away to other water (hungry or not)
+instead of squaring up or shoving. Its temperament is calmer, 0.35 (was 0.6), so its temper rises more slowly.
+Over 8 islands x 1,000 days (seeds 1-8, against the same seeds before the change): Deinosuchus killed by its own
+kind 235 to 7; Deinosuchus mean of the last 200 days 8 to 15 (island range 7-27); landings from the sea 49 to 23.
+Knock-on: with more crocodiles, Parasaurolophus lost more at the water (about 50 more kills an island) and T. rex
+rose (54 to 71); Parasaurolophus fell from a mean of 138 to 43, and was at 5-10 on day 1,000 on four islands.
+Protoceratops 92 to 121, Psittacosaurus 46 to 124, Troodon 37 to 68, Triceratops 44 to 25.
 
 Saves: `SAVE_VERSION` 9 (wave 2 saves don't load older ones).
 

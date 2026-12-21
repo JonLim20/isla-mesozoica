@@ -117,6 +117,8 @@ pub const RECOL_PAIRS: usize = 5;
 pub const FISSION_DAY: f32 = 0.5;
 /// A panicking runner (panic over 60) stumbles with a chance a second of (panic - 60) / 40 x this
 /// (0.35, lowered slightly from 0.45 at Jon's request on 21 Dec 2026).
+/// (Jon, 21 Dec 2026) how far apart grown Deinosuchus keep outside mating
+pub const DSUC_APART: f32 = 1200.0;
 pub const STUMBLE_RATE: f32 = 0.35;
 pub const RECOL_GAP: (f32, f32) = (8.0, 16.0);
 /// How fast a hungry adult hunter living on small game and scraps refills, as a multiple of its resting
@@ -5897,7 +5899,29 @@ impl World {
     /// Personal space: intruders without a reason raise this creature's temper (aggression, other
     /// species and approaching all make it rise faster). Once irate it vocalises and charges; a
     /// much more fearsome intruder is avoided instead.
+    /// (Jon, 21 Dec 2026) Is a grown Deinosuchus other than `c` within `r` of (x, y)? None counts while
+    /// `c` is looking for a mate or courting, or for the one it is courting.
+    fn dsuc_rival_near(&self, c: &Creature, x: f32, y: f32, r: f32) -> bool {
+        if matches!(c.state, State::SeekingMate | State::Courting) {
+            return false;
+        }
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        near.iter().any(|&j| {
+            let o = &self.creatures[j as usize];
+            o.alive && o.id != c.id && o.sp == DSUC && o.growth() >= 0.8 && Some(o.id) != c.target_id && o.target_id != Some(c.id) && dist(x, y, o.x, o.y) < r
+        })
+    }
+
     fn personal_space(&mut self, c: &mut Creature, _i: usize, dt: f32, frac: &mut f32) -> bool {
+        // (Jon, 21 Dec 2026) Deinosuchus don't squabble with their own kind: a grown one that finds another
+        // grown one inside its space (hungry or not) slips away to other water rather than square up
+        if c.sp == DSUC && c.growth() >= 0.8 && !matches!(c.state, State::Vendetta | State::Ambushing) && c.target_id.is_none() && self.dsuc_rival_near(c, c.x, c.y, c.personal_space()) {
+            c.irate = 0.0;
+            c.state = State::Wandering; // the ambush step picks water away from it
+            c.wander_t = 0.0;
+            return false;
+        }
         // T. rex rivals don't trade shoves: a fight already under way goes on, and a rex attacked by a
         // rival must decide at once (asleep, hungry or not) whether to fight or run
         if c.sp == TREX && c.is_adult() {
@@ -7151,6 +7175,11 @@ impl World {
             // (wave 2) Deinosuchus: lies half-submerged where animals come to drink for 60-150 s, then moves
             // on to another stretch of water (the nearest water to a point 600-1800 away)
             if c.sp == DSUC {
+                // (Jon, 21 Dec 2026) outside mating it keeps well clear of its own kind: a grown rival
+                // within 900 cuts its wait short and it moves off to water away from it
+                if c.state == State::LyingInWait && c.wander_t > 0.0 && self.dsuc_rival_near(c, c.x, c.y, DSUC_APART * 0.75) {
+                    c.wander_t = 0.0;
+                }
                 if c.state == State::LyingInWait && c.wander_t > 0.0 {
                     c.tx = c.x;
                     c.ty = c.y;
@@ -7168,9 +7197,22 @@ impl World {
                     c.ty = c.y;
                     return true;
                 }
-                let a = self.rng.range(0.0, std::f32::consts::TAU);
-                let r = self.rng.range(600.0, 1800.0);
-                if let Some((wx, wy, _)) = self.nearest_water(c.x + a.cos() * r, c.y + a.sin() * r, false) {
+                // the next stretch of water: up to 8 tries for one with no grown rival within 1200
+                let mut pick = None;
+                for _ in 0..8 {
+                    let a = self.rng.range(0.0, std::f32::consts::TAU);
+                    let r = self.rng.range(600.0, 1800.0);
+                    if let Some((wx, wy, _)) = self.nearest_water(c.x + a.cos() * r, c.y + a.sin() * r, false) {
+                        let clear = !self.dsuc_rival_near(c, wx, wy, DSUC_APART);
+                        if pick.is_none() || clear {
+                            pick = Some((wx, wy));
+                        }
+                        if clear {
+                            break;
+                        }
+                    }
+                }
+                if let Some((wx, wy)) = pick {
                     c.state = State::Ambushing;
                     c.tx = wx;
                     c.ty = wy;
