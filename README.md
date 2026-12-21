@@ -45,11 +45,22 @@ proportions of biomes, water and resources (see MECHANICS.md). `--terrain-stats 
 the reference, `--terrain-png <seed> file.png` draws one, and `ISLA_TERRAIN=classic` uses the earlier
 generator (whose seed-20261217 island is the reference; the balance tests in MECHANICS.md before this were
 run on classic islands).
+**Wave 1 of the next update** (see `docs/NEXT_UPDATE_PLAN.md` and MECHANICS.md): nine kinds of ground plant
+and conifers, each easier for some species to digest; more rain ponds out on the plains; water needs and
+habitat use per species; risky drinking places; small game (lizards, small mammals, frogs, beetles and
+roaches in burrows, logs, leaf litter and reeds; zoom in to see them burst out); breeding judged on each
+animal's own home range instead of island-wide totals; and recolonisation from the sea when a species has no
+breeding pair left (5 pairs of newcomers along one beach, logged). F7 switches recolonisation off and on;
+`--no-immigration` or `ISLA_IMMIGRATION=off` starts with it off (true extinction runs). Soak reports gain
+WAVE1 lines (recolonisations, time by biome, plants eaten, small game); `ISLA_SOAK_MAPS=<folder>` writes a
+heat map per species, `ISLA_LOCAL_DEBUG=1` prints what animals sense of their home range against the island
+figures, and `ISLA_SMALLGAME=1` with `--screenshot` shows a small-game colony. Saves from before wave 1 no
+longer load. Jon's sheet for the wave 2 dinosaurs is in `assets/sprites/source/` (not used yet).
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
-`--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days below minPop and
-below a quarter of it, births, deaths and arrivals); `ISLA_SEED=<n>` starts a different island, for
+`--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days with 4 or fewer and
+with none, births, deaths and arrivals); `ISLA_SEED=<n>` starts a different island, for
 checking balance across several (see the balance pass in MECHANICS.md).
 Rules and numbers: see MECHANICS.md.
 
