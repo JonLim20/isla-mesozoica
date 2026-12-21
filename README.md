@@ -62,7 +62,8 @@ plains flocks living on plants, seeds and small game) and Deinosuchus (a giant c
 rivers for animals that come to drink). They are drawn from Jon's sheet (`assets/sprites/source/`), cut into
 `assets/sprites/dino_parts_new.png` by `tools/cut_new_parts.py`. Jon's rule: aggressive herd plant-eaters
 (Aggression 7+) tend to break away from their herds with a few followers; soak reports print a FISSION line.
-`ISLA_SPECIES=<0-15>` with `ISLA_PICK=<n>` picks the n-th adult of a species for a screenshot. Saves from
+`ISLA_SPECIES=<0-15>` with `ISLA_PICK=<n>` picks the n-th adult of a species for a screenshot; `ISLA_CARCASS=1`
+lays out a grid of carcasses (drawn from the dead animal's own parts) for a screenshot. Saves from
 before wave 2 no longer load.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 

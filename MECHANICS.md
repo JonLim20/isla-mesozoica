@@ -600,7 +600,7 @@ sleep count briefly exceeded its size.
   (losing 20% of its health adds about 10 for an average animal). Hunger and thirst don't count. Standing
   ground, mobbing or fighting add nothing by themselves. Otherwise it drains at 6 + 0.6 x Aggression a
   second. So a bold animal panics slowly, a timid one quickly, and a T. rex on its heels is far worse
-  than a Deinonychus.- **Stumbling**: above 60 panic, a running animal stumbles with a chance of (panic - 60) / 40 x 0.45 a
+  than a Deinonychus.- **Stumbling**: above 60 panic, a running animal stumbles with a chance of (panic - 60) / 40 x 0.35 (STUMBLE_RATE; 0.45 until 21 Dec 2026) a
   second: it loses most of its speed and does nothing at all for 0.6-1.4 s (a lurch and a puff of dust).
 - **Blind flight**: above 75 panic, each time it picks where to run there is a (panic - 75) / 25 x 0.7
   chance (at most 70%) it bolts the wrong way - towards the steepest climb or into water - where it is

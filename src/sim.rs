@@ -115,6 +115,9 @@ pub const RECOL_PAIRS: usize = 5;
 /// (Jon's rule) The daily chance that a herd plant-eater of Aggression 10 breaks away from its herd with a
 /// few followers (see World::aggressive_fission; Aggression 7+ only, scaled by ((Aggression - 6) / 4)^2).
 pub const FISSION_DAY: f32 = 0.5;
+/// A panicking runner (panic over 60) stumbles with a chance a second of (panic - 60) / 40 x this
+/// (0.35, lowered slightly from 0.45 at Jon's request on 21 Dec 2026).
+pub const STUMBLE_RATE: f32 = 0.35;
 pub const RECOL_GAP: (f32, f32) = (8.0, 16.0);
 /// How fast a hungry adult hunter living on small game and scraps refills, as a multiple of its resting
 /// hunger burn (it only gets back up to 40, short of what it needs to breed).
@@ -406,6 +409,13 @@ pub struct Creature {
     pub bleed_t: f32,
     /// Fractured by an Ankylosaurus tail club (original fractureTimer 14 s, speed x0.62).
     pub fracture_t: f32,
+    /// Out beyond its group's leash and making its way back (set on crossing the leash, cleared only once
+    /// it is back within 60% of it), so a member on the edge doesn't flick between catching up and its own
+    /// place many times a second.
+    pub straggling: bool,
+    /// A straggler of a drift or troop that has reached a group-mate: it keeps with the group from there
+    /// and makes for a group-mate again only if it falls 250 behind one (was 150 both ways, which flicked).
+    pub with_mate: bool,
     /// How long a stalker will still wait for alerted prey to settle.
     pub patience: f32,
     /// Fatigue 0-100 (original fatigue system, L1610-1617).
@@ -1390,6 +1400,10 @@ pub struct Probe {
     pub targeted_int: [u32; 11],
     /// Flicker check: per animal, (state before the last change, current state, time of that change).
     pub last_change: HashMap<u32, (State, State, f32)>,
+    /// Target reversals: per animal, the way to its last target; and, by state, how often the target swung
+    /// round behind it (over 120 degrees) within a second with the state unchanged (back-and-forth jitter).
+    pub last_dir: HashMap<u32, (f32, f32, f32)>,
+    pub reversals: HashMap<(State, usize), u32>,
     /// Flickers (A -> B -> A within a second): all of them, and those through "Snapping up small prey".
     pub flips: u32,
     pub snap_flips: u32,
@@ -1441,6 +1455,9 @@ pub struct Probe {
     /// (Jon's rule, 21 Dec 2026) Herds that split because an aggressive member broke away, per species.
     pub fissions: [u32; NSP],
     pub sg_catches: [u32; NSP],
+    /// Runners each small-game hunter went after, and those of them that reached cover.
+    pub sg_chased: [u32; NSP],
+    pub sg_escaped: [u32; NSP],
     pub sg_flushes: u32,
     pub sg_spread: u32,
 }
@@ -2095,6 +2112,8 @@ impl World {
             courted_t: 0.0,
             bleed_t: 0.0,
             fracture_t: 0.0,
+            straggling: false,
+            with_mate: false,
             patience: 0.0,
             committed_to: None,
             kills_by: [0; NSP],
@@ -2947,6 +2966,9 @@ impl World {
             VELO => 7,
             // (Troodon keep well apart: more than four others close by and there is no room)
             TROO => 4,
+            // (wave 2) a territorial giant crocodylian: more than two others of its kind within reach of its
+            // stretch of river and there is no room
+            DSUC => 2,
             // (solitary kinds gather when calling mates from across the island, so they tolerate a few
             // neighbours)
             _ if def.solitary => 6,
@@ -2980,8 +3002,7 @@ impl World {
                 let bar = match c.sp {
                     // (Velociraptor live on the small game the big hunters mostly leave)
                     VELO => PREY_PER_HUNTER_VELO,
-                    // (Deinosuchus, which eats seldom and fishes too, as Baryonyx)
-                    BARY | DSUC => 2.0,
+                    BARY => 2.0,
                     _ => PREY_PER_HUNTER,
                 };
                 if self.local_prey_per_hunter(c.x, c.y, HOME_RANGE_CARN) < bar {
@@ -4077,7 +4098,7 @@ impl World {
             c.panic = (c.panic - (6.0 + 0.6 * c.stat(AGG)) * dt).max(0.0);
         }
         c.stumble_t = (c.stumble_t - dt).max(0.0);
-        if c.stumble_t <= 0.0 && c.panic > 60.0 && c.speed_now > 8.0 && self.rng.chance(((c.panic - 60.0) / 40.0 * 0.45 * dt).min(1.0)) {
+        if c.stumble_t <= 0.0 && c.panic > 60.0 && c.speed_now > 8.0 && self.rng.chance(((c.panic - 60.0) / 40.0 * STUMBLE_RATE * dt).min(1.0)) {
             c.stumble_t = self.rng.range(0.6, 1.4);
             self.stats.stumbles += 1;
             c.vx *= 0.35;
@@ -4882,8 +4903,25 @@ impl World {
                 // makes for the nearest group-mate rather than for the group's centre - which after a
                 // scatter may be empty ground, or where the hunter is - calling as it goes, so the
                 // scattered troop gathers up again one by one
-                let lone = if small_herd(c.sp) && self.groups[gi].count >= 2 && dist(c.x, c.y, self.groups[gi].cx, self.groups[gi].cy) > self.leash(gi) {
-                    self.nearest_mate(&c, 900.0).filter(|m| m.2 > 150.0)
+                // (a member past the leash counts as straggling until it is back within 60% of it: one rule
+                // both ways had members on the edge swing between their place and the group's body, or a
+                // group-mate, many times a second)
+                let off_c = dist(c.x, c.y, self.groups[gi].cx, self.groups[gi].cy);
+                let leash_c = self.leash(gi);
+                c.straggling = if c.straggling { off_c > leash_c * 0.6 } else { off_c > leash_c };
+                if !c.straggling {
+                    c.with_mate = false;
+                }
+                let lone = if small_herd(c.sp) && self.groups[gi].count >= 2 && c.straggling {
+                    let m = self.nearest_mate(&c, 900.0);
+                    if let Some(m) = m {
+                        if m.2 < 80.0 {
+                            c.with_mate = true;
+                        } else if m.2 > 250.0 {
+                            c.with_mate = false;
+                        }
+                    }
+                    m.filter(|m| !c.with_mate && m.2 > 80.0)
                 } else {
                     None
                 };
@@ -4907,7 +4945,7 @@ impl World {
                             c.tx = mx;
                             c.ty = my;
                             frac = 0.62;
-                        } else if off > leash && d > 200.0 {
+                        } else if c.straggling && (d > 200.0 || off > leash) {
                             c.tx = gcx + ux * gl.min(120.0) + c.slot_x * 0.5;
                             c.ty = gcy + uy * gl.min(120.0) + c.slot_y * 0.5;
                             frac = if tight { 0.75 } else { 0.62 };
@@ -5181,6 +5219,18 @@ impl World {
         }
         if self.probe_on {
             let was = self.creatures[i].state;
+            let (dx, dy) = (c.tx - c.x, c.ty - c.y);
+            let dl = (dx * dx + dy * dy).sqrt();
+            if dl > 15.0 {
+                let (ux, uy) = (dx / dl, dy / dl);
+                let now = self.time;
+                if let Some(&(px, py, pt)) = self.probe.last_dir.get(&c.id) {
+                    if c.state == was && now - pt < 1.0 && ux * px + uy * py < -0.5 {
+                        *self.probe.reversals.entry((c.state, c.sp)).or_insert(0) += 1;
+                    }
+                }
+                self.probe.last_dir.insert(c.id, (ux, uy, now));
+            }
             if c.state != was {
                 let now = self.time;
                 let e = self.probe.last_change.entry(c.id).or_insert((was, was, -10.0));
@@ -6657,6 +6707,8 @@ impl World {
             // young tyrannosaurs hunted small game their parents passed over.)
             TREX => (o.def().diet == Diet::Herb
                 && (o.sp != PSIT || c.hunger < 40.0 || c.growth() < 0.5)
+                // (wave 2) a sheep-sized Protoceratops likewise: a grown rex bothers with one only when hungry
+                && (o.sp != PROTO || c.hunger < 40.0 || c.growth() < 0.5)
                 && (o.sp != BRACH || o.growth() < 0.72 || o.health < o.max_health() * 0.7 || self.brach_isolated(o) || (c.hunger < 35.0 && agg >= 6.0))) || (o.sp == OVI && c.hunger < 32.0) || (o.sp == TROO && c.hunger < 40.0)
                 // (wave 2) a Struthiomimus only when hungry: it is far too quick for a grown rex to run down
                 || (o.sp == STRU && c.hunger < 40.0),

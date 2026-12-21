@@ -1267,6 +1267,13 @@ fn soak_inner(days: u32) {
         w.probe.sg_spread,
         (0..NSP).filter(|&s| w.probe.sg_pounces[s] > 0).map(|s| format!("{} {}/{}", tag(s), w.probe.sg_pounces[s], w.probe.sg_catches[s])).collect::<Vec<_>>().join("  ")
     );
+    let mut rev: Vec<((State, usize), u32)> = w.probe.reversals.iter().map(|(k, v)| (*k, *v)).collect();
+    rev.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("target reversals (target swung round behind within 1 s, same state): {}", rev.iter().take(14).map(|(k, v)| format!("{:?} {} {}", k.0, tag(k.1), v)).collect::<Vec<_>>().join("  "));
+    println!(
+        "small-game hunts (runners chased / pounces / catches / reached cover): {}",
+        (0..NSP).filter(|&s| w.probe.sg_chased[s] > 0).map(|s| format!("{} {}/{}/{}/{}", tag(s), w.probe.sg_chased[s], w.probe.sg_pounces[s], w.probe.sg_catches[s], w.probe.sg_escaped[s])).collect::<Vec<_>>().join("  ")
+    );
     // (Jon's rule: aggressive herd plant-eaters break away) breakaways, and herds now: count and mean size
     println!(
         "FISSION breakaways (herds now, mean size): {}",
@@ -1497,6 +1504,22 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.zoom = 2.2;
                 game.cam.target_zoom = 2.2;
             }
+        }
+        // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat on open ground and
+        // looks at them (for checking the carcass art)
+        if std::env::var("ISLA_CARCASS").is_ok() {
+            let (sx, sy) = (game.world.stage_x, game.world.stage_y);
+            for (i, sp) in [TRIC, PARA, DSUC, STRU].iter().enumerate() {
+                let meat_full = SPECIES[*sp].max_health * 0.8;
+                for (j, f) in [1.0f32, 0.6, 0.25, 0.05].iter().enumerate() {
+                    game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0 });
+                }
+            }
+            game.cam.x = sx;
+            game.cam.y = sy;
+            game.cam.zoom = 2.6;
+            game.cam.target_zoom = 2.6;
+            game.view.selected = None;
         }
         // ISLA_SMALLGAME=1 looks at a busy small-game colony and its neighbours, with a few residents just
         // burst out (for checking the small-game art)
