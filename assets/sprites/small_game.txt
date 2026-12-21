@@ -1,0 +1,6 @@
+# Isla Mesozoica small game (wave 1): Claude-drawn art to the plan's spec, approved by Jon.
+# small_game_animals.png: 64x64 cells, nose up. Rows: 0 lizard A (green, striped), 1 lizard B (sandy, banded),
+#   2 mammal A (grey-brown), 3 mammal B (russet, back stripe), 4 frog A (green), 5 frog B (brown, gold stripes),
+#   6 beetle (iridescent), 7 roach (dark brown). Columns: 0 alert, 1-3 running (frogs: 1-3 a hop).
+# small_game_homes.png: 128x128 cells (drawn 32x32, enlarged x4). Rows: 0 plains burrow, 1 jungle log,
+#   2 leaf-litter mound, 3 pond reeds. Columns: 0 busy, 1 quiet (hunted out).

@@ -993,10 +993,10 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
   Wading speed x (1 - 0.75 x (depth - 0.01 x body radius)), minimum 0.22; Baryonyx x (1 - 0.25 x depth).
   Swimming adds up to 60% to the movement hunger cost.
 
-### Washed ashore (replaces the earlier migrant rule)
-- Each day, per species: 0.6% chance, or 35% if there's no adult breeding pair. The arrival lands on the
-  coast at hunger 12-28, thirst 30-50 and 70% health, with Hardiness normal(8, 1.2) clamped to 6-10. It
-  takes the missing sex when there's no pair.
+### Washed ashore (replaced in wave 1 by recolonisation from the sea, below)
+- (Before wave 1) Each day, per species: 0.6% chance, or 35% if there's no adult breeding pair. The arrival
+  landed on the coast at hunger 12-28, thirst 30-50 and 70% health, with Hardiness normal(8, 1.2) clamped to
+  6-10. It took the missing sex when there was no pair.
 
 ### Forecast
 - 3 copies of the island run 10, 30 or 90 days on background threads with different random seeds. Each
@@ -1329,9 +1329,183 @@ head count. Removed:
 - The bigger island's Psittacosaurus-breeders rule (only animals young enough to breed counted toward
   the 1.5x minPop exemption), since the exemption itself is gone.
 Kept (not limits on a species' numbers): the rare single animal washing ashore (likelier with no breeding
-pair), herd and pack sizes at which groups split, and the local crowding and food checks for breeding.
+pair; replaced by recolonisation from the sea in wave 1), herd and pack sizes at which groups split, and the local crowding and food checks for breeding.
 The census, History and Forecast windows now mark a species red or orange only with fewer than 2 animals
 (no breeding pair possible). Test reports count days with 4 or fewer and days with none. Not soak-tested.
+
+### Wave 1 of the next update: environment, small game, recolonisation (agreed plan; all estimated)
+The first of three waves in `docs/NEXT_UPDATE_PLAN.md`, with today's 12 species. Species are meant to make
+it on their own merits: habitat, diet, water needs and behaviour. Booms, busts and extinctions are results.
+
+**Plant kinds** (`species::P_*`, `species::digest`). Ground plants now come in nine kinds, each easier for
+some species to digest: each mouthful is worth `digest(species, kind)` times what it was (1.0 = the old,
+single rate). Grazers also prefer the plants they digest best (+60 x (digest - 1) to a plant's score) and,
+except Psittacosaurus (which keep their own jungle-floor rule), plants in their habitat (+14 x habitat).
+
+| kind | where | food when full | Dryo | Para | Anky | Psit | Ovir | Troo |
+|---|---|---|---|---|---|---|---|---|
+| jungle understorey | jungle interior | 30 | 0.85 | 1.0 | 0.85 | 1.1 | 1.0 | 1.0 |
+| plains forbs | plains | 22 | 1.1 | 0.9 | 1.0 | 0.85 | 1.0 | 1.0 |
+| river-bank plants | river, seasonal water | 26 | 0.9 | 1.2 | 0.85 | 1.0 | 1.0 | 1.0 |
+| highland scrub | highlands | 13 | 0.7 | 0.8 | 1.25 | 0.85 | 1.0 | 1.0 |
+| coastal plants | coast | 9 | 0.8 | 1.0 | 0.9 | 0.9 | 1.0 | 1.0 |
+| fern prairie (new) | 42% of plains spots, 10% of highland | 24 / 16 | 1.25 | 1.0 | 1.1 | 0.9 | 1.0 | 1.0 |
+| horsetails and soft herbs (new) | half the bank plants; 60% of plains spots within 260 of water | 26 | 0.95 | 1.3 | 0.85 | 1.0 | 1.0 | 1.0 |
+| cycads (new) | 40% at jungle edges (non-jungle within 450); 35% of highland spots | 24 / 16 | 0.6 | 0.8 | 1.2 | 1.15 | 1.15 | 1.0 |
+| fruiting shrubs (new) | ~15% of jungle, 10% of plains, 7.5% of coast spots | 22 / 18 / 12 | 0.95 | 0.9 | 0.85 | 1.05 | 1.3 | 1.25 |
+
+Brachiosaurus and the hunters digest every ground plant at 1.0. **Conifers** (tree kind 4, `T_CONIFER`), the
+high browse, are 55% of highland trees (placed with a 75% chance, 20-32 across); a Brachiosaurus gets 1.3x
+from each mouthful of conifer and weighs them 1.3x when choosing a tree. (The sprite pack has no conifer: they
+are drawn with its tallest crowns, darkened.) The total number of plant spots is unchanged (8200 x area).
+
+**More rain ponds, especially on the plains.** At most 8 at once (was 4); daily chance High Wet 0.6, Early
+Rains 0.5, Bloom 0.34, Dry Migration 0.04 (was 0.32 / 0.26 / 0.18 / 0.02; still x1.6 in a monsoon); at least
+2200 apart (was 2500); a place on the plains scores +1500 when the pond's site is chosen.
+
+**Water from food** (`species::food_water`, replaces PLANT_WATER 0.25). Each unit of food also quenches
+`food_water x thirst_burn / hunger_burn` of thirst - from plants, carrion, kills' meat and small game alike:
+Velociraptor and Oviraptor 0.55, Ankylosaurus 0.5 (dry-country animals); Dryosaurus, Psittacosaurus,
+Brachiosaurus and Troodon 0.25 (as before); Parasaurolophus 0.15; other hunters 0.1 (meat gave none before).
+Dry-country species (Velociraptor, Oviraptor, Ankylosaurus) don't trek to permanent rivers in the Dry
+Migration season: a herd or pack of theirs gets +300 for any water (rain ponds included) within 2000 instead of
++900 / -400 for permanent water within 1200. Brachiosaurus pods count permanent water within 2600 (not 1200)
+in the dry season, since they head up into the hills.
+
+**Habitat use, from the literature** (`species::habitat`, -1 shuns .. +1 seeks out). Herds and packs add
+habitat x 700 to each place they weigh when choosing where to go; loners pick the best of 8 places round their
+home range by habitat (+0.3 in a preferred biome, + a random 0-0.6). "Dry" = over 1500 from permanent water;
+"pond" = a rain pond holding water within 1500.
+- Dryosaurus: plains +1, highlands +0.1, jungle -0.3, elsewhere -0.2 (open plains).
+- Parasaurolophus and Baryonyx: river +1, coast +0.7, plains +0.1 (Baryonyx -0.5), elsewhere -0.5.
+- Ankylosaurus: highlands +1, dry plains +0.6, other plains +0.1, elsewhere -0.4 (highlands and dry inland).
+- Brachiosaurus: in Dry Migration (and from the last day of High Wet, since the hills are a long walk)
+  highlands +1, elsewhere -0.3 (sauropod isotope evidence); otherwise jungle +0.6, highlands +0.3, plains
+  +0.2, elsewhere -0.3. In that time a pod also weighs highland places for half its 22 candidates, minds the
+  climb x0.3 instead of x1.2, and a pod grazing calmly on the wrong ground (lowland then, highland after)
+  looks for a new place about every 10 s.
+- Velociraptor and Oviraptor: dry plains or highlands +1, other plains/highlands +0.4, coast +0.4 for
+  Oviraptor (0 for Velociraptor), jungle and river -0.4; +0.4 on open ground near a rain pond (Djadokhta).
+- Psittacosaurus: jungle +1, river +0.3, plains -0.6, elsewhere -0.3 (forest floor).
+- Troodon, Deinonychus, Utahraptor, T. rex: no preference of their own (they go where their food is).
+The starting biomes (`preferred`) follow the same lists.
+
+**Risky drinking places and open ground.** An animal drinking has its head down: the range at which it
+notices a hunter is x0.75. Out on the plains, with the hunter not in cover, it is x(1 + 0.02 x Alertness).
+A lone ambusher (T. rex, Utahraptor, Deinonychus not in a pack of 2+), hungry (15-65) with nothing in sight,
+now and then (25% a second) makes for cover within 220 of the nearest drinking place within 2500 (state
+"Making for an ambush by water"), then lies in wait there for 60-120 s; a hunter lying in wait in cover is
+noticed at x0.4 range (as before).
+
+**Local breeding checks** (replace the four island-wide ones). Each check now uses only what an animal meets in
+its home range: within HOME_RANGE_HERB 2000 (plant-eaters and omnivores), HOME_RANGE_BRACH 2600, HOME_RANGE_CARN
+3200 (hunters and Baryonyx' fish). The bars were rescaled from the island-wide ones by what animals on a test
+island actually sense of their own range compared with the island figure (`ISLA_LOCAL_DEBUG=1` with `--soak`
+prints both): herds crowd their meadows (x0.8), pods their forest (x0.4), Baryonyx their rivers (x0.6), and
+hunters keep to where the prey is (x1.3).
+- Grazers: food per grazing mouth (weighted by appetite and size) in the home range >= HERB_FOOD 430
+  (was 540 island-wide); Psittacosaurus HERB_FOOD_PSIT 540 (was 600). The meadow check (55 / 64 within 500)
+  is unchanged.
+- Omnivores (Oviraptor, Troodon): plant food per mouth in the home range, counting grazers and omnivores
+  as mouths, >= OMNI_FOOD 250 (was 480 food per grazing mouth island-wide; lower than a grazer's bar since an
+  omnivore also lives on eggs, carrion, shellfish and small game), and hunger over 60.
+- Brachiosaurus: foliage per Brachiosaurus in the home range >= FOLIAGE_PER_BRACH 480 (was 1200 island-wide),
+  plus the 40-per-browser check within 600 as before.
+- Hunters: huntable animals per appetite-weighted hunter of every kind in the home range >= PREY_PER_HUNTER
+  2.9 (was 2.2 island-wide); Velociraptor 2.7 (was 2.1); Baryonyx 2.0 (was 1.5). The territory check
+  (prey per same-species rival) is unchanged.
+- Baryonyx: fish per Baryonyx in the home range >= FISH_PER_BARY 180 (was 300 island-wide).
+- Dryosaurus and Parasaurolophus extra eggs: the chance rises from none at CLUTCH_PLENTY 480 food per mouth
+  in the mother's home range to certain at 960 (was 600 / 1200 island-wide).
+The island-wide figures are still worked out, but only for the soak report.
+
+**Recolonisation from the sea** (the only outside help; replaces the rare strays washing ashore).
+- Once a day, each species with no breeding pair (an adult male and female young enough to breed) and no
+  recolonisation under way starts one: a stretch of beach is chosen (a coast point, named by compass point
+  from the island's middle) and logged ("No breeding pair of X is left: newcomers begin washing ashore on the
+  south beach").
+- Newcomers come ashore one at a time within 260 of that point, the first 2-6 s after it starts and then every
+  8-16 s, alternating sexes (whichever the newcomers are short of). Herd and pack kinds form a new group there.
+  Each is a grown adult under its breeding limit, Hardiness normal(8, 1.2) clamped to 6-10, hunger 30-45,
+  thirst 35-50, 80% health, marked "washed ashore". A solitary newcomer makes its home 1500-4500 inland from
+  the beach (in its preferred country if one of 12 tries finds it), so newcomers spread out instead of
+  crowding each other out of breeding on the one beach.
+- It ends when the newcomers alone (not the island's survivors) make 5 breeding pairs (RECOL_PAIRS): at least
+  5 living adult males and 5 females of breeding age from this recolonisation. Usually 10-12 come ashore over
+  2-3 days. The end is logged too. Every recolonisation is kept in `World::recol_log` (species, start and end
+  day, beach, arrivals) and saved; the soak report lists them.
+- **Off switch:** F7 in the game, `--no-immigration` or `ISLA_IMMIGRATION=off` at start. Off ends any
+  recolonisation under way: extinctions are then final.
+- The old rule (0.6% a day per species, 35% with no breeding pair) is gone, so a species with a breeding pair
+  gets no newcomers at all.
+
+**Small game** (`src/smallgame.rs`; art: Jon's approved `small_game_animals.png` / `small_game_homes.png`).
+- Colony sites: plains burrows (plains and highlands, 110 x area), jungle logs (70 x area), leaf-litter mounds
+  (jungle and coast, 80 x area) and pond reeds (50-130 from a river, lake or seasonal-pond point, 60 x area),
+  at least 320 apart; about 430 on a new island. Capacity 14 / 12 / 16 / 12 (x0.8-1.2). Two-thirds start with
+  residents (40-90% full); the rest are empty sites.
+- Residents: burrows hold sandy lizards or small mammals, logs small mammals, green lizards or beetles, leaf
+  litter roaches, beetles or green lizards, reeds frogs. A hidden head count regrows logistically at
+  SG_REGROW 0.35 a day x season (High Wet 1.5, Early Rains 1.3, Bloom 1.0, Dry Migration 0.35) x weather
+  (monsoon 1.2, dry 0.7). An empty site stays empty until a neighbour spreads into it: once a day a colony
+  over 60% full has a 35% chance to send 2 founders to the nearest empty site of its kind within 1600.
+- Flushing: a hunter, egg-eater or any animal of radius 12+ within 45 + 3 x its radius of a colony with
+  residents makes 1-3 of them burst out (up to a third of the count) and dash away from it, after freezing
+  alert for 0.4 s, at lizard 115, small mammal 125, frog 80, beetle 55, roach 95 (x0.85-1.15), for 1.4-2.8 s
+  before they reach cover and vanish (they are not removed from the count). One moving slower than 30% of its
+  top speed (creeping) gets in to x sneak_conceal (Agility) of that range first. The colony then hides for 6 s.
+- Hunting it (Troodon, Velociraptor, Oviraptor): Velociraptor (grown past half size) turns to small game when
+  hungry (under 55, or under 80 once at it) and no proper prey is in sight; Troodon and Oviraptor only when they
+  find no eggs, carrion or plants in reach. It picks the best colony of 2+ residents within 1.6 x its sight,
+  walks there, creeps the last 260 at 0.22 speed, and waits while the residents are hiding. A runner within half
+  its sight is chased; within reach (radius + 22 + 2.5 x Agility) it pounces (1 s between pounces): the
+  chance is 0.1 + 0.05 x Agility, +0.2 if timed while the runner is still frozen (its first 0.55 s). A catch
+  removes one from the colony and fills lizard 7, small mammal 9, frog 5, beetle 3, roach 2 hunger (x its
+  calorie multiplier); a miss makes the runner jink. Colonies hunted down below 2 are ignored and drawn quiet.
+- Velociraptor no longer gets the abstract "small game and scraps" subsistence (up to 40 hunger): it lives on
+  real small game instead. The other hunters keep it; young carnivores still snap up insects.
+- Drawn when zoomed in: each colony's home (busy when it holds 30% of capacity and at least 2, else quiet;
+  empty sites fainter), and the runners turned to their heading with the alert pose, then three running frames.
+  `ISLA_SMALLGAME=1` with `--screenshot` shows a colony with residents just burst out.
+
+**New dinosaur art for wave 2** is in the repo: `assets/sprites/source/new_species_parts.png` (Jon's 1344 x 756
+sheet: heads, torsos, tails of Triceratops, Stegosaurus, Pachycephalosaurus, Struthiomimus, Carnotaurus,
+Deinosuchus, Protoceratops). Not used yet.
+
+**Soak report additions** (lines starting WAVE1): recolonisations per species; the day each species first lost
+its last breeding pair; time spent by biome; plant food eaten by kind; water ambushes and bites on drinkers;
+small-game flushes, pounces and catches. `ISLA_SOAK_MAPS=<folder>` writes a heat map per species of where it
+spent its time.
+
+**Balance results (`--soak 1000`, islands 1-16, recolonisation on).** Mean over the last 200 days (range across
+islands), islands where the species needed recolonising, and the plan's long-run range:
+
+| Species | Mean last 200 d (range) | Islands recolonised (events) | Plan range |
+|---|---|---|---|
+| Dryosaurus | 41 (8-176) | 11 (51) | 60-140 |
+| Parasaurolophus | 212 (15-421) | 1 (3) | 60-150 |
+| Ankylosaurus | 22 (7-45) | 7 (14) | 15-35 |
+| Brachiosaurus | 39 (10-65) | 3 (3) | 15-40 |
+| Oviraptor | 84 (14-202) | 8 (15) | 15-40 |
+| Deinonychus | 49 (9-152) | 14 (42) | 12-30 |
+| Baryonyx | 31 (9-72) | 5 (16) | 8-20 |
+| T. rex | 55 (10-106) | 9 (16) | 6-20 |
+| Utahraptor | 30 (7-86) | 13 (40) | 6-18 |
+| Troodon | 30 (9-68) | 8 (18) | 12-30 |
+| Velociraptor | 47 (10-103) | 8 (21) | 15-45 |
+| Psittacosaurus | 262 (13-412) | 1 (2) | 60-150 |
+
+- No species was lost for good: every one was still on every island at day 1000 (lowest final count 4).
+- What it shows: Parasaurolophus and Psittacosaurus boom well past their plan ranges, the hunters follow them up,
+  and Dryosaurus, the plains specialist, is squeezed. It sits near 10-20 on most islands from about day 300 and
+  needs recolonising on 11 of 16 (it dies mostly to Utahraptor, Deinonychus and Velociraptor, rarely of hunger).
+  Brachiosaurus still spend only 2-9% of their time in the highlands: the dry-season climb rarely finishes
+  within a 3-day season. These are the first things for the next balance pass. (At 250 days, before the booms,
+  every species sat inside or near its plan range.)
+- Troodon's breeding check now counts omnivores as mouths at a bar of 250 (was grazing mouths only, at 390),
+  and newcomers from the sea settle 1500-4500 inland: before, Troodon needed recolonising on all 16 islands.
+
+SAVE_VERSION 8 (new plant and tree kinds, colonies, recolonisations): older saves no longer load.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
@@ -1341,3 +1515,4 @@ E: name the selected creature. B: bookmark it. K: save its stats to saved_creatu
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
 I: hide or show the whole interface. O: choose which parts of the interface to show.
+F7: recolonisation from the sea on or off (wave 1; off makes extinctions final).

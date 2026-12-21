@@ -66,15 +66,18 @@ pub fn breed_cd_mult(sp: usize) -> f32 {
         1.0
     }
 }
-/// Very rare arrivals washed ashore (per species per day), much likelier with no breeding pair.
-pub const WASHED_CHANCE: f32 = 0.006;
+/// (wave 1) Recolonisation from the sea: when a species has no breeding pair, newcomers wash ashore along
+/// one stretch of beach, alternating sexes, until RECOL_PAIRS breeding pairs of the newcomers are present
+/// (survivors already on the island don't count). One arrival every RECOL_GAP seconds or so.
+pub const RECOL_PAIRS: usize = 5;
+pub const RECOL_GAP: (f32, f32) = (8.0, 16.0);
 /// How fast a hungry adult hunter living on small game and scraps refills, as a multiple of its resting
 /// hunger burn (it only gets back up to 40, short of what it needs to breed).
 pub const SUBSIST_GAIN: f32 = 2.5;
 /// Hunters breed only while the island has at least this many huntable animals per hunter (was 1.5;
 /// Velociraptor, living on the small game the big hunters leave, 1.3).
-pub const PREY_PER_HUNTER: f32 = 2.2;
-pub const PREY_PER_HUNTER_VELO: f32 = 2.1;
+pub const PREY_PER_HUNTER: f32 = 2.9;
+pub const PREY_PER_HUNTER_VELO: f32 = 2.7;
 /// Plant-eaters browse efficiently: they crop this many times faster than before, and get this much more
 /// out of every mouthful (round 26).
 pub const HERB_BITE: f32 = 2.0;
@@ -86,19 +89,37 @@ pub const HERB_SEARCH: f32 = 2.5;
 /// right then - enough to live on, never enough to breed on (that needs 52+). Not while fleeing or
 /// fighting, nor when it is blind or crippled (it can't find or reach any).
 pub const HERB_SUBSIST: f32 = 3.0;
-/// Island-wide ground food per grazing mouth below which plant eaters stop breeding (was 480 / 520).
-pub const HERB_FOOD: f32 = 540.0;
-pub const HERB_FOOD_PSIT: f32 = 600.0;
-/// Baryonyx breed only while the island's fish come to at least this much per Baryonyx.
-pub const FISH_PER_BARY: f32 = 300.0;
-pub const WASHED_CHANCE_NO_PAIR: f32 = 0.35;
+/// Ground food per grazing mouth over its home range below which a plant eater stops breeding (was
+/// island-wide until wave 1, at 540 / 600).
+pub const HERB_FOOD: f32 = 430.0;
+pub const HERB_FOOD_PSIT: f32 = 540.0;
+/// Dryosaurus and Parasaurolophus lay extra eggs only above this much food per mouth in the mother's
+/// home range, certainly at twice it (was 600 island-wide).
+pub const CLUTCH_PLENTY: f32 = 480.0;
+/// Baryonyx breed only while the fish of their home range come to at least this much per Baryonyx.
+pub const FISH_PER_BARY: f32 = 180.0;
+/// Tree foliage per Brachiosaurus over its home range below which a pod stops breeding.
+pub const FOLIAGE_PER_BRACH: f32 = 480.0;
+/// Plant food per mouth (plant-eaters and omnivores) over its home range below which an omnivore stops
+/// breeding. Lower than a grazer's bar: an omnivore also lives on eggs, carrion, shellfish and small game.
+pub const OMNI_FOOD: f32 = 250.0;
+/// (wave 1) The home range over which an animal judges food and rivals when it comes to breeding: what it
+/// meets on its rounds, instead of island-wide totals no animal could know. The bars above were the
+/// island-wide ones (540 / 600 food per mouth, 2.2 prey per hunter, 300 fish per Baryonyx, 1200 foliage
+/// per Brachiosaurus, 480 for omnivores), rescaled by what animals measured on a test island actually
+/// sense of their own range compared with the island figure (herds crowd their meadows, x0.8; pods their
+/// forest, x0.4; Baryonyx their rivers, x0.6; hunters keep to where prey is, x1.3).
+pub const HOME_RANGE_HERB: f32 = 2000.0;
+pub const HOME_RANGE_BRACH: f32 = 2600.0;
+pub const HOME_RANGE_CARN: f32 = 3200.0;
 pub const ELDER_FRAC: f32 = 0.75;
-/// Plant kinds 0-4 are ground plants; these two are animal food (original 'fish' and 'crab').
-pub const FISH: u8 = 5;
+/// Plant kinds below FISH are ground plants (P_JUNGLE .. P_FRUIT in species.rs); these two are animal
+/// food (original 'fish' and 'crab').
+pub const FISH: u8 = 10;
 /// Ground-plant regrowth per second (x season x weather x vigour). No population caps exist, so this
 /// sets how many plant-eaters the island can feed.
 pub const PLANT_REGROW: f32 = 0.06;
-pub const CRAB: u8 = 6;
+pub const CRAB: u8 = 11;
 
 // ------------------------------------------------------------------ stats
 pub const HARD: usize = 0;
@@ -238,8 +259,11 @@ pub enum State {
     /// cover and charges with a burst of speed (when, Intelligence judges).
     Sneaking,
     /// Turned on an animal that hurt it (`irate_at`), and fighting it to the death (see `provoke`).
-    /// (Kept last so saves from before it still load.)
     Vendetta,
+    /// (wave 1) A lone hunter making for cover by a drinking place, to lie in wait there.
+    Ambushing,
+    /// (wave 1) Working a small-game colony: creeping up, then pouncing on what bursts out.
+    HuntingSmallGame,
 }
 
 impl State {
@@ -277,6 +301,8 @@ impl State {
             State::Duelling => "Fighting a rival",
             State::Freezing => "Frozen still in cover",
             State::Vendetta => "Fighting to the death",
+            State::Ambushing => "Making for an ambush by water",
+            State::HuntingSmallGame => "Hunting small game",
         }
     }
 }
@@ -349,6 +375,8 @@ pub struct Creature {
     /// charge falls short).
     pub judge_err: f32,
     pub washed: bool,
+    /// (wave 1) The recolonisation it came ashore with (0: born here or one of the island's first animals).
+    pub wave: u32,
     pub trail: [(f32, f32); TRAIL_LEN],
     pub trail_head: usize,
     pub trail_t: f32,
@@ -407,15 +435,16 @@ pub struct Pool {
     /// The island's clock when it filled.
     pub born: f32,
 }
-/// At most this many rain ponds at once.
-pub const POOLS_MAX: usize = 4;
+/// At most this many rain ponds at once (wave 1: more rain ponds, especially out on the plains; was 4).
+pub const POOLS_MAX: usize = 8;
 /// Chance a day that a new rain pond fills, by season (x1.6 in a monsoon, as the day turns).
 pub fn pool_chance(s: Season) -> f32 {
     match s {
-        Season::HighWet => 0.32,
-        Season::EarlyRains => 0.26,
-        Season::Bloom => 0.18,
-        Season::DrySpell => 0.02,
+        // (wave 1: about twice as often as before - 0.32 / 0.26 / 0.18 / 0.02)
+        Season::HighWet => 0.6,
+        Season::EarlyRains => 0.5,
+        Season::Bloom => 0.34,
+        Season::DrySpell => 0.04,
     }
 }
 impl Pool {
@@ -495,9 +524,7 @@ pub const DANGER_MAX: u8 = 30;
 pub const DANGER_SLOTS: usize = 2;
 /// Below this hunger a plant-eater is desperate, and eats wherever the food is.
 pub const DANGER_DESPERATE: f32 = 25.0;
-/// Plants give a plant-eater a little water too: this share of the water it needs, per the food it gets
-/// (scaled by its own thirst and hunger burn, so a quarter of its water needs if it lived on plants alone).
-pub const PLANT_WATER: f32 = 0.25;
+// (Water from food is now per species: see species::food_water. It was a single PLANT_WATER of 0.25.)
 
 /// Roll for injuries from a hit of `dmg` by an attacker of body radius `attacker_r`. Every hit leaves a
 /// wound (serious when it takes 18%+ of max health, or by chance). Heavier attackers break legs far
@@ -995,6 +1022,34 @@ const HERD_ROMAN: [&str; 16] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"
 const DRIFT_ALPHA: [&str; 16] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"];
 const PACK_GREEK: [&str; 10] = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa"];
 
+/// (wave 1) A recolonisation from the sea under way: newcomers of `sp` washing ashore at one beach.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Recol {
+    pub id: u32,
+    pub sp: usize,
+    pub x: f32,
+    pub y: f32,
+    pub start_day: u32,
+    pub arrivals: u32,
+    pub next_t: f32,
+    /// The herd or pack the newcomers form (herd and pack kinds only).
+    pub group: Option<u32>,
+}
+
+/// (wave 1) The record of a recolonisation (a result of the experiment).
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct RecolRecord {
+    pub sp: usize,
+    pub start_day: u32,
+    /// The day the newcomers made 5 breeding pairs (None while it is still under way).
+    pub end_day: Option<u32>,
+    pub arrivals: u32,
+    /// Which beach, as a compass point from the island's middle (an index into BEACH_NAMES).
+    pub beach: u8,
+}
+
+pub const BEACH_NAMES: [&str; 8] = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"];
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Plant {
     pub x: f32,
@@ -1321,6 +1376,20 @@ pub struct Probe {
     pub pools_filled: u32,
     pub pool_days: Vec<f32>,
     pub pool_drinks: u32,
+    /// (wave 1) Lone hunters that settled into an ambush by a drinking place, and bites landed on
+    /// animals caught drinking.
+    pub water_ambushes: u32,
+    pub drinker_bites: u32,
+    /// (wave 1) Where each species spends its time: animal-samples per biome (Ocean, Coast, Plains,
+    /// Jungle, River, Highlands), taken once a day.
+    pub biome_time: [[u32; 6]; NSP],
+    /// (wave 1) Ground-plant food eaten, per species and plant kind.
+    pub plant_eaten: [[f32; PLANT_KINDS]; NSP],
+    /// (wave 1) Small game: pounces and catches per species, flushes, colonies spread.
+    pub sg_pounces: [u32; NSP],
+    pub sg_catches: [u32; NSP],
+    pub sg_flushes: u32,
+    pub sg_spread: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1407,8 +1476,18 @@ pub struct World {
     #[serde(skip)]
     pub foliage_per_browser: f32,
     /// Fish in the island's rivers and lakes per Baryonyx (weighted by size; refreshed with the above).
+    /// (These four island-wide figures are only reported now: since wave 1 no animal acts on them.)
     #[serde(skip)]
     pub fish_per_bary: f32,
+    /// (wave 1) Recolonisation from the sea: on (the default) or off, for true extinction runs.
+    pub immigration: bool,
+    /// Recolonisations under way, and the record of every one so far.
+    pub recols: Vec<Recol>,
+    pub recol_log: Vec<RecolRecord>,
+    /// (wave 1) Small-game colonies (see smallgame.rs), and the animals bursting out of them right now.
+    pub colonies: Vec<crate::smallgame::Colony>,
+    #[serde(skip)]
+    pub runners: Vec<crate::smallgame::Runner>,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -1505,12 +1584,19 @@ impl World {
             prey_per_hunter: 0.0,
             foliage_per_browser: 0.0,
             fish_per_bary: 0.0,
+            // ISLA_IMMIGRATION=off starts an island with recolonisation from the sea switched off
+            immigration: !matches!(std::env::var("ISLA_IMMIGRATION").ok().as_deref(), Some("off" | "0" | "no")),
+            recols: Vec::new(),
+            recol_log: Vec::new(),
+            colonies: Vec::new(),
+            runners: Vec::new(),
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
             w.water_grid.insert(i as u32, wp.x, wp.y);
         }
         w.populate_flora();
+        w.populate_colonies();
         w.populate_fauna();
         let n = w.creatures.len();
         w.push_log(format!("The island wakes: {} dinosaurs roam Isla Mesozoica.", n), (230, 220, 170));
@@ -1530,6 +1616,12 @@ impl World {
     pub fn season_day(&self) -> u32 {
         (self.day() - 1) % SEASON_DAYS + 1
     }
+    /// (wave 1) Whether Brachiosaurus pods are heading up into the highlands: in the Dry Migration season,
+    /// setting off a day early (the last day of High Wet), since the hills are a long walk for a sauropod.
+    pub fn brach_uphill(&self) -> bool {
+        self.season() == Season::DrySpell || (self.season() == Season::HighWet && self.season_day() == SEASON_DAYS)
+    }
+
     pub fn ponds_active(&self) -> bool {
         self.pond_level > 0.35
     }
@@ -1722,25 +1814,70 @@ impl World {
             let y = 400.0 + self.rng.f() * (WORLD_H - 800.0);
             let b = self.terrain.biome_at(x, y);
             // original resources (L930-957): fish in rivers and lakes, crabs on half the coast
+            // Wave 1: several plant kinds, each easier for some species to digest (see species::digest)
+            let r = self.rng.f();
             let (max, kind) = match b {
                 Biome::Ocean => continue,
-                Biome::Jungle => (30.0, 0),
-                Biome::Plains => (22.0, 1),
+                Biome::Jungle => {
+                    // cycads grow at the jungle's edges; fruiting shrubs here and there
+                    let edge = (0..4).any(|k| {
+                        let a = k as f32 * std::f32::consts::FRAC_PI_2;
+                        self.terrain.biome_at(x + a.cos() * 450.0, y + a.sin() * 450.0) != Biome::Jungle
+                    });
+                    if edge && r < 0.4 {
+                        (24.0, P_CYCAD)
+                    } else if (edge && r < 0.55) || (!edge && r < 0.15) {
+                        (22.0, P_FRUIT)
+                    } else {
+                        (30.0, P_JUNGLE)
+                    }
+                }
+                Biome::Plains => {
+                    // horsetails at the margins of rivers and ponds; fern prairie; a few fruiting shrubs
+                    let margin = self.terrain.water_at(x, y) == Water::None
+                        && (0..4).any(|k| {
+                            let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.4;
+                            self.terrain.water_at(x + a.cos() * 260.0, y + a.sin() * 260.0) != Water::None
+                        });
+                    if margin && r < 0.6 {
+                        (26.0, P_HORSETAIL)
+                    } else if r < 0.42 {
+                        (24.0, P_FERN)
+                    } else if r < 0.52 {
+                        (18.0, P_FRUIT)
+                    } else {
+                        (22.0, P_PLAINS)
+                    }
+                }
                 Biome::River => {
                     // (fish are a little scarcer: a quarter of the permanent-water spots hold bank plants
-                    // instead, and shoals are smaller - 32, was 40)
+                    // instead, and shoals are smaller - 32, was 40; half the bank plants are horsetails)
                     if self.terrain.water_at(x, y) == Water::Seasonal || self.rng.chance(0.25) {
-                        (26.0, 2)
+                        if r < 0.5 {
+                            (26.0, P_HORSETAIL)
+                        } else {
+                            (26.0, P_BANK)
+                        }
                     } else {
                         (32.0, FISH)
                     }
                 }
-                Biome::Highlands => (13.0, 3),
+                Biome::Highlands => {
+                    if r < 0.35 {
+                        (16.0, P_CYCAD)
+                    } else if r < 0.45 {
+                        (16.0, P_FERN)
+                    } else {
+                        (13.0, P_HIGHLAND)
+                    }
+                }
                 Biome::Coast => {
                     if self.rng.chance(0.5) {
                         (20.0, CRAB)
+                    } else if r < 0.15 {
+                        (12.0, P_FRUIT)
                     } else {
-                        (9.0, 4)
+                        (9.0, P_COAST)
                     }
                 }
             };
@@ -1765,7 +1902,14 @@ impl World {
             let (p, kind, r) = match b {
                 Biome::Jungle => (0.95, 0u8, self.rng.range(26.0, 44.0)),
                 Biome::Plains => (0.35, 1u8, self.rng.range(20.0, 32.0)),
-                Biome::Highlands => (0.55, 2u8, self.rng.range(16.0, 26.0)),
+                // (conifers, the high browse, stand on the hills and at the jungle's upper edges)
+                Biome::Highlands => {
+                    if self.rng.chance(0.55) {
+                        (0.75, T_CONIFER, self.rng.range(20.0, 32.0))
+                    } else {
+                        (0.55, 2u8, self.rng.range(16.0, 26.0))
+                    }
+                }
                 Biome::Coast => (0.5, 3u8, self.rng.range(14.0, 20.0)),
                 _ => continue,
             };
@@ -1921,6 +2065,7 @@ impl World {
             charge_t: 0.0,
             judge_err: 0.0,
             washed: false,
+            wave: 0,
             trail: [(x, y); TRAIL_LEN],
             trail_head: 0,
             trail_t: 0.0,
@@ -2170,6 +2315,18 @@ impl World {
         (w != Water::None && (w != Water::Seasonal || self.ponds_active())) || self.pools.iter().any(|p| p.contains(x, y))
     }
 
+    /// How much species `sp` likes the place (x, y): its habitat from the literature (species::habitat),
+    /// knowing whether the place is dry country (over 1500 from permanent water) and whether a rain pond
+    /// holds water within 1500.
+    pub fn habitat_at(&self, sp: usize, x: f32, y: f32) -> f32 {
+        let b = self.terrain.biome_at(x, y);
+        let dry = self.nearest_mapped_water(x, y, true).map_or(true, |w| w.2 > 1500.0);
+        let pond = self.pools.iter().any(|p| p.wet() && dist(p.x, p.y, x, y) < 1500.0);
+        // (pods set off for the hills a day before the Dry Migration season: see brach_uphill)
+        let season = if sp == BRACH && self.brach_uphill() { Season::DrySpell } else { self.season() };
+        habitat(sp, b, season, dry, pond)
+    }
+
     fn nearest_mapped_water(&self, x: f32, y: f32, permanent_only: bool) -> Option<(f32, f32, f32)> {
         let mut out = Vec::new();
         let active = self.ponds_active();
@@ -2350,6 +2507,13 @@ impl World {
             let hidden = self.in_cover(pred.x, pred.y) || self.terrain.water_at(pred.x, pred.y) != Water::None;
             r *= if hidden { 0.4 } else { 0.7 };
         }
+        // (wave 1) an animal drinking has its head down: it notices a hunter later, so drinking places
+        // are risky; out on open ground with no cover between them a sharp-eyed animal sees it sooner
+        if prey.state == State::Drinking {
+            r *= 0.75;
+        } else if self.terrain.biome_at(prey.x, prey.y) == Biome::Plains && !self.in_cover(pred.x, pred.y) {
+            r *= 1.0 + 0.02 * prey.stat(ALE);
+        }
         // sleepers barely notice anything; sentries watch harder
         match prey.state {
             // an alert sleeper wakes far more readily (Alertness 1: 21% of waking range, 10: 75%)
@@ -2409,6 +2573,10 @@ impl World {
             let counts = self.head_counts();
             self.history.new_day(day, counts);
         }
+        if self.immigration {
+            self.update_recols(dt);
+        }
+        self.update_colonies(dt);
         // Weather state machine (original stepSimulation L1421-1435)
         self.weather_timer -= dt;
         if self.weather_timer <= 0.0 {
@@ -2715,26 +2883,24 @@ impl World {
                 if !fed {
                     return false;
                 }
-                // the island as a whole: hunters stop breeding while there are fewer than PREY_PER_HUNTER
-                // (2.2) huntable animals per hunter, so the hunters of every kind together can't outgrow
-                // their prey (each kind only counting its own rivals let T. rex, Baryonyx and Deinonychus
-                // all boom at once and hunt Dryosaurus almost out; at the old 1.5 the island sat right at
-                // the bar and prey were always one bad season from a crash).
-                // (Baryonyx, living mostly on fish, keep the old lower bar of 1.5)
+                // (wave 1) its home range, not the island: hunters stop breeding while there are fewer than
+                // PREY_PER_HUNTER (2.9) huntable animals per hunter of every kind within HOME_RANGE_CARN of
+                // it, each hunter weighted by appetite - what a hunter could know from the prey and rivals
+                // it meets on its rounds. (This was an island-wide total no animal could know.)
+                // (Baryonyx, living mostly on fish, keep a lower bar: 2.0, was 1.5 island-wide)
                 let bar = match c.sp {
                     // (Velociraptor live on the small game the big hunters mostly leave)
                     VELO => PREY_PER_HUNTER_VELO,
-                    BARY => 1.5,
+                    BARY => 2.0,
                     _ => PREY_PER_HUNTER,
                 };
-                if self.prey_per_hunter < bar {
+                if self.local_prey_per_hunter(c.x, c.y, HOME_RANGE_CARN) < bar {
                     return false;
                 }
-                // Baryonyx also need fish: with fish scarcer, a river full of Baryonyx would otherwise
-                // turn on the land animals and breed on them (the island went from ~35 to over 100 and
-                // hunted the Dryosaurus and Psittacosaurus down), so they breed only while the island's
-                // fish come to at least FISH_PER_BARY (300) per Baryonyx - about 40 of them on a full stock.
-                if c.sp == BARY && self.fish_per_bary < FISH_PER_BARY {
+                // Baryonyx also need fish: they breed only while the fish in the rivers and lakes of their
+                // home range come to at least FISH_PER_BARY (180) per Baryonyx fishing there (this too was
+                // an island-wide total).
+                if c.sp == BARY && self.local_fish_per_bary(c.x, c.y, HOME_RANGE_CARN) < FISH_PER_BARY {
                     return false;
                 }
                 // territory quality: enough prey around for one more mouth
@@ -2770,22 +2936,24 @@ impl World {
                 if c.sp == OVI || c.sp == TROO {
                     // omnivores live on eggs, carrion, crabs and plants: well fed, and plants not scarce on
                     // the island (being fed alone let Troodon lay 950 clutches in 1200 days)
-                    c.hunger > 60.0 && self.food_per_mouth >= 480.0
+                    // (wave 1: the plants of its own home range, not the island's)
+                    c.hunger > 60.0 && self.local_food_per_mouth_omni(c.x, c.y, HOME_RANGE_HERB) >= OMNI_FOOD
                 } else if c.sp == BRACH {
                     // browsers need tree foliage
                     let mut out = Vec::new();
                     self.tree_grid.query(c.x, c.y, 600.0, &mut out);
                     let foliage: f32 = out.iter().map(|&t| self.trees[t as usize].foliage).sum();
-                    // ... and on the island as a whole: below 1200 foliage per Brachiosaurus (about half what
-                    // a new island has) the pods stop breeding, so long-lived giants can't overrun the forest
-                    foliage / (browsers as f32 + 1.0) >= 40.0 && self.foliage_per_browser >= 1200.0
+                    // ... and over its home range (wave 1; this was the island as a whole): below 1200 foliage
+                    // per Brachiosaurus within HOME_RANGE_BRACH (FOLIAGE_PER_BRACH, 480) the pods
+                    // stop breeding, so long-lived giants can't overrun the forest
+                    foliage / (browsers as f32 + 1.0) >= 40.0 && self.local_foliage_per_browser(c.x, c.y, HOME_RANGE_BRACH) >= FOLIAGE_PER_BRACH
                 } else {
-                    // plenty of plant food per mouth in the meadow - and on the island as a whole, so herds
-                    // moving on to fresh meadows don't keep breeding while the island is grazed bare (the
-                    // fast-breeding Psittacosaurus stop a little sooner, at HERB_FOOD_PSIT (600) food per
-                    // grazing mouth; the others at HERB_FOOD (540): at 520/480 herds overshot the meadows)
+                    // plenty of plant food per mouth in the meadow - and over its home range (wave 1: this was
+                    // the island as a whole), so herds moving on to fresh meadows don't keep breeding while
+                    // their range is grazed bare (the fast-breeding Psittacosaurus stop a little sooner, at
+                    // HERB_FOOD_PSIT (540) food per grazing mouth; the others at HERB_FOOD (430))
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
-                        && self.food_per_mouth >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD }
+                        && self.local_food_per_mouth(c.x, c.y, HOME_RANGE_HERB) >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD }
                 }
             }
         }
@@ -2817,7 +2985,7 @@ impl World {
                 let (px, py) = (x + a.cos() * r * 1.5, y + a.sin() * r * 1.5);
                 self.terrain.water_at(px, py) == Water::None && self.terrain.is_land(px, py)
             }) && self.terrain.water_at(x, y) == Water::None;
-            if !dry || self.pools.iter().any(|p| dist(p.x, p.y, x, y) < 2500.0) {
+            if !dry || self.pools.iter().any(|p| dist(p.x, p.y, x, y) < 2200.0) {
                 continue;
             }
             // (not round a tree or a boulder)
@@ -2835,7 +3003,9 @@ impl World {
             if wd < 600.0 {
                 continue;
             }
-            let score = wd.min(4000.0) + self.rng.range(0.0, 1500.0);
+            // (out on the plains above all: wave 1)
+            let plains = if b == Biome::Plains { 1500.0 } else { 0.0 };
+            let score = wd.min(4000.0) + plains + self.rng.range(0.0, 1500.0);
             if best.map_or(true, |b| score > b.3) {
                 best = Some((x, y, r, score));
             }
@@ -2874,43 +3044,126 @@ impl World {
         if self.pools.len() < POOLS_MAX && self.rng.chance(chance) {
             self.spawn_pool();
         }
-        // Very rarely a creature washes ashore; much likelier if the species has no breeding pair.
-        // (No rescue groups for a species that has fallen low: there are no species minimums.)
-        for sp in 0..SPECIES.len() {
-            let pair = self.has_breeding_pair(sp);
-            let chance = if pair { WASHED_CHANCE } else { WASHED_CHANCE_NO_PAIR };
-            if self.rng.chance(chance) {
-                self.wash_ashore(sp);
+        // small-game colonies that are doing well spread into empty sites nearby
+        self.spread_colonies();
+        // (wave 1) Recolonisation from the sea, the only outside help: a species with no breeding pair
+        // left starts washing ashore along one beach (see update_recols). Nothing else props a species
+        // up: there are no species minimums, and the old rare strays are gone.
+        if self.immigration {
+            for sp in 0..SPECIES.len() {
+                if !self.recols.iter().any(|r| r.sp == sp) && !self.has_breeding_pair(sp) {
+                    self.start_recol(sp);
+                }
             }
         }
         self.refresh_bookmarks();
     }
 
-    fn wash_ashore(&mut self, sp: usize) {
-        let def = &SPECIES[sp];
-        let (x, y) = self.find_land_point(&[Biome::Coast]);
-        let adults: Vec<bool> = self.creatures.iter().filter(|c| c.sp == sp && c.is_adult()).map(|c| c.male).collect();
-        let male = if !adults.iter().any(|&m| m) {
-            true
-        } else if !adults.iter().any(|&m| !m) {
-            false
-        } else {
-            self.rng.chance(0.5)
-        };
-        let scale = 0.86 + self.rng.f() * 0.14;
-        let mut c = self.new_creature(sp, x, y, scale, male, false);
-        c.age = self.rng.range(def.growth_s(), def.lifespan_s() * 0.5);
-        c.stats[HARD] = normal(&mut self.rng, 8.0, 1.2).round().clamp(6.0, 10.0);
-        c.hunger = self.rng.range(12.0, 28.0);
-        c.thirst = self.rng.range(30.0, 50.0);
-        c.health = c.max_health() * 0.7;
-        c.washed = true;
-        self.creatures.push(c);
-        self.stats.migrants += 1;
-        self.history.on_arrival(sp, 1);
-        self.push_log(format!("A weary {} washed ashore", def.name), (200, 200, 140));
+    /// Switch recolonisation from the sea on or off (off: true extinction runs). Switching it off ends
+    /// any recolonisation under way.
+    pub fn set_immigration(&mut self, on: bool) {
+        self.immigration = on;
+        if !on {
+            let day = self.day();
+            for r in std::mem::take(&mut self.recols) {
+                if let Some(rec) = self.recol_log.iter_mut().rev().find(|x| x.sp == r.sp && x.end_day.is_none()) {
+                    rec.end_day = Some(day);
+                }
+            }
+        }
     }
 
+    /// A species has no breeding pair: newcomers will start washing ashore along one stretch of beach.
+    fn start_recol(&mut self, sp: usize) {
+        let (x, y) = self.find_land_point(&[Biome::Coast]);
+        let id = self.next_id;
+        self.next_id += 1;
+        let (dx, dy) = (x - WORLD_W * 0.5, y - WORLD_H * 0.5);
+        // (y grows southward: 0 east, 2 south, 4 west, 6 north)
+        let a = dy.atan2(dx).to_degrees().rem_euclid(360.0);
+        let beach = (((a + 22.5) / 45.0) as u8) % 8;
+        let group = if SPECIES[sp].solitary { None } else { Some(self.new_group(sp, x, y)) };
+        let day = self.day();
+        self.recols.push(Recol { id, sp, x, y, start_day: day, arrivals: 0, next_t: self.rng.range(2.0, 6.0), group });
+        self.recol_log.push(RecolRecord { sp, start_day: day, end_day: None, arrivals: 0, beach });
+        self.push_log(format!("No breeding pair of {} is left: newcomers begin washing ashore on the {} beach", SPECIES[sp].name, BEACH_NAMES[beach as usize]), (200, 200, 140));
+    }
+
+    /// Recolonisations under way: one newcomer at a time comes ashore at its beach, alternating sexes,
+    /// until the newcomers alone make RECOL_PAIRS (5) breeding pairs.
+    fn update_recols(&mut self, dt: f32) {
+        if self.recols.is_empty() {
+            return;
+        }
+        let day = self.day();
+        let mut done = Vec::new();
+        for k in 0..self.recols.len() {
+            self.recols[k].next_t -= dt;
+            if self.recols[k].next_t > 0.0 {
+                continue;
+            }
+            let r = self.recols[k];
+            let def = &SPECIES[r.sp];
+            let breeder = |c: &&Creature| c.alive && c.wave == r.id && c.is_adult() && c.age <= def.breed_max_s();
+            let males = self.creatures.iter().filter(breeder).filter(|c| c.male).count();
+            let females = self.creatures.iter().filter(breeder).filter(|c| !c.male).count();
+            if males.min(females) >= RECOL_PAIRS {
+                done.push(k);
+                continue;
+            }
+            // alternate the sexes: whichever the newcomers are short of comes next
+            let male = males <= females;
+            let (x, y) = self.near_point_land(r.x, r.y, 260.0);
+            let scale = 0.86 + self.rng.f() * 0.14;
+            let mut c = self.new_creature(r.sp, x, y, scale, male, false);
+            c.age = self.rng.range(def.growth_s(), def.breed_max_s().min(def.lifespan_s() * 0.5).max(def.growth_s() + 1.0));
+            c.stats[HARD] = normal(&mut self.rng, 8.0, 1.2).round().clamp(6.0, 10.0);
+            c.hunger = self.rng.range(30.0, 45.0);
+            c.thirst = self.rng.range(35.0, 50.0);
+            c.health = c.max_health() * 0.8;
+            c.washed = true;
+            c.wave = r.id;
+            c.group = r.group.filter(|&g| self.group_idx(g).is_some());
+            // a loner then makes its home somewhere inland, 1500-4500 from the beach (in its own kind of
+            // country if it finds some), so the newcomers spread out instead of crowding each other
+            // (and each other's breeding) on the one beach
+            let (mut hx, mut hy) = (x, y);
+            if def.solitary {
+                for _ in 0..12 {
+                    let a = self.rng.range(0.0, std::f32::consts::TAU);
+                    let d = self.rng.range(1500.0, 4500.0);
+                    let (px, py) = (r.x + a.cos() * d, r.y + a.sin() * d);
+                    if !self.terrain.is_land(px, py) || self.terrain.water_at(px, py) != Water::None {
+                        continue;
+                    }
+                    hx = px;
+                    hy = py;
+                    if def.preferred.contains(&self.terrain.biome_at(px, py)) {
+                        break;
+                    }
+                }
+            }
+            c.home_x = hx;
+            c.home_y = hy;
+            self.creatures.push(c);
+            self.stats.migrants += 1;
+            self.history.on_arrival(r.sp, 1);
+            self.recols[k].arrivals += 1;
+            self.recols[k].next_t = self.rng.range(RECOL_GAP.0, RECOL_GAP.1);
+            if let Some(rec) = self.recol_log.iter_mut().rev().find(|x| x.sp == r.sp && x.end_day.is_none()) {
+                rec.arrivals += 1;
+            }
+            self.push_log(format!("A weary {} washed ashore on the {} beach", def.name, self.recol_log.iter().rev().find(|x| x.sp == r.sp).map_or("", |x| BEACH_NAMES[x.beach as usize])), (200, 200, 140));
+        }
+        for &k in done.iter().rev() {
+            let r = self.recols.remove(k);
+            if let Some(rec) = self.recol_log.iter_mut().rev().find(|x| x.sp == r.sp && x.end_day.is_none()) {
+                rec.end_day = Some(day);
+            }
+            let msg = format!("{} have recolonised the island: {} newcomers came ashore over {} day(s)", SPECIES[r.sp].name, r.arrivals, day.saturating_sub(r.start_day).max(1));
+            self.push_log(msg, (220, 220, 150));
+        }
+    }
 
     fn update_nests(&mut self, dt: f32) {
         let mut hatch = Vec::new();
@@ -2959,6 +3212,78 @@ impl World {
         let mut out = Vec::new();
         self.plant_grid.query(x, y, r, &mut out);
         out.iter().map(|&i| &self.plants[i as usize]).filter(|p| p.kind < FISH && dist(x, y, p.x, p.y) < r).map(|p| p.food).sum()
+    }
+
+    /// (wave 1) Ground-plant food per grazing mouth within `r` of (x, y), mouths weighted by appetite and
+    /// size as the old island-wide figure was (Brachiosaurus, which browse trees, don't count).
+    pub fn local_food_per_mouth(&self, x: f32, y: f32, r: f32) -> f32 {
+        let food = self.local_food(x, y, r);
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let mouths: f32 = near
+            .iter()
+            .map(|&j| &self.creatures[j as usize])
+            .filter(|o| o.alive && o.def().diet == Diet::Herb && o.sp != BRACH && dist(x, y, o.x, o.y) < r)
+            .map(|o| o.calorie_mult() * o.size().max(0.3))
+            .sum();
+        food / mouths.max(1.0)
+    }
+
+    /// (wave 1) Ground-plant food per mouth within `r` as an omnivore sees it: grazers and omnivores both
+    /// count as mouths (weighted by appetite and size).
+    pub fn local_food_per_mouth_omni(&self, x: f32, y: f32, r: f32) -> f32 {
+        let food = self.local_food(x, y, r);
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let mouths: f32 = near
+            .iter()
+            .map(|&j| &self.creatures[j as usize])
+            .filter(|o| o.alive && o.def().diet != Diet::Carn && o.sp != BRACH && dist(x, y, o.x, o.y) < r)
+            .map(|o| o.calorie_mult() * o.size().max(0.3))
+            .sum();
+        food / mouths.max(1.0)
+    }
+
+    /// (wave 1) Huntable animals per hunter within `r` (hunters weighted by appetite, Baryonyx half).
+    pub fn local_prey_per_hunter(&self, x: f32, y: f32, r: f32) -> f32 {
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let mut prey = 0.0f32;
+        let mut hunters = 0.0f32;
+        for &j in &near {
+            let c = &self.creatures[j as usize];
+            if !c.alive || dist(x, y, c.x, c.y) > r {
+                continue;
+            }
+            if c.is_carn() {
+                hunters += c.calorie_mult() * if c.sp == BARY { 0.5 } else { 1.0 };
+            } else if !((c.sp == ANKY && c.growth() > 0.68) || (c.sp == BRACH && c.growth() > 0.8)) {
+                prey += 1.0;
+            }
+        }
+        prey / hunters.max(1.0)
+    }
+
+    /// (wave 1) Fish within `r` per Baryonyx within `r` (weighted by appetite and size).
+    pub fn local_fish_per_bary(&self, x: f32, y: f32, r: f32) -> f32 {
+        let mut out = Vec::new();
+        self.plant_grid.query(x, y, r, &mut out);
+        let fish: f32 = out.iter().map(|&i| &self.plants[i as usize]).filter(|p| p.kind == FISH && dist(x, y, p.x, p.y) < r).map(|p| p.food).sum();
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let barys: f32 = near.iter().map(|&j| &self.creatures[j as usize]).filter(|o| o.alive && o.sp == BARY && dist(x, y, o.x, o.y) < r).map(|o| o.calorie_mult() * o.size().max(0.3)).sum();
+        fish / barys.max(1.0)
+    }
+
+    /// (wave 1) Tree foliage within `r` per Brachiosaurus within `r` (weighted by appetite and size).
+    pub fn local_foliage_per_browser(&self, x: f32, y: f32, r: f32) -> f32 {
+        let mut out = Vec::new();
+        self.tree_grid.query(x, y, r, &mut out);
+        let foliage: f32 = out.iter().map(|&i| &self.trees[i as usize]).filter(|t| dist(x, y, t.x, t.y) < r).map(|t| t.foliage).sum();
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, r, &mut near);
+        let browsers: f32 = near.iter().map(|&j| &self.creatures[j as usize]).filter(|o| o.alive && o.sp == BRACH && dist(x, y, o.x, o.y) < r).map(|o| o.calorie_mult() * o.size().max(0.3)).sum();
+        foliage / browsers.max(1.0)
     }
 
     /// Ground-plant food within `r` on plants with a fair meal left (a quarter of their fill and at
@@ -3107,6 +3432,11 @@ impl World {
                     // a plant-eater herd moves off ground its members have learned to fear: on average 3
                     // days of fear each, plus 6 (so one member's single fright doesn't uproot a herd).
                     // Giants hold their feeding grounds.
+                    // (wave 1) Brachiosaurus pods move up into the highlands for the Dry Migration season and
+                    // back down after it (checked now and then, about every 10 s)
+                    if !relocate && sp == BRACH && self.brach_uphill() != (self.terrain.biome_at(cx, cy) == Biome::Highlands) && self.rng.chance(dt / 10.0) {
+                        relocate = true;
+                    }
                     if !relocate && sp != BRACH && fear_here > 3.0 * cnt as f32 + 6.0 {
                         relocate = true;
                         self.probe.fear_moves += 1;
@@ -3259,8 +3589,11 @@ impl World {
         // the island they know, and drift off ground where they keep being attacked.
         let (fears, mut meadows) = if def.diet == Diet::Herb { self.herd_lore(gid) } else { (Vec::new(), Vec::new()) };
         meadows.sort_by(|a, b| b.2.cmp(&a.2));
-        let mut cands: Vec<(f32, f32)> = (0..22).map(|_| {
-            let (x, y, _) = self.random_land_point(def.preferred, 4);
+        // (wave 1) in the Dry Migration season a Brachiosaurus pod weighs places up in the hills too
+        let uphill = sp == BRACH && self.brach_uphill();
+        let mut cands: Vec<(f32, f32)> = (0..22).map(|k| {
+            let prefs: &[Biome] = if uphill && k % 2 == 0 { &[Biome::Highlands] } else { def.preferred };
+            let (x, y, _) = self.random_land_point(prefs, 4);
             (x, y)
         }).collect();
         for m in meadows.iter().take(3) {
@@ -3322,10 +3655,20 @@ impl World {
                 if d < 700.0 { m.2.min(15) as f32 * 22.0 * (1.0 - d / 700.0) } else { 0.0 }
             }).fold(0.0, f32::max);
             score += fond;
+            // where its kind lives (wave 1: species::habitat)
+            score += self.habitat_at(sp, x, y) * 700.0;
             // In the Dry Migration season herds trek to permanent rivers; otherwise water is a bonus.
-            if self.season() == Season::DrySpell || self.weather == Weather::Dry {
+            // (Dry-country kinds, which get much of their water from their food, make do with rain ponds.)
+            if (self.season() == Season::DrySpell || self.weather == Weather::Dry) && dry_country(sp) {
+                match self.nearest_water(x, y, false) {
+                    Some((_, _, wd)) if wd < 2000.0 => score += 300.0,
+                    _ => {}
+                }
+            } else if self.season() == Season::DrySpell || self.weather == Weather::Dry {
+                // (Brachiosaurus pods, heading up into the hills, will walk further down to drink)
+                let near = if sp == BRACH { 2600.0 } else { 1200.0 };
                 match self.nearest_water(x, y, true) {
-                    Some((_, _, wd)) if wd < 1200.0 => score += 900.0,
+                    Some((_, _, wd)) if wd < near => score += 900.0,
                     _ => score -= 400.0,
                 }
             } else if let Some((_, _, wd)) = self.nearest_water(x, y, false) {
@@ -3334,7 +3677,8 @@ impl World {
                 }
             }
             let climb = (self.terrain.height_at(x, y) - h0).max(0.0);
-            score -= climb * 1.2;
+            // (a pod migrating up into the hills for the dry season minds the climb far less)
+            score -= climb * if uphill { 0.3 } else { 1.2 };
             if score > best_score {
                 best_score = score;
                 best = (x, y);
@@ -4089,8 +4433,15 @@ impl World {
                     // (once it has started it keeps at it up to 39, its cap being 40: starting and
                     // stopping at the same mark had it flick in and out of this every step, since one
                     // mouthful took it over the mark and a moment's hunger brought it back under)
+                    // (wave 1) a small-game hunter (Velociraptor) with no proper prey about works the
+                    // lizard burrows and leaf litter instead - real animals it must catch, which run out
+                    // where they are hunted hard
+                    if !decided && eats_small_game(c.sp) && c.growth() >= 0.5 && (c.hunger < 55.0 || (c.state == State::HuntingSmallGame && c.hunger < 80.0)) {
+                        decided = self.small_game_hunt(&mut c, dt, &mut frac);
+                    }
                     let snapping = c.state == State::SnappingInsects;
-                    if !decided && c.growth() >= 0.72 && (c.hunger < 30.0 || (snapping && c.hunger < 39.0)) {
+                    // (not Velociraptor since wave 1: it lives on the real small game above instead)
+                    if !decided && !eats_small_game(c.sp) && c.growth() >= 0.72 && (c.hunger < 30.0 || (snapping && c.hunger < 39.0)) {
                         c.state = State::SnappingInsects;
                         let gain = HUNGER_MULT * def.hunger_burn * c.calorie_mult() * SUBSIST_GAIN * dt;
                         c.hunger = (c.hunger + gain).min(40.0);
@@ -4181,11 +4532,12 @@ impl World {
                         // life); no extra egg or shorter cooldowns for a scarce species (no minimums)
                         // Dryosaurus and Parasaurolophus lay bigger clutches when the island can feed the
                         // young: each extra egg (up to clutch_extra) comes with a chance that rises from none
-                        // while plant food is only just enough for every grazer to breed on (HERB_FOOD_PSIT)
+                        // while plant food is only just enough for every grazer to breed on (CLUTCH_PLENTY)
                         // to certain when there is twice that. Fixed
                         // extra eggs let the herds outgrow the meadows and starve the Psittacosaurus out.
                         let mut eggs = def.clutch_size;
-                        let plenty = ((self.food_per_mouth - HERB_FOOD_PSIT) / HERB_FOOD_PSIT).clamp(0.0, 1.0);
+                        // (wave 1: the food of the mother's own home range, not the island's)
+                        let plenty = ((self.local_food_per_mouth(c.x, c.y, HOME_RANGE_HERB) - CLUTCH_PLENTY) / CLUTCH_PLENTY).clamp(0.0, 1.0);
                         for _ in 0..clutch_extra(c.sp) {
                             if self.rng.chance(plenty) {
                                 eggs += 1;
@@ -4487,7 +4839,9 @@ impl World {
                 if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 40.0 {
                     let range = 900.0 + def.territorial_radius * 3.0;
                     let mut pick = (c.x, c.y);
-                    for _ in 0..12 {
+                    // (the best of a few places round its home range, by where its kind lives - wave 1)
+                    let mut best = f32::MIN;
+                    for _ in 0..8 {
                         let a = self.rng.range(0.0, std::f32::consts::TAU);
                         let r = self.rng.range(150.0, range);
                         let x = (c.home_x + c.x) * 0.5 + a.cos() * r;
@@ -4496,9 +4850,10 @@ impl World {
                         if b == Biome::Ocean {
                             continue;
                         }
-                        pick = (x, y);
-                        if def.preferred.contains(&b) {
-                            break;
+                        let score = self.habitat_at(c.sp, x, y) + if def.preferred.contains(&b) { 0.3 } else { 0.0 } + self.rng.range(0.0, 0.6);
+                        if score > best {
+                            best = score;
+                            pick = (x, y);
                         }
                     }
                     c.tx = pick.0;
@@ -5563,7 +5918,8 @@ impl World {
                 let take = (2.0 * dt).min(p.food);
                 p.food -= take;
                 let (px, py) = (p.x, p.y);
-                c.hunger = (c.hunger + take * 0.8).min(100.0);
+                let kind = p.kind;
+                c.hunger = (c.hunger + take * 0.8 * digest(c.sp, kind)).min(100.0);
                 self.stats.food_eaten += take;
                 self.leaf_fx(px, py, c.sp, c.heading, c.radius(), 14.0, 0.5, dt);
                 return;
@@ -5590,7 +5946,7 @@ impl World {
                     continue;
                 }
                 let d = dist(c.x, c.y, t.x, t.y);
-                let mut s = t.foliage - d * 0.05;
+                let mut s = t.foliage * digest_tree(c.sp, t.kind) - d * 0.05;
                 // stay with the tree it is browsing until it's mostly stripped
                 if browsing {
                     s += 1000.0;
@@ -5613,8 +5969,10 @@ impl World {
                     self.trees[ti].foliage -= take;
                     // (leaves flutter down from the crown and pile up round the trunk)
                     self.leaf_fx(t.x, t.y - t.r, c.sp, c.heading, t.r, t.r * 1.2, 2.6, dt);
-                    c.hunger = (c.hunger + take * 0.9 * HERB_GAIN).min(100.0);
-                    c.thirst = (c.thirst + take * 0.9 * HERB_GAIN * PLANT_WATER * def.thirst_burn / def.hunger_burn).min(100.0);
+                    // (conifers, the high browse, are a Brachiosaurus' staple: see species::digest_tree)
+                    let gain = take * 0.9 * HERB_GAIN * digest_tree(c.sp, t.kind);
+                    c.hunger = (c.hunger + gain).min(100.0);
+                    c.thirst = (c.thirst + gain * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
                     self.stats.food_eaten += take;
                     c.state = State::Grazing;
                     c.tx = c.x;
@@ -5682,6 +6040,12 @@ impl World {
             }
             // clever grazers also prefer healthy (fast-regrowing) patches over worn ones
             let mut s = p.food - d * 0.04 + smart * p.vigor * 8.0;
+            // each kind looks for the plants it digests best, in the country it lives in (wave 1: see
+            // species::digest and species::habitat; Psittacosaurus have their own jungle-floor rule below)
+            s += (digest(c.sp, p.kind) - 1.0) * 60.0;
+            if c.sp != PSIT {
+                s += habitat(c.sp, self.terrain.biome_at(p.x, p.y), self.season(), false, false) * 14.0;
+            }
             if c.state == State::Foraging && dist(p.x, p.y, c.tx, c.ty) < 8.0 {
                 s += 15.0; // the plant it's already heading for
             }
@@ -5739,11 +6103,14 @@ impl World {
                 let take = (rate * dt).min(self.plants[pi].food);
                 self.plants[pi].food -= take;
                 self.leaf_fx(p.x, p.y, c.sp, c.heading, radius, radius + 10.0, 2.0, dt);
-                c.hunger = (c.hunger + take * 1.1 * HERB_GAIN).min(100.0);
-                if p.kind != CRAB {
-                    // (leaves and fruit hold a little water)
-                    c.thirst = (c.thirst + take * 1.1 * HERB_GAIN * PLANT_WATER * def.thirst_burn / def.hunger_burn).min(100.0);
+                let gain = take * 1.1 * HERB_GAIN * digest(c.sp, p.kind);
+                if (p.kind as usize) < PLANT_KINDS {
+                    self.probe.plant_eaten[c.sp][p.kind as usize] += take;
                 }
+                c.hunger = (c.hunger + gain).min(100.0);
+                // (leaves, fruit and shellfish hold water: dry-country animals get much more of what
+                // they need from their food - see species::food_water)
+                c.thirst = (c.thirst + gain * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
                 self.stats.food_eaten += take;
                 c.state = State::Grazing;
                 c.tx = c.x;
@@ -5955,6 +6322,8 @@ impl World {
                 let take = (4.0 * dt).min(self.carcasses[ci].meat);
                 self.carcasses[ci].meat -= take;
                 c.hunger = (c.hunger + take * 1.2).min(100.0);
+                let def = c.def();
+                c.thirst = (c.thirst + take * 1.2 * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
                 self.stats.food_eaten += take;
                 c.tx = c.x;
                 c.ty = c.y;
@@ -5965,7 +6334,11 @@ impl World {
             }
             return true;
         }
-        self.herb_forage(c, dt, frac)
+        if self.herb_forage(c, dt, frac) {
+            return true;
+        }
+        // (wave 1) no eggs, carrion or plants in reach: work a small-game colony if one is near
+        eats_small_game(c.sp) && c.hunger < 80.0 && self.small_game_hunt(c, dt, frac)
     }
 
     /// The nearest carcass this animal will eat: its own species' only when it is hungry (under 40).
@@ -6272,6 +6645,8 @@ impl World {
                     // as much, so a pack sharing one kill isn't left starving)
                     let fill = if c.sp == VELO { 1.4 } else { 1.0 };
                     c.hunger = (c.hunger + take * fill).min(100.0);
+                    // (meat holds water too: a dry-country hunter gets much of what it needs from it)
+                    c.thirst = (c.thirst + take * fill * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
                     self.stats.food_eaten += take;
                     c.tx = c.x;
                     c.ty = c.y;
@@ -6505,6 +6880,43 @@ impl World {
                             g.timer = 0.0;
                         }
                     }
+                }
+            }
+            // (wave 1) nothing in sight: a lone ambusher may lie in wait in cover by a drinking place, where
+            // animals come with their heads down (T. rex, Utahraptor, Deinonychus on their own; Baryonyx
+            // already wait in the water). It waits there a while (wander_t), then moves on.
+            let ambusher = matches!(c.sp, TREX | UTAH | DEINO) && !(is_pack && group.is_some() && pack_size >= 2);
+            if ambusher && c.hunger < 65.0 && c.state == State::LyingInWait && c.wander_t > 0.0 {
+                c.tx = c.x;
+                c.ty = c.y;
+                return true;
+            }
+            if ambusher && c.hunger < 65.0 && c.hunger > 15.0 && (c.state == State::Ambushing || self.rng.chance(0.25 * dt)) {
+                if c.state != State::Ambushing {
+                    // the nearest drinking place with cover beside it
+                    if let Some((wx, wy, wd)) = self.nearest_water(c.x, c.y, false) {
+                        if wd < 2500.0 {
+                            let mut out = Vec::new();
+                            self.cover_grid.query(wx, wy, 220.0, &mut out);
+                            if let Some(cv) = out.iter().map(|&i| self.cover[i as usize]).find(|cv| self.terrain.water_at(cv.x, cv.y) == Water::None) {
+                                c.state = State::Ambushing;
+                                c.tx = cv.x;
+                                c.ty = cv.y;
+                                *frac = 0.35;
+                                return true;
+                            }
+                        }
+                    }
+                } else if dist(c.x, c.y, c.tx, c.ty) < 20.0 {
+                    c.state = State::LyingInWait;
+                    c.wander_t = self.rng.range(60.0, 120.0);
+                    self.probe.water_ambushes += 1;
+                    c.tx = c.x;
+                    c.ty = c.y;
+                    return true;
+                } else {
+                    *frac = 0.35;
+                    return true;
                 }
             }
             // nothing in sight: a hungry hunter heads back to where it has hunted well before
@@ -6789,6 +7201,9 @@ impl World {
                     }
                 }
                 self.fx(Fx::Bite, prey.x, prey.y, c.sp, c.heading, prey.radius());
+                if prey.state == State::Drinking {
+                    self.probe.drinker_bites += 1;
+                }
                 if c.charge_t > 0.0 {
                     self.stats.ambush_bites += 1;
                     c.charge_t = 0.0;

@@ -1,6 +1,6 @@
 # Isla Mesozoica: the next big update (plan, not yet built)
 
-Agreed with Jon on 20 Dec 2026. **Nothing below is implemented yet.** Copied into the repo on 21 Dec 2026
+Agreed with Jon on 20 Dec 2026. **Wave 1 was built on 21 Dec 2026 (PR #18; details and test results in MECHANICS.md, "Wave 1 of the next update"). Waves 2 and 3 are not built yet.** Copied into the repo on 21 Dec 2026
 from the Claude project docs `next-update-plan.md` and `big-update-plan.md` (which said the same thing).
 
 ## Aim
@@ -57,8 +57,7 @@ Replace them with conditions an animal can sense: its own condition, and food an
   - `small_game_animals.png`: 64x64 cells: lizard, mammal, frog, beetle and roach, 2 colours each, with an
     alert pose and 3 running frames
   - `small_game_homes.png`: 128x128 cells: burrow, log, leaf litter, reeds, each busy and quiet
-  - **Warning:** these files were never committed and lived only in an old Claude workspace, which is now
-    gone. They must be redrawn to the spec above (or recovered if Jon downloaded them). See docs/HANDOVER.md.
+  - Jon had a copy: both sheets are in `assets/sprites/` since wave 1.
 
 ## 5. Species list (19)
 
@@ -101,8 +100,8 @@ Watch list (weakest niches, kept on purpose): Pachycephalosaurus, Stegosaurus, C
 ## 8. Art for the new dinosaurs
 - **Jon supplied the art on 20 Dec 2026**: one sheet, 1344x756, transparent background: 4 heads, 4 torsos and
   4 tails each for Triceratops, Stegosaurus, Pachycephalosaurus, Struthiomimus, Carnotaurus, Deinosuchus and
-  Protoceratops. No limbs (the game hides them anyway). **The sheet is not in the repo yet: Jon needs to
-  upload it again.** Claude's draft dinosaur parts are **not** to be used.
+  Protoceratops. No limbs (the game hides them anyway). The sheet is in the repo at
+  `assets/sprites/source/new_species_parts.png`. Claude's draft dinosaur parts are **not** to be used.
 - Tail fix to apply to the new tails (the earlier "too triangular" fix):
   - Plain cone tails go through the existing curved taper (`draw_tail`: starts at the torso's width, then
     narrows with `TAIL_TAPER` 1.45).

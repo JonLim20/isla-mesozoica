@@ -1,0 +1,5 @@
+# Jon's sprite sheet for the wave 2 and 3 dinosaurs (supplied 20 Dec 2026, committed 21 Dec 2026).
+# 1344x756, transparent background. Rows: Triceratops, Stegosaurus, Pachycephalosaurus, Struthiomimus,
+# Carnotaurus, Deinosuchus, Protoceratops. Columns: 4 heads, 4 torsos, 4 tails. No limbs.
+# Not used by the game yet: it is cut into parts sheets in wave 2 (see docs/NEXT_UPDATE_PLAN.md section 8
+# for the tail fix to apply).
