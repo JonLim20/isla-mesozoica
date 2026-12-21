@@ -264,5 +264,6 @@
 {"name": "straggler leash hysteresis", "group": "behaviour", "value": 0.6, "unit": "x leash", "source": "Creature::straggling in src/sim.rs: a member straggles once past the group leash and until back within 60% of it (stops target flicker)"},
 {"name": "straggler stays with group-mate", "group": "behaviour", "value": [80, 250], "unit": "units", "source": "Creature::with_mate in src/sim.rs: reached within 80, lets go past 250"},
 {"name": "carcass drawing", "group": "render", "value": "species parts, greyed, limp tail, head flopped, blood pool, ribs past half eaten, flies", "source": "draw_parts_carcass in src/render.rs; ISLA_CARCASS=1 test layout"},
-{"name": "small-game hunt probe", "group": "soak", "value": "runners chased / pounces / catches / reached cover", "source": "Runner::chased_by in src/smallgame.rs; soak report line"}
+{"name": "small-game hunt probe", "group": "soak", "value": "runners chased / pounces / catches / reached cover", "source": "Runner::chased_by in src/smallgame.rs; soak report line"},
+{"name": "Deinosuchus keep apart", "group": "behaviour", "value": "(Jon, 21 Dec 2026) outside mating a grown Deinosuchus picks water with no grown rival within 1200 (DSUC_APART), cuts a wait short with one within 900, and slips away from one inside its personal space instead of shoving; temperament 0.35 (was 0.6)", "estimated": true}
 ]}

@@ -58,7 +58,7 @@ figures, and `ISLA_SMALLGAME=1` with `--screenshot` shows a small-game colony. S
 longer load.
 **Wave 2** adds Triceratops (horned plains herds that gore their attackers; T. rex's chief quarry),
 Protoceratops (coastal-dune and dry-scrub herds that stand their ground), Struthiomimus (the fastest runner,
-plains flocks living on plants, seeds and small game) and Deinosuchus (a giant crocodylian lying in wait in the
+plains flocks living on plants, seeds and small game) and Deinosuchus (a giant crocodylian, keeping well apart from its own kind outside mating, lying in wait in the
 rivers for animals that come to drink). They are drawn from Jon's sheet (`assets/sprites/source/`), cut into
 `assets/sprites/dino_parts_new.png` by `tools/cut_new_parts.py`. Jon's rule: aggressive herd plant-eaters
 (Aggression 7+) tend to break away from their herds with a few followers; soak reports print a FISSION line.
