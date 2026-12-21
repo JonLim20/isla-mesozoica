@@ -1477,6 +1477,34 @@ its last breeding pair; time spent by biome; plant food eaten by kind; water amb
 small-game flushes, pounces and catches. `ISLA_SOAK_MAPS=<folder>` writes a heat map per species of where it
 spent its time.
 
+**Balance results (`--soak 1000`, islands 1-16, recolonisation on).** Mean over the last 200 days (range across
+islands), islands where the species needed recolonising, and the plan's long-run range:
+
+| Species | Mean last 200 d (range) | Islands recolonised (events) | Plan range |
+|---|---|---|---|
+| Dryosaurus | 41 (8-176) | 11 (51) | 60-140 |
+| Parasaurolophus | 212 (15-421) | 1 (3) | 60-150 |
+| Ankylosaurus | 22 (7-45) | 7 (14) | 15-35 |
+| Brachiosaurus | 39 (10-65) | 3 (3) | 15-40 |
+| Oviraptor | 84 (14-202) | 8 (15) | 15-40 |
+| Deinonychus | 49 (9-152) | 14 (42) | 12-30 |
+| Baryonyx | 31 (9-72) | 5 (16) | 8-20 |
+| T. rex | 55 (10-106) | 9 (16) | 6-20 |
+| Utahraptor | 30 (7-86) | 13 (40) | 6-18 |
+| Troodon | 30 (9-68) | 8 (18) | 12-30 |
+| Velociraptor | 47 (10-103) | 8 (21) | 15-45 |
+| Psittacosaurus | 262 (13-412) | 1 (2) | 60-150 |
+
+- No species was lost for good: every one was still on every island at day 1000 (lowest final count 4).
+- What it shows: Parasaurolophus and Psittacosaurus boom well past their plan ranges, the hunters follow them up,
+  and Dryosaurus, the plains specialist, is squeezed. It sits near 10-20 on most islands from about day 300 and
+  needs recolonising on 11 of 16 (it dies mostly to Utahraptor, Deinonychus and Velociraptor, rarely of hunger).
+  Brachiosaurus still spend only 2-9% of their time in the highlands: the dry-season climb rarely finishes
+  within a 3-day season. These are the first things for the next balance pass. (At 250 days, before the booms,
+  every species sat inside or near its plan range.)
+- Troodon's breeding check now counts omnivores as mouths at a bar of 250 (was grazing mouths only, at 390),
+  and newcomers from the sea settle 1500-4500 inland: before, Troodon needed recolonising on all 16 islands.
+
 SAVE_VERSION 8 (new plant and tree kinds, colonies, recolonisations): older saves no longer load.
 
 ## Controls (estimated)
