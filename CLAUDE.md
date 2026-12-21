@@ -1,0 +1,56 @@
+# Working on Isla Mesozoica (notes for Claude)
+
+Rust + macroquad dinosaur ecosystem simulation by Jon (Dr. Jonathan Lim, JTech) and team. It is the base for
+a later "dino survivor game". Targets: desktop, browser (wasm), later phone (PWA / Android). Start with
+`docs/HANDOVER.md` (status, open items) and `docs/NEXT_UPDATE_PLAN.md` (the agreed next phase).
+
+## Design rules (Jon's, keep to them)
+- Species survive **on their own merits**: adaptations, habitat, diet, water needs, defences, behaviour.
+  No artificial rules that keep a species alive, and **no species minimum or maximum populations**.
+- Extinctions, booms and busts are acceptable results; this is a scientific enquiry. Tune adaptations, not
+  outcomes. The only outside help planned is recolonisation from the sea (see the plan), with an off switch.
+- Herbivores should be super efficient at browsing and should not starve unless critically wounded and
+  unable to see or reach food in time.
+- Breeding and behaviour should use what an animal can sense (its condition, its home range), not
+  island-wide totals.
+- When Jon asks to discuss or plan, don't implement until he says so.
+
+## Workflow Jon wants after a change
+1. Branch from main, make the change, keep `MECHANICS.md`, `mechanics.json` and `README.md` in step with it.
+2. Test (below), push the branch, open a PR, and **merge it without asking** (his standing instruction).
+   If a permission system blocks the merge, ask him once in a plain question naming the PR.
+3. Merging to main publishes the browser build to GitHub Pages via `.github/workflows/pages.yml`.
+4. Say plainly what was and wasn't tested (e.g. "not playtested in a live browser").
+
+## Build and test
+- Desktop: `cargo build --release` (Linux needs `libasound2-dev libgl1-mesa-dev libx11-dev libxi-dev`;
+  `xvfb` for headless screenshots).
+- Balance soak: `ISLA_SEED=<n> ./target/release/isla_mesozoica --soak <days>` (per-species SUMMARY at the
+  end). Use several seeds; the plan asks for 1,000-day runs on 16 islands after each wave.
+- Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
+  (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
+- Terrain: `--terrain-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`.
+- Browser: `./build_web.sh` (needs `rustup target add wasm32-unknown-unknown`), then
+  `python3 -m http.server -d web 8000`. In Claude's cloud workspace the wasm target can't be downloaded, so
+  run `sh tools/fetch_std_src.sh` then `ISLA_BUILD_STD=1 ./build_web.sh`. CI builds it normally.
+- `mechanics.json` isn't JSON-lines: validate with `json.load` on the whole file.
+- Bump `SAVE_VERSION` in `src/main.rs` when the save layout or map size changes.
+
+## Code map
+`src/sim.rs` (simulation, ~7.4k lines; `DAY_SECONDS` = 45), `src/species.rs` (species table),
+`src/render.rs` (drawing, UI, phone view, `draw_tail`), `src/terrain.rs` (island generator),
+`src/main.rs` (app, saves, CLI options), `src/audio.rs`, `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
+(dinosaur parts sheets: rows are species, 20 parts per row; Utahraptor has its own sheet),
+`src/history.rs` (J window), `web/index.html` (page, IndexedDB save hooks).
+
+## Art rules
+- New dinosaurs use **Jon's own sprite sheet** (supplied 20 Dec 2026; must be added to the repo). Never use
+  Claude-drawn dinosaur parts. Apply the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
+- Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
+- The dinosaur sounds (Riria / Ririsaurus) are development placeholders; see CREDITS.md for their terms.
+
+## Cloud-workspace quirks seen so far
+- `gh pr create` has failed; use `gh api repos/JonLim20/isla-mesozoica/pulls -f title=... -f head=<branch>
+  -f base=main -F body=@body.md`, and merge with
+  `gh api -X PUT repos/JonLim20/isla-mesozoica/pulls/<n>/merge -f merge_method=squash`.
+- From a shallow clone push with `git -c push.negotiate=true push -u origin <branch>`.

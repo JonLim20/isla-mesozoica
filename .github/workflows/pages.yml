@@ -1,0 +1,78 @@
+# Builds the browser version (web/index.html + web/mq_js_bundle.js + web/isla.wasm) and publishes it.
+#
+# - Every pull request: build only (a check that the browser version still compiles).
+# - Every push to main, or "Run workflow" by hand: build, then publish.
+#
+# Where it publishes:
+# - Default: GitHub Pages of THIS repo. Turn it on once in Settings > Pages > Source: "GitHub Actions".
+#   A private repo needs GitHub Pro/Team/Enterprise for this; on GitHub Free the repo must be public.
+# - Free-plan alternative (keep this repo private): set the repository variable PAGES_REPO to a public
+#   repo such as JonLim20/isla-mesozoica-play and the secret PAGES_DEPLOY_KEY to the private half of a
+#   deploy key whose public half is added (with write access) to that public repo. The compiled game is
+#   then pushed to that repo's gh-pages branch; turn on Pages there (Source: gh-pages branch).
+#   See docs/HANDOVER.md, "Publishing on GitHub Pages".
+name: Browser build and GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust with the wasm target
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the browser version
+        run: sh build_web.sh
+
+      - name: Check the output
+        run: |
+          test -s web/isla.wasm
+          touch web/.nojekyll
+          ls -la web
+
+      - name: Upload for GitHub Pages
+        if: vars.PAGES_REPO == ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+      - name: Publish to the public repo (free-plan route)
+        if: vars.PAGES_REPO != '' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          deploy_key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          external_repository: ${{ vars.PAGES_REPO }}
+          publish_branch: gh-pages
+          publish_dir: web
+          force_orphan: true
+
+  deploy:
+    if: vars.PAGES_REPO == '' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
