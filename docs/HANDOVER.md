@@ -8,7 +8,7 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
 
 | Thing | Where | Notes |
 |---|---|---|
-| Code | github.com/JonLim20/isla-mesozoica (public), branch `main` | Last merged: wave 2 of the next update (after PR #18, wave 1) |
+| Code | github.com/JonLim20/isla-mesozoica (public), branch `main` | Last merged: wave 3 of the next update (after wave 1, PR #18, and wave 2, PR #20) |
 | Rules of the simulation | `MECHANICS.md`, `mechanics.json` | Kept in step with every code change |
 | Next phase plan | `docs/NEXT_UPDATE_PLAN.md` | Agreed 20 Dec 2026; wave 1 built 21 Dec 2026 (PR #18) |
 | Sound plan | `docs/SOUND_PLAN.md` | Export of the "Isla Mesozoica sound plan" doc |
@@ -16,9 +16,9 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
 | Old shared build | Claude artifact "Isla Mesozoica" on the old account (org-visible) | The new account can't update it; GitHub Pages replaces it |
 
 ## State of the game today
-- 16 species: Brachiosaurus, Parasaurolophus, Ankylosaurus, Dryosaurus, Psittacosaurus, Oviraptor, Troodon,
-  Velociraptor, Deinonychus, Utahraptor, T. rex, Baryonyx, and wave 2's Triceratops, Protoceratops,
-  Struthiomimus and Deinosuchus. 406 at the start. Aggressive herd plant-eaters break away from their herds
+- 19 species: Brachiosaurus, Parasaurolophus, Ankylosaurus, Dryosaurus, Psittacosaurus, Oviraptor, Troodon,
+  Velociraptor, Deinonychus, Utahraptor, T. rex, Baryonyx, wave 2's Triceratops, Protoceratops,
+  Struthiomimus and Deinosuchus, and wave 3's Stegosaurus, Pachycephalosaurus and Carnotaurus. 442 at the start. Aggressive herd plant-eaters break away from their herds
   (Jon's rule, 21 Dec 2026).
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, 3-day carcass decay,
@@ -32,7 +32,7 @@ Three waves, with a population test after each:
    habitat use, risky drinking spots, the small-game layer, recolonisation from the sea (5 newcomer pairs,
    one beach, logged, off switch), and replacing the four island-wide breeding checks with local ones.
 2. **Wave 2:** Triceratops, Protoceratops, Struthiomimus, Deinosuchus.
-3. **Wave 3:** Stegosaurus, Carnotaurus, Pachycephalosaurus.
+3. **Wave 3:** Stegosaurus, Carnotaurus, Pachycephalosaurus (built 21 Dec 2026; results in MECHANICS.md).
 
 ## Open items to sort out first
 1. Done (21 Dec 2026): Jon's new dinosaur sprite sheet is in the repo at

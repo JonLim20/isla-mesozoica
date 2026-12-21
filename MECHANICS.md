@@ -1716,7 +1716,54 @@ under 16 px (on most screens), so the creature panel no longer covers the last r
 
 Saves: `SAVE_VERSION` 10 (wave 3 saves don't load older ones).
 
-WAVE3_RESULTS_PLACEHOLDER
+**Tuning on the way (all to adaptations, none to numbers).** A first 250-day run had Carnotaurus hardly breeding:
+they bunched on the plains and failed the crowding check, so grown Carnotaurus now keep 900 apart. The first
+1,000-day runs (islands 1-4) had Stegosaurus at 46-235 (plan 12-35) and Triceratops squeezed: Stegosaurus now
+breeds in Bloom only and rests 2x between clutches (as the slow-living Triceratops), with a narrower diet. Then
+Pachycephalosaurus boomed (a mean of 150-200, living mostly in the jungle and squeezing Psittacosaurus): it now
+runs from hunters instead of standing its ground, pounces on small game only under 70 hunger, digests the soft
+jungle understorey poorly and shuns the jungle, is lighter and slower (health 115, was 150; speed 58, was 64), and
+T. rex takes it as any plant-eater. Carnotaurus' temperament went from 0.6 to 0.5.
+
+**Results: 16 islands, 1,000 days each (seeds 1-16, recolonisation on, 21 Dec 2026).** Mean of each island's
+last 200 days, the range of those island means, the lowest count on day 1,000, and how many islands needed
+recolonising from the sea (recolonisation events in all, and newcomers):
+
+| Species | mean | island range | lowest on day 1,000 | recolonised (islands / events, newcomers) |
+|---|---|---|---|---|
+| Dryosaurus | 25 | 8-70 | 7 | 13 / 77, 797 |
+| Parasaurolophus | 73 | 7-176 | 6 | 4 / 19, 200 |
+| Ankylosaurus | 12 | 8-17 | 6 | 15 / 52, 605 |
+| Brachiosaurus | 37 | 12-72 | 10 | 1 / 1, 10 |
+| Oviraptor | 50 | 11-113 | 10 | 8 / 15, 155 |
+| Deinonychus | 14 | 8-47 | 3 | 16 / 94, 977 |
+| Baryonyx | 22 | 9-39 | 9 | 6 / 8, 82 |
+| Tyrannosaurus rex | 55 | 8-99 | 8 | 12 / 24, 250 |
+| Utahraptor | 32 | 7-79 | 4 | 14 / 50, 506 |
+| Troodon | 31 | 12-74 | 6 | 7 / 10, 100 |
+| Velociraptor | 18 | 10-37 | 4 | 15 / 60, 658 |
+| Psittacosaurus | 64 | 13-139 | 8 | 9 / 46, 472 |
+| Triceratops | 35 | 7-130 | 5 | 9 / 28, 283 |
+| Protoceratops | 102 | 16-220 | 14 | 4 / 4, 43 |
+| Struthiomimus | 232 | 124-354 | 121 | 4 / 4, 40 |
+| Deinosuchus | 13 | 8-20 | 7 | 16 / 65, 654 |
+| **Stegosaurus** | 29 | 8-130 | 4 | 13 / 41, 422 |
+| **Pachycephalosaurus** | 23 | 8-84 | 3 | 14 / 65, 672 |
+| **Carnotaurus** | 16 | 9-28 | 4 | 16 / 49, 493 |
+
+- All three new species end inside or near their plan ranges (Stegosaurus 12-35, Pachycephalosaurus 10-30,
+  Carnotaurus 4-14) on most islands, but all three lose their last breeding pair at some point on most islands
+  and come back from the sea: they are the watch list's weak niches, as the plan expected.
+- Stegosaurus: old age leads (2,227 deaths), then hunters (1,283: T. rex 824) and fights to the death (1,129,
+  mostly with its own kind, 556). It lives mostly at the jungle edge on cycads (45% of its plant food).
+- Pachycephalosaurus is mainly prey (8,150 of about 11,500 deaths: T. rex 2,481, Utahraptor 1,950, Carnotaurus
+  1,431, Deinonychus 1,254, Velociraptor 800).
+- Carnotaurus: old age leads (1,290), then fights to the death (906; with its own kind 346) and prey that fight
+  back (739: Triceratops, Ankylosaurus, Stegosaurus); T. rex kills 657. It spends about half its time on the plains.
+- Parasaurolophus, watched since PR #21 (a mean of 43 then on 8 islands), is at 73 here and needed help on 4
+  islands of 16; Carnotaurus now takes a share of it (4,302 kills over the 16 islands).
+- Compared with the wave 2 results above: Psittacosaurus is lower (64; 69 in wave 2, 124 after PR #21), Deinonychus
+  lower (14, was 26), Triceratops about the same (35).
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
