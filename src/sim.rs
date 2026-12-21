@@ -56,6 +56,8 @@ pub fn close_pack(sp: usize) -> bool {
 /// Triceratops (horns and frill).
 pub fn armoured(c: &Creature) -> bool {
     (c.sp == ANKY && c.growth() > 0.68) || (c.sp == BRACH && c.growth() > 0.8) || (c.sp == TRIC && c.growth() > 0.7)
+        // (wave 3) a grown Stegosaurus: the spiked tail it swings at anything that comes at it
+        || (c.sp == STEG && c.growth() > 0.7)
 }
 
 /// (wave 2) Hunters that live in the water and take what comes to it: Baryonyx and Deinosuchus. They
@@ -85,6 +87,9 @@ pub fn group_cap(sp: usize) -> usize {
         TRIC => 8,
         PROTO => 10,
         STRU => 10,
+        // (wave 3) small herds of Stegosaurus; small bands of Pachycephalosaurus
+        STEG => 6,
+        PACH => 7,
         _ => usize::MAX,
     }
 }
@@ -94,7 +99,8 @@ pub fn group_cap(sp: usize) -> usize {
 /// straggler makes for its nearest group-mate, and a drift wheels away from a hunter as one.
 pub fn small_herd(sp: usize) -> bool {
     // (wave 2: Protoceratops herds and Struthiomimus flocks too)
-    matches!(sp, DRYO | PSIT | PROTO | STRU)
+    // (wave 3: and Pachycephalosaurus bands)
+    matches!(sp, DRYO | PSIT | PROTO | STRU | PACH)
 }
 
 /// Longer rests between clutches for some species (Baryonyx breed less often, at the person's request).
@@ -105,6 +111,8 @@ pub fn breed_cd_mult(sp: usize) -> f32 {
         BARY => 2.0,
         TRIC => 1.8,
         STRU => 2.5,
+        // (wave 3) another slow-living giant
+        STEG => 2.0,
         _ => 1.0,
     }
 }
@@ -596,6 +604,7 @@ pub fn injure(rng: &mut Rng, v: &mut Creature, attacker_r: f32, dmg: f32) -> Opt
         TREX => 0.7, // a rex's hide and bulk shrug off lighter wounds
         DSUC => 0.6, // (wave 2) bony armour plates in its hide
         TRIC => 0.8, // (wave 2) a thick hide and the frill over its neck
+        STEG => 0.85, // (wave 3) bony studs over its throat and hips
         _ => 1.0,
     })
     .clamp(0.0, 2.0);
@@ -934,6 +943,10 @@ impl Creature {
             TRIC => 78.0 * (0.65 + 0.35 * self.growth()),
             PROTO => 22.0 * (0.65 + 0.35 * self.growth()),
             DSUC => 105.0 * (0.65 + 0.35 * self.growth()),
+            // (wave 3) the spiked tail; the domed head; the abelisaur's quick, slashing bite
+            STEG => 60.0 * (0.65 + 0.35 * self.growth()),
+            PACH => 34.0 * (0.65 + 0.35 * self.growth()),
+            CARN => 64.0 * (0.65 + 0.35 * self.growth()),
             _ => self.def().base_radius * 1.6 * self.size(),
         };
         base * (0.6 + 0.08 * self.stat(STR)) * self.injury_attack()
@@ -2057,6 +2070,11 @@ impl World {
             STRU => [0.0, 0.0, 2.0, 0.0, 0.0, 2.0],
             PROTO => [1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
             DSUC => [1.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+            // (wave 3) the sturdy Stegosaurus; the hardy, quick, watchful Pachycephalosaurus; the strong,
+            // fleet Carnotaurus
+            STEG => [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            PACH => [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+            CARN => [0.0, 1.0, 2.0, 0.0, 0.0, 0.0],
             _ => [0.0; 6],
         };
         for k in 0..6 {
@@ -2182,6 +2200,8 @@ impl World {
             TRIC => format!("Horn Herd {}", HERD_ROMAN[k % 16]),
             PROTO => format!("Dune Herd {}", k + 1),
             STRU => format!("Flock {}", k + 1),
+            STEG => format!("Plate Herd {}", k + 1),
+            PACH => format!("Dome Band {}", k + 1),
             _ => format!("Group {}", k + 1),
         };
         self.groups.push(Group {
@@ -2354,6 +2374,26 @@ impl World {
             let s = 0.86 + self.rng.f() * 0.14;
             self.spawn(DSUC, x, y, s, i % 2 == 0, None);
             crocs.push((x, y));
+        }
+        // (wave 3) Stegosaurus: three small herds (5, 5 and 4) where jungle meets open ground
+        for n in [5, 5, 4] {
+            let (x, y) = self.find_land_point(SPECIES[STEG].preferred);
+            self.spawn_group(STEG, x, y, n);
+        }
+        // Pachycephalosaurus: four bands of four in the uplands
+        for _ in 0..4 {
+            let (x, y) = self.find_land_point(&[Highlands]);
+            self.spawn_group(PACH, x, y, 4);
+        }
+        // Carnotaurus: solitary, out on the plains, well apart and away from the T. rex
+        let mut carnos: Vec<(f32, f32)> = Vec::new();
+        for i in 0..SPECIES[CARN].initial_count {
+            let mut rules: Vec<Rule> = carnos.iter().map(|p| Rule { x: p.0, y: p.1, min: 2400.0 }).collect();
+            rules.extend(preds.iter().filter(|p| p.2 == TREX).map(|p| Rule { x: p.0, y: p.1, min: 1200.0 }));
+            let (x, y) = self.find_spaced_land_point(SPECIES[CARN].preferred, &rules);
+            let s = 0.86 + self.rng.f() * 0.14;
+            self.spawn(CARN, x, y, s, i % 2 == 0, None);
+            carnos.push((x, y));
         }
         self.rebuild_index();
     }
@@ -3024,6 +3064,7 @@ impl World {
                     TREX => (3200.0, 6.0),
                     BARY => (2400.0, 3.2), // (was 2: Baryonyx breed less often, at the person's request)
                     DSUC => (2600.0, 4.0),
+                    CARN => (3000.0, 5.0),
                     _ => return true,
                 };
                 let mut near = Vec::new();
@@ -4555,8 +4596,16 @@ impl World {
         if !decided {
             match def.diet {
                 Diet::Herb => {
-                    if c.hunger < 70.0 || (c.state == State::Grazing && c.hunger < 97.0) {
+                    // (wave 3) a Pachycephalosaurus snaps up an insect or lizard that bursts out near it
+                    // when it is getting hungry, and works a small-game colony when no plants are in reach
+                    if eats_small_game(c.sp) && c.hunger < 70.0 && self.runner_near(&c, c.vision() * 0.5) {
+                        decided = self.small_game_hunt(&mut c, dt, &mut frac);
+                    }
+                    if !decided && (c.hunger < 70.0 || (c.state == State::Grazing && c.hunger < 97.0)) {
                         decided = self.herb_forage(&mut c, dt, &mut frac);
+                    }
+                    if !decided && eats_small_game(c.sp) && c.growth() >= 0.5 && (c.hunger < 60.0 || (c.state == State::HuntingSmallGame && c.hunger < 80.0)) {
+                        decided = self.small_game_hunt(&mut c, dt, &mut frac);
                     }
                 }
                 Diet::Omni => {
@@ -5308,7 +5357,7 @@ impl World {
             }
             // raptors only fear what can kill them: Deinonychus fear T. rex, Baryonyx and the bigger
             // Utahraptor; Utahraptor fear T. rex and Baryonyx
-            if c.sp == DEINO && !matches!(o.sp, TREX | BARY | UTAH) {
+            if c.sp == DEINO && !matches!(o.sp, TREX | BARY | UTAH | CARN) {
                 continue;
             }
             if c.sp == UTAH && !matches!(o.sp, TREX | BARY) {
@@ -5448,9 +5497,11 @@ impl World {
             return false;
         }
         match c.sp {
-            DEINO => matches!(o.sp, TREX | BARY | UTAH),
+            DEINO => matches!(o.sp, TREX | BARY | UTAH | CARN),
             UTAH => matches!(o.sp, TREX | BARY),
             _ if c.is_carn() && !pack_raptor(c.sp) => false,
+            // (wave 3) a grown Stegosaurus likewise
+            STEG if c.growth() > 0.7 => matches!(o.sp, TREX | DSUC),
             ANKY if c.growth() > 0.68 => o.sp == TREX,
             BRACH if c.growth() > 0.8 => o.sp == TREX,
             // (a grown Triceratops fears only T. rex and, at the water, Deinosuchus)
@@ -6738,24 +6789,34 @@ impl World {
                 || (o.sp == STRU && c.hunger < 40.0),
             // packs take on anything: a pack hunt brings down adult Brachiosaurus and Ankylosaurus too
             // (wave 2: Protoceratops and Struthiomimus too; Triceratops as Ankylosaurus)
-            DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU) || (matches!(o.sp, ANKY | BRACH | TRIC) && (o.growth() < 0.65 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))),
+            // (wave 3: Pachycephalosaurus as Protoceratops; Stegosaurus as Triceratops)
+            DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.65 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))),
             // Baryonyx: anything clearly smaller than itself that isn't a hunter
-            BARY => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU) || (small && o.sp != ANKY),
+            BARY => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (small && o.sp != ANKY),
             // Utahraptor: medium plant-eaters above all, smaller game, and young giants
-            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU) || (matches!(o.sp, ANKY | BRACH | TRIC) && (o.growth() < 0.6 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
+            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.6 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
             // Velociraptor: small, quick game - Dryosaurus, Psittacosaurus, Oviraptor and Troodon - and
             // the young of the bigger plant-eaters; a full pack will also try a Parasaurolophus
             // (wave 2: and Protoceratops, its old sparring partner from the Djadokhta dunes, and young
             // Struthiomimus)
             VELO => matches!(o.sp, DRYO | OVI | TROO | PSIT | PROTO)
-                || (o.def().diet == Diet::Herb && !matches!(o.sp, ANKY | BRACH | TRIC) && o.growth() < 0.45)
+                || (o.def().diet == Diet::Herb && !matches!(o.sp, ANKY | BRACH | TRIC | STEG) && o.growth() < 0.45)
                 || (o.sp == STRU && (o.growth() < 0.6 || pack_hunt))
+                // (wave 3) a Pachycephalosaurus is too big and too hard-headed for a Velociraptor alone
+                || (o.sp == PACH && (o.growth() < 0.6 || pack_hunt))
                 || (pack_hunt && o.sp == PARA && (c.hunger < 45.0 || o.health < o.max_health() * 0.6)),
             // Troodon only when desperate, and only small things
             TROO => c.hunger < 25.0 && (o.radius() < c.radius() * 1.15 || o.growth() < 0.5) && o.def().diet != Diet::Carn && o.sp != ANKY,
             // (wave 2) Deinosuchus: whatever comes to the water and isn't a grown giant (see carn_hunt: it
             // must be in the water, drinking, or right at the edge)
             DSUC => (o.sp != BRACH || o.growth() < 0.7) && (!o.is_carn() || o.radius() < c.radius() * 0.8),
+            // (wave 3) Carnotaurus: mid-sized plant-eaters it can run down on open ground - Dryosaurus,
+            // Parasaurolophus, Protoceratops, Pachycephalosaurus, Psittacosaurus - small game such as
+            // Oviraptor and Troodon, and the young of the giants; a Struthiomimus, quicker still, only when
+            // hungry
+            CARN => matches!(o.sp, DRYO | PARA | PROTO | PACH | PSIT | OVI | TROO)
+                || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && o.growth() < 0.55)
+                || (o.sp == STRU && (c.hunger < 45.0 || o.growth() < 0.6)),
             _ => false,
         };
         // A hungry predator (under 30) turns on a weakened predator - hurt, badly wounded or lamed, and
@@ -7493,11 +7554,22 @@ impl World {
                     // (wave 2) a grown Triceratops swings round onto its horns
                     counter = 85.0 * (0.6 + 0.08 * prey.stat(STR));
                     self.fx(Fx::Shove, c.x, c.y, prey.sp, prey.heading, radius);
+                } else if prey.sp == STEG && prey.growth() > 0.7 && (!in_pack || self.rng.chance(0.5)) {
+                    // (wave 3) a grown Stegosaurus swings its spiked tail: the spikes go deep (an
+                    // Allosaurus vertebra pierced by one is known), so the wound bleeds and the hunter limps
+                    counter = 90.0 * (0.6 + 0.08 * prey.stat(STR));
+                    c.bleed_t = c.bleed_t.max(8.0);
+                    c.fracture_t = c.fracture_t.max(8.0);
+                    self.fx(Fx::Shove, c.x, c.y, prey.sp, prey.heading, radius);
                 } else if prey.sp == BRACH && prey.growth() > 0.8 && (!in_pack || self.rng.chance(0.35)) {
                     // (a giant's swinging tail and stamping can't catch every member of a pack)
                     counter = 22.0 * prey.size() * (0.6 + 0.08 * prey.stat(STR));
                 } else if prey.state == State::Defending {
                     counter = prey.damage(); // full strength (was half)
+                    if prey.sp == PACH {
+                        // (wave 3) a butt from the domed head leaves the hunter dazed and slow for a moment
+                        c.fracture_t = c.fracture_t.max(2.5);
+                    }
                     if staple {
                         // a nimble Velociraptor slashes and springs clear of the beak: it takes 40%
                         counter *= 0.4;
@@ -7779,6 +7851,9 @@ impl World {
                     }
                     let reach = if c.sp == TREX && o.sp == TREX {
                         1300.0
+                    } else if c.sp == CARN && o.sp == CARN {
+                        // (wave 3) Carnotaurus keep their own hunting grounds, if less widely than T. rex
+                        900.0
                     } else if c.sp == TROO {
                         // keeps well clear of everyone, giving big animals and hunters the widest berth
                         if o.is_carn() || o.radius() > 12.0 { 320.0 } else { 160.0 }
@@ -7878,6 +7953,15 @@ impl World {
             if c.state == State::Hunting {
                 // original pursuit burst (L2126): T. rex x1.16, others x1.18
                 cond *= if c.sp == TREX { 1.16 } else { 1.18 };
+                // (wave 3) Carnotaurus, a long-legged sprinter built for open ground: faster still out on
+                // the plains and dunes, and slowed by thick forest, where its stiff tail can't swing it round
+                if c.sp == CARN {
+                    cond *= match self.terrain.biome_at(c.x, c.y) {
+                        Biome::Plains | Biome::Coast | Biome::Highlands => 1.08,
+                        Biome::Jungle => 0.85,
+                        _ => 1.0,
+                    };
+                }
                 // the charge out of a sneak: a short burst faster still
                 if c.charge_t > 0.0 {
                     cond *= burst_mult(c);
@@ -7907,7 +7991,9 @@ impl World {
         // turning speed went with dt squared: about right at the soak's 0.25 s steps, but at the
         // window's frame-time steps (1/60 s) an animal turned some 15 times too slowly, about a quarter
         // of a radian a second, and swept wide arcs to anything not straight ahead.)
-        let turn_rate = (1.6 + 0.25 * c.stat(AGI) + 18.0 / c.radius().max(4.0)) * if matches!(c.state, State::Fleeing | State::Hunting | State::Mobbing | State::Vendetta) { 1.5 } else { 1.0 };
+        let turn_rate = (1.6 + 0.25 * c.stat(AGI) + 18.0 / c.radius().max(4.0)) * if matches!(c.state, State::Fleeing | State::Hunting | State::Mobbing | State::Vendetta) { 1.5 } else { 1.0 }
+            // (wave 3) Carnotaurus' stiff tail: a poor turner
+            * if c.sp == CARN { 0.8 } else { 1.0 };
         {
             let cur = (c.vx * c.vx + c.vy * c.vy).sqrt();
             let mut want_s = want;

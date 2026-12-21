@@ -1023,7 +1023,7 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
         let alpha = 0.5 + 0.5 * frac;
         let tint = Color::new(g * 0.92, g * 0.86, g * 0.84, alpha);
         // the tail lies limp: no swing, a slight bend to one side
-        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, def.body != Body::Ankylosaurus, tint);
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), tint);
         draw_part(tex(&torso), &torso, s, k_, h + std::f32::consts::FRAC_PI_2, false, tint);
         // the head flopped over to one side
         let front = s + fwd * body_len * 0.4;
@@ -1341,6 +1341,9 @@ fn leg_style(body: Body) -> (bool, f32, f32, f32, f32, bool, bool) {
         Body::Protoceratops => (false, 0.6, 0.34, 0.5, 0.3, false, false),
         Body::Struthiomimus => (true, 1.15, 0.26, 0.5, 0.1, false, false),
         Body::Deinosuchus => (false, 0.55, 0.36, 0.5, 0.34, false, false),
+        Body::Stegosaurus => (false, 0.6, 0.42, 0.45, 0.38, false, false),
+        Body::Pachycephalosaurus => (true, 1.0, 0.32, 0.45, 0.12, false, false),
+        Body::Carnotaurus => (true, 1.05, 0.38, 0.2, 0.08, false, false),
     }
 }
 
@@ -1497,7 +1500,8 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         // (Ankylosaurus' segmented club tail was never a cone: it is only widened, never narrowed; nor are
         // the spiky or feathered fourth tails on Jon's wave 2/3 sheet, rows 12 on, or the spikes get squeezed)
         let spiky = row >= 12 && look_tail_col(look.tail) == 3;
-        let narrow = c.def().body != Body::Ankylosaurus && !spiky;
+        // (wave 3) nor any Stegosaurus tail: every one carries the thagomizer spikes
+        let narrow = !matches!(c.def().body, Body::Ankylosaurus | Body::Stegosaurus) && !spiky;
         draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, tint);
         // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
         if SHOW_LIMBS && !swimming {
@@ -1564,6 +1568,12 @@ fn body_dims(body: Body) -> (f32, f32, f32, f32, f32, bool) {
         Body::Struthiomimus => (0.85, 0.5, 0.8, 0.3, 1.5, true),
         // the giant crocodylian: long low body, long snout, long heavy tail
         Body::Deinosuchus => (1.3, 0.62, 0.1, 0.65, 1.6, false),
+        // (wave 3) plated browser: big body, small low head, long spiked tail
+        Body::Stegosaurus => (1.15, 0.8, 0.3, 0.3, 1.3, false),
+        // dome-head: compact body, thick domed head, stiff tail
+        Body::Pachycephalosaurus => (0.95, 0.62, 0.4, 0.5, 1.35, true),
+        // abelisaur: deep chest, short horned head, tiny arms, long stiff tail
+        Body::Carnotaurus => (1.05, 0.62, 0.35, 0.5, 1.45, true),
 }
 }
 
@@ -1928,6 +1938,9 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
         Body::Psittacosaurus => 0.4,
         Body::Deinosuchus => 1.5,
         Body::Struthiomimus => 0.9,
+        Body::Carnotaurus => 0.9,
+        Body::Pachycephalosaurus => 0.5,
+        Body::Stegosaurus => 0.6,
         _ => 0.7,
     };
     if open {
@@ -2646,14 +2659,43 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     // (rows packed closer as the species list grows: with a creature selected they share the height with
     // its panel, about 470 tall; otherwise they fill the height down to the key help bar)
     let n_sp = SPECIES.len() as f32;
-    let row_h = if compact { ((sh - top - 34.0 - 8.0 - 470.0 - 40.0) / n_sp).clamp(16.0, 21.0) } else { ((sh - top - 34.0 - 50.0) / n_sp).clamp(21.0, 34.0) };
-    let ph = if census { 34.0 + SPECIES.len() as f32 * row_h } else { -8.0 };
+    // (wave 3: with 19 species and a creature selected, the rows would be squeezed under 16 px on most
+    // screens, so the compact census goes to two columns of short names instead)
+    let room = (sh - top - 34.0 - 8.0 - 510.0 - 40.0) / n_sp;
+    let two_col = compact && room < 16.0;
+    let rows = if two_col { (SPECIES.len() + 1) / 2 } else { SPECIES.len() };
+    let row_h = if two_col { 20.0 } else if compact { room.clamp(16.0, 21.0) } else { ((sh - top - 34.0 - 50.0) / n_sp).clamp(21.0, 34.0) };
+    let ph = if census { 34.0 + rows as f32 * row_h } else { -8.0 };
     if census {
     panel(px, y, PANEL_W, ph);
     text("Species census", px + 12.0, y + 22.0, 20.0, cream);
     y += 30.0;
+    let y_list = y;
     for (i, d) in SPECIES.iter().enumerate() {
         let n = world.count(i);
+        if two_col {
+            // a short name and the count in each half of the panel
+            let col = i / rows;
+            let cx = px + 4.0 + col as f32 * (PANEL_W - 8.0) * 0.5;
+            let cy = y_list + (i % rows) as f32 * row_h;
+            let cw = (PANEL_W - 8.0) * 0.5;
+            let row = Rect::new(cx, cy, cw - 4.0, row_h - 2.0);
+            if row.contains(vec2(mouse_position().0, mouse_position().1)) {
+                draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.06));
+            }
+            if in_rect(row) {
+                out.consumed = true;
+                out.jump_species = Some(i);
+            }
+            draw_circle(cx + 12.0, cy + 9.0, 6.0, rgb(d.color));
+            draw_circle(cx + 15.0, cy + 7.0, 2.5, rgb(d.accent));
+            text(SHORT[i], cx + 24.0, cy + 14.0, 16.0, cream);
+            let label = format!("{}", n);
+            let m = measure_text(&label, None, 16, 1.0);
+            let lc = if n < 2 { Color::new(1.0, 0.55, 0.45, 1.0) } else { cream };
+            text(&label, cx + cw - m.width - 10.0, cy + 14.0, 16.0, lc);
+            continue;
+        }
         let row = Rect::new(px + 4.0, y, PANEL_W - 8.0, row_h - 2.0);
         if row.contains(vec2(mouse_position().0, mouse_position().1)) {
             draw_rectangle(row.x, row.y, row.w, row.h, Color::new(1.0, 1.0, 1.0, 0.06));
@@ -3312,7 +3354,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
 // ------------------------------------------------------------------ history window
 
 /// Short species names for table headings.
-const SHORT: [&str; NSP] = ["Dryosaur", "Parasaur", "Ankylo", "Brachio", "Oviraptor", "Deinony", "Baryonyx", "T. rex", "Utahrap", "Troodon", "Velocir", "Psittaco", "Tricera", "Protoc", "Struthio", "Deinosu"];
+const SHORT: [&str; NSP] = ["Dryosaur", "Parasaur", "Ankylo", "Brachio", "Oviraptor", "Deinony", "Baryonyx", "T. rex", "Utahrap", "Troodon", "Velocir", "Psittaco", "Tricera", "Protoc", "Struthio", "Deinosu", "Stego", "Pachy", "Carnot"];
 
 /// A round number at or above `v`, for graph scales.
 fn nice_max(v: f32) -> f32 {

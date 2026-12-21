@@ -1661,6 +1661,110 @@ Protoceratops 92 to 121, Psittacosaurus 46 to 124, Troodon 37 to 68, Triceratops
 
 Saves: `SAVE_VERSION` 9 (wave 2 saves don't load older ones).
 
+### Wave 3 of the next update: Stegosaurus, Pachycephalosaurus, Carnotaurus (agreed plan; all estimated)
+The last of the three waves in `docs/NEXT_UPDATE_PLAN.md`: three new species (19 in all, 442 at the start), each
+meant to make it on its own merits. Nothing caps or rescues any species; recolonisation from the sea is the only
+outside help, as before.
+
+| | Stegosaurus | Pachycephalosaurus | Carnotaurus |
+|---|---|---|---|
+| diet, way of life | plant-eater, small herds (split over 6) | plant-eater that also takes small game, bands (split over 7) | hunter, solitary |
+| start | 14 (herds of 5, 5 and 4, jungle edge) | 16 (4 bands of 4, highlands) | 6 (plains, 2400 apart, 1200 from T. rex) |
+| radius, top speed, health | 18, 34, 470 | 11, 58, 115 | 15.5, 96, 290 |
+| hunger, thirst burn | 0.14, 0.13 | 0.22, 0.15 | 0.10, 0.12 |
+| sight | 230 | 290 | 440 |
+| grown and breeding at, lifespan | 175, 1700 | 95, 1100 | 135, 1600 |
+| breeding seasons, clutch | Bloom only, 2 (rests 2x between clutches) | Bloom and Early Rains, 2 | High Wet and Early Rains, 2 |
+| bite | tail 60 x (0.65 + 0.35 growth) | dome 34 x ... | 64 x ... |
+| starting stats | Hardiness, Strength +1 | Hardiness, Agility, Alertness +1 | Strength +1, Agility +2 |
+
+**Diets and habitat** (`species::digest`, `species::habitat`, `species::food_water`):
+- Stegosaurus: cycads 1.3, fruiting shrubs 1.15, fern 1.0, everything else 0.8-0.95 (a narrow diet of low
+  browse at the jungle edge); habitat jungle +0.7, plains +0.6, highlands +0.2, river +0.1, elsewhere -0.3, so herds settle where the
+  two meet; water from food 0.25.
+- Pachycephalosaurus: highland scrub 1.3, fruit 1.1, cycads 1.05, jungle understorey 0.75; habitat highlands +1,
+  plains +0.2, jungle -0.6, elsewhere -0.3; water from food 0.4. It snaps up a small animal that bursts out within half its sight when it is under
+  70 hunger, and works a small-game colony under 60 hunger when no plants are in reach (`eats_small_game`). Its
+  bands keep together as Dryosaurus drifts do (`small_herd`).
+- Carnotaurus: habitat plains +1, highlands and coast +0.4, river -0.2, jungle -0.6 (its wandering follows it).
+
+**Defences.**
+- A grown Stegosaurus (70%+) is armoured (`sim::armoured`, with Ankylosaurus, Brachiosaurus and Triceratops):
+  it stands its ground, fears only T. rex and, at the water, Deinosuchus, and swings its thagomizer at an
+  attacker for 90 x (0.6 + 0.08 Strength) (a pack member 50% of the time). The spikes go deep: the hunter bleeds
+  for 8 s and limps (x0.62) for 8 s. Its own wounds land x0.85 (bony studs over its throat and hips).
+- Pachycephalosaurus run from hunters (the dome was most likely for sparring with rivals), but a butt landed when
+  cornered and standing its ground dazes the hunter (x0.62 speed) for 2.5 s.
+- Carnotaurus, chasing, runs x1.08 on plains, coast and highlands and x0.85 in jungle, and turns at x0.8 (a
+  stiff tail). Grown Carnotaurus keep 900 apart (T. rex 1300).
+
+**Who hunts whom.** Carnotaurus: Dryosaurus, Parasaurolophus, Protoceratops, Pachycephalosaurus, Psittacosaurus,
+Oviraptor, Troodon, the giants (Ankylosaurus, Brachiosaurus, Triceratops, Stegosaurus) under 55% grown, and
+Struthiomimus only under 45 hunger or young. Carnotaurus' temperament is 0.5 (temper rises more slowly than T. rex's
+0.68). T. rex: Stegosaurus and Pachycephalosaurus as any plant-eater. Deinonychus and Utahraptor: Pachycephalosaurus, and Stegosaurus as
+Triceratops (young, or grown in a pack hunt by a bold one). Baryonyx: Pachycephalosaurus. Velociraptor: young
+Pachycephalosaurus, or grown ones in a pack hunt. Deinonychus now fear Carnotaurus. Carnotaurus breeds only fed
+over 60, with 2.9 prey per hunter in its home range and 5 prey per rival within 3000.
+
+**Art.** Rows 13 (Stegosaurus), 14 (Pachycephalosaurus) and 16 (Carnotaurus) of `dino_parts_new.png`, cut from
+Jon's sheet in wave 2. Every Stegosaurus tail is left unslimmed (as Ankylosaurus' club), alive or dead, so the
+spikes keep their shape; its torso's tail root is sized from its `bodyw` (the body between the plates).
+
+**Interface.** With a creature selected, the census goes to two columns of short names when 19 rows would be
+under 16 px (on most screens), so the creature panel no longer covers the last rows. `ISLA_SPECIES` runs 0-18.
+`ISLA_CARCASS=1` lays out Triceratops, Stegosaurus, Carnotaurus and Pachycephalosaurus carcasses.
+
+Saves: `SAVE_VERSION` 10 (wave 3 saves don't load older ones).
+
+**Tuning on the way (all to adaptations, none to numbers).** A first 250-day run had Carnotaurus hardly breeding:
+they bunched on the plains and failed the crowding check, so grown Carnotaurus now keep 900 apart. The first
+1,000-day runs (islands 1-4) had Stegosaurus at 46-235 (plan 12-35) and Triceratops squeezed: Stegosaurus now
+breeds in Bloom only and rests 2x between clutches (as the slow-living Triceratops), with a narrower diet. Then
+Pachycephalosaurus boomed (a mean of 150-200, living mostly in the jungle and squeezing Psittacosaurus): it now
+runs from hunters instead of standing its ground, pounces on small game only under 70 hunger, digests the soft
+jungle understorey poorly and shuns the jungle, is lighter and slower (health 115, was 150; speed 58, was 64), and
+T. rex takes it as any plant-eater. Carnotaurus' temperament went from 0.6 to 0.5.
+
+**Results: 16 islands, 1,000 days each (seeds 1-16, recolonisation on, 21 Dec 2026).** Mean of each island's
+last 200 days, the range of those island means, the lowest count on day 1,000, and how many islands needed
+recolonising from the sea (recolonisation events in all, and newcomers):
+
+| Species | mean | island range | lowest on day 1,000 | recolonised (islands / events, newcomers) |
+|---|---|---|---|---|
+| Dryosaurus | 25 | 8-70 | 7 | 13 / 77, 797 |
+| Parasaurolophus | 73 | 7-176 | 6 | 4 / 19, 200 |
+| Ankylosaurus | 12 | 8-17 | 6 | 15 / 52, 605 |
+| Brachiosaurus | 37 | 12-72 | 10 | 1 / 1, 10 |
+| Oviraptor | 50 | 11-113 | 10 | 8 / 15, 155 |
+| Deinonychus | 14 | 8-47 | 3 | 16 / 94, 977 |
+| Baryonyx | 22 | 9-39 | 9 | 6 / 8, 82 |
+| Tyrannosaurus rex | 55 | 8-99 | 8 | 12 / 24, 250 |
+| Utahraptor | 32 | 7-79 | 4 | 14 / 50, 506 |
+| Troodon | 31 | 12-74 | 6 | 7 / 10, 100 |
+| Velociraptor | 18 | 10-37 | 4 | 15 / 60, 658 |
+| Psittacosaurus | 64 | 13-139 | 8 | 9 / 46, 472 |
+| Triceratops | 35 | 7-130 | 5 | 9 / 28, 283 |
+| Protoceratops | 102 | 16-220 | 14 | 4 / 4, 43 |
+| Struthiomimus | 232 | 124-354 | 121 | 4 / 4, 40 |
+| Deinosuchus | 13 | 8-20 | 7 | 16 / 65, 654 |
+| **Stegosaurus** | 29 | 8-130 | 4 | 13 / 41, 422 |
+| **Pachycephalosaurus** | 23 | 8-84 | 3 | 14 / 65, 672 |
+| **Carnotaurus** | 16 | 9-28 | 4 | 16 / 49, 493 |
+
+- All three new species end inside or near their plan ranges (Stegosaurus 12-35, Pachycephalosaurus 10-30,
+  Carnotaurus 4-14) on most islands, but all three lose their last breeding pair at some point on most islands
+  and come back from the sea: they are the watch list's weak niches, as the plan expected.
+- Stegosaurus: old age leads (2,227 deaths), then hunters (1,283: T. rex 824) and fights to the death (1,129,
+  mostly with its own kind, 556). It lives mostly at the jungle edge on cycads (45% of its plant food).
+- Pachycephalosaurus is mainly prey (8,150 of about 11,500 deaths: T. rex 2,481, Utahraptor 1,950, Carnotaurus
+  1,431, Deinonychus 1,254, Velociraptor 800).
+- Carnotaurus: old age leads (1,290), then fights to the death (906; with its own kind 346) and prey that fight
+  back (739: Triceratops, Ankylosaurus, Stegosaurus); T. rex kills 657. It spends about half its time on the plains.
+- Parasaurolophus, watched since PR #21 (a mean of 43 then on 8 islands), is at 73 here and needed help on 4
+  islands of 16; Carnotaurus now takes a share of it (4,302 kills over the 16 islands).
+- Compared with the wave 2 results above: Psittacosaurus is lower (64; 69 in wave 2, 124 after PR #21), Deinonychus
+  lower (14, was 26), Triceratops about the same (35).
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.

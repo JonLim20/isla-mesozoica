@@ -268,6 +268,11 @@ impl World {
         }
     }
 
+    /// (wave 3) Whether a small animal has just burst out within `r` of `c` (a moment to pounce).
+    pub fn runner_near(&self, c: &Creature, r: f32) -> bool {
+        self.runners.iter().any(|q| dist(c.x, c.y, q.x, q.y) < r)
+    }
+
     /// A hungry small-game hunter works the colonies it can sense: it creeps up on one, and pounces on
     /// what bursts out. Returns false if there is nothing worth working nearby.
     pub fn small_game_hunt(&mut self, c: &mut Creature, _dt: f32, frac: &mut f32) -> bool {
