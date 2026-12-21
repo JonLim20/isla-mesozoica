@@ -77,6 +77,11 @@ in `docs/HANDOVER.md` (including the route for keeping this repo private on GitH
 
 What differs in the browser:
 - F6/F9 keep the save in the browser's own storage (IndexedDB) instead of `isla_save.bin`.
+- A full screen button sits on the left edge of the page. It works in desktop browsers, Android and iPad.
+  iPhone Safari doesn't let web pages go full screen, so there the button explains the alternative: Share,
+  Add to Home Screen, then open the game from its icon, which runs without browser bars
+  (`web/manifest.webmanifest` and the Apple meta tags in `web/index.html`). The Home Screen copy keeps its
+  own save storage, separate from Safari's.
 - Once the game has started, the browser asks before leaving or reloading the page (a real F5 when the game
   doesn't have the keyboard, Ctrl+R, pull-to-refresh), since that would lose the island.
 - The forecast (G) runs a slice at a time between frames, since browsers give the game no threads. For the
