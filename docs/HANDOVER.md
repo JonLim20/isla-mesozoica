@@ -31,7 +31,9 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
 - Wave 1 systems: nine ground plants and conifers, species water needs and habitat, small game, breeding judged on the
   home range, and recolonisation from the sea (F7 switches it off).
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
-- No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, 3-day carcass decay,
+- A 30-minute day with night, sleep need, shelter and body clocks (22 Dec 2026): `src/sleep.rs`, "Day, night and sleep" in
+  MECHANICS.md. Skips are to daytime, 1 day, 6 hours, 1 hour. Nights are the base for the later player modes.
+- No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
 
 ## Open items

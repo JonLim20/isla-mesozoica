@@ -4,10 +4,13 @@
 > (3769 lines, sha256 dffe313c..., evidence ev_c291e052...). Values taken from it are cited below as
 > **F-L<line>**. Older citations (plain `L<line>`) refer to the excerpt read first.
 
+> **Units since 22 Dec 2026:** the island's day is now 30 minutes, not 45 s. In every section written before "Day, night and
+> sleep" (near the end), a "day" is the old 45 s, and test lengths in days are old days (40 of them make one new day).
+
 ## From the full original (round 5)
 | value | number | source |
 |---|---|---|
-| Season year | 12 days: Bloom, High Wet, Dry Migration, Early Rains, 3 days each | F-L337-343, F-L642-646 |
+| Season year | Bloom, High Wet, Dry Migration, Early Rains, 10 minutes each (was 3 old days, 135 s) | F-L337-343, F-L642-646 |
 | Regrowth by season | Bloom 1.35, High Wet 1.25, Dry Migration 0.72, Early Rains 1.18 | F-L339-342 |
 | Regrowth by weather | Monsoon x1.35, Dry x0.68 | F-L1438 |
 | Weather changes | every 32-76 s. Dry Migration: dry 62%, else mild. Otherwise monsoon < rainBias, dry < rainBias + 0.14, else mild | F-L1421-1435 |
@@ -18,8 +21,8 @@
 | Breeding seasons | never in Dry Migration; own seasons (the original's out-of-season breeding below minPop is gone: no species minimums) | F-L657-670 |
 | Clutch | clutchSize (no extra egg when scarce: no species minimums) | F-L1916-1917 |
 | Incubation | 36 + 0.9 x base radius s (x2.4 life scale here) | F-L1927 |
-| Mother cooldown | 46 s, x2.4 here (no shorter cooldown when scarce) | F-L1931 |
-| Father cooldown | 44 s, x2.4 here (no shorter cooldown when scarce) | F-L2003 |
+| Mother cooldown | 46 s, x4.8 here (no shorter cooldown when scarce) | F-L1931 |
+| Father cooldown | 44 s, x4.8 here (no shorter cooldown when scarce) | F-L2003 |
 | Old age | past lifespan, death chance (0.015 + 0.04 x excess/160) per s (excess x2.4 here) | F-L1636-1642 |
 | Attack damage | T. rex 92, Baryonyx 44 (x1.15 in a river), Deinonychus 26, x(0.65 + 0.35 growth); then x Strength here | F-L2105-2107 |
 | Attack cooldown | T. rex 1.25 s, others 0.92 s | F-L2111 |
@@ -56,10 +59,10 @@
 ### Round 6: fatigue and sleep, fish and crabs, realism
 | value | number | source |
 |---|---|---|
-| Fatigue gain | (0.28 + 0.85 x speed fraction)/s while active | F-L1616 |
+| Fatigue gain (replaced, see "Day, night and sleep") | (0.28 + 0.85 x speed fraction)/s while active | F-L1616 |
 | Fatigue recovery | sleeping -5.2/s, resting or brooding -2.4/s | F-L1611-1614 |
 | Starting fatigue | random 0-26 | F-L1159 |
-| Sleep | when fatigue > 74, for 14-28 s | F-L2327-2331 |
+| Sleep (replaced, see "Day, night and sleep") | when fatigue > 74, for 14-28 s | F-L2327-2331 |
 | Rest | when fatigue > 46, chance 0.03/s, for 8-18 s | F-L2332-2336 |
 | Exhausted | fatigue > 82: speed x0.78 | F-L1770 |
 | Danger wakes | sleep and rest end when a threat appears | F-L1786-1788 |
@@ -73,7 +76,7 @@
 | Young carnivores | below 0.72 growth and 55 hunger, snap up insects and small prey | F-L2142-2146 |
 
 Added for realism (estimated):
-- Fatigue gain is x3 the original, shaped by the day. Most species tire x2 at night and x0.6 by day,
+- (Replaced by "Day, night and sleep", 22 Dec 2026.) Fatigue gain is x3 the original, shaped by the day. Most species tire x2 at night and x0.6 by day,
   so they sleep at night. Deinonychus tire x1.8 at midday and x0.7 otherwise, so they hunt at dawn,
   dusk and night.
 - Sleeping burns x0.55 hunger, resting or sentry x0.75.
@@ -1237,9 +1240,9 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
   1% steps; 55% is the level the game has always used and is where it starts. It is for finding the right
   darkness for the later player mode.
 - Open it with Q, the Night light button beside the overlays, or the Night light button in the phone view.
-  It shows the chosen level, the light on screen now (dusk runs from about 19:55 to 21:30, dawn from about
-  04:35 to 06:00) and the clock.
-- Hold night keeps the picture at full night at any hour, since night lasts only about 15 seconds at x1.
+  It shows the chosen level, the light on screen now (dusk runs from about 21:17 to 22:43, dawn from about
+  05:17 to 06:43) and the clock.
+- Hold night keeps the picture at full night at any hour.
   The island's clock runs on underneath. -1 and +1 step finely; Reset goes back to 55%.
 - **Picture only:** the animals' senses, sleep and hunting don't use it. The level lasts through a new island
   or a loaded save, but not a restart. Rain and dry-season haze are drawn over it as before.
@@ -2161,9 +2164,68 @@ per island: 6.6 before, 1.9 now. Numbers are the mean of days 200-500 (mean of e
   away, judging a home by prey size or by plant kinds, and ending fights to the death among a species' own kind (no
   difference, so those stay as they were). Removing the fixed neighbour limits outright let Troodon reach about 800.
 
+### Day, night and sleep (Jon, 22 Dec 2026; values estimated)
+Jon's plan: a day long enough to live through, a night that is dangerous because it is hard to see and some hunters are fast
+in it, animals that need their sleep and take shelter for it, on high ground if they can. In `src/sleep.rs` unless noted.
+
+**The clock.** A day is 30 minutes: 20 of daylight from sunrise at 06:00, 10 of night from sunset at 22:00 (`DAY_SECONDS`
+1800). Dusk and dawn each take about 1 h 25 min of the clock. An hour of the clock is 75 s. A season is 10 minutes
+(`SEASON_SECS`), so a year is a day and a third. Things that ran by the old 45 s day keep their real-time pace on a
+"beat" of 45 s (`BEAT`): memories fading, carcasses (3 beats), rain ponds, small game, breakaways, arrivals from the sea.
+Plants grow at 40% of their pace at night.
+
+**Lives** are twice as long: 1.5 to 4.2 real hours by kind (3 to 8 days), with 3.5 times the childhood, so most young spend at
+least a night beside their parents, and twice the rest between clutches. Compared over the same real time, without newcomers:
+
+| Season | Lives | Islands | Species lost per island |
+|---|---|---|---|
+| 30 min | as before | 2 | 11.0 |
+| 10 min | as before | 2 | 5.5 |
+| 15 min | doubled | 1 | 2.0 |
+| 10 min | doubled | 8 | 1.6 |
+
+Long seasons with short lives made every kind breed and stop breeding together, so numbers boomed and crashed.
+
+**Who is up when.** By night: Velociraptor, Troodon, Oviraptor, Deinosuchus. At dawn and dusk: Deinonychus, Utahraptor,
+Protoceratops, Baryonyx. Round the clock in naps: Brachiosaurus, Triceratops, Parasaurolophus, Stegosaurus, Ankylosaurus,
+T. rex. By day: Dryosaurus, Psittacosaurus, Pachycephalosaurus, Struthiomimus, Carnotaurus. Fossil eye sockets point to small
+hunters such as Velociraptor being nocturnal and big plant-eaters being active round the clock (Schmitz & Motani 2011);
+the rest are estimates.
+
+**Sleep need** (0-100, a second bar beside fatigue) climbs while awake and falls while asleep, at rates set by the hours of
+sleep each kind needs: Brachiosaurus 4, Triceratops, Parasaurolophus and Stegosaurus 5, Ankylosaurus 7, night hunters 9.5,
+dawn and dusk kinds 9, the rest 8. An animal beds down at a need of 75, less up to 45 when its body clock says sleep. Above
+80 sleep is overdue: it tires up to 1.6x as fast and sees up to 15% less far. **Fatigue** is now stamina alone: up
+0.3 + 0.5 x speed + 1.6 x speed squared a second (speed as a share of its top speed), down 2.4 a second at rest and 1.2 asleep;
+above 85 it has to rest.
+
+**Shelter.** At bedtime a herd moves to a roost, and each animal picks its own bed: in undergrowth, under trees, beside
+boulders or below a slope, on higher ground, near the others and not where it remembers danger (a youngster beside its mother).
+Good places are better hidden, not safe by rule. One herd member in five keeps watch in turns of two minutes, from the highest
+spot near by. High ground lets any animal see up to 25% further.
+
+**Waking.** A sleeper only hears and smells. Danger wakes it at once, with +12 fatigue and a stumble that is longer the more
+sleep it needed. Noise near by may wake it (+12), and it may stir on its own (+4); then it looks round for a few seconds and settles
+again. The deeper its need, the less wakes it, so a bad night doesn't spiral. Hunger or thirst below 16 gets it up. A hunter below
+58 hunger hunts before it goes to sleep. Sleepers burn food and water at 20%.
+
+**Night** cuts sight to 95% of daylight for night kinds, 75% for dawn and dusk kinds, 55% for round-the-clock kinds and 40% for
+day kinds; ears and noses work as well as by day. Nobody is faster at night.
+
+**Other changes.** An egg thief waits for its moment and goes through with a dash once close (it used to swing between creeping and
+dashing). Deinonychus and Utahraptor breed when fed above 60 (were 64 and 68), since hunters that sleep are seldom so full.
+
+**Skipping time.** The +1 day and +5 days buttons are gone. To daytime, +1 day, +6 hours and +1 hour replace them, with a Stop button;
+pause and speed are unchanged. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own
+search grid, plants growing in turns, one step in four).
+
+**Saves** from before (`SAVE_VERSION` 11 and below) don't load. The history graph is kept by the hour.
+
+@@RESULTS@@
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
-1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
+1-4: speed x1/x2/x4/x8. N: skip to daytime (06:43). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.

@@ -172,11 +172,14 @@ impl Creature {
     }
 }
 
-fn ago(days: u8) -> String {
-    match days {
-        0 => "today".into(),
-        1 => "yesterday".into(),
-        n => format!("{} days ago", n),
+/// How long ago, by the island's clock, for something remembered this many beats (BEAT seconds each).
+fn ago(beats: u8) -> String {
+    match (beats as f32 * BEAT / sleep::HOUR).round() as u32 {
+        0 => "just now".into(),
+        1 => "an hour ago".into(),
+        n if n < 24 => format!("{} hours ago", n),
+        n if n < 48 => "yesterday".into(),
+        n => format!("{} days ago", n / 24),
     }
 }
 
@@ -441,6 +444,11 @@ impl World {
             },
             State::GuardingNest => "Staying by its eggs".into(),
             State::Sentry => "Keeping watch while the others eat or sleep".into(),
+            State::SeekingShelter => "Sleepy, and making for a sheltered spot".into(),
+            State::Roused => match c.wakings {
+                0 | 1 => "Something woke it; it is looking round".into(),
+                n => format!("Awake again, for the {}{} time", n, match n { 2 => "nd", 3 => "rd", _ => "th" }),
+            },
             State::Sleeping => {
                 let awake = c.group.and_then(|g| self.groups.iter().find(|x| x.id == g)).map_or(0, |g| g.count.saturating_sub(g.asleep.max(1)));
                 match awake {
