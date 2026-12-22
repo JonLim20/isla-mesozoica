@@ -19,7 +19,7 @@
           background: radial-gradient(ellipse at center, #1f3a26 0%, #0d1a12 75%); color: #e8f0de;
           font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; z-index: 2; text-align: center; padding: 24px; box-sizing: border-box; }
   #veil h1 { font-size: 34px; font-weight: 700; letter-spacing: .02em; margin: 0 0 6px; }
-  #veil p { margin: 0 0 22px; color: #b5c7ab; max-width: 30em; }
+  #veil p { margin: 0 0 22px; color: #b5c7ab; max-width: 30em; text-wrap: balance; }
   #bar { width: min(360px, 80vw); height: 8px; border-radius: 4px; background: #ffffff1f; overflow: hidden; }
   #fill { height: 100%; width: 0%; background: #9fd36b; transition: width .15s; }
   #status { margin-top: 10px; font-size: 13px; color: #9fb398; min-height: 1.5em; }
@@ -36,16 +36,51 @@
   #fstip { position: fixed; z-index: 3; left: calc(56px + env(safe-area-inset-left)); top: 60%;
            max-width: min(300px, 80vw); padding: 10px 12px; border-radius: 8px; background: #0d1a12eb; color: #e8f0de;
            font: 14px/1.4 system-ui, -apple-system, sans-serif; display: none; }
+  /* The splash while the island is made. The game blocks the page for seconds at a time then, so everything here
+     moves by transform and opacity only: browsers keep those going on their own while the page is busy. */
+  #rise { --w: min(84vw, 460px, 95vh); position: fixed; inset: 0; z-index: 2; display: none; overflow: hidden; touch-action: none;
+          background: linear-gradient(#0e2642 0%, #2b4a68 34%, #c98d5e 57.5%, #f0c987 58%); }
+  #rise.on { display: block; }
+  #rise.off { opacity: 0; transition: opacity .5s; pointer-events: none; }
+  #rise .isle { position: absolute; left: 50%; bottom: 42%; width: var(--w); height: calc(var(--w) * .6);
+                margin-left: calc(var(--w) / -2); overflow: hidden; }
+  /* one animation to a layer: two on the same element stall while the page is busy */
+  #lift, #isle { width: 100%; height: 100%; will-change: transform; }
+  #lift { animation: isle-up 5s cubic-bezier(.2,.6,.3,1) both; }
+  #isle { background-size: 100% 100%; image-rendering: pixelated; animation: isle-bob 4s ease-in-out infinite alternate; }
+  #rise .sea { position: absolute; left: 0; right: 0; top: 58%; bottom: 0; background: linear-gradient(#2a6f8e, #123a5c 45%, #0e2642); }
+  #rise .waves { position: absolute; left: -192px; width: calc(100% + 384px); height: 12px; will-change: transform;
+                 background-repeat: repeat-x; background-size: 96px 12px; image-rendering: pixelated; animation: drift 7s linear infinite; }
+  #rise .waves.b { animation-duration: 11s; animation-direction: reverse; opacity: .55; }
+  #rise .msg { position: absolute; left: calc(20px + env(safe-area-inset-left)); right: calc(20px + env(safe-area-inset-right)); top: 73%;
+               text-align: center; color: #f5d999; font: 600 clamp(17px, 5vmin, 24px)/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+               text-wrap: balance; text-shadow: 0 1px 3px #0008; }
+  #rise .dots { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
+  #rise .dots i { width: 8px; height: 8px; background: #f5d999; will-change: opacity; animation: blink 1.2s ease-in-out infinite alternate; }
+  #rise .dots i:nth-child(2) { animation-delay: .4s; } #rise .dots i:nth-child(3) { animation-delay: .8s; }
+  @keyframes isle-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  @keyframes isle-bob { from { transform: translateY(0); } to { transform: translateY(2.5%); } }
+  @keyframes drift { from { transform: translateX(0); } to { transform: translateX(192px); } }
+  @keyframes blink { from { opacity: .2; } to { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { #lift, #isle, #rise .waves { animation: none; } }
+  @media (max-height: 460px) { #rise .msg { top: 78%; } }
+  .touch-only { display: none; }
+  @media (hover: none) and (pointer: coarse) { .touch-only { display: inline; } .keys-only { display: none; } }
 </style>
 </head>
 <body>
 <canvas id="glcanvas" tabindex="1"></canvas>
 <div id="veil">
   <h1>Isla Mesozoica</h1>
-  <p>An island of nineteen dinosaur species. Watch, follow and fast-forward; press X to turn sound off, I to hide the interface.</p>
+  <p>An island of nineteen dinosaur species. Watch, follow and fast-forward<span class="keys-only">; press X to turn sound off, I to hide the interface.</span><span class="touch-only">. Drag to move, pinch to zoom, tap an animal to follow it.</span></p>
   <div id="bar"><div id="fill"></div></div>
   <div id="status">Loading the island…</div>
   <button id="play">Start</button>
+</div>
+<div id="rise" role="status">
+  <div class="isle"><div id="lift"><div id="isle"></div></div></div>
+  <div class="sea"><div class="waves" style="top:-6px"></div><div class="waves b" style="top:18px"></div><div class="waves" style="top:44px;opacity:.35"></div></div>
+  <div class="msg"><span id="risemsg"></span><div class="dots"><i></i><i></i><i></i></div></div>
 </div>
 <button id="fs" title="Full screen" aria-label="Full screen">
   <svg class="grow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
@@ -55,6 +90,72 @@
 <script>var register_plugin; // the bundle's unused websocket helper assigns this global</script>
 <script src="mq_js_bundle.js"></script>
 <script>
+// The rising-island splash: shown from Start (or Reset island) until the game has drawn its first real frame.
+const Splash = (() => {
+  const el = document.getElementById('rise'), msg = document.getElementById('risemsg');
+  let hiding = 0;
+  // a small pixel-art island: volcano, jungle, beach and palms, lit from the left
+  (function draw() {
+    const pic = document.createElement('canvas'), W = 120, H = 72;
+    pic.width = W; pic.height = H;
+    const g = pic.getContext('2d');
+    const px = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
+    const noise = (x, y) => { const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - Math.floor(v); };
+    const column = (x, h, shades, lit) => {
+      for (let y = 0; y < h; y++) {
+        const n = noise(x, y) + lit + (y > h - 3 ? .35 : 0);
+        px(x, H - 1 - y, 1, 1, shades[n > 1.15 ? 2 : n > .45 ? 1 : 0]);
+      }
+    };
+    for (let x = 22; x < 98; x++) {   // volcano
+      const d = Math.abs(x - 58), h = Math.min(61 + (d % 3 === 0 ? 1 : 0), 74 - d * 1.75 + noise(x, 1) * 3);
+      if (h > 0) column(x, h, ['#4b4550', '#665d63', '#8a7c78'], x < 58 ? .35 : -.15);
+    }
+    for (let x = 53; x < 64; x++) px(x, H - 62, 1, 2, '#d8703a');   // glow at the crater
+    for (const [y, x, l] of [[60, 59, 5], [55, 60, 6], [49, 62, 4]]) px(x, H - y, 1, l, '#e08a45');
+    for (let x = 8; x < 112; x++) {   // jungle, in rounded clumps
+      const e = Math.sqrt(Math.max(0, 1 - Math.pow((x - 60) / 52, 2)));
+      column(x, e * (17 + 5 * Math.sin(x * .21) + 3 * Math.abs(Math.sin(x * .55))), ['#1f5a30', '#2f7a3a', '#58a548'], x < 60 ? .2 : -.05);
+    }
+    for (let x = 2; x < 118; x++) {   // beach
+      const e = Math.sqrt(Math.max(0, 1 - Math.pow((x - 60) / 58, 2)));
+      column(x, e * 6 + noise(x, 3), ['#c9a566', '#e2c484', '#f3dfa6'], .1);
+    }
+    for (const [x, h, lean] of [[17, 17, -1], [26, 21, 1], [92, 20, -1], [102, 16, 1]]) {   // palms
+      for (let i = 0; i < h; i++) px(x + lean * i * i / (h * 5), H - 4 - i, 2, 1, i % 3 ? '#8a5f38' : '#6b4628');
+      const tx = x + lean * h / 5, ty = H - 4 - h;
+      for (const s of [-1, 1]) for (let i = 0; i < 8; i++) {
+        px(tx + s * i, ty - 2 + i * i / 9, 2, 2, i < 4 ? '#6fbf4f' : '#3f8f3d');
+        if (i < 6) px(tx + s * i * .8, ty - 2 - i * .5 + i * i / 9, 2, 1, '#8fd860');
+      }
+    }
+    document.getElementById('isle').style.backgroundImage = 'url(' + pic.toDataURL() + ')';
+    const wave = document.createElement('canvas'); wave.width = 48; wave.height = 6;
+    const wg = wave.getContext('2d');
+    for (let x = 0; x < 48; x++) {
+      const y = Math.round(2 + 1.4 * Math.sin(x / 48 * Math.PI * 4));
+      wg.fillStyle = '#dff3f2'; wg.fillRect(x, y, 1, 1);
+      wg.fillStyle = '#7fc0cc'; wg.fillRect(x, y + 1, 1, 1);
+    }
+    for (const w of el.querySelectorAll('.waves')) w.style.backgroundImage = 'url(' + wave.toDataURL() + ')';
+  })();
+  function show(text) {
+    clearTimeout(hiding);
+    msg.textContent = text;
+    el.classList.remove('off'); el.classList.add('on');   // from display:none, so the rise starts afresh
+  }
+  function hide() {
+    if (!el.classList.contains('on')) return;
+    el.classList.add('off');
+    hiding = setTimeout(() => el.classList.remove('on', 'off'), 550);
+  }
+  return { show, hide };
+})();
+const RAISING = 'Raising Isla Mesozoica from the sea';
+// the game calls this: 1 = making an island, 2 = getting the sounds ready, 0 = playing
+miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function (o) {
+  o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING); };
+}});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
   let cached = null, db = null;
@@ -166,7 +267,9 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     const canvas = document.getElementById('glcanvas');
     canvas.focus();
     canvas.addEventListener('mousedown', () => canvas.focus());
-    load(URL.createObjectURL(bytes));
+    Splash.show(RAISING);
+    // two frames first, so the splash is up and moving before the game takes over the page
+    requestAnimationFrame(() => requestAnimationFrame(() => load(URL.createObjectURL(bytes))));
     // F5 inside the game asks before making a new island; a real page reload (F5 when the game
     // doesn't have the keyboard, Ctrl+R, pull-to-refresh, closing the tab) would lose the island too,
     // so the browser asks first
