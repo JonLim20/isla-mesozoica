@@ -51,8 +51,7 @@ pub fn close_pack(sp: usize) -> bool {
     matches!(sp, DEINO | VELO)
 }
 
-/// (wave 2) Grown animals that hunters treat as armoured, and that weigh more in a fight than their
-/// fearsomeness and size alone say: Ankylosaurus (armour and tail club), Brachiosaurus (sheer bulk) and
+/// (wave 2) Grown animals that hunters treat as armoured: Ankylosaurus (armour and tail club), Brachiosaurus (sheer bulk) and
 /// Triceratops (horns and frill).
 pub fn armoured(c: &Creature) -> bool {
     (c.sp == ANKY && c.growth() > 0.68) || (c.sp == BRACH && c.growth() > 0.8) || (c.sp == TRIC && c.growth() > 0.7)
@@ -125,9 +124,6 @@ pub const RECOL_PAIRS: usize = 5;
 pub const FISSION_DAY: f32 = 0.5;
 /// A panicking runner (panic over 60) stumbles with a chance a second of (panic - 60) / 40 x this
 /// (0.35, lowered slightly from 0.45 at Jon's request on 21 Dec 2026).
-/// (Jon, 21 Dec 2026: T. rex the apex predator) The share of a prey animal's counter-blow or defensive lunge
-/// that lands on a grown T. rex.
-pub const REX_HIDE: f32 = 0.6;
 /// (Jon, 21 Dec 2026) An animal standing its ground backs away at this share of its top speed during its
 /// backing-off spells (see backing_off).
 pub const BACK_AWAY_FRAC: f32 = 0.18;
@@ -909,11 +905,34 @@ impl Creature {
     pub fn stat(&self, k: usize) -> f32 {
         (self.aged_stat(k) - self.wound_penalty(k)).clamp(1.0, 10.0)
     }
-    /// Fearsomeness: from hardiness and strength, and it falls with health (down to 55% when nearly
-    /// dead) - a wounded, worn animal is an inviting target, even for its own kind.
+    /// Fearsomeness from a given mean of Hardiness and Strength: what its kind inspires by nature
+    /// (SpeciesDef::fearsome), x0.8 for the feeblest of its kind to x1.2 for the mightiest, and less for
+    /// the young (x0.6 at hatching).
+    fn fear_from(&self, build: f32) -> f32 {
+        self.def().fearsome * (0.75 + 0.045 * build) * (0.6 + 0.4 * self.growth())
+    }
+    /// Fearsomeness: how intimidating its kind is by nature, its own hardiness and strength, and its
+    /// growth; it falls with health (down to 55% when nearly dead) - a wounded, worn animal is an inviting
+    /// target, even for its own kind.
     pub fn fear(&self) -> f32 {
         let hp = (self.health / self.max_health()).clamp(0.0, 1.0);
-        (self.stat(HARD) + self.stat(STR)) * 0.5 * (0.55 + 0.45 * hp)
+        self.fear_from((self.stat(HARD) + self.stat(STR)) * 0.5) * (0.55 + 0.45 * hp)
+    }
+    /// Fearsomeness with the stats it was born with, and after age: unhurt, at its present growth.
+    pub fn fear_born(&self) -> f32 {
+        self.fear_from((self.stats[HARD] + self.stats[STR]) * 0.5)
+    }
+    pub fn fear_aged(&self) -> f32 {
+        self.fear_from((self.aged_stat(HARD) + self.aged_stat(STR)) * 0.5)
+    }
+    /// Body mass, kg: its kind's, by the cube of its size.
+    pub fn mass(&self) -> f32 {
+        self.def().mass * self.size().powi(3)
+    }
+    /// How formidable it looks to others, the one measure animals size each other up by: fearsomeness x
+    /// the cube root of its mass (mass as a length, so a giant isn't thousands of times a raptor).
+    pub fn might(&self) -> f32 {
+        self.fear() * self.mass().cbrt()
     }
     pub fn size(&self) -> f32 {
         self.adult_scale * self.growth()
@@ -1004,11 +1023,49 @@ impl Nerve {
     }
 }
 
+/// The most that being the mightier of the two adds to an animal's courage.
+pub const ODDS_CAP: f32 = 2.5;
+/// Hunters keep clear of another hunter this many times as mighty as their own side.
+pub const HUNTER_FEARS: f32 = 1.5;
+/// Plant- and egg-eaters keep clear of a hunter at least this share of their own might.
+pub const PREY_FEARS: f32 = 0.65;
+
+/// How mighty a side is: one animal's might x the square root of the number standing with it.
+pub fn side(might: f32, n: usize) -> f32 {
+    might * (n.max(1) as f32).sqrt()
+}
+
+/// The odds (its own side's might / the quarry's) a hunter wants before it dares attack. Bold hunters (Aggression) accept worse odds,
+/// and hunger makes any hunter bolder (down to x0.6 when starving).
+/// Aggression 5.5 fed: 0.67; starving: 0.4. Aggression 10 fed: 0.35.
+pub fn odds_wanted(c: &Creature) -> f32 {
+    (1.05 - 0.07 * c.stat(AGG)) * (0.6 + 0.4 * (c.hunger / 60.0).clamp(0.0, 1.0))
+}
+
+/// Whether `c` gives way to `o` (at a carcass, or when it comes too close) rather than contest it: when
+/// `o`'s side is mightier than its own by more than its nerve allows (x1.0 at Aggression 1 to x1.6 at 10).
+pub fn gives_way(c: &Creature, own_side: f32, their_side: f32) -> bool {
+    their_side > own_side * (0.93 + 0.067 * c.stat(AGG))
+}
+
+/// Bulk soaks up blows: the share of a lighter animal's blow that tells on a heavier one, the cube root of
+/// their mass ratio (at most 1, at least 0.3). It counts for blows struck in defence, in shoves and in
+/// fights to the death; a hunter's bite on its prey is not blunted (teeth cut whatever the weight).
+pub fn blow_share(striker_mass: f32, struck_mass: f32) -> f32 {
+    (striker_mass / struck_mass.max(0.01)).cbrt().clamp(0.3, 1.0)
+}
+
+/// The might of an average full-grown animal of a kind.
+pub fn typical_might(sp: usize) -> f32 {
+    SPECIES[sp].fearsome * SPECIES[sp].mass.cbrt()
+}
+
 /// Courage = Aggression/10 x (0.5 + odds) + 0.03 per herd-mate (up to 8) + 0.5 if a defender or a brave
-/// parent. odds = (own fearsomeness x size) / (threat's fearsomeness x size x sqrt(pack)).
+/// parent. odds = own might / (the threat's might x sqrt(pack)), up to ODDS_CAP; might = fearsomeness x the
+/// cube root of mass.
 /// Below 1 it flees; otherwise it stands, and with Aggression 8+ and odds above 0.8 it attacks.
-pub fn nerve(c: &Creature, pred_fear: f32, pred_radius: f32, pack: usize, herd: usize, brave: bool) -> Nerve {
-    let odds = (c.fear() * c.radius()) / (pred_fear * pred_radius * (pack.max(1) as f32).sqrt()).max(1.0);
+pub fn nerve(c: &Creature, threat_might: f32, pack: usize, herd: usize, brave: bool) -> Nerve {
+    let odds = (c.might() / side(threat_might, pack).max(0.5)).min(ODDS_CAP);
     let courage = c.stat(AGG) / 10.0 * (0.5 + odds) + 0.03 * herd.min(8) as f32 + if brave { 0.5 } else { 0.0 };
     if courage < 1.0 {
         Nerve::Flee
@@ -1020,25 +1077,15 @@ pub fn nerve(c: &Creature, pred_fear: f32, pred_radius: f32, pack: usize, herd: 
 }
 
 /// The chance that an animal just hurt by `a` turns on it and fights it to the death. It grows with the
-/// animal's Aggression and falls with how fearsome its attacker is, weighed by size as in fight or
-/// flight: odds = (own fearsomeness x size x fight_weight) / (the attacker's), up to 2.
+/// animal's Aggression and falls with how mighty its attacker is, as in fight or flight: odds = own might /
+/// the attacker's, up to 2.
 /// chance = ((Aggression - 1) / 9)^1.3 x odds^2, at most 95% (rolled for each blow it takes).
 /// Aggression 5 against an equal: about 35% a blow; Aggression 8: 70%; Aggression 2: 6%. Against a foe
-/// twice its weight a quarter of that; against one half its weight, 4x (up to the 95% cap).
+/// twice as mighty a quarter of that; against one half as mighty, 4x (up to the 95% cap).
 pub fn provoke_chance(v: &Creature, a: &Creature) -> f32 {
-    let odds = ((v.fear() * v.radius() * fight_weight(v)) / (a.fear() * a.radius() * fight_weight(a)).max(1.0)).clamp(0.0, 2.0);
+    let odds = (v.might() / a.might().max(0.5)).clamp(0.0, 2.0);
     let agg = ((v.stat(AGG) - 1.0) / 9.0).clamp(0.0, 1.0).powf(1.3);
     (agg * odds * odds).min(0.95)
-}
-
-/// How much more a grown Ankylosaurus (armour and tail club) or a grown Brachiosaurus (sheer bulk) weighs
-/// in a fight than its fearsomeness and size alone say (the same animals hunters treat as armoured).
-pub fn fight_weight(c: &Creature) -> f32 {
-    if armoured(c) {
-        3.0
-    } else {
-        1.0
-    }
 }
 
 /// After `v` takes a blow from `a`: roll whether it turns on `a` and fights it to the death (state
@@ -3917,12 +3964,18 @@ impl World {
         let defender = c.sp == ANKY || armoured(&c);
         // (wave 2) a Protoceratops stands its ground: it faces a hunter as a defender does
         let brave = defender || c.sp == PROTO || (c.nest.is_some() && c.stat(AGG) >= 6.0);
-        let (pf, pr, pack) = match pid.and_then(|id| self.get(id)) {
-            Some(p) => (p.fear(), p.radius(), p.group.and_then(|g| self.group_idx(g)).map_or(1, |gi| self.groups[gi].count)),
-            None => (5.5, 14.0, 1),
+        let (pm, pack) = match pid.and_then(|id| self.get(id)) {
+            Some(p) => (p.might(), p.group.and_then(|g| self.group_idx(g)).map_or(1, |gi| self.groups[gi].count)),
+            None => (50.0, 1), // unseen: about a middling hunter
         };
         let herd = group.map_or(1, |gi| self.groups[gi].count);
-        nerve(c, pf, pr, pack, herd, brave)
+        nerve(c, pm, pack, herd, brave)
+    }
+
+    /// The might `c` has on its side: its own, and its pack's if it is a pack hunter.
+    fn side_of(&self, c: &Creature) -> f32 {
+        let n = if pack_raptor(c.sp) { c.group.and_then(|g| self.group_idx(g)).map_or(1, |gi| self.groups[gi].count) } else { 1 };
+        side(c.might(), n)
     }
 
     /// Pick a flight direction: dull creatures run straight away; clever ones avoid climbs and the sea.
@@ -4190,7 +4243,7 @@ impl World {
         // normal speed - while one already fleeing, wary or fighting keeps watching every step)
         let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || c.flee_t > 0.0 || dt > 0.1;
         let scan_now = alert || (c.id as u64 + self.step_count) % 3 == 0;
-        if !decided && scan_now && (def.diet != Diet::Carn || pack_raptor(c.sp) || c.sp == CARN) {
+        if !decided && scan_now {
             let (mut danger, wary) = match self.sight_of(&c).filter(|s| s.scanned) {
                 Some(s) => (s.danger, s.wary),
                 None => self.scan_threats(&c, vision),
@@ -4304,7 +4357,7 @@ impl World {
                             c.attack_cd = 1.5;
                             c.lunge_t = 0.35;
                             c.heading = (p.y - c.y).atan2(p.x - c.x);
-                            let dmg = c.damage() * 0.3;
+                            let dmg = c.damage() * 0.3 * blow_share(c.mass(), p.mass());
                             self.stats.mobs += 1;
                             self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
                             if let Some(&pi) = self.index.get(&p.id) {
@@ -4420,8 +4473,8 @@ impl World {
                                     c.lunge_t = 0.35;
                                     // (a Psittacosaurus' beak mostly snaps at air against a darting Velociraptor)
                                     let dmg = c.damage() * if defender { 0.55 } else { 0.4 } * if c.sp == PSIT && p.sp == VELO { 0.5 } else { 1.0 }
-                                        // (a grown T. rex shrugs off much of a defender's blow: the apex predator)
-                                        * if p.sp == TREX && p.growth() > 0.7 { REX_HIDE } else { 1.0 };
+                                        // (a heavier hunter shrugs off more of the blow)
+                                        * blow_share(c.mass(), p.mass());
                                     self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
                                     if let Some(&pi) = self.index.get(&p.id) {
                                         let attacker_r = radius;
@@ -5325,12 +5378,12 @@ impl World {
     }
 
     /// A T. rex meeting a rival decides: fight to a finish, or flee far away. Resolve = Aggression,
-    /// plus 3 x (its health fraction - the rival's), plus 0.3 x (its fearsomeness - the rival's), plus a
+    /// plus 3 x (its health fraction - the rival's), plus 0.75 x (its fearsomeness - the rival's), plus a
     /// little chance; 6 or more and it fights.
     /// A rival that only comes too close is challenged by a bold rex and quietly given room by a timid
     /// one; a rex actually attacked either fights back or flees far away.
     fn rex_face_rival(&mut self, c: &mut Creature, o: Creature, frac: &mut f32, attacked: bool) -> bool {
-        let resolve = c.stat(AGG) + 3.0 * (c.health / c.max_health() - o.health / o.max_health()) + 0.3 * (c.fear() - o.fear()) + self.rng.range(-1.0, 1.0);
+        let resolve = c.stat(AGG) + 3.0 * (c.health / c.max_health() - o.health / o.max_health()) + 0.75 * (c.fear() - o.fear()) + self.rng.range(-1.0, 1.0);
         c.sleep_t = 0.0;
         c.rest_t = 0.0;
         c.target_id = None;
@@ -5380,18 +5433,6 @@ impl World {
             if !o.alive || o.sp == c.sp || o.def().diet != Diet::Carn {
                 continue;
             }
-            // raptors only fear what can kill them: Deinonychus fear T. rex, Baryonyx and the bigger
-            // Utahraptor; Utahraptor fear T. rex and Baryonyx
-            if c.sp == DEINO && !matches!(o.sp, TREX | BARY | UTAH | CARN) {
-                continue;
-            }
-            if c.sp == UTAH && !matches!(o.sp, TREX | BARY) {
-                continue;
-            }
-            // (Jon, 21 Dec 2026: T. rex the apex predator) a Carnotaurus gives way to a T. rex
-            if c.sp == CARN && o.sp != TREX {
-                continue;
-            }
             let d = dist(c.x, c.y, o.x, o.y);
             if d > vision * 1.4 {
                 continue;
@@ -5401,6 +5442,10 @@ impl World {
                 continue;
             }
             let targeted = o.target_id == Some(c.id) && matches!(o.state, State::Hunting | State::Stalking | State::Sneaking);
+            // it minds only hunters mighty enough to worry it, or one that is after it (see fears)
+            if !targeted && !self.fears(c, o) {
+                continue;
+            }
             let hunting = matches!(o.state, State::Hunting) && d < vision * 0.5;
             let hungry_close = o.hunger < 60.0 && d < vision * 0.35;
             // a hungry predator heading this way is a threat even before it charges
@@ -5519,25 +5564,18 @@ impl World {
         self.sight.get(i).filter(|s| s.id == c.id)
     }
 
-    /// Whether `c` has reason to fear hunter `o`: plant- and egg-eaters fear every grown hunter of
-    /// another kind (grown Ankylosaurus and Brachiosaurus only T. rex); raptors only what can kill them.
-    pub fn fears(c: &Creature, o: &Creature) -> bool {
+    /// Whether `c` has reason to keep clear of hunter `o` (Jon, 22 Dec 2026: by how intimidating and heavy
+    /// each is, with no species singled out). A hunter fears one whose side is HUNTER_FEARS times as mighty
+    /// as its own; a plant- or egg-eater any whose side is at least PREY_FEARS of its own might.
+    pub fn fears(&self, c: &Creature, o: &Creature) -> bool {
         if !o.alive || o.sp == c.sp || !o.is_carn() || o.growth() < 0.4 {
             return false;
         }
-        match c.sp {
-            DEINO => matches!(o.sp, TREX | BARY | UTAH | CARN),
-            UTAH => matches!(o.sp, TREX | BARY),
-            // (Jon, 21 Dec 2026: T. rex the apex predator) a Carnotaurus fears a grown T. rex
-            CARN => o.sp == TREX && o.growth() > 0.7,
-            _ if c.is_carn() && !pack_raptor(c.sp) => false,
-            // (wave 3) a grown Stegosaurus likewise
-            STEG if c.growth() > 0.7 => matches!(o.sp, TREX | DSUC),
-            ANKY if c.growth() > 0.68 => o.sp == TREX,
-            BRACH if c.growth() > 0.8 => o.sp == TREX,
-            // (a grown Triceratops fears only T. rex and, at the water, Deinosuchus)
-            TRIC if c.growth() > 0.7 => matches!(o.sp, TREX | DSUC),
-            _ => true,
+        let theirs = self.side_of(o);
+        if c.is_carn() {
+            theirs > self.side_of(c) * HUNTER_FEARS
+        } else {
+            theirs > c.might() * PREY_FEARS
         }
     }
 
@@ -5555,7 +5593,7 @@ impl World {
         let mut out = Vec::new();
         for &j in &near {
             let o = &self.creatures[j as usize];
-            if !World::fears(c, o) {
+            if !self.fears(c, o) {
                 continue;
             }
             let d = dist(c.x, c.y, o.x, o.y);
@@ -5906,6 +5944,7 @@ impl World {
         } else if c.sp == PSIT && o.sp == VELO {
             dmg *= 0.5; // the beak mostly snaps at air, as when standing its ground
         }
+        dmg *= blow_share(c.mass(), o.mass());
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
         let Some(&oi) = self.index.get(&o.id) else { return true };
         let p = &mut self.creatures[oi];
@@ -6124,7 +6163,7 @@ impl World {
         // turning to square up to the next one in reach.
         let backing_off = c.state == State::Wary && c.flee_t > 0.0;
         // (a Troodon never squares up to anyone: it slips away)
-        if backing_off || c.sp == TROO || (o.fear() > c.fear() * 1.3 && c.stat(AGG) < 6.0) {
+        if backing_off || c.sp == TROO || gives_way(c, self.side_of(c), self.side_of(&o)) {
             if !backing_off {
                 c.flee_t = 3.0;
                 c.fx = o.x;
@@ -6154,7 +6193,7 @@ impl World {
             self.stats.shoves += 1;
             // a full-strength blow (it was a quarter-strength shove); a contest, though, not a fight to
             // the death: it won't take the other below 15% of its health
-            let dmg = c.damage();
+            let dmg = c.damage() * blow_share(c.mass(), o.mass());
             let ang = (o.y - c.y).atan2(o.x - c.x);
             self.fx(Fx::Shove, o.x, o.y, c.sp, ang, o.radius());
             let retaliate = o.stat(AGG) > c.stat(AGG) + self.rng.range(0.0, 3.0);
@@ -6697,7 +6736,7 @@ impl World {
     fn bary_fish(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
         let radius = c.radius();
         // Carrion lying in or beside the water is worth more than fish: it scavenges that first,
-        // unless a more fearsome animal is already feeding there.
+        // unless a mightier animal is already feeding there.
         let mut best_k: Option<(usize, f32)> = None;
         for (ki, k) in self.carcasses.iter().enumerate() {
             let d = dist(c.x, c.y, k.x, k.y);
@@ -6711,7 +6750,7 @@ impl World {
         }
         if let Some((ki, d)) = best_k {
             let k = self.carcasses[ki];
-            let guarded = self.creatures.iter().any(|o| o.alive && o.id != c.id && o.state == State::Feeding && dist(o.x, o.y, k.x, k.y) < 140.0 && o.fear() > c.fear() * 1.2);
+            let guarded = self.creatures.iter().any(|o| o.alive && o.id != c.id && o.state == State::Feeding && dist(o.x, o.y, k.x, k.y) < 140.0 && gives_way(c, self.side_of(c), self.side_of(o)));
             if !guarded {
                 c.state = State::Feeding;
                 c.target_id = None;
@@ -6803,10 +6842,8 @@ impl World {
         if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) {
             return false;
         }
-        // (Jon, 21 Dec 2026: T. rex the apex predator) nothing hunts a grown T. rex
-        if o.sp == TREX && o.growth() > 0.7 {
-            return false;
-        }
+        // how the hunter's side (the pack, on a pack hunt) measures up to this animal
+        let odds = if pack_hunt { self.side_of(c) } else { c.might() } / o.might().max(0.1);
         let agg = c.stat(AGG);
         let small = o.radius() < c.radius() * 0.8 && o.def().diet != Diet::Carn;
         let mut ok = match c.sp {
@@ -6825,11 +6862,11 @@ impl World {
             // packs take on anything: a pack hunt brings down adult Brachiosaurus and Ankylosaurus too
             // (wave 2: Protoceratops and Struthiomimus too; Triceratops as Ankylosaurus)
             // (wave 3: Pachycephalosaurus as Protoceratops; Stegosaurus as Triceratops)
-            DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.65 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))),
+            DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.65 || pack_hunt)),
             // Baryonyx: anything clearly smaller than itself that isn't a hunter
             BARY => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (small && o.sp != ANKY),
             // Utahraptor: medium plant-eaters above all, smaller game, and young giants
-            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.6 || (pack_hunt && (o.sp == BRACH || agg >= 8.0)))) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
+            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.6 || pack_hunt)) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
             // Velociraptor: small, quick game - Dryosaurus, Psittacosaurus, Oviraptor and Troodon - and
             // the young of the bigger plant-eaters; a full pack will also try a Parasaurolophus
             // (wave 2: and Protoceratops, its old sparring partner from the Djadokhta dunes, and young
@@ -6854,22 +6891,25 @@ impl World {
                 || (o.sp == STRU && (c.hunger < 45.0 || o.growth() < 0.6)),
             _ => false,
         };
+        // Whatever its tastes, a hunter leaves alone what is too mighty for it (Jon, 22 Dec 2026): fearsomeness
+        // and weight against its own, its boldness and its hunger.
+        ok = ok && odds >= odds_wanted(c);
         // A hungry predator (under 30) turns on a weakened predator - hurt, badly wounded or lamed, and
-        // less fearsome than itself - even one of its own kind, as long as it isn't a pack-mate.
+        // less mighty than itself - even one of its own kind, as long as it isn't a pack-mate.
         // Hungry predators turn on other predators: under 45, a weakened or clearly smaller one of
         // another species; under 40, a weakened one of its own kind; desperate (under 20), any it
-        // can take - its own kind included - as long as it is no more fearsome than itself. Never a
+        // can take - its own kind included - as long as it is no mightier than itself. Never a
         // pack-mate.
         if !ok && c.is_carn() && c.sp != TROO && o.is_carn() && (c.group.is_none() || o.group != c.group) {
             let weak = o.health < o.max_health() * 0.5 || o.wound_serious > 0.0 || o.broken_leg > 0.0 || o.lost_limb;
             let smaller = o.radius() < c.radius() * 0.85;
-            let not_bigger = o.radius() < c.radius() * 1.2;
             ok = if c.hunger < 20.0 {
-                o.fear() <= c.fear() * 1.1 && not_bigger
+                // (a crippled one on the same terms as any other quarry)
+                odds >= if weak { odds_wanted(c) } else { 0.9 }
             } else if o.sp != c.sp && c.hunger < 45.0 {
-                (weak || smaller) && o.fear() < c.fear() && not_bigger
+                (weak || smaller) && odds > 1.0
             } else if o.sp == c.sp && c.hunger < 40.0 {
-                weak && o.fear() < c.fear()
+                weak && odds > 1.0
             } else {
                 false
             };
@@ -6961,16 +7001,23 @@ impl World {
         let radius = c.radius();
         let vision = c.vision() * self.vision_mult();
         let agg = c.stat(AGG);
-        // Carcass first, unless a more fearsome rival of the same kind is already on it. Its own kind's
+        // Carcass first, unless a mightier animal (or pack) that it won't stand up to is feeding there: a
+        // T. rex is left to its meal by everything but another T. rex. Its own kind's
         // carcass only when hungry (under 40).
         if let Some((ci, d)) = self.nearest_carcass_for(c, vision * 1.5) {
             let k = self.carcasses[ci];
             let mut near = Vec::new();
             self.creature_grid.query(k.x, k.y, 250.0, &mut near);
             let rival = near.iter().map(|&j| &self.creatures[j as usize]).any(|o| {
-                o.alive && o.id != c.id && o.sp == c.sp && o.group.map_or(true, |g| Some(g) != c.group) && o.state == State::Feeding && dist(o.x, o.y, k.x, k.y) < 250.0 && o.fear() >= c.fear()
+                o.alive
+                    && o.id != c.id
+                    && o.is_carn()
+                    && o.group.map_or(true, |g| Some(g) != c.group)
+                    && o.state == State::Feeding
+                    && dist(o.x, o.y, k.x, k.y) < 250.0
+                    && if o.sp == c.sp { o.might() >= c.might() && agg < 8.0 } else { gives_way(c, self.side_of(c), self.side_of(o)) }
             });
-            if !rival || agg >= 8.0 {
+            if !rival {
                 c.target_id = None;
                 c.state = State::Feeding;
                 if d < radius + 18.0 {
@@ -7083,7 +7130,7 @@ impl World {
                         continue;
                     }
                 }
-                let mut s = -d + opp - o.fear() * 30.0 * (1.3 - agg * 0.1);
+                let mut s = -d + opp - (o.might() / self.side_of(c).max(0.1)).min(2.0) * 165.0 * (1.3 - agg * 0.1);
                 // experience: hunters favour prey they have brought down before
                 s += 30.0 * c.kills_by[o.sp].min(10) as f32;
                 // intelligence: don't waste effort on prey it can't catch, and prefer prey that is
@@ -7611,11 +7658,8 @@ impl World {
                     }
                 }
                 if counter > 0.0 {
-                    // (Jon, 21 Dec 2026: T. rex the apex predator) a grown rex's bulk and hide blunt the blows
-                    // of the prey it tackles
-                    if c.sp == TREX && c.growth() > 0.7 {
-                        counter *= REX_HIDE;
-                    }
+                    // the heavier the hunter, the less of a lighter animal's blow tells on it
+                    counter *= blow_share(prey.mass(), c.mass());
                     c.health -= counter;
                     c.hurt_t = 0.4;
                     if let Some(ev) = injure(&mut self.rng, c, prey.radius(), counter) {
@@ -8287,5 +8331,67 @@ impl ForecastRun {
 
     pub fn take(self) -> Vec<DaySample> {
         self.out
+    }
+}
+
+#[cfg(test)]
+mod might_tests {
+    use super::*;
+
+    /// An average grown animal of each kind: all stats 5.5, full size, healthy, fed.
+    fn avg(w: &mut World, sp: usize) -> Creature {
+        let mut c = w.new_creature(sp, 0.0, 0.0, 1.0, true, false);
+        c.stats = [5.5; 6];
+        c.age = c.def().breed_min_s().max(c.def().growth_s()) * 1.05;
+        c.health = c.max_health();
+        c.hunger = 70.0;
+        c
+    }
+
+    #[test]
+    fn might_ranks_the_island() {
+        let mut w = World::new(1);
+        let a: Vec<Creature> = (0..NSP).map(|sp| avg(&mut w, sp)).collect();
+        let mut order: Vec<usize> = (0..NSP).collect();
+        order.sort_by(|&x, &y| a[y].might().total_cmp(&a[x].might()));
+        for &sp in &order {
+            println!("{:20} fear {:4.1} mass {:7.0} might {:6.1}", SPECIES[sp].name, a[sp].fear(), a[sp].mass(), a[sp].might());
+        }
+        assert_eq!(order[0], TREX);
+        // every other hunter keeps clear of a T. rex, except the giant croc; the rex fears none
+        for sp in [DEINO, BARY, UTAH, VELO, CARN] {
+            assert!(w.fears(&a[sp], &a[TREX]) && !w.fears(&a[TREX], &a[sp]), "{}", SPECIES[sp].name);
+            assert!(gives_way(&a[sp], a[sp].might(), a[TREX].might()) && !w.valid_prey(&a[sp], &a[TREX], false));
+        }
+        // the same rule lower down the order
+        assert!(w.fears(&a[UTAH], &a[CARN]) && w.fears(&a[DEINO], &a[UTAH]) && w.fears(&a[VELO], &a[DEINO]));
+        assert!(!w.fears(&a[CARN], &a[UTAH]));
+        // giants ignore a lone raptor; small prey don't
+        assert!(!w.fears(&a[BRACH], &a[DEINO]) && !w.fears(&a[ANKY], &a[UTAH]) && w.fears(&a[DRYO], &a[VELO]));
+    }
+
+    #[test]
+    fn a_hurt_or_young_rex_loses_its_standing() {
+        let mut w = World::new(1);
+        let mut carn = avg(&mut w, CARN);
+        carn.hunger = 15.0;
+        let mut rex = avg(&mut w, TREX);
+        assert!(!w.valid_prey(&carn, &rex, false), "a healthy rex is left alone, even by a starving hunter");
+        rex.health = rex.max_health() * 0.1;
+        rex.wound_serious = 100.0;
+        rex.lost_limb = true;
+        println!("crippled rex {:.0} v Carnotaurus {:.0}", rex.might(), carn.might());
+        assert!(w.valid_prey(&carn, &rex, false), "a dying one is fair game");
+        let mut young = avg(&mut w, TREX);
+        young.born = true;
+        young.age = 0.0;
+        assert!(young.might() < carn.might() && w.valid_prey(&carn, &young, false));
+    }
+
+    #[test]
+    fn weight_blunts_blows() {
+        let m = |sp: usize| SPECIES[sp].mass;
+        assert_eq!(blow_share(m(TREX), m(DRYO)), 1.0);
+        assert!(blow_share(m(TRIC), m(TREX)) > 0.9 && blow_share(m(PARA), m(TREX)) < 0.75 && blow_share(m(PROTO), m(TREX)) <= 0.3);
     }
 }

@@ -219,10 +219,10 @@ sleep count briefly exceeded its size.
   temper shove, a rival rex's bite, or a blow in a fight to the death - gives it a chance to turn on
   the one that hit it and fight it to the death:
   - chance = ((Aggression - 1) / 9)^1.3 x odds^2, at most 95%, rolled for each blow.
-  - odds = (own fearsomeness x size x weight) / (the attacker's), up to 2. Weight is 3 for a grown
-    Ankylosaurus (armour and club) or Brachiosaurus (bulk), otherwise 1.
+  - odds = own might / the attacker's, up to 2 (might = fearsomeness x the cube root of body mass; see
+    "Fearsomeness by nature, and weight" below). The old x3 for armoured giants is gone: real mass covers it.
   - Aggression 5 against an equal: 35% a blow; Aggression 8: 70%; Aggression 2: 6%. Against a foe twice
-    its weight a quarter of that; against one half its weight, four times (up to 95%).
+    as mighty a quarter of that; against one half as mighty, four times (up to 95%).
   - It goes for its foe at full speed and strikes its full bite, butt or club (armour, the Velociraptor's
     edge on Psittacosaurus and the Psittacosaurus' poor beak against Velociraptor count as usual;
     Deinonychus and Utahraptor bites bleed). No floors: either can die. It ignores wounds, panic, hunger,
@@ -520,10 +520,10 @@ sleep count briefly exceeded its size.
   - Slot scatter is ±35 (most ±110).
   - Foraging plant-eaters pay 0.05 per unit for food far from the herd (was 0.03).
 - **Predators on predators** (never Troodon, never their own pack):
-  - At hunger < 20 (desperate): any predator no more fearsome than x1.1 itself and no more than 1.2x its
-    size.
-  - At hunger < 45: another species that is weak or smaller (< 0.85x) and less fearsome.
-  - At hunger < 40: its own species if weak and less fearsome.
+  - At hunger < 20 (desperate): any predator whose might is at most 1/0.9 of its own; a weakened one on the
+    same terms as any other quarry (see "Fearsomeness by nature, and weight").
+  - At hunger < 45: another species that is weak or smaller (< 0.85x) and less mighty.
+  - At hunger < 40: its own species if weak and less mighty.
 - **Commitment**:
   - A defender keeps standing until health < 35% or panic ≥ 70.
   - A fleeing animal keeps fleeing for at least 1 s.
@@ -575,8 +575,7 @@ sleep count briefly exceeded its size.
   x0.22, limp x0.6, lost limb x0.4; attack - minor x0.85, serious x0.6, broken leg x0.5, limp x0.8, lost
   limb x0.6, one eye x0.8, blind x0.45. To keep the hunters alive (raptors fell to 4 otherwise), wounds
   heal sooner: minor 40-90 s (was 60-150), serious 150-300 s (was 300-600).
-- **Fearsomeness falls with health**: (Hardiness + Strength) / 2, from the wounded stats, x (0.55 + 0.45
-  x health fraction). A weakened animal is an inviting target. Body size uses the stats it was born with,
+- **Fearsomeness falls with health**: worked out from the wounded stats, x (0.55 + 0.45 x health fraction). A weakened animal is an inviting target. Body size uses the stats it was born with,
   so wounds and age never make it look smaller.
 - **Deinonychus**: top speed 94 (original 82), bite 34 (original 26), packs split above 7 (original 6;
   9 starved them), breed above hunger 64, and even a pair goes for a Brachiosaurus cut off from its pod
@@ -620,7 +619,7 @@ sleep count briefly exceeded its size.
 
 ### Round 14: rex rivalry, egg thieves, water, waiting packs (asked for; all estimated)
 - **T. rex rivals.** Two grown males that meet (outside courtship) weigh up: resolve = Aggression +
-  3 x (own health fraction - rival's) + 0.3 x (own fearsomeness - rival's) +/- 1. At 6+ a rex attacks
+  3 x (own health fraction - rival's) + 0.75 x (own fearsomeness - rival's) +/- 1. At 6+ a rex attacks
   ("Fighting a rival"): bites at 55% of full strength with no holding back until the rival flees, dies or
   gets 700 away, and quits itself only below 35% - 4% per Aggression point of its health (Aggression 9+
   fights to the death). A rex that is attacked fights back or, if its resolve is low, flees far (35 s,
@@ -959,11 +958,12 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
 - Intelligence: chance to stalk from downwind = I/10 x 0.9. Stalking stealth cuts the prey's notice range
   by 4.5% per point. Flee routes avoid climbs, deep water and the sea and seek cover (chance I/10).
   Grazers prefer healthy patches.
-- Aggression: chase persistence 18 + 3 Ag s; Ag >= 8 hunters take on armoured adults; Ag >= 6 parents
+- Aggression: chase persistence 18 + 3 Ag s; bolder hunters accept worse odds; Ag >= 6 parents
   stand their ground at the nest. Faster temper, less wary.
 - Alertness: sight x (0.75 + 0.05 Al); herd-scent tracking range x (0.7 + 0.06 Al).
-- Fearsomeness = (Hardiness + Strength)/2. Hunters score prey -30 x F x (1.3 - 0.1 Ag); prey keep
-  further from fearsome predators. Drawn x(0.85 + 0.03 F) bigger, which is cosmetic only.
+- Fearsomeness F = the kind's own x (0.75 + 0.045 x (Hardiness + Strength)/2) x (0.6 + 0.4 growth) x health
+  factor. Hunters score prey -165 x (its might / their side's, up to 2) x (1.3 - 0.1 Ag); prey keep
+  further from fearsome predators. Drawn x(0.85 + 0.015 x (Hardiness + Strength)) bigger, which is cosmetic only.
 - Looks: hue +/-0.12, brightness 0.78-1.22, pattern (plain, stripes, spots, saddle), tail, head, neck
   and crest proportions, spine spikes. 70% inherited from the parents.
 
@@ -979,7 +979,7 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
 - Temper rises (0.08 + 0.05 Ag) x (0.6 + temperament) per second while an intruder is inside without a
   reason. It's faster for other species (x1.4), if the intruder is approaching (x1.3) and rex-on-rex (x2);
   shared water or carcass x0.3. It falls 0.5/s otherwise. Hungry or thirsty animals ignore it.
-- At temper 5: roar and charge, unless the intruder is 1.3x more fearsome and Ag < 6 (then back off). A
+- At temper 5: roar and charge, unless the intruder's side is mightier than its own x (0.93 + 0.067 Ag) (then back off). A
   shove deals 25% of a bite but never takes the victim below 25% health. The victim flees, or retaliates
   if its Aggression beats the shover's by a random 0-3.
 - Steering: predators keep 450 apart, rexes 1300 (unless mating). Rexes skip herds another rex is
@@ -1007,8 +1007,8 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
   x2, a T. rex about x1.7, Baryonyx and Ankylosaurus barely above 1, small species 1. Brachiosaurus
   eat foliage at 7 x that factor per second, and tree foliage regrows 0.08/s.
 - **Fight or flight**: courage = Aggression/10 x (0.5 + odds) + 0.03 x herd size (up to 8) + 0.5
-  (armoured or giant adults, or a parent with Aggression 6+ on a nest). odds = (own fearsomeness x
-  radius) / (predator's fearsomeness x radius x sqrt(pack size)). Courage < 1: flee. Otherwise stand
+  (armoured or giant adults, or a parent with Aggression 6+ on a nest). odds = own might /
+  (predator's might x sqrt(pack size)), up to 2.5. Courage < 1: flee. Otherwise stand
   ground and close ranks. With Aggression 8+ and odds > 0.8, charge and strike the predator for 30% of
   a bite every 1.5 s, which never takes it below 30% health. A hurt predator (< 45% health, Aggression
   < 7) facing defenders breaks off for 15 s.
@@ -1772,7 +1772,8 @@ backs off for the first 2 s at 18% of its top speed (`backing_off`, `BACK_AWAY_F
 lunges as before the moment a hunter coming for it is in reach, backing off or not. While standing its ground its
 body keeps facing the threat instead of turning to the way it moves.
 
-**T. rex is the apex predator.** Before this, the commonest death of a T. rex was the prey it tackled (3,100 of
+**T. rex is the apex predator.** (The three rules below were replaced on 22 Dec 2026 by fearsomeness and weight:
+see the next section.) Before this, the commonest death of a T. rex was the prey it tackled (3,100 of
 about 6,800 deaths on the 16 wave 3 islands: Triceratops 1,316, Stegosaurus 789, Ankylosaurus 774), and
 Deinosuchus (468), Brachiosaurus and even Carnotaurus (71) killed grown rexes. Now:
 - nothing hunts a grown (70%+) T. rex: no hunter counts one as prey, the croc and hungry hunters included
@@ -1792,6 +1793,88 @@ Carnotaurus 15 (8-24), Parasaurolophus 81 (10-203), Triceratops 31, Psittacosaur
 **A rounder Stegosaurus.** Jon's Stegosaurus torso read as a block. It is now drawn as a strip of slices
 (`draw_torso_rounded`) whose width eases from full over the middle of the back to 74% at the shoulders and 80% at
 the hips, alive and as a carcass. The art itself is unchanged.
+
+### Fearsomeness by nature, and weight (Jon, 22 Dec 2026; all estimated)
+Jon's rule: animals give precedence to T. rex, and to each other, purely by how intimidating each is by nature
+and how much it weighs, never because a rule names a species. Before this, fearsomeness was only an animal's own
+Hardiness and Strength, so a tough Dryosaurus outranked an average T. rex, and the rex needed exceptions. Those are
+gone (nothing may hunt a grown rex; `REX_HIDE`; Carnotaurus gives way to it), and so are the species lists of who
+fears whom and the x3 fight weight of armoured giants.
+
+- **Fearsomeness** = the kind's own (1-10, `SpeciesDef::fearsome`) x (0.75 + 0.045 x (Hardiness + Strength)/2)
+  x (0.6 + 0.4 x growth) x (0.55 + 0.45 x health fraction).
+- **Mass** = the kind's adult mass (`SpeciesDef::mass`, rounded estimates) x size cubed.
+- **Might** = fearsomeness x cube root of mass (kg). A raptor pack counts its members: x sqrt(pack size).
+
+| Average adult | Fearsomeness | Mass (kg) | Might |
+|---|---|---|---|
+| Tyrannosaurus rex | 9 | 8,000 | 180 |
+| Triceratops | 7.5 | 7,000 | 143 |
+| Deinosuchus | 8 | 5,000 | 137 |
+| Brachiosaurus | 4 | 35,000 | 131 |
+| Ankylosaurus | 7 | 5,000 | 119 |
+| Stegosaurus | 6.5 | 5,000 | 111 |
+| Baryonyx | 6.5 | 1,700 | 77 |
+| Carnotaurus | 6.5 | 1,500 | 74 |
+| Parasaurolophus | 3.5 | 2,600 | 48 |
+| Utahraptor | 6.5 | 350 | 46 |
+| Pachycephalosaurus | 4.5 | 450 | 34 |
+| Deinonychus | 5 | 75 | 21 |
+| Protoceratops | 3.5 | 85 | 15 |
+| Struthiomimus | 2.5 | 150 | 13 |
+| Troodon | 3 | 50 | 11 |
+| Velociraptor | 4 | 15 | 10 |
+| Oviraptor | 3 | 33 | 10 |
+| Dryosaurus | 2 | 80 | 9 |
+| Psittacosaurus | 1.8 | 20 | 5 |
+
+What might decides, for every animal:
+- **Hunting**: on top of its tastes (the prey lists stay), a hunter attacks only at odds (its side's might / the
+  quarry's) of at least (1.05 - 0.07 Aggression) x (0.6 + 0.4 x hunger / 60, up to 1): 0.67 for an average fed
+  hunter, 0.4 for a starving one. This replaces "Aggression 8+ packs take on armoured adults".
+- **Hunter on hunter**: as before (desperate, weak, smaller), but by might. A crippled one is judged at the usual
+  odds, so a starving Carnotaurus leaves a healthy rex alone and may try a dying one.
+- **Keeping clear**: a hunter keeps clear of one whose side is over 1.5x as mighty as its own (all hunters look out
+  now, not just raptors and Carnotaurus); a plant- or egg-eater minds one over 0.65 of its own might, or any after it.
+- **Giving way** at a carcass (any species, not just its own) and in squabbles: when the other side's might is over
+  its own x (0.93 + 0.067 Aggression).
+- **Fight or flight, and fights to the death**: odds are the ratio of might.
+- **Bulk against blows** (`blow_share`): a counter-blow, defender's lunge, mobbing blow, shove or blow in a fight to
+  the death lands at the cube root of (striker's mass / struck one's), 0.3 to 1. Triceratops on a rex 96%,
+  Parasaurolophus 69%, Protoceratops 30%. A hunter's bite on its prey isn't blunted.
+
+`cargo test --release might` checks the ranking, that a hurt or young rex loses its standing, and the blows.
+
+**Test**: 8 islands x 400 days (seeds 1-8) against the previous version. Mean of the last 200 days (island range),
+and newcomers from the sea:
+
+| Species | Before | Now | Arrivals before / now |
+|---|---|---|---|
+| Dryosaurus | 62.3 (10-116) | 44.2 (12-94) | 40 / 75 |
+| Parasaurolophus | 147.7 (72-212) | 98.5 (24-204) | 0 / 0 |
+| Ankylosaurus | 13.4 (8-19) | 20.5 (9-54) | 101 / 76 |
+| Brachiosaurus | 60.7 (10-76) | 65.7 (40-108) | 10 / 0 |
+| Oviraptor | 30.5 (10-57) | 24.1 (13-41) | 43 / 63 |
+| Deinonychus | 17.8 (11-57) | 69.4 (41-101) | 229 / 0 |
+| Baryonyx | 38.7 (14-76) | 28.2 (13-42) | 10 / 0 |
+| Tyrannosaurus rex | 22.8 (8-45) | 29.7 (15-67) | 93 / 41 |
+| Utahraptor | 50.3 (15-98) | 19.4 (9-50) | 20 / 122 |
+| Troodon | 45.5 (27-70) | 22.2 (11-47) | 10 / 41 |
+| Velociraptor | 33.8 (10-84) | 23.4 (8-54) | 66 / 124 |
+| Psittacosaurus | 69.9 (25-135) | 66.2 (11-164) | 32 / 91 |
+| Triceratops | 46.3 (9-107) | 47.8 (14-110) | 32 / 10 |
+| Protoceratops | 106.0 (10-188) | 71.3 (18-120) | 20 / 20 |
+| Struthiomimus | 75.8 (17-189) | 184.2 (36-334) | 20 / 0 |
+| Deinosuchus | 12.1 (9-18) | 11.3 (8-13) | 122 / 211 |
+| Stegosaurus | 36.7 (14-101) | 26.4 (7-83) | 43 / 116 |
+| Pachycephalosaurus | 43.1 (11-69) | 29.8 (13-52) | 71 / 103 |
+| Carnotaurus | 17.8 (10-26) | 17.6 (13-22) | 103 / 91 |
+
+- T. rex killed by the big plant-eaters (Triceratops, Ankylosaurus, Stegosaurus, Brachiosaurus): 308 to 113. By
+  Carnotaurus 3 and 3, by Utahraptor 13 to 0, by Deinosuchus 80 to 88 (its nearest rival in might among hunters).
+- Deinonychus rose most: packs no longer throw themselves at Brachiosaurus unless bold or starving, and live largely
+  on Struthiomimus, which rose too. Utahraptor fell and needed more help from the sea.
+- Shorter and fewer runs than the 16 x 1,000 days of the wave tests; ranges are wide, so small shifts are noise.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.

@@ -2283,9 +2283,9 @@ pub fn draw_tooltip(title: &str, body: &str) {
 
 /// What each stat does for this particular creature, with its current numbers.
 pub fn stat_tip(c: &Creature, k: usize) -> String {
-    // index 6 is fearsomeness, which is worked out from hardiness and strength (not stored)
-    let (born, now) = if k < 6 { (c.stats[k], c.stat(k)) } else { ((c.stats[HARD] + c.stats[STR]) * 0.5, c.fear()) };
-    let aged_v = if k < 6 { c.aged_stat(k) } else { (c.aged_stat(HARD) + c.aged_stat(STR)) * 0.5 };
+    // index 6 is fearsomeness, which is worked out from its kind, hardiness, strength and growth (not stored)
+    let (born, now) = if k < 6 { (c.stats[k], c.stat(k)) } else { (c.fear_born(), c.fear()) };
+    let aged_v = if k < 6 { c.aged_stat(k) } else { c.fear_aged() };
     let mut aged = if c.decline() > 0.05 { format!("\nAge has cost it {:.1} point(s) (born {:.0}).", born - aged_v, born) } else { String::new() };
     if aged_v - now > 0.05 {
         aged += &format!("\nWounds and weakness cost it {:.1} more right now (shown in red): {}.", aged_v - now, if c.injury_text().is_empty() { "low health".to_string() } else { c.injury_text() });
@@ -2293,11 +2293,11 @@ pub fn stat_tip(c: &Creature, k: usize) -> String {
     let s = now;
     let body = match k {
         HARD => format!(
-            "Toughness. Max health x{:.2} ({:.0} HP). Slows the loss of stats in old age and lengthens life. Half of fearsomeness. Creatures washed ashore are always hardy (6-10).",
+            "Toughness. Max health x{:.2} ({:.0} HP). Slows the loss of stats in old age and lengthens life. Adds to fearsomeness. Creatures washed ashore are always hardy (6-10).",
             0.7 + 0.06 * s,
             c.max_health()
         ),
-        STR => format!("Bite and shove damage x{:.2} (bite {:.0}). Strong prey hit back harder. Half of fearsomeness.", 0.6 + 0.08 * s, c.damage()),
+        STR => format!("Bite and shove damage x{:.2} (bite {:.0}). Strong prey hit back harder. Adds to fearsomeness.", 0.6 + 0.08 * s, c.damage()),
         AGI => format!("Top speed x{:.2} ({:.0} at full sprint on level ground).", 0.8 + 0.04 * s, c.def().max_speed * c.speed_mult()),
         INT => format!(
             "Smart choices. {:.0}% chance to stalk prey from downwind, out of sight; picks escape routes that avoid climbs, deep water and the sea and head for cover; prefers healthy grazing.",
@@ -2309,8 +2309,11 @@ pub fn stat_tip(c: &Creature, k: usize) -> String {
         ),
         ALE => format!("Sight range {:.0} (x{:.2}); notices stalkers sooner; scent tracking range x{:.2}.", c.vision(), 0.75 + 0.05 * s, 0.7 + 0.06 * s),
         _ => format!(
-            "(Hardiness + Strength) / 2, falling with health (to 55% near death) = {:.1}. Hunters avoid fearsome prey and pick on weakened ones (even of their own kind, when hungry); prey keep further away from fearsome predators; counts toward standing ground. Creatures born fearsome also look bigger (looks only; wounds never shrink them).",
-            c.fear()
+            "How intimidating it is: {:.1} for its kind by nature (T. rex 9, Psittacosaurus 1.8), up to 20% more or less for its own Hardiness and Strength, less while young or hurt (to 55% near death) = {:.1}. With its weight ({} kg) it makes its might, {:.0}: what others go by when they choose whether to hunt it, stand up to it, or give way at a carcass. Heavy animals also shrug off part of a lighter one's blows.",
+            c.def().fearsome,
+            c.fear(),
+            if c.mass() < 10.0 { format!("{:.1}", c.mass()) } else { format!("{:.0}", c.mass()) },
+            c.might()
         ),
     };
     format!("{}{}", body, aged)
@@ -2327,9 +2330,9 @@ fn stat_bar(x: f32, y: f32, label: &str, base: f32, aged: f32, eff: f32, col: Co
     let bx = x + 92.0;
     let w = 120.0;
     draw_rectangle(bx, y + 1.0, w, 8.0, Color::new(1.0, 1.0, 1.0, 0.08));
-    draw_rectangle(bx, y + 1.0, w * base / 10.0, 8.0, Color::new(0.5, 0.35, 0.3, 0.8)); // lost to age
-    draw_rectangle(bx, y + 1.0, w * aged / 10.0, 8.0, Color::new(0.85, 0.15, 0.12, 0.9)); // lost to wounds
-    draw_rectangle(bx, y + 1.0, w * eff / 10.0, 8.0, col);
+    draw_rectangle(bx, y + 1.0, w * (base / 10.0).min(1.0), 8.0, Color::new(0.5, 0.35, 0.3, 0.8)); // lost to age
+    draw_rectangle(bx, y + 1.0, w * (aged / 10.0).min(1.0), 8.0, Color::new(0.85, 0.15, 0.12, 0.9)); // lost to wounds
+    draw_rectangle(bx, y + 1.0, w * (eff / 10.0).min(1.0), 8.0, col);
     let wounded = aged - eff > 0.05;
     let v = if (base - eff).abs() > 0.05 { format!("{:.1} ({:.0})", eff, base) } else { format!("{:.0}", base) };
     text(&v, bx + w + 6.0, y + 9.0, 15.0, if wounded { Color::new(1.0, 0.5, 0.45, 1.0) } else { Color::new(0.9, 0.9, 0.85, 1.0) });
@@ -2844,8 +2847,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             }
             yy += 15.0;
         }
-        let base_fear = (c.stats[HARD] + c.stats[STR]) * 0.5;
-        let aged_fear = (c.aged_stat(HARD) + c.aged_stat(STR)) * 0.5;
+        let base_fear = c.fear_born();
+        let aged_fear = c.fear_aged();
         if stat_bar(px + 12.0, yy, "Fearsomeness", base_fear, aged_fear, c.fear(), Color::new(0.75, 0.3, 0.55, 1.0)) {
             tooltip = Some(("Fearsomeness".to_string(), stat_tip(c, 6)));
         }
@@ -2866,15 +2869,15 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         yy += 15.0;
         let herd = c.group.and_then(|g| world.groups.iter().find(|x| x.id == g)).map_or(1, |g| g.count);
         let brave = c.sp == ANKY || (c.sp == BRACH && c.growth() > 0.8) || (c.nest.is_some() && c.stat(AGG) >= 6.0);
-        let vs_rex = nerve(c, 5.5, SPECIES[TREX].base_radius * 0.94, 1, herd, brave);
-        let vs_pack = nerve(c, 5.5, SPECIES[DEINO].base_radius * 0.93, 4, herd, brave);
+        let vs_rex = nerve(c, typical_might(TREX), 1, herd, brave);
+        let vs_pack = nerve(c, typical_might(DEINO), 4, herd, brave);
         let row = Rect::new(px + 8.0, yy - 2.0, 262.0, 15.0);
         text(&format!("Nerve: {} vs T. rex, {} vs raptors", vs_rex.describe(), vs_pack.describe()), px + 12.0, yy + 9.0, 14.0, if hovered(row) { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
         if hovered(row) {
             tooltip = Some((
                 "Fight or flight".to_string(),
                 format!(
-                    "When a predator comes, each animal decides: courage = Aggression/10 x (0.5 + odds) + 0.03 per herd-mate (up to 8){}. Odds compare its own fearsomeness and size with the predator's (and the pack's size). Under 1 it flees with the herd; otherwise it stands its ground and closes ranks, and with Aggression 8+ it charges and strikes the predator. Here: Aggression {:.1}, herd of {}.",
+                    "When a predator comes, each animal decides: courage = Aggression/10 x (0.5 + odds) + 0.03 per herd-mate (up to 8){}. Odds compare its own might (fearsomeness and weight) with the predator's (and the pack's size). Under 1 it flees with the herd; otherwise it stands its ground and closes ranks, and with Aggression 8+ it charges and strikes the predator. Here: Aggression {:.1}, herd of {}.",
                     if brave { " + 0.5 (armoured, giant or guarding a nest)" } else { "" },
                     c.stat(AGG),
                     herd
@@ -3146,13 +3149,13 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
 /// General meaning of each stat column (for the window headers).
 fn generic_tip(k: usize) -> (&'static str, &'static str) {
     match k {
-        0 => ("Hardiness", "Toughness: more health (x0.76 at 1 to x1.30 at 10), slower decline in old age, longer life. Half of fearsomeness."),
-        1 => ("Strength", "Bite and shove damage (x0.68 at 1 to x1.40 at 10). Half of fearsomeness."),
+        0 => ("Hardiness", "Toughness: more health (x0.76 at 1 to x1.30 at 10), slower decline in old age, longer life. Adds to fearsomeness."),
+        1 => ("Strength", "Bite and shove damage (x0.68 at 1 to x1.40 at 10). Adds to fearsomeness."),
         2 => ("Agility", "Top speed (x0.84 at 1 to x1.20 at 10)."),
         3 => ("Intelligence", "Stalking from downwind and out of sight, smarter escape routes, better grazing choices."),
         4 => ("Aggression", "Bravery and persistence: fight or flight, longer chases, nest defence, attacking predators at 8+, temper."),
         5 => ("Alertness", "How far it sees (x0.80 at 1 to x1.25 at 10), how soon it spots stalkers, how far it tracks scent."),
-        _ => ("Fearsomeness", "(Hardiness + Strength) / 2: hunters avoid fearsome prey and prey keep clear of fearsome predators. Looks bigger (looks only)."),
+        _ => ("Fearsomeness", "How intimidating it is: its kind by nature, then its Hardiness and Strength; less while young or hurt. With its weight it decides who hunts, faces or gives way to whom."),
     }
 }
 
