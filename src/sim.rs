@@ -153,6 +153,9 @@ pub const SUBSIST_GAIN: f32 = 2.5;
 /// Velociraptor, living on the small game the big hunters leave, 1.3).
 pub const PREY_PER_HUNTER: f32 = 2.9;
 pub const PREY_PER_HUNTER_VELO: f32 = 2.7;
+/// How appetite falls with size for bodies under radius 14: (radius / 14)^this. The giants' 1.5 for all doubled the
+/// island to about 2,000 animals in 100 days, with four times the raptors; 0.6 added a third.
+pub const APPETITE_SMALL: f32 = 0.3;
 /// Plant-eaters browse efficiently: they crop this many times faster than before, and get this much more
 /// out of every mouthful (round 26).
 pub const HERB_BITE: f32 = 2.0;
@@ -1021,10 +1024,17 @@ impl Creature {
         };
         base * (0.6 + 0.08 * self.stat(STR)) * self.injury_attack()
     }
-    /// Bigger bodies need more food: (radius / 14)^1.5, never below 1.
+    /// Bigger bodies need more food: (radius / 14)^1.5. (Jon, 22 Dec 2026) Smaller ones need less, by the gentler
+    /// power APPETITE_SMALL; it used to stop at 1, so a Psittacosaurus ate as much as a Parasaurolophus.
     /// An adult Brachiosaurus needs about 2x, a T. rex about 1.7x its listed hunger burn.
     pub fn calorie_mult(&self) -> f32 {
-        (self.radius() / 14.0).powf(1.5).max(1.0)
+        let r = self.radius() / 14.0;
+        r.powf(if r < 1.0 { APPETITE_SMALL } else { 1.5 })
+    }
+    /// Thirst quenched by each unit of food: `food_water` of a day's drink for a day's food, whatever the
+    /// appetite (a small body eats less but still gets the same share of its water from it).
+    pub fn food_quench(&self) -> f32 {
+        food_water(self.sp) * self.def().thirst_burn / (self.def().hunger_burn * self.calorie_mult().min(1.0))
     }
     pub fn personal_space(&self) -> f32 {
         // (a sociable animal minds company less: up to 20% either way)
@@ -6518,7 +6528,7 @@ impl World {
                     // (conifers, the high browse, are a Brachiosaurus' staple: see species::digest_tree)
                     let gain = take * 0.9 * HERB_GAIN * digest_tree(c.sp, t.kind);
                     c.hunger = (c.hunger + gain).min(100.0);
-                    c.thirst = (c.thirst + gain * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
+                    c.thirst = (c.thirst + gain * c.food_quench()).min(100.0);
                     self.stats.food_eaten += take;
                     c.state = State::Grazing;
                     c.tx = c.x;
@@ -6658,7 +6668,7 @@ impl World {
                 c.hunger = (c.hunger + gain).min(100.0);
                 // (leaves, fruit and shellfish hold water: dry-country animals get much more of what
                 // they need from their food - see species::food_water)
-                c.thirst = (c.thirst + gain * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
+                c.thirst = (c.thirst + gain * c.food_quench()).min(100.0);
                 self.stats.food_eaten += take;
                 c.state = State::Grazing;
                 c.tx = c.x;
@@ -6872,8 +6882,7 @@ impl World {
                 let take = (4.0 * dt).min(self.carcasses[ci].meat);
                 self.carcasses[ci].meat -= take;
                 c.hunger = (c.hunger + take * 1.2).min(100.0);
-                let def = c.def();
-                c.thirst = (c.thirst + take * 1.2 * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
+                c.thirst = (c.thirst + take * 1.2 * c.food_quench()).min(100.0);
                 self.stats.food_eaten += take;
                 c.tx = c.x;
                 c.ty = c.y;
@@ -7236,7 +7245,7 @@ impl World {
                     let fill = if c.sp == VELO { 1.4 } else { 1.0 };
                     c.hunger = (c.hunger + take * fill).min(100.0);
                     // (meat holds water too: a dry-country hunter gets much of what it needs from it)
-                    c.thirst = (c.thirst + take * fill * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
+                    c.thirst = (c.thirst + take * fill * c.food_quench()).min(100.0);
                     self.stats.food_eaten += take;
                     c.tx = c.x;
                     c.ty = c.y;
@@ -8617,6 +8626,17 @@ mod might_tests {
         young.born = true;
         young.age = 0.0;
         assert!(young.might() < carn.might() && w.valid_prey(&carn, &young, false));
+    }
+
+    #[test]
+    fn appetite_follows_body_size() {
+        let mut w = World::new(1);
+        let a: Vec<f32> = (0..NSP).map(|sp| avg(&mut w, sp).calorie_mult()).collect();
+        assert!(a[PSIT] < a[DRYO] && a[DRYO] < a[STRU] && a[STRU] < a[PARA] && a[PARA] < a[TRIC] && a[TRIC] < a[BRACH]);
+        // food gives the same share of a day's water however small the eater
+        let c = avg(&mut w, VELO);
+        let share = c.food_quench() * c.def().hunger_burn * c.calorie_mult() / c.def().thirst_burn;
+        assert!((share - food_water(VELO)).abs() < 1e-4);
     }
 
     #[test]
