@@ -6981,8 +6981,10 @@ impl World {
             DEINO => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.65 || pack_hunt)),
             // Baryonyx: anything clearly smaller than itself that isn't a hunter
             BARY => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (small && o.sp != ANKY),
-            // Utahraptor: medium plant-eaters above all, smaller game, and young giants
-            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.6 || pack_hunt)) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
+            // Utahraptor: medium plant-eaters above all, smaller game, and young giants; a band takes on a
+            // grown giant only when it is in trouble - hurt, lamed or bogged down (at the Stikes Quarry,
+            // Utahraptor of all ages lie with an iguanodont mired in quicksand: Kirkland et al. 2016)
+            UTAH => matches!(o.sp, DRYO | PARA | OVI | TROO | PSIT | PROTO | STRU | PACH) || (matches!(o.sp, ANKY | BRACH | TRIC | STEG) && (o.growth() < 0.6 || (pack_hunt && self.in_trouble(o)))) || (o.sp == DEINO && o.growth() < 0.6 && c.hunger < 30.0),
             // Velociraptor: small, quick game - Dryosaurus, Psittacosaurus, Oviraptor and Troodon - and
             // the young of the bigger plant-eaters; a full pack will also try a Parasaurolophus
             // (wave 2: and Protoceratops, its old sparring partner from the Djadokhta dunes, and young
@@ -7036,6 +7038,11 @@ impl World {
         }
         // (no sparing of scarce species: hunters take prey however few of its kind are left)
         ok
+    }
+
+    /// An animal that can't put up its usual fight: badly hurt, lamed or bogged down in water.
+    fn in_trouble(&self, o: &Creature) -> bool {
+        o.health < o.max_health() * 0.6 || o.wound_serious > 0.0 || o.broken_leg > 0.0 || o.lost_limb || o.depth > 0.3
     }
 
     /// A Brachiosaurus with no other of its kind within 450: cut off from its pod.
@@ -7399,7 +7406,9 @@ impl World {
             // (wave 1) nothing in sight: a lone ambusher may lie in wait in cover by a drinking place, where
             // animals come with their heads down (T. rex, Utahraptor, Deinonychus on their own; Baryonyx
             // already wait in the water). It waits there a while (wander_t), then moves on.
-            let ambusher = matches!(c.sp, TREX | UTAH | DEINO) && !(is_pack && group.is_some() && pack_size >= 2);
+            // (a Utahraptor lies in wait band or no band: heavily built and strong in the leg, it was an
+            // ambusher rather than a runner - Kirkland et al. 1993, Paul 2016)
+            let ambusher = matches!(c.sp, TREX | UTAH | DEINO) && !(c.sp != UTAH && is_pack && group.is_some() && pack_size >= 2);
             if ambusher && c.hunger < 65.0 && c.state == State::LyingInWait && c.wander_t > 0.0 {
                 c.tx = c.x;
                 c.ty = c.y;
@@ -7775,6 +7784,12 @@ impl World {
                         counter *= 0.4;
                     }
                 }
+                // raptor prey restraint (Fowler et al. 2011): a raptor grips prey no heavier than itself in
+                // its feet and pins it down under its weight, so it can neither strike back nor break away
+                let pinned = pack_raptor(c.sp) && prey.mass() <= c.mass();
+                if pinned {
+                    counter = 0.0;
+                }
                 if counter > 0.0 {
                     // the heavier the hunter, the less of a lighter animal's blow tells on it
                     counter *= blow_share(prey.mass(), c.mass());
@@ -7815,7 +7830,11 @@ impl World {
                     p.bleed_t = p.bleed_t.max(6.5); // original: Deinonychus wounds bleed
                 } else if c.sp == UTAH {
                     p.bleed_t = p.bleed_t.max(5.0); // the great sickle claws open deep wounds
-                } else if c.sp == DSUC {
+                }
+                if pinned {
+                    p.fracture_t = p.fracture_t.max(2.5);
+                }
+                if c.sp == DSUC {
                     // (wave 2) held in the jaws: it can barely pull away for a few seconds
                     p.fracture_t = p.fracture_t.max(4.0);
                 }
@@ -8515,5 +8534,20 @@ mod might_tests {
         let m = |sp: usize| SPECIES[sp].mass;
         assert_eq!(blow_share(m(TREX), m(DRYO)), 1.0);
         assert!(blow_share(m(TRIC), m(TREX)) > 0.9 && blow_share(m(PARA), m(TREX)) < 0.75 && blow_share(m(PROTO), m(TREX)) <= 0.3);
+    }
+
+    #[test]
+    fn utahraptor_picks_its_fights() {
+        let mut w = World::new(1);
+        let mut utah = avg(&mut w, UTAH);
+        utah.stats[AGG] = 10.0;
+        utah.hunger = 5.0;
+        let mut tric = avg(&mut w, TRIC);
+        assert!(!w.valid_prey(&utah, &tric, true), "a healthy grown giant is left alone, however bold the band");
+        assert!(!w.in_trouble(&tric));
+        tric.broken_leg = 100.0;
+        assert!(w.in_trouble(&tric));
+        // the raptor grip holds prey no heavier than the raptor
+        assert!(SPECIES[STRU].mass <= SPECIES[UTAH].mass && SPECIES[PARA].mass > SPECIES[UTAH].mass);
     }
 }
