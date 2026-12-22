@@ -1226,9 +1226,11 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
 - I hides the whole interface for a clear view of the island (a reminder shows for 4 s); I again
   brings it back. O (or the Interface button in the top bar) opens a checklist to hide any of: the top
   bar, species census, creature panel, island events, buttons and overlays, minimap and the key help bar.
+  The island events (messages) and the minimap start hidden, and the phone view's species list starts
+  folded; a new island (F5) keeps whatever the person has chosen.
   The panels left move up when the top bar is hidden. Pop-up windows (H, L, G, J) still open as usual.
-- Test option: `ISLA_UI=menu` (the checklist), `ISLA_UI=none` (all hidden) or digits 0-6 to hide those
-  parts, with `--screenshot`.
+- Test option: `ISLA_UI=menu` (the checklist), `ISLA_UI=none` (all hidden), `ISLA_UI=all` (all shown) or
+  digits 0-6 to show all but those parts, with `--screenshot`.
 
 ### Psittacosaurus: harder to find, harder to catch (asked for by the person; estimated)
 Before this, about 80% of Psittacosaurus died to hunters, and T. rex - which caught about half of those it
@@ -2090,7 +2092,7 @@ forage, and the food-per-mouth and prey-per-hunter breeding checks.
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
-Click a census row to jump to that species. Click the minimap to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
+Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.

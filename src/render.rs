@@ -345,6 +345,8 @@ pub struct View {
 
 pub const UI_PARTS: usize = 7;
 pub const UI_PART_NAMES: [&str; UI_PARTS] = ["Top bar", "Species census", "Creature panel", "Island events", "Buttons and overlays", "Minimap", "Key help bar"];
+/// The parts hidden until the person turns them on (O): the island events (messages) and the minimap.
+pub const UI_HIDDEN_AT_START: [bool; UI_PARTS] = [false, false, false, true, false, true, false];
 
 impl View {
     /// Whether part `k` of the interface is showing.
@@ -2746,7 +2748,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     // and left of that, the switch to the phone view
     if button(Rect::new(ub.x - 112.0, 5.0, 104.0, 24.0), "Phone view", click, &mut out) {
         view.phone = true;
-        view.phone_list = true;
+        view.phone_list = false;
         view.ui_menu = false;
         view.window = Window::None;
     }
