@@ -111,19 +111,21 @@ pub struct SpeciesDef {
 /// Life is stretched so an average lifespan is about one real hour at x1 speed
 /// (original mean lifespan 1490 s x 2.4 = 3576 s). Growth and breeding ages scale with it.
 pub const LIFE_SCALE: f32 = 2.4;
-/// Lives (and breeding years) half as long again as that, at the person's request: about 1.5 real hours.
-/// Growing up takes as long as before.
-pub const LIFESPAN_BOOST: f32 = 1.5;
+/// Lives (and breeding years) three times as long as that: about 3 real hours, or six of the island's days. (It was
+/// half as long again; doubled with the 30-minute day, 22 Dec 2026, so that a life spans several days and seasons.)
+pub const LIFESPAN_BOOST: f32 = 3.0;
+/// Growing up is stretched further, so that most young spend at least one night beside their parents.
+pub const CHILDHOOD: f32 = 3.5;
 
 impl SpeciesDef {
     pub fn lifespan_s(&self) -> f32 {
         self.lifespan * LIFE_SCALE * LIFESPAN_BOOST
     }
     pub fn growth_s(&self) -> f32 {
-        self.growth_time * LIFE_SCALE
+        self.growth_time * LIFE_SCALE * CHILDHOOD
     }
     pub fn breed_min_s(&self) -> f32 {
-        self.breed_min_age * LIFE_SCALE
+        self.breed_min_age * LIFE_SCALE * CHILDHOOD
     }
     pub fn breed_max_s(&self) -> f32 {
         self.breed_max_age * LIFE_SCALE * LIFESPAN_BOOST
@@ -145,7 +147,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 8.0, max_speed: 66.0, max_health: 54.0, mass: 80.0, fearsome: 2.0, hunger_burn: 0.28, thirst_burn: 0.25,
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
-        mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
+        mating_call_range: 4600.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains],
         // (a clutch is 2 eggs plus up to 3 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 2, body: Body::Dryosaurus,
     },
@@ -155,7 +157,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 13.5, max_speed: 54.0, max_health: 136.0, mass: 2600.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.22,
         move_cost_mult: 0.34, vision: 250.0, initial_count: 48,
         growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
-        mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[River, Coast, Plains],
+        mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[River, Coast, Plains],
         // (a clutch is 2 eggs plus up to 2 more when food is plentiful: see clutch_extra)
         solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 2, body: Body::Parasaurolophus,
     },
@@ -166,7 +168,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 14.5, max_speed: 39.0, max_health: 420.0, mass: 5000.0, fearsome: 7.0, hunger_burn: 0.10, thirst_burn: 0.10,
         move_cost_mult: 0.20, vision: 230.0, initial_count: 24,
         growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1350.0, lifespan: 1650.0,
-        mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Highlands, Plains],
+        mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Highlands, Plains],
         solitary: true, territorial_radius: 145.0, temperament: 0.55, clutch_size: 2, body: Body::Ankylosaurus,
     },
     SpeciesDef {
@@ -175,7 +177,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 24.0, max_speed: 30.0, max_health: 560.0, mass: 35000.0, fearsome: 4.0, hunger_burn: 0.16, thirst_burn: 0.15,
         move_cost_mult: 0.26, vision: 310.0, initial_count: 16,
         growth_time: 165.0, breed_min_age: 165.0, breed_max_age: 1650.0, lifespan: 2050.0,
-        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Highlands, Plains],
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, Highlands, Plains],
         solitary: false, territorial_radius: 96.0, temperament: 0.15, clutch_size: 2, body: Body::Brachiosaurus,
     },
     SpeciesDef {
@@ -185,8 +187,8 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 7.5, max_speed: 112.0, max_health: 88.0, mass: 33.0, fearsome: 3.0, hunger_burn: 0.39, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
-        mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands, Coast],
-        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 2, body: Body::Oviraptor,
+        mating_call_range: 10500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
+        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 3, body: Body::Oviraptor,
     },
     SpeciesDef {
         id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
@@ -194,7 +196,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 10.0, max_speed: 94.0, max_health: 112.0, mass: 75.0, fearsome: 5.0, hunger_burn: 0.15, thirst_burn: 0.17,
         move_cost_mult: 0.30, vision: 390.0, initial_count: 24,
         growth_time: 110.0, breed_min_age: 110.0, breed_max_age: 1080.0, lifespan: 1320.0,
-        mating_call_range: 9200.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Jungle, Plains],
+        mating_call_range: 9200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, Plains],
         solitary: false, territorial_radius: 68.0, temperament: 0.36, clutch_size: 2, body: Body::Deinonychus,
     },
     SpeciesDef {
@@ -203,7 +205,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 15.0, max_speed: 60.0, max_health: 245.0, mass: 1700.0, fearsome: 6.5, hunger_burn: 0.09, thirst_burn: 0.08,
         move_cost_mult: 0.20, vision: 360.0, initial_count: 16,
         growth_time: 130.0, breed_min_age: 130.0, breed_max_age: 1320.0, lifespan: 1620.0,
-        mating_call_range: 12500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River, Coast],
+        mating_call_range: 12500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[River, Coast],
         solitary: true, territorial_radius: 195.0, temperament: 0.62, clutch_size: 2, body: Body::Baryonyx,
     },
     SpeciesDef {
@@ -213,7 +215,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 21.0, max_speed: 71.0, max_health: 640.0, mass: 8000.0, fearsome: 9.0, hunger_burn: 0.075, thirst_burn: 0.095,
         move_cost_mult: 0.20, vision: 470.0, initial_count: 12,
         growth_time: 155.0, breed_min_age: 155.0, breed_max_age: 1550.0, lifespan: 1900.0,
-        mating_call_range: 14500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, River, Jungle],
+        mating_call_range: 14500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, River, Jungle],
         solitary: true, territorial_radius: 280.0, temperament: 0.68, clutch_size: 2, body: Body::Trex,
     },
     // ---- added at the person's request (all values estimated, not from the original)
@@ -223,7 +225,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 13.0, max_speed: 78.0, max_health: 230.0, mass: 350.0, fearsome: 6.5, hunger_burn: 0.12, thirst_burn: 0.14,
         move_cost_mult: 0.28, vision: 400.0, initial_count: 12,
         growth_time: 125.0, breed_min_age: 125.0, breed_max_age: 1200.0, lifespan: 1450.0,
-        mating_call_range: 10000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Jungle, River],
+        mating_call_range: 10000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Jungle, River],
         solitary: false, territorial_radius: 90.0, temperament: 0.52, clutch_size: 2, body: Body::Utahraptor,
     },
     SpeciesDef {
@@ -232,7 +234,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 6.5, max_speed: 84.0, max_health: 62.0, mass: 50.0, fearsome: 3.0, hunger_burn: 0.12, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 430.0, initial_count: 18,
         growth_time: 80.0, breed_min_age: 80.0, breed_max_age: 820.0, lifespan: 1000.0,
-        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains, Highlands],
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, Plains, Highlands],
         solitary: true, territorial_radius: 130.0, temperament: 0.18, clutch_size: 2, body: Body::Troodon,
     },
     // the smallest, fastest and most tightly knit pack hunter: quick enough to run down Oviraptor and
@@ -243,7 +245,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 6.0, max_speed: 122.0, max_health: 48.0, mass: 15.0, fearsome: 4.0, hunger_burn: 0.115, thirst_burn: 0.13,
         move_cost_mult: 0.24, vision: 400.0, initial_count: 20,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 920.0,
-        mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands],
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands],
         solitary: false, territorial_radius: 50.0, temperament: 0.32, clutch_size: 2, body: Body::Velociraptor,
     },
     // an abundant, fast-breeding troop browser of the jungle floor and river banks: hides by freezing in
@@ -267,7 +269,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.22, vision: 240.0, initial_count: 24,
         growth_time: 190.0, breed_min_age: 190.0, breed_max_age: 1450.0, lifespan: 1800.0,
         // (one breeding season: a slow-living giant)
-        mating_call_range: 9000.0, breed_seasons: &[Bloom], preferred: &[Plains],
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Plains],
         solitary: false, territorial_radius: 90.0, temperament: 0.5, clutch_size: 2, body: Body::Triceratops,
     },
     // a sheep-sized horned browser of coastal dunes and dry scrub (the Djadokhta beds, beside Velociraptor
@@ -278,7 +280,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 9.0, max_speed: 50.0, max_health: 96.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
         move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
-        mating_call_range: 5000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Coast, Plains, Highlands],
+        mating_call_range: 5000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Coast, Plains, Highlands],
         solitary: false, territorial_radius: 40.0, temperament: 0.45, clutch_size: 3, body: Body::Protoceratops,
     },
     // the ostrich-mimic: the fastest runner on the island, in loose flocks on the open plains; fruit,
@@ -289,7 +291,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 9.0, max_speed: 126.0, max_health: 72.0, mass: 150.0, fearsome: 2.5, hunger_burn: 0.32, thirst_burn: 0.16,
         move_cost_mult: 0.22, vision: 400.0, initial_count: 24,
         growth_time: 75.0, breed_min_age: 75.0, breed_max_age: 700.0, lifespan: 860.0,
-        mating_call_range: 8000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
+        mating_call_range: 8000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains],
         solitary: false, territorial_radius: 50.0, temperament: 0.15, clutch_size: 2, body: Body::Struthiomimus,
     },
     // the giant crocodylian: lies half-submerged in rivers and lakes and takes animals that come to drink;
@@ -300,7 +302,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 19.0, max_speed: 50.0, max_health: 600.0, mass: 5000.0, fearsome: 8.0, hunger_burn: 0.05, thirst_burn: 0.04,
         move_cost_mult: 0.16, vision: 340.0, initial_count: 12,
         growth_time: 170.0, breed_min_age: 170.0, breed_max_age: 1700.0, lifespan: 2100.0,
-        mating_call_range: 14000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
+        mating_call_range: 14000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[River],
         solitary: true, territorial_radius: 220.0, temperament: 0.35, clutch_size: 3, body: Body::Deinosuchus,
     },
     // ---- wave 3 of the next update (docs/NEXT_UPDATE_PLAN.md; all values estimated)
@@ -313,7 +315,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.22, vision: 230.0, initial_count: 14,
         growth_time: 175.0, breed_min_age: 175.0, breed_max_age: 1400.0, lifespan: 1700.0,
         // (one breeding season, as Triceratops: a slow-living giant)
-        mating_call_range: 9000.0, breed_seasons: &[Bloom], preferred: &[Jungle, Plains],
+        mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Jungle, Plains],
         solitary: false, territorial_radius: 85.0, temperament: 0.5, clutch_size: 2, body: Body::Stegosaurus,
     },
     // the dome-headed forager of the uplands: tough highland plants, seeds and fruit, and the insects and
@@ -324,7 +326,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 11.0, max_speed: 58.0, max_health: 115.0, mass: 450.0, fearsome: 4.5, hunger_burn: 0.22, thirst_burn: 0.15,
         move_cost_mult: 0.28, vision: 290.0, initial_count: 16,
         growth_time: 95.0, breed_min_age: 95.0, breed_max_age: 900.0, lifespan: 1100.0,
-        mating_call_range: 6000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Highlands, Plains],
+        mating_call_range: 6000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Highlands, Plains],
         solitary: false, territorial_radius: 60.0, temperament: 0.4, clutch_size: 2, body: Body::Pachycephalosaurus,
     },
     // the horned abelisaur: a long-legged sprinter that runs down mid-sized prey on open ground, alone;
@@ -335,7 +337,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         base_radius: 15.5, max_speed: 96.0, max_health: 290.0, mass: 1500.0, fearsome: 6.5, hunger_burn: 0.10, thirst_burn: 0.12,
         move_cost_mult: 0.24, vision: 440.0, initial_count: 12,
         growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1300.0, lifespan: 1600.0,
-        mating_call_range: 12000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
+        mating_call_range: 12000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
         solitary: true, territorial_radius: 240.0, temperament: 0.5, clutch_size: 2, body: Body::Carnotaurus,
     },
 ];

@@ -1,4 +1,4 @@
-// The island's recorded past, for the History window (J): head counts per species once per in-game day,
+// The island's recorded past, for the History window (J): head counts per species once an hour of the island's clock,
 // births and deaths between those samples, and running tallies of how and when animals died and who
 // killed whom.
 //
@@ -23,7 +23,7 @@ pub fn cause_index(cause: &str) -> usize {
     CAUSES.iter().position(|&c| c == cause).unwrap_or(NCAUSE - 1)
 }
 
-/// One sample: head counts on `day`, and births and deaths since the previous sample.
+/// One sample: head counts at `day` (since 22 Dec 2026 an hour count: 24 at the start of day 1), and births and deaths since the previous sample.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct DayPoint {
     pub day: u32,
@@ -44,7 +44,7 @@ pub struct Event {
 pub struct History {
     pub started: bool,
     pub start_day: u32,
-    /// Days per sample (1, then 2, 4, ... as a long history is compacted).
+    /// Hours per sample (1, then 2, 4, ... as a long history is compacted).
     pub span: u32,
     pub points: Vec<DayPoint>,
     /// Births and deaths since the last sample.
@@ -103,8 +103,8 @@ impl History {
         self.kills[killer][victim] += 1;
     }
 
-    /// A new day has begun: take the day's sample.
-    pub fn new_day(&mut self, day: u32, counts: [u32; NSP]) {
+    /// A new hour of the island's clock has begun: take its sample.
+    pub fn new_hour(&mut self, day: u32, counts: [u32; NSP]) {
         if !self.started {
             self.begin(day, counts);
             return;

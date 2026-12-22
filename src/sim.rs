@@ -15,22 +15,33 @@ use bonds::{learn, learn_blow, Tie, Ties};
 #[path = "temper.rs"]
 pub mod temper;
 use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
+#[path = "sleep.rs"]
+pub mod sleep;
 
 pub const DT: f32 = 0.25; // original fast-forward step
-pub const DAY_SECONDS: f32 = 45.0; // original: totalSeconds = days * 45
+/// A day of the island's clock (Jon, 22 Dec 2026): 20 minutes of daylight and 10 of night (it was 45 s).
+pub const DAY_SECONDS: f32 = 1800.0;
+/// The island's slow upkeep runs on this beat, which was the length of a day until 22 Dec 2026: memories fading,
+/// carcasses rotting, small game and rain ponds coming and going. So all of those keep their pace in real time.
+pub const BEAT: f32 = 45.0;
 pub const STEPS_PER_CHUNK: usize = 75; // original fast-forward chunk
-pub const CARCASS_DAYS: f32 = 3.0; // a carcass lasts at most this many in-game days (one season)
-pub const SEASON_DAYS: u32 = 3; // original getCurrentSeason (L642-646): (day % 12) / 3
+pub const CARCASS_BEATS: f32 = 3.0; // a carcass lasts at most this many beats (2 min 15 s)
+/// A season lasts 10 minutes (8 hours of the clock), so the year's four take a day and a third. Tried at a whole
+/// day and at half a day, the season when nothing breeds was so long a part of a life that every kind boomed and
+/// crashed together.
+pub const SEASON_SECS: f32 = 600.0;
+/// Plants grow at this share of their daytime pace in full night.
+pub const NIGHT_GROWTH: f32 = 0.4;
 /// Uphill: speed divided by (1 + UPHILL_SLOW * grade). Requested by the person.
 pub const UPHILL_SLOW: f32 = 3.0;
 pub const DOWNHILL_BOOST: f32 = 0.6;
 /// Uphill: movement hunger cost times (1 + UPHILL_HUNGER * grade). Requested by the person.
 pub const UPHILL_HUNGER: f32 = 8.0;
 pub const TRAIL_LEN: usize = 14;
-/// Breeding cooldowns stretched with the longer lives.
+/// Breeding cooldowns stretched with the longer lives (and doubled when lives were, 22 Dec 2026).
 /// Original mateCooldown (L1931, L2003): mother 46 s, father 44 s, stretched.
-pub const MOTHER_COOLDOWN: f32 = 46.0 * LIFE_SCALE;
-pub const FATHER_COOLDOWN: f32 = 44.0 * LIFE_SCALE;
+pub const MOTHER_COOLDOWN: f32 = 92.0 * LIFE_SCALE;
+pub const FATHER_COOLDOWN: f32 = 88.0 * LIFE_SCALE;
 /// How much a sneaking hunter shrinks the distance at which prey notices it: Agility 1 x0.52,
 /// 5 x0.38, 10 x0.2; holding stock-still x0.75 on top; a big body is harder to hide (T. rex x1.25,
 /// Velociraptor x0.86).
@@ -197,6 +208,8 @@ pub const FISH: u8 = 10;
 /// Ground-plant regrowth per second (x season x weather x vigour). No population caps exist, so this
 /// sets how many plant-eaters the island can feed.
 pub const PLANT_REGROW: f32 = 0.06;
+/// Plants grow in turns: each is seen to once in this many steps.
+const GROW_TURNS: usize = 4;
 pub const CRAB: u8 = 11;
 
 // ------------------------------------------------------------------ stats
@@ -327,6 +340,10 @@ pub enum State {
     RaidingNest,
     LyingInWait,
     Sleeping,
+    /// Walking to the place it has picked to sleep in.
+    SeekingShelter,
+    /// Woken in the night, and looking round before it settles again.
+    Roused,
     Sentry,
     SnappingInsects,
     TrackingBlood,
@@ -372,6 +389,8 @@ impl State {
             State::Sneaking => "Sneaking",
             State::LyingInWait => "Lying in wait",
             State::Sleeping => "Sleeping",
+            State::SeekingShelter => "Looking for shelter",
+            State::Roused => "Woken, looking round",
             State::Sentry => "Standing sentry",
             State::SnappingInsects => "Snapping up small prey",
             State::TrackingBlood => "Following a blood trail",
@@ -450,8 +469,23 @@ pub struct Creature {
     pub patience: f32,
     /// Fatigue 0-100 (original fatigue system, L1610-1617).
     pub fatigue: f32,
+    /// What is left of this spell of sleep.
     pub sleep_t: f32,
     pub rest_t: f32,
+    // ---- (Jon, 22 Dec 2026) sleep: see sleep.rs
+    /// The need for sleep, 0-100: builds while awake, cleared only by sleep.
+    pub sleep_need: f32,
+    /// Where it beds down (or stands its watch), whether that is chosen, and how long it will still walk to it.
+    pub bed: (f32, f32),
+    pub has_bed: bool,
+    pub bed_t: f32,
+    /// Nights in a row it has slept undisturbed in its last bed, and how often it has woken this sleep.
+    pub good_nights: u8,
+    pub wakings: u8,
+    /// Woken: seconds left of looking round before it settles again.
+    pub rouse_t: f32,
+    /// The share of its sight it is missing just now (darkness, overdue sleep).
+    pub dim: f32,
     pub stealth: bool,
     /// Seconds left of the burst of speed from breaking a sneak into a charge.
     pub charge_t: f32,
@@ -1023,7 +1057,7 @@ impl Creature {
             1 => 0.55,
             _ => 0.15,
         };
-        self.def().vision * (0.75 + 0.05 * self.stat(ALE)) * eyes
+        self.def().vision * (0.75 + 0.05 * self.stat(ALE)) * eyes * (1.0 - self.dim)
     }
     /// Bite damage. Predators use the original attack values (L2105: T. rex 92, Baryonyx 44,
     /// Deinonychus 26, x(0.65 + 0.35 growth)); others hit for 1.6 x body radius. Strength scales it.
@@ -1226,8 +1260,11 @@ pub struct Group {
     pub leader: Option<u32>,
     /// Seconds left of a pack's call to charge: every member sneaking on the quarry breaks cover at once.
     pub charge_t: f32,
-    /// Members asleep right now (herds sleep in shifts, keeping sentries awake).
+    /// Members asleep right now (herds take turns to keep watch).
     pub asleep: usize,
+    /// Where it last settled to sleep, and the day it last chose a roost.
+    pub roost: Option<(f32, f32)>,
+    pub roost_day: u32,
     pub food_check_t: f32,
     pub local_food: f32,
     /// A plant-eater herd's shared fear of where it stands: the days of danger its members remember
@@ -1424,6 +1461,10 @@ pub struct Stats {
     pub pack_hunts: u32,
     pub waits: u32,
     pub sleeps: u32,
+    /// Sleepers woken by danger, by noise near by, and on their own.
+    pub startled: u32,
+    pub disturbed: u32,
+    pub stirred: u32,
     pub fish_eaten: f32,
     /// Clutches laid and young hatched, per species.
     pub clutches: [u32; NSP],
@@ -1438,6 +1479,26 @@ pub struct Stats {
     /// Hunters that lost their mark in a scattering Psittacosaurus troop.
     pub confusions: u32,
 }
+
+/// A quick hasher for maps keyed by an animal's or a herd's number (the standard one guards against
+/// hostile keys, which these can't be, and took several percent of every step).
+#[derive(Clone, Copy, Default)]
+pub struct IdHasher(u64);
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(b as u32);
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        let h = (self.0 ^ n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        self.0 = h ^ (h >> 32);
+    }
+}
+pub type IdMap<V> = HashMap<u32, V, std::hash::BuildHasherDefault<IdHasher>>;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Grid {
@@ -1469,11 +1530,18 @@ impl Grid {
         out.clear();
         let (x0, y0) = self.ci(x - r, y - r);
         let (x1, y1) = self.ci(x + r, y + r);
+        out.reserve((y0..=y1).map(|cy| self.cells[cy * self.w + x0..=cy * self.w + x1].iter().map(Vec::len).sum::<usize>()).sum());
         for cy in y0..=y1 {
             for cx in x0..=x1 {
                 out.extend_from_slice(&self.cells[cy * self.w + cx]);
             }
         }
+    }
+    /// Whether anything filed within reach of a point passes the test.
+    pub fn any(&self, x: f32, y: f32, r: f32, mut test: impl FnMut(usize) -> bool) -> bool {
+        let (x0, y0) = self.ci(x - r, y - r);
+        let (x1, y1) = self.ci(x + r, y + r);
+        (y0..=y1).any(|cy| self.cells[cy * self.w + x0..=cy * self.w + x1].iter().flatten().any(|&i| test(i as usize)))
     }
 }
 
@@ -1557,6 +1625,14 @@ pub struct PathStat {
 
 #[derive(Clone, Default)]
 pub struct Probe {
+    /// Per species: times it bedded down, in cover, and on raised ground.
+    pub beds: [(u32, u32, u32); NSP],
+    /// Kills by the hour of the clock; by species caught, bites that landed on a sleeper and kills at night.
+    pub kills_hour: [u32; 24],
+    pub struck_asleep: [u32; NSP],
+    pub kills_night: [u32; NSP],
+    /// What each kind went on to do on waking.
+    pub got_up: HashMap<(usize, State), u32>,
     pub caught_int: [u32; 11],
     pub alive_int: [u64; 11],
     /// How often plant-eaters were picked out as a hunter's target, by Intelligence.
@@ -1653,11 +1729,16 @@ pub struct World {
     pub rocks: Vec<Rock>,
     pub rock_grid: Grid,
     pub creature_grid: Grid,
+    /// The living that others keep an eye on: hunters, and the giants that hunters walk round.
+    pub menace_grid: Grid,
     pub water_grid: Grid,
-    pub index: HashMap<u32, usize>,
+    pub index: IdMap<usize>,
     pub time: f32,
     pub weather: Weather,
     pub wind_base: f32,
+    /// Which way the wind blows this step (worked out once a step).
+    #[serde(skip)]
+    pub wind_now: (f32, f32),
     pub weather_timer: f32,
     pub pond_level: f32,
     pub rng: Rng,
@@ -1669,7 +1750,9 @@ pub struct World {
     pub names: HashMap<u32, String>,
     pub bookmarks: Vec<Bookmark>,
     pub quiet: bool,
-    last_day: u32,
+    last_beat: u32,
+    last_season: u32,
+    last_hour: u32,
     alerts: Vec<(u32, f32, f32, Option<u32>)>,
     /// Hunters' blows landed this step (where, and on whom), for plant-eaters that see them (not saved).
     #[serde(skip)]
@@ -1689,10 +1772,13 @@ pub struct World {
     pub probe_on: bool,
     /// For each small herd on the move: how far its rearmost member trails behind the centre (this step).
     #[serde(skip)]
-    pub herd_lag: HashMap<u32, f32>,
+    pub herd_lag: IdMap<f32>,
     /// Each animal's view of the hunters around it, as of this step's start (by index in `creatures`).
     #[serde(skip)]
     pub sight: Vec<Sight>,
+    /// Where the living of each kind stand in `creatures`, as of this step's start (`rebuild_index`).
+    #[serde(skip)]
+    pub of_kind: [Vec<u32>; NSP],
     /// Rain ponds (saved after the history, where older versions of the game ignore them).
     #[serde(skip)]
     pub pools: Vec<Pool>,
@@ -1703,7 +1789,7 @@ pub struct World {
     pub step_count: u64,
     /// Who is hunting whom, as of this step's start: prey id -> (hunter id, hunter's group).
     #[serde(skip)]
-    pub hunted_by: HashMap<u32, Vec<(u32, Option<u32>)>>,
+    pub hunted_by: IdMap<Vec<(u32, Option<u32>)>>,
     name_idx: [usize; NSP],
     /// Ground-plant food on the whole island per ground-grazing mouth (refreshed every ~2 s; 0 = not yet
     /// measured).
@@ -1784,16 +1870,19 @@ impl World {
             blood: Vec::new(),
             sound_events: Vec::new(),
             plant_grid: Grid::new(280.0),
-            tree_grid: Grid::new(300.0),
-            cover_grid: Grid::new(280.0),
+            tree_grid: Grid::new(120.0),
+            cover_grid: Grid::new(120.0),
             rocks: Vec::new(),
-            rock_grid: Grid::new(200.0),
+            rock_grid: Grid::new(120.0),
             creature_grid: Grid::new(340.0),
+            menace_grid: Grid::new(300.0),
             water_grid: Grid::new(600.0),
-            index: HashMap::new(),
+            index: IdMap::default(),
+            of_kind: Default::default(),
             time: DAY_SECONDS * 0.1,
             weather: Weather::Mild,
             wind_base,
+            wind_now: (1.0, 0.0),
             weather_timer: 38.0, // original L570
             pond_level: 1.0,
             rng,
@@ -1805,7 +1894,9 @@ impl World {
             names: HashMap::new(),
             bookmarks: Vec::new(),
             quiet: false,
-            last_day: 1,
+            last_beat: 0,
+            last_season: 0,
+            last_hour: 0,
             alerts: Vec::new(),
             attacks_seen: Vec::new(),
             causes: HashMap::new(),
@@ -1813,12 +1904,12 @@ impl World {
             prof: [0.0; 8],
             probe: Probe::default(),
             probe_on: false,
-            herd_lag: HashMap::new(),
+            herd_lag: IdMap::default(),
             sight: Vec::new(),
             pools: Vec::new(),
             counts: [0; NSP],
             step_count: 0,
-            hunted_by: HashMap::new(),
+            hunted_by: IdMap::default(),
             name_idx: [0; NSP],
             food_per_mouth: 0.0,
             prey_per_hunter: 0.0,
@@ -1847,19 +1938,24 @@ impl World {
     pub fn day(&self) -> u32 {
         (self.time / DAY_SECONDS) as u32 + 1
     }
+    /// Hours of the island's clock since day 0 began (so hour / 24 is the day, with its fraction).
+    pub fn hour(&self) -> u32 {
+        (self.time / sleep::HOUR) as u32 + 24
+    }
     pub fn time_of_day(&self) -> f32 {
         (self.time / DAY_SECONDS).fract()
     }
     pub fn season(&self) -> Season {
-        Season::CYCLE[(((self.day() - 1) / SEASON_DAYS) % 4) as usize]
+        Season::CYCLE[(self.time / SEASON_SECS) as usize % 4]
     }
-    pub fn season_day(&self) -> u32 {
-        (self.day() - 1) % SEASON_DAYS + 1
+    /// How far through the season it is, 0-1.
+    pub fn season_frac(&self) -> f32 {
+        (self.time / SEASON_SECS).fract()
     }
     /// (wave 1) Whether Brachiosaurus pods are heading up into the highlands: in the Dry Migration season,
-    /// setting off a day early (the last day of High Wet), since the hills are a long walk for a sauropod.
+    /// setting off early (the last third of High Wet), since the hills are a long walk for a sauropod.
     pub fn brach_uphill(&self) -> bool {
-        self.season() == Season::DrySpell || (self.season() == Season::HighWet && self.season_day() == SEASON_DAYS)
+        self.season() == Season::DrySpell || (self.season() == Season::HighWet && self.season_frac() > 0.67)
     }
 
     pub fn ponds_active(&self) -> bool {
@@ -2213,6 +2309,7 @@ impl World {
         let breed_cd = self.rng.range(30.0, 400.0);
         let walk_phase = self.rng.range(0.0, 6.28);
         let fatigue = self.rng.f() * 26.0; // original L1159
+        let sleep_need = if born { 20.0 } else { (sleep::usual_need(sp, self.time_of_day()) + self.rng.range(-8.0, 8.0)).clamp(0.0, 90.0) };
         let mut stats = random_stats(&mut self.rng);
         // clever little omnivores start sharper (their young mostly inherit it)
         let bias: [f32; 6] = match sp {
@@ -2321,6 +2418,14 @@ impl World {
             fatigue,
             sleep_t: 0.0,
             rest_t: 0.0,
+            sleep_need,
+            bed: (x, y),
+            has_bed: false,
+            bed_t: 0.0,
+            good_nights: 0,
+            wakings: 0,
+            rouse_t: 0.0,
+            dim: 0.0,
             stealth: false,
             charge_t: 0.0,
             judge_err: 0.0,
@@ -2387,6 +2492,8 @@ impl World {
             leader: None,
             charge_t: 0.0,
             asleep: 0,
+            roost: None,
+            roost_day: 0,
             food_check_t: 0.0,
             local_food: 100.0,
             fear_here: 0.0,
@@ -2565,7 +2672,9 @@ impl World {
     pub fn rebuild_index(&mut self) {
         self.index.clear();
         self.creature_grid.clear();
+        self.menace_grid.clear();
         self.counts = [0; NSP];
+        self.of_kind.iter_mut().for_each(Vec::clear);
         for v in self.hunted_by.values_mut() {
             v.clear();
         }
@@ -2574,6 +2683,10 @@ impl World {
             self.creature_grid.insert(i as u32, c.x, c.y);
             if c.alive {
                 self.counts[c.sp] += 1;
+                self.of_kind[c.sp].push(i as u32);
+                if c.is_carn() || armoured(c) {
+                    self.menace_grid.insert(i as u32, c.x, c.y);
+                }
                 if let Some(t) = c.target_id {
                     self.hunted_by.entry(t).or_default().push((c.id, c.group));
                 }
@@ -2633,7 +2746,7 @@ impl World {
         let b = self.terrain.biome_at(x, y);
         let dry = self.nearest_mapped_water(x, y, true).map_or(true, |w| w.2 > 1500.0);
         let pond = self.pools.iter().any(|p| p.wet() && dist(p.x, p.y, x, y) < 1500.0);
-        // (pods set off for the hills a day before the Dry Migration season: see brach_uphill)
+        // (pods set off for the hills shortly before the Dry Migration season: see brach_uphill)
         let season = if sp == BRACH && self.brach_uphill() { Season::DrySpell } else { self.season() };
         habitat(sp, b, season, dry, pond)
     }
@@ -2708,10 +2821,8 @@ impl World {
     }
 
     fn in_cover(&self, x: f32, y: f32) -> bool {
-        let mut out = Vec::new();
-        self.cover_grid.query(x, y, 60.0, &mut out);
-        out.iter().any(|&i| {
-            let cv = self.cover[i as usize];
+        self.cover_grid.any(x, y, 60.0, |i| {
+            let cv = &self.cover[i];
             dist(x, y, cv.x, cv.y) < cv.r
         })
     }
@@ -2739,7 +2850,6 @@ impl World {
             return false;
         }
         let steps = ((d / 32.0) as usize).clamp(2, 16);
-        let mut out = Vec::new();
         for k in 1..steps {
             let t = k as f32 / steps as f32;
             let (x, y) = (ax + (bx - ax) * t, ay + (by - ay) * t);
@@ -2747,24 +2857,21 @@ impl World {
             if dist(x, y, ax, ay) < 35.0 || dist(x, y, bx, by) < 35.0 {
                 continue;
             }
-            self.rock_grid.query(x, y, 50.0, &mut out);
-            if out.iter().any(|&i| {
-                let r = &self.rocks[i as usize];
+            if self.rock_grid.any(x, y, 50.0, |i| {
+                let r = &self.rocks[i];
                 dist(x, y, r.x, r.y) < r.r
             }) {
                 return true;
             }
-            self.tree_grid.query(x, y, 60.0, &mut out);
-            if out.iter().any(|&i| {
-                let t = &self.trees[i as usize];
+            if self.tree_grid.any(x, y, 60.0, |i| {
+                let t = &self.trees[i];
                 dist(x, y, t.x, t.y) < t.r * 0.65 && t.foliage > t.max * 0.25
             }) {
                 return true;
             }
             if target_r < 18.0 {
-                self.cover_grid.query(x, y, 60.0, &mut out);
-                if out.iter().any(|&i| {
-                    let cv = &self.cover[i as usize];
+                if self.cover_grid.any(x, y, 60.0, |i| {
+                    let cv = &self.cover[i];
                     dist(x, y, cv.x, cv.y) < cv.r * 0.85
                 }) {
                     return true;
@@ -2781,6 +2888,10 @@ impl World {
         if d < 60.0 + o.radius() {
             return true;
         }
+        // (beyond anything the best lookout gives)
+        if d > vision * 1.25 {
+            return false;
+        }
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };
@@ -2791,12 +2902,13 @@ impl World {
         if o.sp == PSIT && o.state != State::Fleeing && self.terrain.biome_at(o.x, o.y) == Biome::Jungle {
             seen *= 0.8;
         }
-        d <= seen && self.line_of_sight(c.x, c.y, o.x, o.y) && !self.view_blocked(c.x, c.y, o.x, o.y, o.radius())
+        // (from high ground it sees further)
+        d <= seen * 1.25 && d <= seen * self.vantage(c.x, c.y, o.x, o.y) && self.line_of_sight(c.x, c.y, o.x, o.y) && !self.view_blocked(c.x, c.y, o.x, o.y, o.radius())
     }
 
     /// How far away `prey` notices `pred`: sight (alertness, hills, cover, stealth) and scent (wind).
     fn notice_range(&self, prey: &Creature, pred: &Creature, d: f32) -> f32 {
-        let (wx, wy) = self.wind_dir();
+        let (wx, wy) = self.wind_now;
         let dd = d.max(1.0);
         // +1 when the wind carries the predator's scent straight to the prey
         let downwind = ((prey.x - pred.x) / dd) * wx + ((prey.y - pred.y) / dd) * wy;
@@ -2828,22 +2940,38 @@ impl World {
         // sleepers barely notice anything; sentries watch harder
         match prey.state {
             // an alert sleeper wakes far more readily (Alertness 1: 21% of waking range, 10: 75%)
-            State::Sleeping => r *= 0.15 + 0.06 * prey.stat(ALE),
-            State::Sentry => r *= 1.25,
-            _ => {}
+            // (it hears and smells, but sees nothing; the deeper its need for sleep, the less gets through)
+            State::Sleeping => {}
+            State::Sentry => r *= 1.25 * self.vantage(prey.x, prey.y, pred.x, pred.y),
+            _ => r *= self.vantage(prey.x, prey.y, pred.x, pred.y),
         }
         if d < r && (!self.line_of_sight(prey.x, prey.y, pred.x, pred.y) || self.view_blocked(prey.x, prey.y, pred.x, pred.y, pred.radius())) {
             // out of sight: only scent remains
             r *= 0.3 + 0.4 * downwind.max(0.0);
         }
-        r
+        // Ears and nose work as well by night as by day: within about 110 (Alertness 5), further downwind of it, less
+        // for a hunter creeping up. A sleeper has only these.
+        let asleep = prey.state == State::Sleeping;
+        let quiet = match pred.state {
+            State::Sneaking => sneak_conceal(pred) + 0.1,
+            State::Stalking => 1.0 - 0.045 * pred.stat(INT),
+            State::LyingInWait | State::Sleeping | State::Resting => 0.4,
+            _ => 1.0,
+        };
+        let ears = (60.0 + 10.0 * prey.stat(ALE)) * quiet * (1.0 + 0.3 * downwind);
+        if asleep {
+            ears * (1.15 - 0.4 * prey.sleep_need / 100.0)
+        } else {
+            r.max(ears)
+        }
     }
 
     // ---------------------------------------------------------------- update
     pub fn step(&mut self, dt: f32) {
-        let t0 = crate::clock::Instant::now();
+        let t0 = crate::clock::Instant::lap();
         self.step_count = self.step_count.wrapping_add(1);
         self.time += dt;
+        self.wind_now = self.wind_dir();
         if self.food_per_mouth <= 0.0 || self.step_count % 120 == 0 {
             let food: f32 = self.plants.iter().filter(|p| p.kind != FISH && p.kind != CRAB).map(|p| p.food).sum();
             let mouths: f32 = self
@@ -2873,16 +3001,20 @@ impl World {
             let browsers: f32 = self.creatures.iter().filter(|c| c.alive && c.sp == BRACH).map(|c| c.calorie_mult() * c.size().max(0.3)).sum();
             self.foliage_per_browser = foliage / browsers.max(1.0);
         }
-        let day = self.day();
         if !self.history.started {
             let counts = self.head_counts();
-            self.history.begin(day, counts);
+            self.history.begin(self.hour(), counts);
         }
-        if day != self.last_day {
-            self.last_day = day;
-            self.new_day(day);
+        let beat = (self.time / BEAT) as u32;
+        if beat != self.last_beat {
+            self.last_beat = beat;
+            self.upkeep();
+        }
+        let hour = self.hour();
+        if hour != self.last_hour {
+            self.last_hour = hour;
             let counts = self.head_counts();
-            self.history.new_day(day, counts);
+            self.history.new_hour(hour, counts);
         }
         if self.immigration {
             self.update_recols(dt);
@@ -2911,19 +3043,19 @@ impl World {
         // rain ponds age (faster in dry weather) and dry up
         let evap = if self.weather == Weather::Dry { 1.5 } else { 1.0 };
         for p in &mut self.pools {
-            p.age += dt / DAY_SECONDS * evap;
+            p.age += dt / BEAT * evap;
         }
         if self.pools.iter().any(|p| p.age >= p.life) {
             let now = self.time;
             for p in self.pools.iter().filter(|p| p.age >= p.life) {
                 // (days of the clock it lasted, dry weather included)
-                self.probe.pool_days.push((now - p.born) / DAY_SECONDS);
+                self.probe.pool_days.push((now - p.born) / BEAT);
             }
             self.pools.retain(|p| p.age < p.life);
             self.push_log("A rain pond has dried up".to_string(), (150, 190, 220));
         }
         let target = if self.weather == Weather::Dry { 0.0 } else { 1.0 };
-        let rate = dt / (DAY_SECONDS * 2.0);
+        let rate = dt / (BEAT * 2.0);
         if self.pond_level < target {
             self.pond_level = (self.pond_level + rate).min(1.0);
         } else {
@@ -2937,12 +3069,18 @@ impl World {
                 Weather::Monsoon => 1.35,
                 Weather::Mild => 1.0,
                 Weather::Dry => 0.68,
-            };
+            }
+            // (nothing grows much in the dark)
+            * (1.0 - (1.0 - NIGHT_GROWTH) * self.night());
         // the ground round a rain pond greens up: plants within 3x its full size grow 1.6x as fast
         // (plants under the water itself are drowned until it recedes: no food, no growth)
         let damp: Vec<(f32, f32, f32)> = self.pools.iter().filter(|p| p.level() > 0.2).map(|p| (p.x, p.y, p.r * 3.0)).collect();
         let under: Vec<(f32, f32, f32)> = self.pools.iter().filter(|p| p.wet()).map(|p| (p.x, p.y, p.radius() * 0.92)).collect();
-        for p in &mut self.plants {
+        // (each plant takes its turn, one step in four, and grows four steps' worth)
+        let turn = self.step_count as usize % GROW_TURNS;
+        let real_dt = dt;
+        let dt = dt * GROW_TURNS as f32;
+        for p in self.plants.iter_mut().skip(turn).step_by(GROW_TURNS) {
             if !under.is_empty() && p.kind < FISH && under.iter().any(|w| dist(w.0, w.1, p.x, p.y) < w.2) {
                 p.food = 0.0;
                 continue;
@@ -2981,16 +3119,17 @@ impl World {
                 p.food = (p.food + PLANT_REGROW * grow * p.vigor * dt).min(p.max);
             }
         }
-        for t in &mut self.trees {
+        for t in self.trees.iter_mut().skip(turn).step_by(GROW_TURNS) {
             if t.foliage < t.max {
                 t.foliage = (t.foliage + 0.08 * grow * dt).min(t.max);
             }
         }
+        let dt = real_dt;
         for c in &mut self.carcasses {
             c.age += dt;
             c.meat -= 0.14 * dt; // rots away faster (was 0.08)
         }
-        self.carcasses.retain(|c| c.meat > 0.5 && c.age < CARCASS_DAYS * DAY_SECONDS); // gone after 3 in-game days (was 420 s)
+        self.carcasses.retain(|c| c.meat > 0.5 && c.age < CARCASS_BEATS * BEAT); // gone after 3 in-game days (was 420 s)
         for e in &mut self.effects {
             e.age += dt;
         }
@@ -3002,22 +3141,25 @@ impl World {
         let wash = if self.weather == Weather::Monsoon { 2.5 } else { 1.0 };
         self.blood.retain(|b| b.age * wash < BLOOD_LIFE);
 
-        let t1 = crate::clock::Instant::now();
+        let t1 = crate::clock::Instant::lap();
         self.update_nests(dt);
         self.rebuild_index();
         self.update_groups(dt);
-        self.merge_drifts();
-        self.split_groups();
-        self.aggressive_fission(dt);
-        let tl = crate::clock::Instant::now();
+        // (herds join up and part a few times a second at most)
+        if self.step_count % 8 == 0 {
+            self.merge_drifts();
+            self.split_groups();
+            self.aggressive_fission(dt * 8.0);
+        }
+        let tl = crate::clock::Instant::lap();
         self.look_round(dt);
-        self.prof[7] += tl.elapsed().as_secs_f64();
-        let t2 = crate::clock::Instant::now();
+        self.prof[7] += (crate::clock::Instant::lap() - tl).as_secs_f64();
+        let t2 = crate::clock::Instant::lap();
 
         for i in 0..self.creatures.len() {
             self.update_creature(i, dt);
         }
-        let t3 = crate::clock::Instant::now();
+        let t3 = crate::clock::Instant::lap();
         self.prof[0] += (t1 - t0).as_secs_f64();
         self.prof[1] += (t2 - t1).as_secs_f64();
         self.prof[2] += (t3 - t2).as_secs_f64();
@@ -3047,8 +3189,10 @@ impl World {
                     let l = (ax * ax + ay * ay).sqrt().max(1.0);
                     for turn in [0.0f32, 0.5, -0.5, 1.0, -1.0] {
                         let a = ay.atan2(ax) + turn;
-                        let tx = cx + a.cos() * 1800.0;
-                        let ty = cy + a.sin() * 1800.0;
+                        // (a herd got out of bed goes only as far as it must)
+                        let far = if self.bedded_time(sp) { 800.0 } else { 1800.0 };
+                        let tx = cx + a.cos() * far;
+                        let ty = cy + a.sin() * far;
                         if self.terrain.is_land(tx, ty) && l > 0.0 {
                             dest = Some((tx, ty));
                             break;
@@ -3110,6 +3254,9 @@ impl World {
     /// any plant-eater that sees it (processed at the end of the step) remembers the place too.
     fn note_attack(&mut self, vi: usize, by: u32) {
         let v = &mut self.creatures[vi];
+        if v.state == State::Sleeping {
+            self.probe.struck_asleep[v.sp] += 1;
+        }
         if v.alive && v.def().diet == Diet::Herb {
             let (x, y) = (v.x, v.y);
             // (first strikes only: a bite while already fleeing or fighting lands where it was just bitten)
@@ -3197,8 +3344,9 @@ impl World {
             Diet::Carn => {
                 let fed = c.hunger
                     > match c.sp {
-                        DEINO => 64.0,
-                        UTAH => 68.0,
+                        // (these two were 64 and 68: a hunter that sleeps half its day away is seldom so full)
+                        DEINO => 60.0,
+                        UTAH => 60.0,
                         BARY => 74.0, // (was 68: Baryonyx breed less often, at the person's request)
                         VELO => 62.0,
                         // (wave 2) a cold-blooded giant needs only to be fed, not stuffed
@@ -3353,9 +3501,10 @@ impl World {
         }
     }
 
-    fn new_day(&mut self, day: u32) {
+    /// The island's slow upkeep, every BEAT seconds.
+    fn upkeep(&mut self) {
         let season = self.season();
-        // memories of danger fade, a day at a time
+        // memories of danger fade, a beat at a time
         for c in self.creatures.iter_mut() {
             for s in c.spots.iter_mut() {
                 if s.kind == DANGER && s.uses > 0 {
@@ -3370,7 +3519,9 @@ impl World {
                 t.fed += c.hunger as f64;
             });
         }
-        if (day - 1) % SEASON_DAYS == 0 {
+        let turn = (self.time / SEASON_SECS) as u32;
+        if turn != self.last_season {
+            self.last_season = turn;
             self.push_log(format!("Season turns: {}", season.name()), (160, 210, 240));
         }
         // now and then rain fills a pond somewhere on the island
@@ -3661,9 +3812,9 @@ impl World {
     }
 
     fn update_groups(&mut self, dt: f32) {
-        let mut sums: HashMap<u32, (f32, f32, usize)> = HashMap::new();
+        let mut sums: IdMap<(f32, f32, usize)> = IdMap::default();
         // each group's cleverest grown member leads (ties go to the older)
-        let mut leaders: HashMap<u32, (f32, u32)> = HashMap::new();
+        let mut leaders: IdMap<(f32, u32)> = IdMap::default();
         for c in self.creatures.iter().filter(|c| c.alive) {
             if let Some(g) = c.group {
                 let e = sums.entry(g).or_insert((0.0, 0.0, 0));
@@ -3712,7 +3863,7 @@ impl World {
             self.creatures[i].group = Some(gid);
         }
 
-        let mut asleep: HashMap<u32, usize> = HashMap::new();
+        let mut asleep: IdMap<usize> = IdMap::default();
         for c in self.creatures.iter().filter(|c| c.alive && c.state == State::Sleeping) {
             if let Some(g) = c.group {
                 *asleep.entry(g).or_insert(0) += 1;
@@ -3739,7 +3890,7 @@ impl World {
         }
         // how far each moving drift or troop's rearmost member trails behind its centre
         self.herd_lag.clear();
-        let dirs: HashMap<u32, (f32, f32, f32, f32)> = self
+        let dirs: IdMap<(f32, f32, f32, f32)> = self
             .groups
             .iter()
             .filter(|g| small_herd(g.sp) && g.state == GroupState::Migrating && g.count >= 2)
@@ -3785,7 +3936,7 @@ impl World {
                         let g = &mut self.groups[gi];
                         g.state = GroupState::CalmGrazing;
                         g.timer = t;
-                    } else if timer < -240.0 {
+                    } else if timer < if self.bedded_time(sp) { -90.0 } else { -240.0 } {
                         let g = &mut self.groups[gi];
                         g.state = GroupState::CalmGrazing;
                         g.tx = cx;
@@ -3794,7 +3945,22 @@ impl World {
                     }
                 }
                 GroupState::CalmGrazing => {
-                    let mut relocate = timer <= 0.0 || (!pack_raptor(sp) && local_food < (if sp == PSIT { 25.0 } else { 40.0 }) * cnt as f32);
+                    // (Jon, 22 Dec 2026) towards bedtime the herd moves to a sheltered roost, and stays there while
+                    // it sleeps unless something frightens it off
+                    if self.settling_time(sp) && self.groups[gi].roost_day != self.day() {
+                        let (x, y) = self.choose_roost(gi);
+                        let day = self.day();
+                        let g = &mut self.groups[gi];
+                        g.roost_day = day;
+                        g.roost = Some((x, y));
+                        g.tx = x;
+                        g.ty = y;
+                        g.state = GroupState::Migrating;
+                        g.timer = 0.0;
+                        continue;
+                    }
+                    let bedded = self.bedded_time(sp);
+                    let mut relocate = !bedded && (timer <= 0.0 || (!pack_raptor(sp) && local_food < (if sp == PSIT { 25.0 } else { 40.0 }) * cnt as f32));
                     // a plant-eater herd moves off ground its members have learned to fear: on average 3
                     // days of fear each, plus 6 (so one member's single fright doesn't uproot a herd).
                     // Giants hold their feeding grounds.
@@ -3807,7 +3973,7 @@ impl World {
                         relocate = true;
                         self.probe.fear_moves += 1;
                     }
-                    if !(weather == Weather::Dry && self.terrain.biome_at(cx, cy) == Biome::River) {
+                    if !bedded && !(weather == Weather::Dry && self.terrain.biome_at(cx, cy) == Biome::River) {
                         for o in &self.groups {
                             if o.id == gid {
                                 continue;
@@ -3929,7 +4095,7 @@ impl World {
                 }
                 // (a loner is readier to go, a sociable one less so)
                 let p_day = FISSION_DAY * ((agg - 6.0) / 4.0).powi(2) * (1.0 - 0.6 * c.lean(SOC));
-                if self.rng.chance(p_day * dt / DAY_SECONDS) {
+                if self.rng.chance(p_day * dt / BEAT) {
                     leader = Some(m);
                     break;
                 }
@@ -4351,7 +4517,8 @@ impl World {
         let radius = c.radius();
         let vision = c.vision();
         let tod = self.time_of_day();
-        let night = tod > 0.62 && tod < 0.95; // ~21:00-05:00
+        // darkness, and sleep long overdue, dull its sight
+        c.dim = 1.0 - (1.0 - (1.0 - sleep::night_eyes(c.sp)) * sleep::night_depth(tod)) * (1.0 - 0.15 * sleep::overdue(&c));
         let mut frac = 0.0f32;
         let mut decided = false;
         let group = c.group.and_then(|g| self.group_idx(g));
@@ -4405,12 +4572,12 @@ impl World {
             decided = self.vendetta(&mut c, dt, &mut frac);
         }
 
-        let pt0 = crate::clock::Instant::now();
+        let pt0 = crate::clock::Instant::lap();
         // ---------------- threats: flee hunters, keep away from visible idle predators
         let defender = c.sp == ANKY || armoured(&c);
         // (a calm animal looks round properly every third step - still about 20 times a second at
         // normal speed - while one already fleeing, wary or fighting keeps watching every step)
-        let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || c.flee_t > 0.0 || c.pause_t > 0.0 || dt > 0.1;
+        let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry | State::Roused) || c.flee_t > 0.0 || c.pause_t > 0.0 || dt > 0.1;
         let scan_now = alert || (c.id as u64 + self.step_count) % 3 == 0;
         if !decided && scan_now {
             let (mut danger, wary) = match self.sight_of(&c).filter(|s| s.scanned) {
@@ -4482,8 +4649,7 @@ impl World {
             }
             if let Some((tx, ty, _, pid)) = danger.filter(|_| !frozen) {
                 // danger wakes sleepers and ends a rest (original L1786-1788)
-                c.sleep_t = 0.0;
-                c.rest_t = 0.0;
+                self.startled(&mut c);
                 c.pause_t = 0.0;
                 // Fight or flight: aggression, own size and fearsomeness against the threat's, herd size.
                 let mut nerve = self.fight_or_flight(&c, pid, group);
@@ -4774,7 +4940,7 @@ impl World {
         }
 
         // ---------------- personal space: tempers rise when crowded without reason
-        let pt1 = crate::clock::Instant::now();
+        let pt1 = crate::clock::Instant::lap();
         self.prof[3] += (pt1 - pt0).as_secs_f64();
         if !decided {
             decided = self.personal_space(&mut c, i, dt, &mut frac);
@@ -4782,22 +4948,16 @@ impl World {
             c.irate = (c.irate - dt * 0.3).max(0.0);
         }
 
+        // ---------------- sleep (sleep.rs)
+        if !decided {
+            decided = self.sleep_or_watch(&mut c, dt, &mut frac, group);
+        }
+
         // ---------------- nest guarding
         if !decided {
             if let Some(nid) = c.nest {
                 if let Some(n) = self.nests.iter().find(|n| n.id == nid).copied() {
-                    if c.thirst > 25.0 && c.hunger > 25.0 && (c.fatigue > 85.0 || (c.state == State::Sleeping && c.sleep_t > 0.0)) {
-                        // standing guard is tiring: in the end the parent dozes off beside its eggs
-                        if c.sleep_t <= 0.0 {
-                            c.sleep_t = self.rng.range(10.0, 18.0);
-                            self.stats.sleeps += 1;
-                        }
-                        c.sleep_t -= dt;
-                        c.state = State::Sleeping;
-                        c.tx = c.x;
-                        c.ty = c.y;
-                        decided = true;
-                    } else if c.thirst > 25.0 && c.hunger > 25.0 {
+                    if c.thirst > 25.0 && c.hunger > 25.0 {
                         c.state = State::GuardingNest;
                         let d = dist(c.x, c.y, n.x, n.y);
                         if d > 60.0 {
@@ -4896,6 +5056,8 @@ impl World {
                         DSUC => 50.0,
                         _ => 60.0,
                     };
+                    // (Jon, 22 Dec 2026) by night a pack takes its chances sooner, while its prey sleeps and sees badly
+                    let peckish = if self.prowling(c.sp) { f32::max(peckish + 12.0, 78.0) } else { peckish };
                     // Baryonyx fish first unless prey is right there (original L2043: preyDist > 190)
                     // (a hungry one goes for a small animal it can see rather than fish)
                     let ambush_range = if c.hunger < 50.0 { vision * 0.7 } else { 190.0 };
@@ -4912,7 +5074,7 @@ impl World {
                     // a tight-knit pack hunts as one: when the pack goes after a quarry, every grown member
                     // that isn't full or spent joins in (and wakes for it, unless very tired)
                     let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
-                    let worn_out = (c.fatigue > 88.0 || (c.state == State::Sleeping && c.sleep_t > 0.0 && !pack_call)) && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
+                    let worn_out = c.fatigue > 88.0 && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
                     // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
                     // forages for small game and scraps below, rather than chasing herds until it drops
                     // (half of all T. rex deaths were starvation in the middle of a hunt)
@@ -4970,7 +5132,7 @@ impl World {
             }
         }
 
-        let pt2 = crate::clock::Instant::now();
+        let pt2 = crate::clock::Instant::lap();
         self.prof[4] += (pt2 - pt1).as_secs_f64();
         // ---------------- breeding: calls, courtship dance, clutch
         let wooing = matches!(c.state, State::SeekingMate | State::Courting);
@@ -4992,10 +5154,11 @@ impl World {
             && c.hunger > if !wooing { 55.0 } else if def.solitary { 38.0 } else { 50.0 }
             && c.thirst > if !wooing { 50.0 } else if def.solitary { 35.0 } else { 45.0 }
             && c.health > max_h * 0.6
-            && ((wooing && !recheck) || self.breeding_room(&c))
+            && if wooing { !recheck || self.breeding_room(&c) } else { recheck && self.breeding_room(&c) }
         {
             let mut best: Option<(usize, f32, f32)> = None;
-            for (j, f) in self.creatures.iter().enumerate() {
+            for &j in &self.of_kind[c.sp] {
+                let (j, f) = (j as usize, &self.creatures[j as usize]);
                 if !f.alive || f.sp != c.sp || f.male || !f.is_adult() || f.age > def.breed_max_s() || f.breed_cd > 0.0 || f.nest.is_some() || f.hunger < if !(wooing && c.target_id == Some(f.id)) { 52.0 } else if def.solitary { 36.0 } else { 45.0 } {
                     continue;
                 }
@@ -5118,9 +5281,9 @@ impl World {
             && c.health > max_h * 0.6
             && self.breeding_season_ok(c.sp)
         {
-            let suitor = self
-                .creatures
+            let suitor = self.of_kind[c.sp]
                 .iter()
+                .map(|&j| &self.creatures[j as usize])
                 .filter(|m| m.alive && m.male && m.sp == c.sp && m.state == State::SeekingMate && m.target_id == Some(c.id))
                 .map(|m| (dist(c.x, c.y, m.x, m.y), m.x, m.y))
                 .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -5142,7 +5305,7 @@ impl World {
         let rested = c.sleep_t <= 0.0 && c.rest_t <= 0.0 && !matches!(c.state, State::Sleeping | State::Resting) && c.fatigue < 66.0;
         if !decided && c.sp == TREX && c.hunger < track_below && (rested || c.hunger < 25.0) {
             let range = 5600.0 * (0.7 + 0.06 * c.stat(ALE));
-            let rexes: Vec<(f32, f32)> = self.creatures.iter().filter(|o| o.alive && o.sp == TREX && o.id != c.id).map(|o| (o.x, o.y)).collect();
+            let rexes: Vec<(f32, f32)> = self.of_kind[TREX].iter().map(|&j| &self.creatures[j as usize]).filter(|o| o.alive && o.id != c.id).map(|o| (o.x, o.y)).collect();
             let mut best: Option<(f32, f32, f32)> = None;
             for g in &self.groups {
                 if SPECIES[g.sp].diet == Diet::Carn {
@@ -5164,7 +5327,7 @@ impl World {
             }
         }
 
-        // ---------------- sleep and rest (original fatigue cycle, L2326-2337)
+        // ---------------- rest (original fatigue cycle, L2326-2337; sleep is in sleep.rs since 22 Dec 2026)
         if !decided {
             // a hunter in the middle of a hunt (or one that has drawn blood) does not drop off to sleep:
             // adrenaline keeps it going, exhausted or not, until it kills or gives up
@@ -5179,7 +5342,7 @@ impl World {
             if hunting {
                 c.sleep_t = 0.0;
                 c.rest_t = 0.0;
-            } else if c.sleep_t <= 0.0 && c.fatigue > 74.0 && c.fatigue < 95.0 && group.map_or(false, |gi| dist(c.x, c.y, self.groups[gi].cx, self.groups[gi].cy) > self.leash(gi)) {
+            } else if c.rest_t <= 0.0 && c.fatigue > 85.0 && c.fatigue < 97.0 && group.map_or(false, |gi| dist(c.x, c.y, self.groups[gi].cx, self.groups[gi].cy) > self.leash(gi)) {
                 // a herd or pack member doesn't bed down on its own, away from the rest: tired as it is,
                 // it makes its way back to the group first (unless it can barely stand)
                 let gi = group.unwrap();
@@ -5188,35 +5351,10 @@ impl World {
                 c.ty = self.groups[gi].cy + c.slot_y * 0.5;
                 frac = 0.45;
                 decided = true;
-            } else if c.sleep_t > 0.0 || c.fatigue > 74.0 {
-                // herds sleep in shifts: at least a quarter stays awake on sentry
-                let must_watch = match group {
-                    Some(gi) => {
-                        let g = &self.groups[gi];
-                        // (counts can briefly disagree after a split or death, so never go below zero)
-                        let awake = g.count.saturating_sub(g.asleep).saturating_sub(if c.state == State::Sleeping { 0 } else { 1 });
-                        g.count >= 3 && c.state != State::Sleeping && awake < (g.count + 3) / 4
-                    }
-                    None => false,
-                };
-                if must_watch {
-                    c.state = State::Sentry;
-                    c.tx = c.x;
-                    c.ty = c.y;
-                } else {
-                    if c.sleep_t <= 0.0 {
-                        c.sleep_t = self.rng.range(14.0, 28.0);
-                        self.stats.sleeps += 1;
-                    }
-                    c.sleep_t -= dt;
-                    c.state = State::Sleeping;
-                    c.tx = c.x;
-                    c.ty = c.y;
-                }
-                decided = true;
-            } else if c.rest_t > 0.0 || (c.fatigue > 46.0 && self.rng.chance(0.03 * dt)) {
+            } else if c.rest_t > 0.0 || c.fatigue > 85.0 || (c.fatigue > 46.0 && self.rng.chance(0.03 * dt)) {
                 if c.rest_t <= 0.0 {
-                    c.rest_t = self.rng.range(8.0, 18.0);
+                    // (worn out, it rests until it has its breath back)
+                    c.rest_t = self.rng.range(8.0, 18.0) * if c.fatigue > 85.0 { 1.6 } else { 1.0 };
                 }
                 c.rest_t -= dt;
                 // a resting Baryonyx lies in ambush in the water (original L2335)
@@ -5473,7 +5611,7 @@ impl World {
             c.court_t = 0.0;
         }
 
-        let pt3 = crate::clock::Instant::now();
+        let pt3 = crate::clock::Instant::lap();
         self.prof[5] += (pt3 - pt2).as_secs_f64();
         // ---------------- movement with terrain effort, depth and personal-space avoidance
         // (plant- and egg-eaters going about their business bend their path round hunters they can see)
@@ -5493,36 +5631,30 @@ impl World {
         if self.probe_on {
             self.path_probe(&c, start_x, start_y, goal_x, goal_y);
         }
-        self.prof[6] += pt3.elapsed().as_secs_f64();
+        self.prof[6] += (crate::clock::Instant::lap() - pt3).as_secs_f64();
 
         // ---------------- metabolism (uphill effort raises the movement cost)
         let speed_frac = (c.speed_now / def.max_speed).min(1.3);
         c.effort = 1.0 + UPHILL_HUNGER * c.grade.max(0.0);
         // resting and sleeping burn less (original activityMult: sleeping 0.25, resting 0.35 vs 0.42+)
         let rest = match c.state {
-            State::Sleeping => 0.55,
-            State::Resting | State::LyingInWait | State::GuardingNest | State::Sentry => 0.75,
+            State::Sleeping => sleep::SLEEP_BURN,
+            State::Resting | State::Roused | State::LyingInWait | State::GuardingNest | State::Sentry => 0.75,
             _ => 1.0,
         };
-        // Fatigue (original L1610-1617): sleep -5.2/s, rest -2.4/s, otherwise +0.28 + 0.85 x speed.
-        // Most species tire faster at night so they sleep then; Deinonychus tire at midday and hunt
-        // at dawn, dusk and night.
-        // (x3 over the original rates so most animals sleep about once a day)
-        let circadian = 3.0
-            * if c.sp == DEINO {
-                if (0.2..0.5).contains(&tod) { 1.8 } else { 0.7 }
-            } else if night {
-                2.0
-            } else {
-                0.6
-            };
+        // Fatigue is stamina: a walk costs little and a run a lot, a rest wins back 2.4 a second, sleep more
+        // slowly. Overdue sleep makes an animal tire faster.
+        let tire = 1.0 + 0.6 * sleep::overdue(&c);
+        let sf = speed_frac.min(1.0);
         match c.state {
-            State::Sleeping => c.fatigue = (c.fatigue - 5.2 * dt).max(0.0),
+            State::Sleeping => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             State::Resting => c.fatigue = (c.fatigue - 2.4 * dt).max(0.0),
-            // keeping watch over eggs wears a parent down
-            State::GuardingNest => c.fatigue = (c.fatigue + 0.55 * circadian * dt).min(100.0),
-            _ => c.fatigue = (c.fatigue + (0.28 + speed_frac.min(1.0) * 0.85) * circadian * dt).min(100.0),
+            State::Roused => {}
+            // keeping watch wears an animal down a little
+            State::GuardingNest | State::Sentry => c.fatigue = (c.fatigue + 0.2 * tire * dt).min(100.0),
+            _ => c.fatigue = (c.fatigue + (0.3 + 0.5 * sf + 1.6 * sf * sf) * tire * dt).min(100.0),
         }
+        c.sleep_need = sleep::need_after(&c, dt);
         let swim = 1.0 + c.depth * 0.6;
         // (everyone grows hungry 15% faster than the original's rates, at the person's request; 30% was
         // tried and starved the island)
@@ -5533,7 +5665,7 @@ impl World {
             Weather::Monsoon => 0.78,
             Weather::Mild => 1.0,
         };
-        let thirst_rate = def.thirst_burn * thirst_w * (1.0 + def.move_cost_mult * speed_frac * c.effort);
+        let thirst_rate = if c.state == State::Sleeping { sleep::SLEEP_BURN } else { 1.0 } * def.thirst_burn * thirst_w * (1.0 + def.move_cost_mult * speed_frac * c.effort);
         c.hunger = (c.hunger - hunger_rate * dt).max(0.0);
         c.thirst = (c.thirst - thirst_rate * dt).max(0.0);
         // a plant-eater able to see and walk never starves while there is rough forage underfoot
@@ -5629,6 +5761,9 @@ impl World {
         }
         if self.probe_on {
             let was = self.creatures[i].state;
+            if was == State::Sleeping && c.state != was {
+                *self.probe.got_up.entry((c.sp, c.state)).or_insert(0) += 1;
+            }
             let (dx, dy) = (c.tx - c.x, c.ty - c.y);
             let dl = (dx * dx + dy * dy).sqrt();
             if dl > 15.0 {
@@ -5709,7 +5844,7 @@ impl World {
     /// nearest one merely too close for comfort. It only reads the island.
     fn scan_threats(&self, c: &Creature, vision: f32) -> (Option<(f32, f32, f32, Option<u32>)>, Option<(f32, f32, f32)>) {
         let mut near: Vec<u32> = Vec::new();
-        self.creature_grid.query(c.x, c.y, vision * 1.4, &mut near);
+        self.menace_grid.query(c.x, c.y, vision * 1.4, &mut near);
         let mut danger: Option<(f32, f32, f32, Option<u32>)> = None;
         let mut wary: Option<(f32, f32, f32)> = None;
         for &j in &near {
@@ -5764,14 +5899,22 @@ impl World {
             }
             // (the same rule update_creature uses to decide whether it looks round this step)
             let flee_t = (c.flee_t - dt).max(0.0);
-            let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || flee_t > 0.0 || c.pause_t - dt > 0.0 || dt > 0.1;
+            let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry | State::Roused) || flee_t > 0.0 || c.pause_t - dt > 0.0 || dt > 0.1;
             if alert || (c.id as u64 + me.step_count) % 3 == 0 {
                 let (d, w) = me.scan_threats(c, c.vision());
                 s.scanned = true;
                 s.danger = d;
                 s.wary = w;
             }
-            s.hunters = Some(me.hunters_in_view(c, c.vision().min(560.0)));
+            // (a sleeper sees nobody)
+            if c.state == State::Sleeping {
+                s.hunters = Some(Vec::new());
+                return s;
+            }
+            // (an animal at its ease keeps what it saw at its last look round, up to two steps ago)
+            if s.scanned || me.sight.get(i).map_or(true, |o| o.id != c.id || o.hunters.is_none()) {
+                s.hunters = Some(me.hunters_in_view(c, c.vision().min(560.0)));
+            }
             s
         };
         // (shared out only when running inside with_cores; a forecast's copies of the island, already
@@ -5785,7 +5928,12 @@ impl World {
         };
         #[cfg(target_arch = "wasm32")]
         let sight: Vec<Sight> = (0..n).map(one).collect();
-        self.sight = sight;
+        let old = std::mem::replace(&mut self.sight, sight);
+        for (s, o) in self.sight.iter_mut().zip(old) {
+            if s.hunters.is_none() && s.id == o.id {
+                s.hunters = o.hunters;
+            }
+        }
     }
 
     /// Where a fleeing herd member runs to, given its own escape point (px, py): pulled 0.25 + 0.04 x Int
@@ -5879,16 +6027,19 @@ impl World {
         let vision = c.vision() * self.vision_mult();
         let lead = 0.12 * int;
         let mut near = Vec::new();
-        self.creature_grid.query(c.x, c.y, range, &mut near);
+        self.menace_grid.query(c.x, c.y, range, &mut near);
         let mut out = Vec::new();
         for &j in &near {
             let o = &self.creatures[j as usize];
+            let d = dist(c.x, c.y, o.x, o.y);
+            if d > range {
+                continue;
+            }
             let giant = self.giant_to_avoid(c, o);
             if !giant && !self.fears(c, o) {
                 continue;
             }
-            let d = dist(c.x, c.y, o.x, o.y);
-            if d > range || !self.can_see(c, o, vision) {
+            if !self.can_see(c, o, vision) {
                 continue;
             }
             // a hunter sneaking up counts only once it has actually been noticed (it is much harder to
@@ -6337,7 +6488,7 @@ impl World {
     fn personal_space(&mut self, c: &mut Creature, _i: usize, dt: f32, frac: &mut f32) -> bool {
         // (Jon, 21 Dec 2026) Deinosuchus don't squabble with their own kind: a grown one that finds another
         // grown one inside its space (hungry or not) slips away to other water rather than square up
-        if c.sp == DSUC && c.growth() >= 0.8 && !matches!(c.state, State::Vendetta | State::Ambushing) && c.target_id.is_none() && self.dsuc_rival_near(c, c.x, c.y, c.personal_space()) {
+        if c.sp == DSUC && c.growth() >= 0.8 && !matches!(c.state, State::Vendetta | State::Ambushing | State::Sleeping | State::Roused) && c.target_id.is_none() && self.dsuc_rival_near(c, c.x, c.y, c.personal_space()) {
             c.irate = 0.0;
             c.state = State::Wandering; // the ambush step picks water away from it
             c.wander_t = 0.0;
@@ -6907,6 +7058,7 @@ impl World {
                         if let Some(&gi) = self.index.get(&g.id) {
                             let gm = &mut self.creatures[gi];
                             gm.sleep_t = 0.0;
+                            gm.rouse_t = 6.0;
                             gm.irate = 10.0;
                             gm.state = State::GuardingNest;
                         }
@@ -6914,7 +7066,10 @@ impl World {
                     (!watching, Some(g.id))
                 }
             };
-            if safe || c.stat(AGG) >= 8.0 {
+            // (it picks its moment, and once it is nearly there it goes through with it)
+            let dashing = c.state == State::RaidingNest;
+            let go = safe && (dashing || c.state != State::Stalking || self.rng.chance(0.5 * dt));
+            if go || (dashing && d < 170.0) || c.stat(AGG) >= 8.0 {
                 c.state = State::RaidingNest;
                 if d < radius + 12.0 {
                     if c.attack_cd <= 0.0 {
@@ -7583,7 +7738,10 @@ impl World {
             // packs follow herd scent when nothing is in sight (original range 2600), avoiding other packs
             if is_pack {
                 if let Some(gi) = group {
-                    if self.groups[gi].state == GroupState::CalmGrazing {
+                    // (by night it goes from herd to herd: it turns towards one it scents even on its way elsewhere,
+                    // and makes for sleeping ones first)
+                    let prowl = self.prowling(c.sp);
+                    if self.groups[gi].state == GroupState::CalmGrazing || (prowl && self.rng.chance(0.1 * dt)) {
                         let (gx, gy, gid) = (self.groups[gi].cx, self.groups[gi].cy, self.groups[gi].id);
                         let range = 2600.0 * (0.7 + 0.06 * c.stat(ALE)) * if c.hunger < 50.0 { 2.0 } else { 1.0 };
                         let mut best: Option<(f32, f32, f32)> = None;
@@ -7591,7 +7749,10 @@ impl World {
                             if SPECIES[g.sp].diet == Diet::Carn || g.sp == BRACH {
                                 continue;
                             }
-                            let d = dist(gx, gy, g.cx, g.cy);
+                            let mut d = dist(gx, gy, g.cx, g.cy);
+                            if prowl {
+                                d *= 1.0 - 0.5 * g.asleep as f32 / g.count.max(1) as f32;
+                            }
                             let crowded = self.groups.iter().any(|p| p.sp == c.sp && p.id != gid && dist(p.tx, p.ty, g.cx, g.cy) < 900.0);
                             if d < range && !crowded && best.map_or(true, |b| d < b.2) {
                                 best = Some((g.cx, g.cy, d));
@@ -7618,7 +7779,10 @@ impl World {
                 c.ty = c.y;
                 return true;
             }
-            if ambusher && c.hunger < 65.0 && c.hunger > 15.0 && (c.state == State::Ambushing || self.rng.chance(0.25 * dt)) {
+            // (it goes looking for prey between waits, about half a minute at least, and seldom waits by night, when
+            // little comes to drink)
+            let wait = 0.03 * (1.0 - 0.8 * self.night());
+            if ambusher && c.hunger < 65.0 && c.hunger > 15.0 && (c.state == State::Ambushing || self.rng.chance(wait * dt)) {
                 if c.state != State::Ambushing {
                     // the nearest drinking place with cover beside it
                     if let Some((wx, wy, wd)) = self.nearest_water(c.x, c.y, false) {
@@ -8072,6 +8236,11 @@ impl World {
                 if killed {
                     self.stats.kills += 1;
                     self.history.on_kill(c.sp, prey.sp);
+                    let hour = self.hour() as usize + 6;
+                    self.probe.kills_hour[hour % 24] += 1;
+                    if self.night() > 0.5 {
+                        self.probe.kills_night[prey.sp] += 1;
+                    }
                     c.kills_by[prey.sp] = c.kills_by[prey.sp].saturating_add(1);
                     if c.state == State::Vendetta && c.irate_at == Some(prey.id) {
                         // (struck back by this very blow's counter, and it finished the fight there and then)
@@ -8169,7 +8338,7 @@ impl World {
             let (mut px, mut py) = (prey.x, prey.y);
             if c.stealth {
                 // come round to the downwind side so the scent blows away from the prey
-                let (wx, wy) = self.wind_dir();
+                let (wx, wy) = self.wind_now;
                 let sx = prey.x + wx * vision * 0.38;
                 let sy = prey.y + wy * vision * 0.38;
                 if dist(c.x, c.y, sx, sy) < 90.0 || !self.terrain.is_land(sx, sy) || self.terrain.depth_at(sx, sy) > 0.4 {
@@ -8627,16 +8796,16 @@ impl World {
     }
 }
 
-/// Run a copy of the island forward and record each day (for the forecast window).
-pub fn forecast(mut w: World, days: u32, seed: u64, progress: std::sync::Arc<std::sync::atomic::AtomicU32>) -> Vec<DaySample> {
+/// Run a copy of the island forward and record each hour of its clock (for the forecast window).
+pub fn forecast(mut w: World, hours: u32, seed: u64, progress: std::sync::Arc<std::sync::atomic::AtomicU32>) -> Vec<DaySample> {
     w.quiet = true;
     w.rng = Rng::new(seed);
     w.effects.clear();
     let mut out = vec![w.sample()];
-    let start = w.day();
-    while w.day() < start + days {
-        let d = w.day();
-        while w.day() == d {
+    let start = w.hour();
+    while w.hour() < start + hours {
+        let d = w.hour();
+        while w.hour() == d {
             w.step(DT);
         }
         out.push(w.sample());
@@ -8654,34 +8823,34 @@ pub struct ForecastRun {
 }
 
 impl ForecastRun {
-    pub fn new(mut w: World, days: u32, seed: u64) -> ForecastRun {
+    pub fn new(mut w: World, hours: u32, seed: u64) -> ForecastRun {
         w.quiet = true;
         w.rng = Rng::new(seed);
         w.effects.clear();
         let out = vec![w.sample()];
-        let end = w.day() + days;
-        ForecastRun { w, out, end, done: days == 0 }
+        let end = w.hour() + hours;
+        ForecastRun { w, out, end, done: hours == 0 }
     }
 
-    /// Runs up to `steps` simulation steps and returns how many days were completed.
+    /// Runs up to `steps` simulation steps and returns how many hours were completed.
     pub fn advance(&mut self, steps: usize) -> u32 {
-        let mut days = 0;
+        let mut hours = 0;
         for _ in 0..steps {
-            if self.w.day() >= self.end {
+            if self.w.hour() >= self.end {
                 self.done = true;
                 break;
             }
-            let d = self.w.day();
+            let d = self.w.hour();
             self.w.step(DT);
-            if self.w.day() != d {
+            if self.w.hour() != d {
                 self.out.push(self.w.sample());
-                days += 1;
+                hours += 1;
             }
         }
-        if self.w.day() >= self.end {
+        if self.w.hour() >= self.end {
             self.done = true;
         }
-        days
+        hours
     }
 
     pub fn take(self) -> Vec<DaySample> {
