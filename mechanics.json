@@ -293,5 +293,9 @@
 {"name": "keeping by its mother", "group": "behaviour", "value": "(Jon, 22 Dec 2026) until 72% grown, except in tight raptor packs", "estimated": true},
 {"name": "choice of mate", "group": "breeding", "value": "(Jon, 22 Dec 2026) distance x (1 - 0.5 x strength/30) for an earlier mate, x3 for his mother, his young or a rival", "estimated": true},
 {"name": "looking before drinking", "group": "behaviour", "value": "(Jon, 22 Dec 2026) stops 0.8 + 0.1 x Intelligence s (+0.8 s where it remembers danger) 90-240 from the water, at most every 40 s", "estimated": true},
-{"name": "head turn", "group": "render", "value": "up to 60 degrees towards what it attends to", "source": "head_turn in src/render.rs"}
+{"name": "head turn", "group": "render", "value": "up to 60 degrees towards what it attends to", "source": "head_turn in src/render.rs"},
+{"name": "temperament", "group": "stats", "value": "(Jon, 22 Dec 2026) Curiosity, Sociability, Nerve 1-10, normal(5.5, 1.7), 65% inherited; lean = (trait - 5.5) / 4.5, 5.5 neutral", "estimated": true},
+{"name": "curiosity", "group": "behaviour", "value": "(Jon, 22 Dec 2026) 6+: outings to look at things within 520, chance 4% per point over 5, at most every 60 s; far food search and loners' roaming x (1 + 0.35 x lean); wary distance x0.6 while out; a find counts as 4 visits", "estimated": true},
+{"name": "sociability", "group": "behaviour", "value": "(Jon, 22 Dec 2026) herd place x (1 - 0.35 x lean), pull to feed with the herd x (1 + 0.6 x lean), flight with the herd +0.12 x lean, companionship x (1 + 0.5 x lean), personal space x (1 - 0.2 x lean), breakaway x (1 - 0.6 x lean)", "estimated": true},
+{"name": "nerve", "group": "behaviour", "value": "(Jon, 22 Dec 2026) wary distance x (1 - 0.3 x lean), berth x (1 - 0.25 x lean), panic x (1 - 0.4 x lean), eats where afraid below hunger 25 + 15 x lean, odds a hunter wants x (1 - 0.12 x lean), look before drinking x (1 - 0.4 x lean)", "estimated": true}
 ]}
