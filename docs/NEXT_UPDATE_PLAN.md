@@ -2,6 +2,7 @@
 
 Agreed with Jon on 20 Dec 2026. **Wave 1 was built on 21 Dec 2026 (PR #18; details and test results in MECHANICS.md, "Wave 1 of the next update"). Wave 2 was built on 21 Dec 2026 (MECHANICS.md, "Wave 2 of the next update"), with Jon's breakaway rule for aggressive herd plant-eaters. Wave 3 was built on 21 Dec 2026 (MECHANICS.md, "Wave 3 of the next update"): all three waves are done.** Copied into the repo on 21 Dec 2026
 from the Claude project docs `next-update-plan.md` and `big-update-plan.md` (which said the same thing).
+The sections below are the plan as agreed, kept for reference; current status and open items are in `docs/HANDOVER.md`.
 
 ## Aim
 A scientific enquiry: see which species make it **on their own merits**: their adaptations to habitat, diet,
@@ -17,7 +18,7 @@ acceptable results. Tune adaptations, not outcomes.
 - **A switch turns immigration off entirely**, for true extinction runs.
 
 ## 2. Remove hidden island-wide limits (decided)
-Four breeding checks still use island-wide totals no animal could know:
+Four breeding checks used island-wide totals no animal could know (replaced in wave 1):
 - plant food per grazing mouth (540, or 600 for Psittacosaurus)
 - prey per hunter (2.2)
 - tree foliage per Brachiosaurus (1,200)
@@ -87,7 +88,7 @@ About 400 animals at the start, settling around 650-950. Every hunter has at lea
 Watch list (weakest niches, kept on purpose): Pachycephalosaurus, Stegosaurus, Carnotaurus.
 
 ## 6. Order of work (decided): three waves, population test after each
-1. **Wave 1:** environment changes, small game and recolonisation, with today's 12 species.
+1. **Wave 1:** environment changes, small game and recolonisation, with the original 12 species.
 2. **Wave 2:** add Triceratops, Protoceratops, Struthiomimus and Deinosuchus.
 3. **Wave 3:** add Stegosaurus, Carnotaurus and Pachycephalosaurus.
 
