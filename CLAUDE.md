@@ -37,7 +37,7 @@ a later "dino survivor game". Targets: desktop, browser (wasm), later phone (PWA
 - Bump `SAVE_VERSION` in `src/main.rs` when the save layout or map size changes.
 
 ## Code map
-`src/sim.rs` (simulation, ~7.4k lines; `DAY_SECONDS` = 45), `src/species.rs` (species table),
+`src/sim.rs` (simulation, ~7.4k lines; `DAY_SECONDS` = 45), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/species.rs` (species table),
 `src/render.rs` (drawing, UI, phone view, `draw_tail`), `src/terrain.rs` (island generator),
 `src/main.rs` (app, saves, CLI options), `src/audio.rs`, `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
 (dinosaur parts sheets: rows are species, 20 parts per row; Utahraptor has its own sheet),

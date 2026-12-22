@@ -22,6 +22,9 @@ this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by C
   (Jon's rule, 21 Dec 2026).
 - Who hunts, fears and gives way to whom follows from each kind's natural fearsomeness and body mass (`Creature::might`,
   Jon's rule, 22 Dec 2026), never from rules naming a species. Set them in `src/species.rs`.
+- Animals remember individuals and show what they are thinking (22 Dec 2026): `src/bonds.rs`, "Remembering each
+  other, and visible thought" in MECHANICS.md. Suggested next, for Jon to decide: heritable temperament (curiosity,
+  sociability, nerve, each with a cost); after that, calm-time behaviour and young learning from their mothers.
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, 3-day carcass decay,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
