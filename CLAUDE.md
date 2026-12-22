@@ -28,7 +28,8 @@ all three of its waves are built, so don't build them again.
 - Desktop: `cargo build --release` (Linux needs `libasound2-dev libgl1-mesa-dev libx11-dev libxi-dev`;
   `xvfb` for headless screenshots).
 - Balance soak: `ISLA_SEED=<n> ./target/release/isla_mesozoica --soak <days>` (per-species SUMMARY at the
-  end). Use several seeds; the plan asks for 1,000-day runs on 16 islands after each wave.
+  end). Use several seeds; a day is now 30 minutes, so
+  `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
 - Terrain: `--terrain-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`.
@@ -39,7 +40,7 @@ all three of its waves are built, so don't build them again.
 - Bump `SAVE_VERSION` in `src/main.rs` when the save layout or map size changes.
 
 ## Code map
-`src/sim.rs` (simulation, ~8.6k lines; `DAY_SECONDS` = 45), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/temper.rs` (curiosity, sociability, nerve), `src/species.rs` (species table),
+`src/sim.rs` (simulation, ~8.6k lines; `DAY_SECONDS` = 1800, slow upkeep every `BEAT` = 45 s), `src/sleep.rs` (body clocks, sleep need, beds, waking), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/temper.rs` (curiosity, sociability, nerve), `src/species.rs` (species table),
 `src/render.rs` (drawing, UI, phone view, `draw_tail`), `src/terrain.rs` (island generator),
 `src/main.rs` (app, saves, CLI options), `src/audio.rs`, `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
 (dinosaur parts sheets: rows are species, 20 parts per row; Utahraptor has its own sheet),

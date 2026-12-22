@@ -31,7 +31,9 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
 - Wave 1 systems: nine ground plants and conifers, species water needs and habitat, small game, breeding judged on the
   home range, and recolonisation from the sea (F7 switches it off).
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
-- No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, 3-day carcass decay,
+- A 30-minute day with night, sleep need, shelter and body clocks (22 Dec 2026): `src/sleep.rs`, "Day, night and sleep" in
+  MECHANICS.md. Skips are to daytime, 1 day, 6 hours, 1 hour. Nights are the base for the later player modes.
+- No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
 
 ## Open items
@@ -49,7 +51,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    Appetite now falls with body size below radius 14 too (22 Dec 2026; "Appetite follows body size" in MECHANICS.md), tested only
    on 3 islands x 100 days: check it in the next long run.
    Behaviour fixes for coexistence (22 Dec 2026; "Living together without newcomers" in MECHANICS.md): with recolonisation off,
-   1.9 species are lost per island in 500 days (was 6.6). Not all reach Jon's 9 islands in 10 yet. He wants T. rex to be a
+   1.9 species are lost per island in 500 days (was 6.6). With the 30-minute day it is 0.9 in the same
+   time; short of Jon's 9 islands in 10: Deinonychus, Utahraptor, T. rex, Pachycephalosaurus. He wants T. rex to be a
    steady handful. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.

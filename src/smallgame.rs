@@ -168,7 +168,7 @@ impl World {
             Weather::Dry => 0.7,
             Weather::Mild => 1.0,
         };
-        let k = SG_REGROW * season * dt / DAY_SECONDS;
+        let k = SG_REGROW * season * dt / BEAT;
         for c in &mut self.colonies {
             if c.count >= 0.5 && c.count < c.cap {
                 c.count = (c.count + k * c.count * (1.0 - c.count / c.cap)).min(c.cap);

@@ -100,7 +100,7 @@ struct Input {
     drag: Vec2,
     pause: bool,
     speed: Option<usize>,
-    ff_days: u32,
+    skip: Option<render::SkipTo>,
     follow: bool,
     escape: bool,
     scent: bool,
@@ -202,11 +202,10 @@ fn read_input(drag: &mut DragState) -> Input {
             inp.speed = Some(k);
         }
     }
-    if is_key_pressed(KeyCode::N) {
-        inp.ff_days = 1;
-    }
-    if is_key_pressed(KeyCode::M) {
-        inp.ff_days = 5;
+    for (k, key) in [KeyCode::N, KeyCode::M, KeyCode::Comma, KeyCode::Period].iter().enumerate() {
+        if is_key_pressed(*key) {
+            inp.skip = Some(render::SKIPS[k]);
+        }
     }
     inp.follow = is_key_pressed(KeyCode::F);
     inp.escape = is_key_pressed(KeyCode::Escape);
@@ -298,7 +297,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 11; // 11: fears of species 17-19 (phobia widened to 32 bits); 10: wave 3 (Stegosaurus, Pachycephalosaurus, Carnotaurus); 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 12; // 12: sleep and the 30-minute day; 11: fears of species 17-19 (phobia widened to 32 bits); 10: wave 3 (Stegosaurus, Pachycephalosaurus, Carnotaurus); 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
@@ -361,7 +360,7 @@ struct Game {
     acc: f32,
     ff_left: usize,
     ff_total: usize,
-    ff_days: u32,
+    ff_to: render::SkipTo,
     t: f32,
     job: Option<ForecastJob>,
     runs: Vec<Vec<DaySample>>,
@@ -387,7 +386,7 @@ impl Game {
             acc: 0.0,
             ff_left: 0,
             ff_total: 0,
-            ff_days: 0,
+            ff_to: render::SkipTo::Daytime,
             t: 0.0,
             job: None,
             runs: Vec::new(),
@@ -432,10 +431,10 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let p = progress.clone();
-                handles.push(std::thread::spawn(move || forecast(w, days, seed, p)));
+                handles.push(std::thread::spawn(move || forecast(w, days * 24, seed, p)));
             }
             #[cfg(target_arch = "wasm32")]
-            runs.push(sim::ForecastRun::new(w, days, seed));
+            runs.push(sim::ForecastRun::new(w, days * 24, seed));
         }
         self.runs.clear();
         #[cfg(not(target_arch = "wasm32"))]
@@ -459,7 +458,7 @@ impl Game {
             let job = self.job.take().unwrap();
             self.run_days = job.days;
             self.runs = job.runs.into_iter().map(|r| r.take()).collect();
-            self.edit(Edit::Log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255)));
+            self.edit(Edit::Log(format!("Forecast ready: {} day(s) ahead", self.run_days), (200, 220, 255)));
         }
     }
 
@@ -470,7 +469,7 @@ impl Game {
             let job = self.job.take().unwrap();
             self.run_days = job.days;
             self.runs = job.handles.into_iter().filter_map(|h| h.join().ok()).collect();
-            self.edit(Edit::Log(format!("Forecast ready: {} days ahead", self.run_days), (200, 220, 255)));
+            self.edit(Edit::Log(format!("Forecast ready: {} day(s) ahead", self.run_days), (200, 220, 255)));
         }
     }
 
@@ -586,9 +585,13 @@ impl Game {
         if let Ok(w) = h.join() {
             self.world = w;
         }
-        let d = self.world.day();
-        self.world.push_log(format!("Skipped ahead to day {}", d), (200, 220, 255));
+        self.log_skipped();
         false
+    }
+
+    fn log_skipped(&mut self) {
+        let msg = format!("Skipped ahead to day {}, {}", self.world.day(), render::clock_text(self.world.time_of_day()));
+        self.world.push_log(msg, (200, 220, 255));
     }
 
     /// Stop a skip in progress where it is (loading another island replaces it anyway).
@@ -724,8 +727,8 @@ impl Game {
                 self.save_selected();
             }
         }
-        if inp.ff_days > 0 {
-            self.skip_days(inp.ff_days);
+        if let Some(to) = inp.skip {
+            self.skip_ahead(to);
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -735,21 +738,20 @@ impl Game {
         if skipping {
             // (the island is skipping ahead on its own thread; the window just draws its progress)
         } else if self.ff_left > 0 {
-            // up to the original's chunk of steps, but never more than ~25 ms of work a frame, so the
+            // up to the original's chunk of steps, but never more than ~45 ms of work a frame, so the
             // window stays responsive while a big island skips ahead
             let t0 = crate::clock::Instant::now();
             let mut n = 0;
             let (world, left) = (&mut self.world, self.ff_left);
             with_cores(|| {
-                while n < STEPS_PER_CHUNK.min(left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.025) {
+                while n < STEPS_PER_CHUNK.min(left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.045) {
                     world.step(DT);
                     n += 1;
                 }
             });
             self.ff_left -= n;
             if self.ff_left == 0 {
-                let d = self.world.day();
-                self.world.push_log(format!("Skipped ahead to day {}", d), (200, 220, 255));
+                self.log_skipped();
             }
         } else if !self.paused {
             self.acc += dt.min(0.1) * SPEEDS[self.speed];
@@ -788,17 +790,28 @@ impl Game {
     fn draw(&mut self, click: Option<Vec2>) -> HudOut {
         draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
-        let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_days)) } else { None };
-        let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * forecast_runs() as u32));
+        let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_to)) } else { None };
+        let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * 24 * forecast_runs() as u32));
         let fc = ForecastView { running, runs: &self.runs, days: self.run_days, n_runs: forecast_runs() };
         draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, ff, click, &fc)
     }
 
-    /// Skip `days` ahead (N / M, or the phone view's buttons), unless a skip is already running.
-    fn skip_days(&mut self, days: u32) {
+    /// Leave a skip under way where it has got to, and carry on from there.
+    fn stop_skip(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(skip) = &self.skip {
+            // (poll_skip then takes the island back)
+            skip.shared.stop.store(true, Ordering::Relaxed);
+            return;
+        }
+        self.ff_left = 0;
+    }
+
+    /// Skip ahead (the time buttons and keys), unless a skip is already running.
+    fn skip_ahead(&mut self, to: render::SkipTo) {
         if self.ff_left == 0 {
-            self.ff_days = days;
-            self.ff_total = (days as f32 * DAY_SECONDS / DT).round() as usize;
+            self.ff_to = to;
+            self.ff_total = (to.seconds(self.world.time) / DT).round() as usize;
             self.ff_left = self.ff_total;
             #[cfg(not(target_arch = "wasm32"))]
             self.start_skip();
@@ -824,8 +837,11 @@ impl Game {
         if let Some(k) = h.toggle {
             self.toggle_overlay(k);
         }
-        if let Some(d) = h.ff_days {
-            self.skip_days(d);
+        if let Some(to) = h.skip {
+            self.skip_ahead(to);
+        }
+        if h.stop_skip {
+            self.stop_skip();
         }
         if h.close {
             self.view.window = Window::None;
@@ -963,7 +979,7 @@ fn window_conf() -> macroquad::conf::Conf {
     }
 }
 
-fn soak(days: u32) {
+fn soak(days: f32) {
     with_cores(|| soak_inner(days))
 }
 
@@ -1011,7 +1027,7 @@ fn terrain_stats(n: u32) {
     }
 }
 
-fn soak_inner(days: u32) {
+fn soak_inner(days: f32) {
     // ISLA_SEED=<n> starts a different island (for testing balance across several)
     let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
     w.probe_on = true;
@@ -1022,17 +1038,37 @@ fn soak_inner(days: u32) {
     let t_start = crate::clock::Instant::now();
     // ISLA_DT=<seconds> steps the soak at that size instead (the window steps at its frame time, e.g.
     // 1/60 s at x1, for checking that behaviour holds at small steps too)
+    crate::clock::TIMING.store(std::env::var("ISLA_PROF").is_ok(), std::sync::atomic::Ordering::Relaxed);
     let step_dt = std::env::var("ISLA_DT").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0 && *v <= DT).unwrap_or(DT);
     // (wave 1) where each species spends its time: a heat map per species (one cell per 50 x 50 of
     // ground), sampled every 20 steps; ISLA_SOAK_MAPS=<folder> writes them out as pictures at the end
     let (mw, mh) = ((WORLD_W / CELL_SIZE) as usize, (WORLD_H / CELL_SIZE) as usize);
     let mut heat = vec![vec![0u32; mw * mh]; NSP];
-    while w.day() <= days {
-        let d = w.day();
-        while w.day() == d {
+    // per species, by day and by night: samples, asleep, resting, on watch, and total sleep need, fatigue, hunger
+    let mut budget = [[[0.0f64; 7]; 2]; NSP];
+    let mut doing: Vec<[std::collections::HashMap<State, u32>; 2]> = (0..NSP).map(|_| Default::default()).collect();
+    let end = w.time + days * DAY_SECONDS;
+    let quiet = std::env::var("ISLA_SOAK_FAST").is_ok();
+    while w.time < end {
+        // (a line of counts every hour of the island's clock)
+        let d = w.hour();
+        while w.hour() == d {
             w.step(step_dt);
+            if quiet {
+                continue;
+            }
             if w.step_count % 20 == 0 {
+                let dark = usize::from(w.night() > 0.5);
                 for c in w.creatures.iter().filter(|c| c.alive) {
+                    let b = &mut budget[c.sp][dark];
+                    b[0] += 1.0;
+                    b[1] += f64::from(c.state == State::Sleeping);
+                    b[2] += f64::from(matches!(c.state, State::Resting | State::Roused));
+                    b[3] += f64::from(c.state == State::Sentry);
+                    b[4] += c.sleep_need as f64;
+                    b[5] += c.fatigue as f64;
+                    b[6] += c.hunger as f64;
+                    *doing[c.sp][dark].entry(c.state).or_insert(0u32) += 1;
                     let (cx, cy) = (((c.x / CELL_SIZE) as usize).min(mw - 1), ((c.y / CELL_SIZE) as usize).min(mh - 1));
                     heat[c.sp][cy * mw + cx] += 1;
                 }
@@ -1107,7 +1143,7 @@ fn soak_inner(days: u32) {
         let counts: Vec<String> = (0..SPECIES.len()).map(|s| format!("{}={}", tag(s), w.count(s))).collect();
         let s = w.sample();
         println!(
-            "day {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0}",
+            "hour {:3} {:11} {:8} {} | juv {} adult {} elder {} | kills {} births {} deaths {} washed {} shoves {} stealth {} stampedes {} mob-strikes {} pack-hunts {} waits {} sleeps {} fish {:.0} | food/mouth {:.0} prey/hunter {:.2} foliage/brach {:.0} fish/bary {:.0}",
             d,
             w.season().name(),
             w.weather.name(),
@@ -1152,6 +1188,28 @@ fn soak_inner(days: u32) {
         "plant-eaters picked out as a hunter's target, by Intelligence (share of targets vs share of the living): {}",
         (0..11).filter(|&k| w.probe.alive_int[k] > 0).map(|k| format!("INT{} {:.1}%/{:.1}%", k, w.probe.targeted_int[k] as f64 * 100.0 / targeted.max(1) as f64, w.probe.alive_int[k] as f64 * 100.0 / alive.max(1) as f64)).collect::<Vec<_>>().join("  ")
     );
+    if std::env::var("ISLA_PROF").is_ok() {
+        println!("PROF upkeep {:.1} herds {:.1} look {:.1} animals {:.1} (threats {:.1} needs {:.1} mates+rest {:.1} move {:.1})", w.prof[0], w.prof[1], w.prof[7], w.prof[2], w.prof[3], w.prof[4], w.prof[5], w.prof[6]);
+    }
+    println!("SLEEP beds (times, in cover, on raised ground): {}", (0..NSP).map(|s| { let b = w.probe.beds[s]; format!("{} {} {:.0}% {:.0}%", tag(s), b.0, b.1 as f32 * 100.0 / b.0.max(1) as f32, b.2 as f32 * 100.0 / b.0.max(1) as f32) }).collect::<Vec<_>>().join("  "));
+    for s in 0..NSP {
+        let row = |b: &[f64; 7]| { let n = b[0].max(1.0); format!("asleep {:3.0}% resting {:3.0}% on watch {:3.0}% need {:3.0} fatigue {:3.0} hunger {:3.0}", b[1] * 100.0 / n, b[2] * 100.0 / n, b[3] * 100.0 / n, b[4] / n, b[5] / n, b[6] / n) };
+        println!("BUDGET {:5} day: {} | night: {}", tag(s), row(&budget[s][0]), row(&budget[s][1]));
+    }
+    for s in 0..NSP {
+        for dark in 0..2 {
+            let mut v: Vec<_> = doing[s][dark].iter().collect();
+            v.sort_by(|a, b| b.1.cmp(a.1));
+            let n: u32 = v.iter().map(|x| *x.1).sum();
+            println!("DOING {:5} {}: {}", tag(s), ["day  ", "night"][dark], v.iter().take(8).map(|(k, n1)| format!("{:?} {:.0}%", k, **n1 as f32 * 100.0 / n.max(1) as f32)).collect::<Vec<_>>().join(", "));
+        }
+    }
+    let mut up: Vec<_> = w.probe.got_up.iter().collect();
+    up.sort_by(|a, b| b.1.cmp(a.1));
+    println!("SLEEP on waking: {}", up.iter().take(20).map(|((s, k), n)| format!("{} {:?} {}", tag(*s), k, n)).collect::<Vec<_>>().join(", "));
+    println!("SLEEP woken by danger {}, by noise {}, on their own {}", w.stats.startled, w.stats.disturbed, w.stats.stirred);
+    println!("SLEEP kills by hour of the clock: {:?}", w.probe.kills_hour);
+    println!("SLEEP kills at night: {}", (0..NSP).map(|s| format!("{} {} asleep-bites {}", tag(s), w.probe.kills_night[s], w.probe.struck_asleep[s])).collect::<Vec<_>>().join("  "));
     println!("time: whole run {:.2} s, of which looking round for hunters {:.2} s", t_start.elapsed().as_secs_f64(), w.prof[7]);
     println!(
         "flickers (a state, another and back within a second): {} in all, {} through snapping up small prey; Velociraptor kills of Psittacosaurus {}, Baryonyx kills {}",
@@ -1410,7 +1468,7 @@ fn main() {
                 std::env::set_var("ISLA_IMMIGRATION", "off");
             }
             "--soak" if i + 1 < args.len() => {
-                soak(args[i + 1].parse().unwrap_or(10));
+                soak(args[i + 1].parse().unwrap_or(1.0));
                 return;
             }
             "--terrain-png" if i + 2 < args.len() => {
@@ -1528,10 +1586,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
         for _ in 0..60 {
             game.world.step(DT);
         }
-        // ISLA_DAYS=<n> runs the island n days on first (for checking the History window)
-        if let Some(n) = std::env::var("ISLA_DAYS").ok().and_then(|v| v.parse::<u32>().ok()) {
-            let end = game.world.day() + n;
-            while game.world.day() < end {
+        // ISLA_DAYS=<n> runs the island n days on first, parts of a day allowed (for checking the History window, or 0.7
+        // for a picture at night)
+        if let Some(n) = std::env::var("ISLA_DAYS").ok().and_then(|v| v.parse::<f32>().ok()) {
+            let end = game.world.time + n * DAY_SECONDS;
+            while game.world.time < end {
                 game.world.step(DT);
             }
         }
@@ -1639,7 +1698,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             if game.world.pools.is_empty() {
                 game.world.spawn_pool();
             }
-            let n = (DAY_SECONDS / DT) as usize;
+            let n = (sim::BEAT / DT) as usize;
             for _ in 0..n {
                 game.world.step(DT);
             }
@@ -1803,7 +1862,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             Ok("forecast") => {
                 game.view.window = Window::Forecast;
-                game.start_forecast(10);
+                game.start_forecast(1);
                 while game.job.is_some() {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     game.poll_forecast();
@@ -1939,7 +1998,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 78 => inp.window = Some(Window::Elders),
                 80 => {
                     day_before = game.world.day();
-                    inp.ff_days = 3;
+                    inp.skip = Some(render::SkipTo::Hours(24));
                 }
                 _ => {}
             }
@@ -2009,7 +2068,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.world.step(DT);
             }
             let s = game.world.stats;
-            let selected_ok = clicked_id.is_some() && game.view.selected.is_some();
+            // (it may well have died since: a day is a good part of a life)
+            let selected_ok = clicked_id.is_some();
             let day_ok = game.world.day() > day_before;
             let ate = s.food_eaten - food_start;
             steps.push(TestStep {
