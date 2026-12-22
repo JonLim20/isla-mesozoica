@@ -83,6 +83,12 @@ pub struct SpeciesDef {
     pub base_radius: f32,
     pub max_speed: f32,
     pub max_health: f32,
+    /// Body mass of a full-grown adult of average build, kg (rounded estimates in the range of published
+    /// ones). An individual's own mass follows from its size: see Creature::mass.
+    pub mass: f32,
+    /// How intimidating the kind is by nature, 1-10: teeth, horns, claws, bearing. An individual's
+    /// Hardiness and Strength, its growth and its health move it up or down: see Creature::fear.
+    pub fearsome: f32,
     pub hunger_burn: f32,
     pub thirst_burn: f32,
     pub move_cost_mult: f32,
@@ -136,7 +142,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "dryosaurus", name: "Dryosaurus", role: "Small Drift Herbivore", diet: Diet::Herb,
         color: (0xa3, 0xb8, 0x6c), accent: (0x6d, 0x7f, 0x3e), scent: (163, 184, 108, 0.48),
-        base_radius: 8.0, max_speed: 66.0, max_health: 54.0, hunger_burn: 0.28, thirst_burn: 0.25,
+        base_radius: 8.0, max_speed: 66.0, max_health: 54.0, mass: 80.0, fearsome: 2.0, hunger_burn: 0.28, thirst_burn: 0.25,
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
         mating_call_range: 4600.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
@@ -146,7 +152,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "parasaurolophus", name: "Parasaurolophus", role: "Migratory Herd Herbivore", diet: Diet::Herb,
         color: (0x4e, 0xa8, 0x9b), accent: (0x2b, 0x6b, 0x62), scent: (78, 168, 155, 0.5),
-        base_radius: 13.5, max_speed: 54.0, max_health: 136.0, hunger_burn: 0.24, thirst_burn: 0.22,
+        base_radius: 13.5, max_speed: 54.0, max_health: 136.0, mass: 2600.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.22,
         move_cost_mult: 0.34, vision: 250.0, initial_count: 48,
         growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
         mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet], preferred: &[River, Coast, Plains],
@@ -157,7 +163,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         id: "ankylosaurus", name: "Ankylosaurus", role: "Solitary Armored Browser", diet: Diet::Herb,
         color: (0x82, 0x8a, 0x94), accent: (0xd9, 0x9a, 0x3c), scent: (217, 154, 60, 0.45),
         // max_health raised from the original 295 (the person asked for tougher Ankylosaurus)
-        base_radius: 14.5, max_speed: 39.0, max_health: 420.0, hunger_burn: 0.10, thirst_burn: 0.10,
+        base_radius: 14.5, max_speed: 39.0, max_health: 420.0, mass: 5000.0, fearsome: 7.0, hunger_burn: 0.10, thirst_burn: 0.10,
         move_cost_mult: 0.20, vision: 230.0, initial_count: 24,
         growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1350.0, lifespan: 1650.0,
         mating_call_range: 22000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Highlands, Plains],
@@ -166,7 +172,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "brachiosaurus", name: "Brachiosaurus", role: "Mega-Herbivore Pod", diet: Diet::Herb,
         color: (0x7d, 0x99, 0x68), accent: (0x4d, 0x63, 0x3d), scent: (125, 153, 104, 0.5),
-        base_radius: 24.0, max_speed: 30.0, max_health: 560.0, hunger_burn: 0.16, thirst_burn: 0.15,
+        base_radius: 24.0, max_speed: 30.0, max_health: 560.0, mass: 35000.0, fearsome: 4.0, hunger_burn: 0.16, thirst_burn: 0.15,
         move_cost_mult: 0.26, vision: 310.0, initial_count: 16,
         growth_time: 165.0, breed_min_age: 165.0, breed_max_age: 1650.0, lifespan: 2050.0,
         mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Highlands, Plains],
@@ -176,7 +182,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         id: "oviraptor", name: "Oviraptor", role: "Solitary Nest Raider", diet: Diet::Omni,
         color: (0xdf, 0x7b, 0x42), accent: (0xf5, 0xc4, 0x51), scent: (245, 196, 81, 0.5),
         // max_speed raised from the original 74 (the person asked for much faster Oviraptor)
-        base_radius: 7.5, max_speed: 112.0, max_health: 88.0, hunger_burn: 0.39, thirst_burn: 0.11,
+        base_radius: 7.5, max_speed: 112.0, max_health: 88.0, mass: 33.0, fearsome: 3.0, hunger_burn: 0.39, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
         mating_call_range: 10500.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands, Coast],
@@ -185,7 +191,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
         color: (0x3c, 0x94, 0x72), accent: (0xe8, 0xad, 0x3c), scent: (232, 173, 60, 0.5),
-        base_radius: 10.0, max_speed: 94.0, max_health: 112.0, hunger_burn: 0.15, thirst_burn: 0.17,
+        base_radius: 10.0, max_speed: 94.0, max_health: 112.0, mass: 75.0, fearsome: 5.0, hunger_burn: 0.15, thirst_burn: 0.17,
         move_cost_mult: 0.30, vision: 390.0, initial_count: 24,
         growth_time: 110.0, breed_min_age: 110.0, breed_max_age: 1080.0, lifespan: 1320.0,
         mating_call_range: 9200.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Jungle, Plains],
@@ -194,7 +200,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "baryonyx", name: "Baryonyx", role: "Territorial River Ambush", diet: Diet::Carn,
         color: (0x2b, 0x70, 0x76), accent: (0x90, 0xad, 0x7e), scent: (43, 112, 118, 0.5),
-        base_radius: 15.0, max_speed: 60.0, max_health: 245.0, hunger_burn: 0.09, thirst_burn: 0.08,
+        base_radius: 15.0, max_speed: 60.0, max_health: 245.0, mass: 1700.0, fearsome: 6.5, hunger_burn: 0.09, thirst_burn: 0.08,
         move_cost_mult: 0.20, vision: 360.0, initial_count: 16,
         growth_time: 130.0, breed_min_age: 130.0, breed_max_age: 1320.0, lifespan: 1620.0,
         mating_call_range: 12500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River, Coast],
@@ -204,7 +210,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         id: "trex", name: "Tyrannosaurus rex", role: "Solitary Apex Territorial", diet: Diet::Carn,
         color: (0x99, 0x3d, 0x37), accent: (0x54, 0x24, 0x21), scent: (220, 68, 60, 0.6),
         // max_health raised from the original 470 and top speed from 67 (the person asked for stronger T. rex)
-        base_radius: 21.0, max_speed: 71.0, max_health: 640.0, hunger_burn: 0.075, thirst_burn: 0.095,
+        base_radius: 21.0, max_speed: 71.0, max_health: 640.0, mass: 8000.0, fearsome: 9.0, hunger_burn: 0.075, thirst_burn: 0.095,
         move_cost_mult: 0.20, vision: 470.0, initial_count: 12,
         growth_time: 155.0, breed_min_age: 155.0, breed_max_age: 1550.0, lifespan: 1900.0,
         mating_call_range: 14500.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, River, Jungle],
@@ -214,7 +220,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "utahraptor", name: "Utahraptor", role: "Loose-Pack Heavy Raptor", diet: Diet::Carn,
         color: (0xa8, 0x6a, 0x3c), accent: (0x3b, 0x2a, 0x22), scent: (190, 110, 60, 0.55),
-        base_radius: 13.0, max_speed: 78.0, max_health: 230.0, hunger_burn: 0.12, thirst_burn: 0.14,
+        base_radius: 13.0, max_speed: 78.0, max_health: 230.0, mass: 350.0, fearsome: 6.5, hunger_burn: 0.12, thirst_burn: 0.14,
         move_cost_mult: 0.28, vision: 400.0, initial_count: 12,
         growth_time: 125.0, breed_min_age: 125.0, breed_max_age: 1200.0, lifespan: 1450.0,
         mating_call_range: 10000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Jungle, River],
@@ -223,7 +229,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "troodon", name: "Troodon", role: "Wary Clever Omnivore", diet: Diet::Omni,
         color: (0x9c, 0xa4, 0x8e), accent: (0xe2, 0xcf, 0x7a), scent: (200, 190, 120, 0.4),
-        base_radius: 6.5, max_speed: 84.0, max_health: 62.0, hunger_burn: 0.12, thirst_burn: 0.11,
+        base_radius: 6.5, max_speed: 84.0, max_health: 62.0, mass: 50.0, fearsome: 3.0, hunger_burn: 0.12, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 430.0, initial_count: 18,
         growth_time: 80.0, breed_min_age: 80.0, breed_max_age: 820.0, lifespan: 1000.0,
         mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Jungle, Plains, Highlands],
@@ -234,7 +240,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "velociraptor", name: "Velociraptor", role: "Swift Cohesive Pack Hunter", diet: Diet::Carn,
         color: (0xb5, 0x93, 0x5e), accent: (0x3e, 0x52, 0x6e), scent: (200, 160, 100, 0.5),
-        base_radius: 6.0, max_speed: 122.0, max_health: 48.0, hunger_burn: 0.115, thirst_burn: 0.13,
+        base_radius: 6.0, max_speed: 122.0, max_health: 48.0, mass: 15.0, fearsome: 4.0, hunger_burn: 0.115, thirst_burn: 0.13,
         move_cost_mult: 0.24, vision: 400.0, initial_count: 20,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 920.0,
         mating_call_range: 9000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains, Highlands],
@@ -245,7 +251,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "psittacosaurus", name: "Psittacosaurus", role: "Jungle Troop Browser", diet: Diet::Herb,
         color: (0xb3, 0x9c, 0x5c), accent: (0x6e, 0x4b, 0x2a), scent: (180, 160, 95, 0.45),
-        base_radius: 6.5, max_speed: 60.0, max_health: 50.0, hunger_burn: 0.26, thirst_burn: 0.22,
+        base_radius: 6.5, max_speed: 60.0, max_health: 50.0, mass: 20.0, fearsome: 1.8, hunger_burn: 0.26, thirst_burn: 0.22,
         move_cost_mult: 0.3, vision: 235.0, initial_count: 42,
         growth_time: 50.0, breed_min_age: 50.0, breed_max_age: 620.0, lifespan: 760.0,
         mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle],
@@ -257,7 +263,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "triceratops", name: "Triceratops", role: "Horned Prairie Herd", diet: Diet::Herb,
         color: (0xb0, 0x7a, 0x44), accent: (0x6e, 0x45, 0x22), scent: (176, 122, 68, 0.5),
-        base_radius: 19.0, max_speed: 42.0, max_health: 520.0, hunger_burn: 0.15, thirst_burn: 0.13,
+        base_radius: 19.0, max_speed: 42.0, max_health: 520.0, mass: 7000.0, fearsome: 7.5, hunger_burn: 0.15, thirst_burn: 0.13,
         move_cost_mult: 0.22, vision: 240.0, initial_count: 24,
         growth_time: 190.0, breed_min_age: 190.0, breed_max_age: 1450.0, lifespan: 1800.0,
         // (one breeding season: a slow-living giant)
@@ -269,7 +275,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "protoceratops", name: "Protoceratops", role: "Dune Herd Browser", diet: Diet::Herb,
         color: (0xd2, 0xa8, 0x72), accent: (0x8c, 0x5c, 0x36), scent: (210, 168, 114, 0.45),
-        base_radius: 9.0, max_speed: 50.0, max_health: 96.0, hunger_burn: 0.24, thirst_burn: 0.14,
+        base_radius: 9.0, max_speed: 50.0, max_health: 96.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
         move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
         mating_call_range: 5000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Coast, Plains, Highlands],
@@ -280,7 +286,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "struthiomimus", name: "Struthiomimus", role: "Swift Plains Omnivore", diet: Diet::Omni,
         color: (0xcc, 0xa8, 0x62), accent: (0x6e, 0x55, 0x3a), scent: (204, 168, 98, 0.45),
-        base_radius: 9.0, max_speed: 126.0, max_health: 72.0, hunger_burn: 0.32, thirst_burn: 0.16,
+        base_radius: 9.0, max_speed: 126.0, max_health: 72.0, mass: 150.0, fearsome: 2.5, hunger_burn: 0.32, thirst_burn: 0.16,
         move_cost_mult: 0.22, vision: 400.0, initial_count: 24,
         growth_time: 75.0, breed_min_age: 75.0, breed_max_age: 700.0, lifespan: 860.0,
         mating_call_range: 8000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Plains],
@@ -291,7 +297,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "deinosuchus", name: "Deinosuchus", role: "River Ambush Giant", diet: Diet::Carn,
         color: (0x55, 0x66, 0x3c), accent: (0x2c, 0x34, 0x20), scent: (85, 102, 60, 0.5),
-        base_radius: 19.0, max_speed: 50.0, max_health: 600.0, hunger_burn: 0.05, thirst_burn: 0.04,
+        base_radius: 19.0, max_speed: 50.0, max_health: 600.0, mass: 5000.0, fearsome: 8.0, hunger_burn: 0.05, thirst_burn: 0.04,
         move_cost_mult: 0.16, vision: 340.0, initial_count: 6,
         growth_time: 170.0, breed_min_age: 170.0, breed_max_age: 1700.0, lifespan: 2100.0,
         mating_call_range: 14000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[River],
@@ -303,7 +309,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "stegosaurus", name: "Stegosaurus", role: "Spiked Jungle-Edge Browser", diet: Diet::Herb,
         color: (0x86, 0x8a, 0x52), accent: (0xb4, 0x5c, 0x36), scent: (150, 140, 80, 0.5),
-        base_radius: 18.0, max_speed: 34.0, max_health: 470.0, hunger_burn: 0.14, thirst_burn: 0.13,
+        base_radius: 18.0, max_speed: 34.0, max_health: 470.0, mass: 5000.0, fearsome: 6.5, hunger_burn: 0.14, thirst_burn: 0.13,
         move_cost_mult: 0.22, vision: 230.0, initial_count: 14,
         growth_time: 175.0, breed_min_age: 175.0, breed_max_age: 1400.0, lifespan: 1700.0,
         // (one breeding season, as Triceratops: a slow-living giant)
@@ -315,7 +321,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "pachycephalosaurus", name: "Pachycephalosaurus", role: "Dome-Headed Upland Forager", diet: Diet::Herb,
         color: (0x9a, 0x80, 0x5c), accent: (0x5c, 0x4a, 0x3a), scent: (170, 140, 100, 0.45),
-        base_radius: 11.0, max_speed: 58.0, max_health: 115.0, hunger_burn: 0.22, thirst_burn: 0.15,
+        base_radius: 11.0, max_speed: 58.0, max_health: 115.0, mass: 450.0, fearsome: 4.5, hunger_burn: 0.22, thirst_burn: 0.15,
         move_cost_mult: 0.28, vision: 290.0, initial_count: 16,
         growth_time: 95.0, breed_min_age: 95.0, breed_max_age: 900.0, lifespan: 1100.0,
         mating_call_range: 6000.0, breed_seasons: &[Bloom, EarlyRains], preferred: &[Highlands, Plains],
@@ -326,7 +332,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "carnotaurus", name: "Carnotaurus", role: "Open-Plains Sprint Hunter", diet: Diet::Carn,
         color: (0xa2, 0x4c, 0x36), accent: (0x3c, 0x2c, 0x26), scent: (190, 80, 60, 0.55),
-        base_radius: 15.5, max_speed: 96.0, max_health: 290.0, hunger_burn: 0.10, thirst_burn: 0.12,
+        base_radius: 15.5, max_speed: 96.0, max_health: 290.0, mass: 1500.0, fearsome: 6.5, hunger_burn: 0.10, thirst_burn: 0.12,
         move_cost_mult: 0.24, vision: 440.0, initial_count: 6,
         growth_time: 135.0, breed_min_age: 135.0, breed_max_age: 1300.0, lifespan: 1600.0,
         mating_call_range: 12000.0, breed_seasons: &[HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
