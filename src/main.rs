@@ -323,6 +323,10 @@ fn read_save() -> Result<(SaveMeta, World), String> {
         // then the rain ponds (saves from before them have none)
         if let Ok(p) = bincode::deserialize_from::<_, Vec<sim::Pool>>(&mut tail) {
             world.pools = p;
+            // then who knows whom (saves from before that have none: they get to know each other afresh)
+            if let Ok(t) = bincode::deserialize_from::<_, Vec<(u32, sim::bonds::Ties)>>(&mut tail) {
+                world.ties_in(t);
+            }
         }
     }
     Ok((meta, world))
@@ -498,6 +502,8 @@ impl Game {
             out.extend_from_slice(&bincode::serialize(&self.world.history).map_err(|e| e.to_string())?);
             // and the rain ponds after it
             out.extend_from_slice(&bincode::serialize(&self.world.pools).map_err(|e| e.to_string())?);
+            // and who knows whom after those
+            out.extend_from_slice(&bincode::serialize(&self.world.ties_out()).map_err(|e| e.to_string())?);
             write_save_bytes(&out).map(|_| out.len())
         });
         let msg = match result {
@@ -1319,6 +1325,15 @@ fn soak_inner(days: u32) {
         }
         println!("WAVE1 heat maps written to {}", dir);
     }
+    // memory of individuals: how many animals hold each kind of tie, and what came of it
+    {
+        use sim::bonds::Tie;
+        let n = |t: Tie| w.creatures.iter().filter(|c| c.ties.iter().any(|b| b.tie == t && (t != Tie::Companion || b.s >= sim::bonds::TIE_FRIEND))).count();
+        println!(
+            "TIES of {} animals: mother {}, mate {}, companion {}, bitten by a hunter it knows {}, saw a hunter strike its herd {}, hurt by its prey {}, rival {}, gives way {}; over the run {} hunters driven off another animal, {} stops to look before drinking, {} shoves",
+            w.creatures.len(), n(Tie::Mother), n(Tie::Mate), n(Tie::Companion), n(Tie::Attacker), n(Tie::Seen), n(Tie::Quarry), n(Tie::Rival), n(Tie::Better), w.probe.rescues, w.probe.pauses, w.stats.shoves
+        );
+    }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
@@ -1505,6 +1520,25 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.target_zoom = 2.2;
             }
         }
+        // ISLA_LOOK=<n> selects the n-th good-sized animal that is looking well to one side (for checking the
+        // turned heads and the line saying why it does what it does)
+        if let Some(n) = std::env::var("ISLA_LOOK").ok().and_then(|v| v.parse::<usize>().ok()) {
+            let w = &game.world;
+            let aside = |c: &Creature| {
+                w.attention(c).map_or(false, |(x, y)| {
+                    let d = (y - c.y).atan2(x - c.x) - c.heading;
+                    (0.7..2.0).contains(&((d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI).abs())
+                })
+            };
+            if let Some(c) = w.creatures.iter().filter(|c| c.radius() > 13.0 && aside(c)).nth(n).copied() {
+                println!("looking aside: {} {:?} - {} - {}", w.name_of(c.id, c.sp), c.state, w.thought(&c), w.ties_text(&c).join("; "));
+                game.view.selected = Some(c.id);
+                game.cam.x = c.x;
+                game.cam.y = c.y;
+                game.cam.zoom = 2.2;
+                game.cam.target_zoom = 2.2;
+            }
+        }
         // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat on open ground and
         // looks at them (for checking the carcass art)
         if std::env::var("ISLA_CARCASS").is_ok() {
@@ -1616,14 +1650,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.world.step(DT);
             }
             let ok = game.load_game();
-            println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals, {} rain ponds", day, n, ok, game.world.day(), game.world.creatures.len(), game.world.pools.len());
+            println!("save test: saved day {} with {} animals; loaded={} day {} with {} animals, {} rain ponds, {} animals with ties", day, n, ok, game.world.day(), game.world.creatures.len(), game.world.pools.len(), game.world.ties_out().len());
         }
         // ISLA_LOADTEST=1 loads the island in ISLA_SAVE and reports what came back, history included
         if std::env::var("ISLA_LOADTEST").is_ok() {
             let ok = game.load_game();
             game.world.step(DT);
             let h = &game.world.history;
-            println!("load test: {} rain ponds", game.world.pools.len());
+            println!("load test: {} rain ponds, {} animals with ties", game.world.pools.len(), game.world.ties_out().len());
             println!(
                 "load test: loaded={} day {} with {} animals; history from day {} with {} samples, {} deaths",
                 ok,
@@ -1963,6 +1997,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
             });
             // saving: the whole island goes through the save format and comes back the same
             // (in memory, so a real save on this computer is never overwritten)
+            let ties = game.world.ties_out();
+            let ties_ok = !ties.is_empty() && bincode::serialize(&ties).ok().and_then(|b| bincode::deserialize::<Vec<(u32, sim::bonds::Ties)>>(&b).ok()).map_or(false, |t| t.len() == ties.len() && t.iter().zip(&ties).all(|(a, b)| a.0 == b.0 && a.1.iter().zip(&b.1).all(|(x, y)| x.id == y.id && x.s == y.s && x.tie == y.tie)));
             let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: game.view.selected, speed: game.speed };
             let save_ok = match bincode::serialize(&(&meta, &game.world)) {
                 Ok(bytes) => match bincode::deserialize::<(SaveMeta, World)>(&bytes) {
@@ -1986,7 +2022,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             };
             steps.push(TestStep {
                 step: "save",
-                passed: save_ok.map_or(false, |(_, same, n)| same && n > 0),
+                passed: ties_ok && save_ok.map_or(false, |(_, same, n)| same && n > 0),
                 detail: match save_ok {
                     Some((n, same, alive)) => format!("the island saved to {:.1} MB and loaded back {} (animals, positions, stats, kills, names, bookmarks, day); the loaded island ran on with {} animals", n as f32 / 1_048_576.0, if same { "identical" } else { "DIFFERENT" }, alive),
                     None => "the island could not be saved and loaded".into(),

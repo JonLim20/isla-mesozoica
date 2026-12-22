@@ -1876,6 +1876,74 @@ and newcomers from the sea:
   on Struthiomimus, which rose too. Utahraptor fell and needed more help from the sea.
 - Shorter and fewer runs than the 16 x 1,000 days of the wave tests; ranges are wide, so small shifts are noise.
 
+### Remembering each other, and visible thought (Jon, 22 Dec 2026; all estimated)
+Animals used to remember places and kinds of dinosaur, but never individuals. Now each holds up to four **ties**
+(`src/bonds.rs`): 2 below Intelligence 4, 3 below 7, else 4. A tie has a strength of 0-30, fades by 1 a day
+(companions apart 2; half as fast at Intelligence 7+), and goes when the other animal dies. With its slots full, an
+animal lets go of its faintest tie, if that is no stronger than the new one, but never of its mother.
+
+| Tie | How it forms | What it does |
+|---|---|---|
+| Mother | hatching (kept until grown, then a companion) | until 72% grown a youngster keeps by her instead of the middle of the herd; one of a solitary kind trails after her. Not raptor packs, which are close already |
+| Mate | a clutch together, +12 | he will go up to twice as far for an earlier mate; his mother, young or rivals are his last choice |
+| Companion | calm time side by side, +0.35 every 2 s, counts from 4; or driving a hunter off the other, +10 | they drift together in the herd, follow each other in a breakaway, and raise no temper |
+| Bitten by | surviving a hunter's bite, 24 | wary of that very hunter from up to x1.5 as far, berth up to x1.4 |
+| Saw attack | seeing a hunter strike a herd-mate, 9 | the same, by its strength |
+| Hurt by | prey that struck this hunter, 8 | that very animal is a less tempting mark (up to -250 x (1.3 - 0.1 Aggression)) |
+| Rival | trading blows without backing down, 8 | temper rises faster with it (up to x(1 + 0.1 Aggression)) |
+| Gives way to | running from a shove, 8 | backs off from that one without a fight |
+
+Calm time beside an old foe wears the grudge away first. No tie looks at species or numbers left: it is all what
+the animal itself has lived through.
+
+- **Looking before drinking**: a plant- or egg-eater of Intelligence 4+, or any that remembers danger there, stops
+  0.8 + 0.1 x Intelligence s (+0.8 s if it fears the place) 90-240 short of the water, at most every 40 s and never
+  when parched (thirst 12 or less). While it stands it looks round every step, and minds hunters from the full
+  distance, not the 0.6 of one intent on its drink.
+- **Turning heads** (`World::attention`, `head_turn` in render.rs): the head turns up to 60 degrees towards its
+  prey, foe or suitor; a hunter in view; an old enemy; a youngster trailing behind its mother; a companion; or
+  something moving nearby. A long neck bends with it. Sentries look from side to side, and a runner looks back.
+  Drawing only: worked out about 4 times a second, and only for animals close enough on screen to show a head.
+- **Why it does it** (`World::thought`): a line under "Doing" in both panels, built from the facts the choice was
+  made on, such as "Walking further to drink: it remembers danger at the nearest water". The panels also list whom
+  it knows. Neither changes the simulation (`cargo test --release bonds` checks that, the fading and the slots).
+- Ties are saved after the rain ponds, so old saves load (their animals start with none), and older builds of the
+  game can load new saves.
+- `ISLA_LOOK=<n>` with `--screenshot` selects the n-th good-sized animal looking to one side.
+
+**Test**: 8 islands x 300 days (seeds 11-18) against the previous version. Mean of the last 200 days (island range),
+and newcomers from the sea:
+
+| Species | Before | Now | Arrivals before / now |
+|---|---|---|---|
+| Dryosaurus | 68.5 (38-99) | 62.4 (30-130) | 0 / 10 |
+| Parasaurolophus | 115.7 (77-140) | 129.9 (42-182) | 0 / 0 |
+| Ankylosaurus | 16.6 (8-22) | 18.1 (12-29) | 54 / 33 |
+| Brachiosaurus | 60.7 (49-78) | 61.7 (40-84) | 0 / 0 |
+| Oviraptor | 28.4 (15-44) | 37.9 (24-70) | 31 / 0 |
+| Deinonychus | 82.5 (36-101) | 61.5 (14-100) | 0 / 10 |
+| Baryonyx | 28.4 (16-46) | 29.8 (9-50) | 0 / 20 |
+| Tyrannosaurus rex | 19.0 (8-33) | 25.4 (15-45) | 41 / 21 |
+| Utahraptor | 22.4 (6-39) | 21.5 (13-53) | 40 / 61 |
+| Troodon | 22.0 (8-41) | 22.2 (14-37) | 41 / 41 |
+| Velociraptor | 31.1 (17-60) | 37.7 (14-73) | 31 / 32 |
+| Psittacosaurus | 96.6 (22-134) | 108.0 (29-201) | 20 / 24 |
+| Triceratops | 43.1 (11-79) | 58.5 (9-94) | 20 / 21 |
+| Protoceratops | 67.8 (16-141) | 90.5 (21-183) | 23 / 20 |
+| Struthiomimus | 93.2 (14-194) | 57.0 (25-134) | 20 / 0 |
+| Deinosuchus | 10.5 (8-14) | 13.2 (10-19) | 140 / 110 |
+| Stegosaurus | 25.9 (11-90) | 17.1 (9-30) | 72 / 75 |
+| Pachycephalosaurus | 48.6 (11-95) | 34.2 (9-109) | 65 / 123 |
+| Carnotaurus | 15.0 (9-23) | 15.2 (6-26) | 113 / 92 |
+
+- All animals together: 896 to 902. Nearly every species' ranges overlap widely, so with 8 islands most of these
+  shifts can't be told from chance; the largest falls (Struthiomimus, Deinonychus, Stegosaurus, Pachycephalosaurus)
+  and rises (Protoceratops, Triceratops, T. rex) are the ones to watch in a longer run.
+- At the end of a run about a third of all animals had a companion, 17% a mate and 8% their mother; 10% had seen a
+  known hunter strike their herd, 9% gave way to someone. Only a handful had been bitten by a hunter and lived.
+- Speed: four islands run for 6 and for 30 days, three times each, took the same time as before within the spread
+  between repeats (30 days: 55-61 s before, 56 s now).
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.

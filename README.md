@@ -78,6 +78,11 @@ Animals standing their ground now and then back away slowly, still facing the th
 in reach. Each kind has its own natural fearsomeness (T. rex 9, Psittacosaurus 1.8) and body weight, and every
 animal sizes others up by the two together: who it hunts, faces, keeps clear of or gives a carcass up to.
 T. rex comes out on top on those numbers alone; no rule names it. Heavy animals shrug off part of lighter ones' blows. The Stegosaurus torso is drawn with a rounded outline.
+Animals remember each other: a mother, a mate, a companion, the hunter that bit them or struck their herd, a
+rival, or one they have lost to and give way to. They stop to look before going down to drink, and turn their heads
+towards whatever has their attention. The panel (and the phone's Stats card) says why the selected animal is doing
+what it is doing, and whom it knows. Old saves still load; their animals get to know each other afresh. Soak reports
+gain a TIES line, and `ISLA_LOOK=<n>` with `--screenshot` picks the n-th good-sized animal looking to one side.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).

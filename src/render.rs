@@ -769,7 +769,9 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
     for &i in &order {
         let c = &world.creatures[i];
-        draw_creature(c, cam, t, view.selected == Some(c.id));
+        let shown = c.radius() * c.draw_scale() * z >= 4.5;
+        let turn = if shown { head_turn(world, c, t) } else { 0.0 };
+        draw_creature(c, cam, t, view.selected == Some(c.id), turn);
     }
 
     // Trees go over the animals (they can hide under the canopy). One picture sheet, already sorted
@@ -1503,7 +1505,7 @@ fn look_tail_col(tail: f32) -> usize {
 /// inherited look picks its versions (torso by pattern, head by crest, tail by tail length). Returns where
 /// the head is and how big, for the marks drawn over it (sleep, panic...).
 #[allow(clippy::too_many_arguments)]
-fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, moving: bool, step: f32, swimming: bool, row: usize) -> Option<(Vec2, f32)> {
+fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, moving: bool, step: f32, swimming: bool, row: usize, turn: f32) -> Option<(Vec2, f32)> {
     use crate::parts::*;
     if r < 4.5 {
         return None;
@@ -1565,7 +1567,9 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         // neck, for the long-necked: painted and textured, tapering to the head
         let front = s + fwd * body_len * 0.4;
         let neck_end = if neck > 0.6 {
-            let e = front + fwd * neck * r * 0.9;
+            // (a long neck swings part of the way with the head)
+            let na = h + turn * 0.5;
+            let e = front + vec2(na.cos(), na.sin()) * neck * r * 0.9;
             draw_textured_neck(front, e, torso_w * 0.42, torso_w * 0.22, skin, c.id as f32 * 0.37);
             e
         } else {
@@ -1574,8 +1578,10 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         // head: snout forward (the sheets draw heads snout-down), bobbing while it grazes
         let hk = k * 0.78 * look.head.clamp(0.9, 1.12);
         let bob = if c.state == State::Grazing { (c.walk_phase * 0.5 + c.x).sin() * 0.06 * r } else { 0.0 };
-        let hc = neck_end + fwd * (head.src.h * hk * 0.38 + bob);
-        draw_part(tex(&head), &head, hc, hk, h - std::f32::consts::FRAC_PI_2, false, tint);
+        // (turned towards whatever has its attention: see head_turn)
+        let ha = h + turn;
+        let hc = neck_end + vec2(ha.cos(), ha.sin()) * (head.src.h * hk * 0.38 + bob);
+        draw_part(tex(&head), &head, hc, hk, ha - std::f32::consts::FRAC_PI_2, false, tint);
         Some((hc, head.src.w * hk * 0.5))
     })
     .flatten()
@@ -1617,7 +1623,43 @@ fn body_dims(body: Body) -> (f32, f32, f32, f32, f32, bool) {
 }
 }
 
-fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
+/// How far an animal's head may turn from the line of its body (radians: about 60 degrees).
+const HEAD_TURN_MAX: f32 = 1.05;
+
+thread_local! {
+    /// (Jon, 22 Dec 2026) Where each animal on screen has its head turned: the angle now, the angle it is
+    /// turning to, and when it next picks something to look at. Kept with the drawing, not in the
+    /// simulation, so watching an animal never changes what it does.
+    static HEADS: std::cell::RefCell<std::collections::HashMap<u32, (f32, f32, f32)>> = Default::default();
+}
+
+/// The angle an animal's head is turned from its body, easing towards whatever it is attending to. What
+/// that is gets worked out about four times a second per animal, and only for animals drawn close enough
+/// to show a head.
+fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
+    HEADS.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.len() > 3000 {
+            h.clear();
+        }
+        let e = h.entry(c.id).or_insert((0.0, 0.0, 0.0));
+        if t >= e.2 || e.2 - t > 1.0 {
+            e.2 = t + 0.2 + (c.id % 7) as f32 * 0.02;
+            e.1 = world.attention(c).map_or(0.0, |(x, y)| {
+                let d = (y - c.y).atan2(x - c.x) - c.heading;
+                let d = (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                // (something right underfoot is no direction at all)
+                if (x - c.x).hypot(y - c.y) < c.radius() * 0.5 { 0.0 } else { d.clamp(-HEAD_TURN_MAX, HEAD_TURN_MAX) }
+            });
+        }
+        // big heads swing slower
+        let speed = (9.0 - c.radius() * 0.08).clamp(3.5, 8.5);
+        e.0 += (e.1 - e.0) * (1.0 - (-speed * get_frame_time().min(0.1)).exp());
+        e.0
+    })
+}
+
+fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
     // a sneaking hunter is drawn a little see-through (solid again the moment it charges)
     let _fade = (c.state == State::Sneaking).then(|| FadeGuard::new(SNEAK_OPACITY));
     let def = c.def();
@@ -1707,7 +1749,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool) {
 
     // The person's parts art (R switches back to the drawn shapes below); Utahraptor has no parts.
     let parts_row = if crate::parts::enabled() { crate::parts::Parts::row(def.body) } else { None };
-    let drawn = parts_row.and_then(|row| draw_parts_body(c, s, r, h, bl, neck, moving, step, swimming, row));
+    let drawn = parts_row.and_then(|row| draw_parts_body(c, s, r, h, bl, neck, moving, step, swimming, row, turn));
     let (head_pos, hs, center, asleep) = if let Some((hp, hsz)) = drawn {
         (hp, hsz, s, c.state == State::Sleeping)
     } else {
@@ -2201,6 +2243,9 @@ pub fn text(s: &str, x: f32, y: f32, size: f32, col: Color) {
 }
 
 /// Break text into lines no wider than `w` pixels.
+/// Lines about the animals it knows.
+const TIE_COLOR: Color = Color::new(0.62, 0.86, 0.72, 1.0);
+
 fn wrap_px(s: &str, w: f32, size: u16) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
@@ -2503,7 +2548,13 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     if k > 0 {
         extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
     }
-    let h = 40.0 + tag_lines.len() as f32 * 16.0 + 5.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
+    for l in world.ties_text(c).into_iter().take(3) {
+        extra.extend(wrap_px(&l, w - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
+    }
+    let mut why = wrap_px(&world.thought(c), w - 24.0, 14);
+    why.retain(|l| !l.is_empty());
+    let why = &why[..why.len().min(2)];
+    let h = 40.0 + why.len() as f32 * 16.0 + tag_lines.len() as f32 * 16.0 + 5.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
     let y = bottom - h;
     panel(x, y, w, h);
     if in_rect(Rect::new(x, y, w, h)) {
@@ -2535,6 +2586,10 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     let doing = if c.stumble_t > 0.0 { format!("{} (stumbling)", c.state.name()) } else if c.panic > 75.0 { format!("{} (panicking)", c.state.name()) } else { c.state.name().to_string() };
     text(&format!("Doing: {}", doing), x + 12.0, yy, 17.0, Color::new(0.98, 0.85, 0.55, 1.0));
     yy += 16.0;
+    for l in why {
+        text(l, x + 12.0, yy, 14.0, cream);
+        yy += 16.0;
+    }
     text(&format!("Age {:.1} days ({:.0}% of its life)", days(c.age), c.life_frac() * 100.0), x + 12.0, yy, 14.0, dim);
     yy += 8.0;
     // the six stats, two to a row, each with its value and a small bar out of 10
@@ -2797,7 +2852,13 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         if !places.is_empty() {
             extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
         }
-        let h = 462.0 + extra.len() as f32 * 16.0;
+        for l in world.ties_text(c) {
+            extra.extend(wrap_px(&l, PANEL_W - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
+        }
+        let mut why = wrap_px(&world.thought(c), PANEL_W - 24.0, 15);
+        why.retain(|l| !l.is_empty());
+        let why = &why[..why.len().min(2)];
+        let h = 462.0 + (extra.len() + why.len()) as f32 * 16.0;
         let y0 = (top + ph + 8.0).min(sh - h - if view.ui_shows(6) { 34.0 } else { 6.0 });
         panel(px, y0, PANEL_W, h);
         if in_rect(Rect::new(px, y0, PANEL_W, h)) {
@@ -2888,6 +2949,10 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         let doing = if c.stumble_t > 0.0 { format!("{} (stumbling)", c.state.name()) } else if c.panic > 75.0 { format!("{} (panicking)", c.state.name()) } else { c.state.name().to_string() };
         text(&format!("Doing: {}", doing), px + 12.0, yy, 18.0, Color::new(0.98, 0.85, 0.55, 1.0));
         yy += 18.0;
+        for l in why {
+            text(l, px + 12.0, yy, 15.0, cream);
+            yy += 16.0;
+        }
         text(&format!("Age {:.1} days ({:.0}% of a {:.0}-day life)", days(c.age), c.life_frac() * 100.0, days(d.lifespan_s())), px + 12.0, yy, 15.0, dim);
         yy += 17.0;
         let biome = world.terrain.biome_at(c.x, c.y).name();
