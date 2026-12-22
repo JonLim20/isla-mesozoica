@@ -2243,6 +2243,12 @@ pub fn text(s: &str, x: f32, y: f32, size: f32, col: Color) {
 }
 
 /// Break text into lines no wider than `w` pixels.
+/// Its temperament: "Curiosity 7 Sociability 4 Nerve 6".
+fn temper_line(c: &Creature) -> String {
+    (0..3).map(|k| format!("{} {:.0}", temper::TEMPER_NAMES[k], c.temper[k])).collect::<Vec<_>>().join("  ")
+}
+const TEMPER_COLOR: Color = Color::new(0.93, 0.78, 0.62, 1.0);
+
 /// Lines about the animals it knows.
 const TIE_COLOR: Color = Color::new(0.62, 0.86, 0.72, 1.0);
 
@@ -2548,6 +2554,8 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     if k > 0 {
         extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
     }
+    extra.push((temper_line(c), TEMPER_COLOR));
+    extra.push((format!("By nature: {}", c.temper_words()), dim));
     for l in world.ties_text(c).into_iter().take(3) {
         extra.extend(wrap_px(&l, w - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
     }
@@ -2852,6 +2860,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         if !places.is_empty() {
             extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
         }
+        extra.insert(0, (temper_line(c), TEMPER_COLOR));
+        extra.insert(1, (format!("By nature: {}", c.temper_words()), dim));
         for l in world.ties_text(c) {
             extra.extend(wrap_px(&l, PANEL_W - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
         }
@@ -2933,7 +2943,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         let vs_rex = nerve(c, typical_might(TREX), 1, herd, brave);
         let vs_pack = nerve(c, typical_might(DEINO), 4, herd, brave);
         let row = Rect::new(px + 8.0, yy - 2.0, 262.0, 15.0);
-        text(&format!("Nerve: {} vs T. rex, {} vs raptors", vs_rex.describe(), vs_pack.describe()), px + 12.0, yy + 9.0, 14.0, if hovered(row) { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
+        text(&format!("Stance: {} vs T. rex, {} vs raptors", vs_rex.describe(), vs_pack.describe()), px + 12.0, yy + 9.0, 14.0, if hovered(row) { Color::new(1.0, 0.9, 0.6, 1.0) } else { dim });
         if hovered(row) {
             tooltip = Some((
                 "Fight or flight".to_string(),

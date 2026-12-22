@@ -1944,6 +1944,61 @@ and newcomers from the sea:
 - Speed: four islands run for 6 and for 30 days, three times each, took the same time as before within the spread
   between repeats (30 days: 55-61 s before, 56 s now).
 
+### Temperament: curiosity, sociability and nerve (Jon, 22 Dec 2026; all estimated)
+Three traits beside the six stats (`src/temper.rs`), 1-10 and rolled and inherited the same way (founders and arrivals
+normal(5.5, 1.7); hatchlings 65% from their parents, with a nudge). They don't fade with age, and neither end is
+better: each bends choices an animal already makes, and 5.5 changes nothing. Below, "lean" runs from -1 (at 1) through
+0 (at 5.5) to +1 (at 10). Nothing looks at which temperaments are common, so which ones last is up to the island.
+
+| Trait | What a high one does | What it gains | What it risks |
+|---|---|---|---|
+| Curiosity | at 6+, fed and at ease, sometimes goes to look at a carcass, new pond, small-game colony or harmless animal up to 520 away (chance 4% per point over 5 each time it would shift about; at most every 60 s). Loners roam up to 35% further; hungry with nothing in sight, casts about for food up to 35% further | learns the best feeding (a hunter: prey ground) within 300 of it as well as 4 visits would teach it | away from the herd, and minds hunters from only 0.6 of the usual distance on the way |
+| Sociability | keeps nearer the middle of the herd (up to 35%), feeds closer in, runs with the others more, makes companions up to 50% faster, needs up to 20% less room, breaks away less (up to 60%) | numbers around it, fewer squabbles | eats what the others have left |
+| Nerve | lets hunters come up to 30% nearer before moving off (berth 25%), panics up to 40% slower, eats where it was frightened below hunger 25 + 15 x lean, looks less long before drinking; a hunter takes on up to 12% worse odds | loses less time to alarm; bigger prey | is nearer when the hunter strikes; hunters get hurt |
+
+A low trait does the reverse. The panels show the three numbers and which stand out ("By nature: curious, a loner");
+the reason line says when curiosity or nerve is behind what it does. The old "Nerve:" line (fight or flight, which goes
+by Aggression) is now "Stance:". Each animal's temperament is drawn from a stream of its own, so it doesn't shift the
+island's other dice. Saved after the ties: old saves load, their animals getting a temperament on loading, and older
+builds load new saves. Soak reports gain TEMPER lines (per trait and low/middling/high: animal-days, hunger, killed,
+starved, clutches).
+
+**Test** (small, at Jon's request): 4 islands x 100 days (seeds 31-34) against the previous version. Mean over the run
+(island range), and newcomers from the sea:
+
+| Species | Before | Now | Arrivals before / now |
+|---|---|---|---|
+| Dryosaurus | 108.8 (102-114) | 87.8 (79-97) | 0 / 0 |
+| Parasaurolophus | 85.7 (64-111) | 114.0 (76-143) | 0 / 0 |
+| Ankylosaurus | 32.7 (28-37) | 34.0 (22-44) | 0 / 0 |
+| Brachiosaurus | 42.4 (28-49) | 36.9 (24-46) | 0 / 0 |
+| Oviraptor | 40.1 (22-54) | 34.5 (22-41) | 0 / 0 |
+| Deinonychus | 44.7 (26-69) | 34.6 (19-45) | 0 / 0 |
+| Baryonyx | 39.8 (32-43) | 28.1 (23-37) | 0 / 0 |
+| Tyrannosaurus rex | 19.6 (10-30) | 13.6 (9-25) | 11 / 10 |
+| Utahraptor | 23.2 (18-26) | 10.2 (8-15) | 10 / 37 |
+| Troodon | 37.7 (34-44) | 34.7 (26-47) | 0 / 0 |
+| Velociraptor | 34.1 (13-73) | 63.5 (54-80) | 0 / 0 |
+| Psittacosaurus | 99.7 (71-126) | 98.5 (76-160) | 0 / 0 |
+| Triceratops | 32.8 (26-43) | 36.4 (27-44) | 0 / 0 |
+| Protoceratops | 73.5 (51-88) | 64.9 (50-87) | 0 / 0 |
+| Struthiomimus | 59.2 (27-82) | 46.1 (40-53) | 0 / 0 |
+| Deinosuchus | 7.4 (6-9) | 8.4 (8-9) | 20 / 40 |
+| Stegosaurus | 14.9 (11-19) | 17.5 (13-26) | 10 / 10 |
+| Pachycephalosaurus | 30.4 (14-42) | 32.6 (14-45) | 0 / 10 |
+| Carnotaurus | 8.8 (4-12) | 10.4 (7-17) | 18 / 21 |
+
+- All animals together: 835 to 807. Too few islands to say much about single species, but Utahraptor is lower with no
+  overlap between the ranges, and was lower (16.9) in a first run of this version too: the one to check in a longer test.
+- **Does each trait cut both ways?** Only partly shown. Over both runs of this version, steady hunters (7+) were killed
+  more than nervous ones (1-4), 1.06 against 0.89 per 100 animal-days, and laid slightly more clutches, 2.35 against
+  2.16. Steady plant- and egg-eaters were killed a little more too, 1.67 against 1.58, near the edge of chance.
+  Curiosity and sociability made no difference that held up. (Curiosity first widened every food search, which only
+  cost clutches, 2.54 against 2.75; it now widens only the search in lean times, and that cost is gone.)
+- **Selection**: island-born animals still average close to 5.5 in every trait. 100 days is about one long life, too
+  short to see any temperament win out.
+- Speed: about 3% slower (12.2 s against 11.8 s for 4 islands x 10 days, three times each).
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip 1 day. M: skip 5 days. T: scent trails. Tab: next of the species.
