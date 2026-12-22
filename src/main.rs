@@ -90,6 +90,8 @@ struct Input {
     /// I: hide or show the whole interface; O: the menu for hiding parts of it.
     hide_ui: bool,
     ui_menu: bool,
+    /// Q: the Night light panel.
+    night: bool,
     pan: Vec2,
     zoom_steps: f32,
     zoom_at: Option<Vec2>,
@@ -221,6 +223,7 @@ fn read_input(drag: &mut DragState) -> Input {
     inp.mute = is_key_pressed(KeyCode::X);
     inp.hide_ui = is_key_pressed(KeyCode::I);
     inp.ui_menu = is_key_pressed(KeyCode::O);
+    inp.night = is_key_pressed(KeyCode::Q);
     inp.save_game = is_key_pressed(KeyCode::F6);
     inp.load_game = is_key_pressed(KeyCode::F9);
     inp.next_of_species = is_key_pressed(KeyCode::Tab);
@@ -378,7 +381,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false, night_panel: false, night_light: NIGHT_LIGHT, night_hold: false, night_slider: None, night_drag: false },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -1762,6 +1765,13 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.view.phone = true;
                     game.view.phone_list = false;
                 }
+                // ISLA_UI=night / phone-night: the Night light panel (full / phone view)
+                "night" => game.view.night_panel = true,
+                "phone-night" => {
+                    game.view.phone = true;
+                    game.view.phone_list = false;
+                    game.view.night_panel = true;
+                }
                 "none" => {
                     game.view.ui_all_hidden = true;
                     game.view.ui_hint_at = get_time();
@@ -1776,6 +1786,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.view.ui_menu = v.contains('m');
                 }
             }
+        }
+        // ISLA_NIGHT=<0-100> holds the picture at night with that much light
+        if let Some(v) = std::env::var("ISLA_NIGHT").ok().and_then(|v| v.parse::<f32>().ok()) {
+            game.view.night_light = (v / 100.0).clamp(0.0, 1.0);
+            game.view.night_hold = true;
         }
         // ISLA_WINDOW=elders|bookmarks|forecast|history (ISLA_TAB=0-3) shows that window in the picture (for checking the art)
         match std::env::var("ISLA_WINDOW").as_deref() {
@@ -1815,6 +1830,23 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 inp = read_input(&mut drag);
             }
         }
+        // A press on the Night light slider belongs to it until let go: it doesn't pan, zoom or click the map.
+        if mode == Mode::Play && !game.view.confirm_new {
+            let m = vec2(mouse_position().0, mouse_position().1);
+            if is_mouse_button_pressed(MouseButton::Left) && game.view.night_slider.map_or(false, |r| r.contains(m)) {
+                game.view.night_drag = true;
+            }
+            if game.view.night_drag {
+                game.view.slide_night_light(m.x);
+                inp.drag = Vec2::ZERO;
+                inp.click = None;
+                inp.zoom_steps = 0.0;
+                inp.zoom_at = None;
+                game.view.night_drag = is_mouse_button_down(MouseButton::Left);
+            }
+        } else {
+            game.view.night_drag = false;
+        }
         // F5 first warns that the island will be lost; F5 again (or Enter) goes ahead, Esc keeps it.
         // While the warning is up, only taps and clicks (for its buttons) get through.
         if game.view.confirm_new {
@@ -1841,13 +1873,24 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.view.ui_all_hidden = false;
             game.view.ui_menu = !game.view.ui_menu;
         }
+        if inp.night {
+            if game.view.ui_all_hidden {
+                game.view.ui_all_hidden = false;
+                game.view.night_panel = false;
+            }
+            game.view.toggle_night_panel();
+        }
         if new_island {
             new_island = false;
             loading_frame().await;
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
             // the interface stays as the person has set it
             let (phone, phone_list, ui_hidden) = (game.view.phone, game.view.phone_list, game.view.ui_hidden);
+            let (night_panel, night_light, night_hold) = (game.view.night_panel, game.view.night_light, game.view.night_hold);
             game = Game::new(seed);
+            game.view.night_panel = night_panel;
+            game.view.night_light = night_light;
+            game.view.night_hold = night_hold;
             game.view.phone = phone;
             game.view.phone_list = phone_list;
             game.view.ui_hidden = ui_hidden;
