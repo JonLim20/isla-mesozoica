@@ -318,6 +318,7 @@ fn read_save() -> Result<(SaveMeta, World), String> {
     // the island's history follows the world (saves from before it existed have none: it starts afresh)
     let rest = &bytes[8 + body.position() as usize..];
     let mut tail = std::io::Cursor::new(rest);
+    let mut tempers = (Vec::new(), Vec::new());
     if let Ok(h) = bincode::deserialize_from::<_, history::History>(&mut tail) {
         world.history = h;
         // then the rain ponds (saves from before them have none)
@@ -326,9 +327,15 @@ fn read_save() -> Result<(SaveMeta, World), String> {
             // then who knows whom (saves from before that have none: they get to know each other afresh)
             if let Ok(t) = bincode::deserialize_from::<_, Vec<(u32, sim::bonds::Ties)>>(&mut tail) {
                 world.ties_in(t);
+                // then their temperaments
+                if let Ok(t) = bincode::deserialize_from(&mut tail) {
+                    tempers = t;
+                }
             }
         }
     }
+    // (animals from saves before temperament get one of their own)
+    world.tempers_in(tempers.0, tempers.1);
     Ok((meta, world))
 }
 
@@ -504,6 +511,8 @@ impl Game {
             out.extend_from_slice(&bincode::serialize(&self.world.pools).map_err(|e| e.to_string())?);
             // and who knows whom after those
             out.extend_from_slice(&bincode::serialize(&self.world.ties_out()).map_err(|e| e.to_string())?);
+            // and their temperaments after that
+            out.extend_from_slice(&bincode::serialize(&self.world.tempers_out()).map_err(|e| e.to_string())?);
             write_save_bytes(&out).map(|_| out.len())
         });
         let msg = match result {
@@ -1333,6 +1342,19 @@ fn soak_inner(days: u32) {
             "TIES of {} animals: mother {}, mate {}, companion {}, bitten by a hunter it knows {}, saw a hunter strike its herd {}, hurt by its prey {}, rival {}, gives way {}; over the run {} hunters driven off another animal, {} stops to look before drinking, {} shoves",
             w.creatures.len(), n(Tie::Mother), n(Tie::Mate), n(Tie::Companion), n(Tie::Attacker), n(Tie::Seen), n(Tie::Quarry), n(Tie::Rival), n(Tie::Better), w.probe.rescues, w.probe.pauses, w.stats.shoves
         );
+    }
+    // temperament: how animals of each fared, and what those alive now are like against the founders' 5.5
+    {
+        use sim::temper::TEMPER_NAMES;
+        println!("TEMPER outings to look at something {}, of which found good feeding {}", w.probe.outings, w.probe.finds);
+        for (hunt, who) in ["plant- and egg-eaters", "hunters"].iter().enumerate() {
+            for k in 0..3 {
+                let row = w.probe.temper[hunt][k].iter().zip(["low", "mid", "high"]).map(|(t, n)| format!("{} {} {:.0} {} {} {}", n, t.days, t.fed, t.killed, t.other_deaths, t.clutches)).collect::<Vec<_>>().join(" | ");
+                println!("TEMPERROW {} {} | {}", hunt, k, row);
+                let born: Vec<f32> = w.creatures.iter().filter(|c| c.is_carn() as usize == hunt && c.generation > 0).map(|c| c.temper[k]).collect();
+                println!("TEMPERNOW {} {}: island-born {} mean {:.2}", who, TEMPER_NAMES[k], born.len(), born.iter().sum::<f32>() / born.len().max(1) as f32);
+            }
+        }
     }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
