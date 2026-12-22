@@ -341,6 +341,37 @@ pub struct View {
     pub phone_stats: bool,
     /// The "start a new island?" warning is showing (F5, or Reset island in the phone view).
     pub confirm_new: bool,
+    /// The Night light panel (Q): how much light is left in the depth of night, from 0 (pitch dark) to
+    /// 1 (as bright as day), and whether the picture is held at full night whatever the time.
+    /// Only the drawing uses these; the animals' own senses don't.
+    pub night_panel: bool,
+    pub night_light: f32,
+    pub night_hold: bool,
+    /// Where the panel's slider was last drawn (None while it isn't showing), and whether it is being dragged.
+    pub night_slider: Option<Rect>,
+    pub night_drag: bool,
+}
+
+/// The light left at night unless the person changes it.
+pub const NIGHT_LIGHT: f32 = 0.55;
+
+/// How far into night it is at `tod` (0 = 06:00): 0 by day, 1 in full night, in between at dusk and dawn.
+pub fn night_depth(tod: f32) -> f32 {
+    if tod > 0.58 && tod < 0.645 {
+        (tod - 0.58) / 0.065
+    } else if (0.645..0.94).contains(&tod) {
+        1.0
+    } else if tod >= 0.94 {
+        1.0 - (tod - 0.94) / 0.06
+    } else {
+        0.0
+    }
+}
+
+/// The time of day as a 24-hour clock.
+fn clock_text(tod: f32) -> String {
+    let hours = (tod * 24.0 + 6.0) % 24.0;
+    format!("{:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32)
 }
 
 pub const UI_PARTS: usize = 7;
@@ -349,6 +380,25 @@ pub const UI_PART_NAMES: [&str; UI_PARTS] = ["Top bar", "Species census", "Creat
 pub const UI_HIDDEN_AT_START: [bool; UI_PARTS] = [false, false, false, true, false, true, false];
 
 impl View {
+    /// The light on the island in the picture now, 0 (pitch dark) to 1 (day).
+    pub fn light_now(&self, tod: f32) -> f32 {
+        let depth = if self.night_hold { 1.0 } else { night_depth(tod) };
+        1.0 - (1.0 - self.night_light) * depth
+    }
+    /// Sets the night light from a press or drag at `x` on the panel's slider, in steps of 1%.
+    pub fn slide_night_light(&mut self, x: f32) {
+        if let Some(r) = self.night_slider {
+            self.night_light = (((x - r.x - NIGHT_KNOB) / (r.w - NIGHT_KNOB * 2.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        }
+    }
+    /// Opens or closes the Night light panel (the phone view's list and stats card make way for it).
+    pub fn toggle_night_panel(&mut self) {
+        self.night_panel = !self.night_panel;
+        if self.night_panel {
+            self.phone_list = false;
+            self.phone_stats = false;
+        }
+    }
     /// Whether part `k` of the interface is showing.
     pub fn ui_shows(&self, k: usize) -> bool {
         !self.ui_all_hidden && !self.ui_hidden[k]
@@ -923,18 +973,9 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         draw_circle_lines(a.x, a.y, ps, 1.0, Color::new(1.0, 0.6 + 0.4 * (1.0 - sel.irate / 10.0), 0.4, 0.25 + sel.irate * 0.05));
     }
 
-    let tod = world.time_of_day();
-    let dark = if tod > 0.58 && tod < 0.645 {
-        (tod - 0.58) / 0.065
-    } else if (0.645..0.94).contains(&tod) {
-        1.0
-    } else if tod >= 0.94 {
-        1.0 - (tod - 0.94) / 0.06
-    } else {
-        0.0
-    };
+    let dark = 1.0 - view.light_now(world.time_of_day());
     if dark > 0.0 {
-        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.03, 0.05, 0.16, 0.45 * dark));
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.03, 0.05, 0.16, dark));
     }
     match world.weather {
         Weather::Monsoon => {
@@ -2415,6 +2456,13 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
         view.confirm_new = true;
         view.phone_stats = false;
     }
+    let nb = Rect::new(fb.x, rb.y + rb.h + 6.0, fb.w, 36.0);
+    if view.night_panel {
+        draw_rectangle(nb.x - 1.0, nb.y - 1.0, nb.w + 2.0, nb.h + 2.0, Color::new(0.25, 0.7, 0.5, 0.9));
+    }
+    if button(nb, "Night light", click, out) {
+        view.toggle_night_panel();
+    }
     // the list sits top left, leaving room for that button
     let w = (sw - pad * 3.0 - fb.w).clamp(170.0, 300.0);
     let head_h = 40.0;
@@ -2436,6 +2484,7 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
     }
     if in_rect(head) {
         view.phone_list = !open;
+        view.night_panel = false;
     }
     if open {
         draw_line(pad + 8.0, pad + head_h, pad + w - 8.0, pad + head_h, 1.0, Color::new(0.85, 0.75, 0.5, 0.25));
@@ -2504,10 +2553,91 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
         }
         if button(sb, "Stats", click, out) {
             view.phone_stats = !view.phone_stats;
+            view.night_panel = false;
         }
     }
     if view.phone_stats {
         draw_phone_stats(world, view, click, row_y - 8.0, out);
+    }
+    if view.night_panel {
+        draw_night_panel(world, view, click, row_y - 16.0, out);
+    }
+}
+
+/// The gap at each end of the Night light slider, so its knob stays inside the area that takes a press.
+const NIGHT_KNOB: f32 = 14.0;
+
+/// The Night light panel: a slider for how much light is left at night, with its value and the light on
+/// screen now. Hold night shows full night at any hour (the picture only: the island's clock runs on).
+/// `bottom` is where the panel's lower edge sits.
+fn draw_night_panel(world: &World, view: &mut View, click: Option<Vec2>, bottom: f32, out: &mut HudOut) {
+    let sw = screen_width();
+    let cream = Color::new(0.95, 0.91, 0.80, 1.0);
+    let dim = Color::new(0.72, 0.72, 0.66, 1.0);
+    let gold = Color::new(0.96, 0.78, 0.40, 1.0);
+    let w = (sw - 16.0).min(400.0);
+    let h = 154.0;
+    let x = (sw - w) * 0.5;
+    let y = (bottom - h).max(8.0);
+    panel(x, y, w, h);
+    if button(Rect::new(x + w - 40.0, y + 6.0, 34.0, 30.0), "x", click, out) {
+        view.night_panel = false;
+    }
+
+    // one row of buttons: finer steps, holding night, and back to the usual level
+    let by = y + h - 44.0;
+    let gap = 6.0;
+    let small = 44.0;
+    let bw = (w - 20.0 - small * 2.0 - gap * 3.0) * 0.5;
+    let step = |v: f32, d: f32| ((v * 100.0).round() + d).clamp(0.0, 100.0) / 100.0;
+    if button(Rect::new(x + 10.0, by, small, 36.0), "-1", click, out) {
+        view.night_light = step(view.night_light, -1.0);
+    }
+    if button(Rect::new(x + 10.0 + small + gap, by, small, 36.0), "+1", click, out) {
+        view.night_light = step(view.night_light, 1.0);
+    }
+    let hold = Rect::new(x + 10.0 + (small + gap) * 2.0, by, bw, 36.0);
+    if view.night_hold {
+        draw_rectangle(hold.x - 2.0, hold.y - 2.0, hold.w + 4.0, hold.h + 4.0, Color::new(0.25, 0.7, 0.5, 0.9));
+    }
+    if button(hold, if view.night_hold { "Holding night" } else { "Hold night" }, click, out) {
+        view.night_hold = !view.night_hold;
+    }
+    if button(Rect::new(hold.x + bw + gap, by, bw, 36.0), &format!("Reset to {:.0}%", NIGHT_LIGHT * 100.0), click, out) {
+        view.night_light = NIGHT_LIGHT;
+    }
+
+    let title = "Night light";
+    text(title, x + 12.0, y + 27.0, 20.0, cream);
+    let tm = measure_text(title, None, 20, 1.0);
+    text(&format!("{:.0}%", view.night_light * 100.0), x + 24.0 + tm.width, y + 29.0, 28.0, gold);
+
+    // the slider: the whole strip takes a press, so a finger needn't land on the knob
+    let strip = Rect::new(x + 6.0, y + 38.0, w - 12.0, 40.0);
+    view.night_slider = Some(strip);
+    let (x0, x1, cy) = (strip.x + NIGHT_KNOB, strip.x + strip.w - NIGHT_KNOB, strip.y + strip.h * 0.5);
+    let kx = x0 + (x1 - x0) * view.night_light;
+    draw_rectangle(x0, cy - 4.0, x1 - x0, 8.0, Color::new(1.0, 1.0, 1.0, 0.14));
+    draw_rectangle(x0, cy - 4.0, kx - x0, 8.0, gold);
+    let usual = x0 + (x1 - x0) * NIGHT_LIGHT;
+    draw_line(usual, cy - 10.0, usual, cy + 10.0, 1.5, dim);
+    draw_circle(kx, cy, if view.night_drag { 13.0 } else { 11.0 }, cream);
+    draw_circle_lines(kx, cy, if view.night_drag { 13.0 } else { 11.0 }, 1.5, Color::new(0.0, 0.0, 0.0, 0.6));
+
+    let tod = world.time_of_day();
+    let when = if view.night_hold {
+        "night held"
+    } else if night_depth(tod) >= 1.0 {
+        "night"
+    } else if night_depth(tod) > 0.0 {
+        if tod < 0.8 { "dusk" } else { "dawn" }
+    } else {
+        "day"
+    };
+    text(&format!("On screen now: {:.0}% light   {} ({})", view.light_now(tod) * 100.0, clock_text(tod), when), x + 12.0, y + 96.0, 16.0, dim);
+
+    if click.map_or(false, |p| Rect::new(x, y, w, h).contains(p)) {
+        out.consumed = true;
     }
 }
 
@@ -2632,6 +2762,7 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
 pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     // while the new-island warning is up, it alone takes taps and clicks
     let modal = view.confirm_new;
+    view.night_slider = None; // (set again if the Night light panel is drawn)
     let mut out = draw_hud_panels(world, art, cam, view, speed_label, paused, ff, if modal { None } else { click }, fc);
     if view.confirm_new {
         draw_confirm_new(view, if modal { click } else { None }, &mut out);
@@ -2713,9 +2844,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(0) {
     panel(0.0, 0.0, sw, 34.0);
     text("ISLA MESOZOICA", 12.0, 23.0, 24.0, Color::new(0.96, 0.78, 0.40, 1.0));
-    let tod = world.time_of_day();
-    let hours = (tod * 24.0 + 6.0) % 24.0;
-    let clock = format!("{:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32);
+    let clock = clock_text(world.time_of_day());
     let info = format!(
         "Day {}   {} ({}/{})   {}   {}   Population {}",
         world.day(),
@@ -3086,6 +3215,13 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         }
         ox += w + 6.0;
     }
+    let r = Rect::new(ox + 8.0, oy, 118.0, 22.0);
+    if view.night_panel {
+        draw_rectangle(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, Color::new(0.25, 0.7, 0.5, 0.9));
+    }
+    if button(r, "Night light [Q]", click, &mut out) {
+        view.toggle_night_panel();
+    }
     if view.show_resources {
         let ly2 = oy + 28.0;
         panel(bx, ly2, 400.0, 58.0);
@@ -3140,7 +3276,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  X: sound  F6/F9: save/load  F5: new island",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,
@@ -3149,6 +3285,11 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         if in_rect(Rect::new(0.0, sh - 28.0, sw, 28.0)) {
             out.consumed = true;
         }
+    }
+
+    // The Night light panel (a pop-up window takes its place while one is open)
+    if view.night_panel && !view.ui_all_hidden && view.window == Window::None {
+        draw_night_panel(world, view, click, sh - if view.ui_shows(6) { 40.0 } else { 12.0 }, &mut out);
     }
 
     // The Interface menu: tick the parts to show

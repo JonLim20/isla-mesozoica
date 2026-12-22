@@ -19,7 +19,13 @@ species follows one of them; Full view brings the whole interface back. Along th
 +5 days skip ahead, and Stats opens a card with the selected dinosaur's condition, what it is doing and
 its six stats (x closes it). Reset island, under Full view, starts a new island after a warning. Drag to pan
 and pinch to zoom.
+Night light, under Reset island, opens the panel described next.
 Screens under 700 pixels wide (phones) start in the phone view.
+
+**Night light.** Q (or the Night light button) opens a slider for how bright the night is drawn, 0-100%
+(normally 55%), with the light on screen now. Hold night shows full night at any hour while you choose. It
+changes the picture only, not the animals, and goes back to 55% when the game restarts. Test options with
+`--screenshot`: `ISLA_UI=night` (or `phone-night`) and `ISLA_NIGHT=<0-100>`.
 
 Dinosaur art: the dinosaurs' heads, torsos and tails come from the person's parts sheets (newmodelparts.png,
 and utahraptor.png for Utahraptor); long necks are painted to match, and legs and arms are hidden. Press R to
