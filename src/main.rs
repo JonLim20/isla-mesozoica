@@ -298,7 +298,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 }
 
 const SAVE_MAGIC: &[u8; 8] = b"ISLASAVE";
-const SAVE_VERSION: u32 = 10; // 10: wave 3 (Stegosaurus, Pachycephalosaurus, Carnotaurus); 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
+const SAVE_VERSION: u32 = 11; // 11: fears of species 17-19 (phobia widened to 32 bits); 10: wave 3 (Stegosaurus, Pachycephalosaurus, Carnotaurus); 9: wave 2 (Triceratops, Protoceratops, Struthiomimus, Deinosuchus); 8: wave 1 (plant kinds, recolonisation, small game); 7: island 50% bigger (529 x 372 cells); 2: Utahraptor, Troodon, boulders, searching; 3: panic; 4: panic from wounds; 5: Velociraptor, Psittacosaurus; 6: sneaking and ambush charges, pack leaders, leaf litter
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SaveMeta {
