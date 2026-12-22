@@ -9,6 +9,10 @@ use crate::species::*;
 use crate::terrain::*;
 use std::collections::{HashMap, VecDeque};
 
+#[path = "bonds.rs"]
+pub mod bonds;
+use bonds::{learn, learn_blow, Tie, Ties};
+
 pub const DT: f32 = 0.25; // original fast-forward step
 pub const DAY_SECONDS: f32 = 45.0; // original: totalSeconds = days * 45
 pub const STEPS_PER_CHUNK: usize = 75; // original fast-forward chunk
@@ -493,6 +497,14 @@ pub struct Creature {
     pub stumble_t: f32,
     /// Health at the last update (wounds since then add panic).
     pub last_health: f32,
+    // ---- (Jon, 22 Dec 2026) memory of individuals: see bonds.rs (saved after the island, not here)
+    #[serde(skip)]
+    pub ties: Ties,
+    /// Seconds left of stopping to look before going down to drink, and until it may do so again.
+    #[serde(skip)]
+    pub pause_t: f32,
+    #[serde(skip)]
+    pub pause_cd: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -1092,10 +1104,15 @@ pub fn provoke_chance(v: &Creature, a: &Creature) -> f32 {
 /// Vendetta, foe in `irate_at`). One already fighting to the death keeps to the foe it has; pack- and
 /// herd-mates never turn on each other. Returns true if it did.
 pub fn provoke(rng: &mut Rng, v: &mut Creature, a: &Creature) -> bool {
-    if !v.alive || v.health <= 0.0 || !a.alive || a.health <= 0.0 || v.id == a.id || v.state == State::Vendetta {
+    if !v.alive || v.health <= 0.0 || !a.alive || a.health <= 0.0 || v.id == a.id {
         return false;
     }
     if v.group.is_some() && v.group == a.group {
+        return false;
+    }
+    // (every blow an animal lives through comes this way: it remembers which animal struck it)
+    learn_blow(v, a);
+    if v.state == State::Vendetta {
         return false;
     }
     if !rng.chance(provoke_chance(v, a)) {
@@ -1488,6 +1505,9 @@ pub struct Probe {
     /// Fights to the death, per species of the animal that turned: started, won (it killed its foe),
     /// lost (it died while fighting) and broken off (the foe got away, or died some other way).
     pub vendettas: [u32; NSP],
+    /// (memory of individuals) hunters driven off another animal, and stops to look before drinking.
+    pub rescues: u32,
+    pub pauses: u32,
     pub vendetta_won: [u32; NSP],
     pub vendetta_lost: [u32; NSP],
     pub vendetta_off: [u32; NSP],
@@ -1579,7 +1599,7 @@ pub struct World {
     alerts: Vec<(u32, f32, f32, Option<u32>)>,
     /// Hunters' blows landed this step (where, and on whom), for plant-eaters that see them (not saved).
     #[serde(skip)]
-    attacks_seen: Vec<(f32, f32, u32)>,
+    attacks_seen: Vec<(f32, f32, u32, u32)>,
     pub causes: HashMap<String, u32>,
     /// The recorded past for the History window (saved separately, after the world: see history.rs).
     #[serde(skip)]
@@ -2215,6 +2235,9 @@ impl World {
             panic: 0.0,
             stumble_t: 0.0,
             last_health: 0.0,
+            ties: Default::default(),
+            pause_t: 0.0,
+            pause_cd: 0.0,
             fatigue,
             sleep_t: 0.0,
             rest_t: 0.0,
@@ -2983,13 +3006,19 @@ impl World {
         // plant-eaters that see a hunter strike remember the place as dangerous
         let attacks = std::mem::take(&mut self.attacks_seen);
         let mut near = Vec::new();
-        for (x, y, vid) in attacks {
+        for (x, y, vid, by) in attacks {
             near.clear();
+            // (the victim's own herd-mates learn to know the hunter too, not just the place)
+            let herd = self.index.get(&vid).and_then(|&i| self.creatures.get(i)).and_then(|v| v.group);
+            let hunter = self.get(by).map(|h| h.sp);
             self.creature_grid.query(x, y, 900.0, &mut near);
             for &j in &near {
                 let c = &mut self.creatures[j as usize];
                 if c.alive && c.id != vid && c.def().diet == Diet::Herb && c.sleep_t <= 0.0 && dist(c.x, c.y, x, y) < c.vision() {
                     remember_danger(c, x, y, DANGER_SEEN);
+                    if let Some(hsp) = hunter.filter(|_| herd.is_some() && c.group == herd) {
+                        learn(c, by, hsp, Tie::Seen, bonds::TIE_SEEN);
+                    }
                     self.probe.danger_seen += 1;
                 }
             }
@@ -2999,7 +3028,7 @@ impl World {
 
     /// A hunter's blow lands on `v` at its position: a plant-eater remembers being attacked there, and
     /// any plant-eater that sees it (processed at the end of the step) remembers the place too.
-    fn note_attack(&mut self, vi: usize) {
+    fn note_attack(&mut self, vi: usize, by: u32) {
         let v = &mut self.creatures[vi];
         if v.alive && v.def().diet == Diet::Herb {
             let (x, y) = (v.x, v.y);
@@ -3014,7 +3043,7 @@ impl World {
             self.probe.danger_attacked += 1;
         }
         let v = &self.creatures[vi];
-        self.attacks_seen.push((v.x, v.y, v.id));
+        self.attacks_seen.push((v.x, v.y, v.id, by));
     }
 
     fn has_breeding_pair(&self, sp: usize) -> bool {
@@ -3252,6 +3281,7 @@ impl World {
                 }
             }
         }
+        self.fade_all_ties();
         if (day - 1) % SEASON_DAYS == 0 {
             self.push_log(format!("Season turns: {}", season.name()), (160, 210, 240));
         }
@@ -3404,6 +3434,9 @@ impl World {
                 c.generation = n.generation;
                 c.health = c.max_health();
                 c.group = mother_group;
+                if self.index.contains_key(&n.mother) {
+                    learn(&mut c, n.mother, n.sp, Tie::Mother, bonds::TIE_MAX);
+                }
                 c.slot_x = self.rng.range(-50.0, 50.0);
                 c.slot_y = self.rng.range(-50.0, 50.0);
                 c.hunger = 85.0;
@@ -3785,7 +3818,12 @@ impl World {
             }
             let Some(li) = leader else { continue };
             let (lx, ly) = (self.creatures[li].x, self.creatures[li].y);
-            let mut rest: Vec<(usize, f32)> = members.iter().filter(|&&m| m != li).map(|&m| (m, dist(lx, ly, self.creatures[m].x, self.creatures[m].y))).collect();
+            let mut rest: Vec<(usize, f32)> = members.iter().filter(|&&m| m != li).map(|&m| {
+                // (its companions and its young come first, then whoever is nearest)
+                let (o, l) = (&self.creatures[m], &self.creatures[li]);
+                let close = l.dear(o.id) || o.dear(l.id);
+                (m, dist(lx, ly, o.x, o.y) * if close { 0.25 } else { 1.0 })
+            }).collect();
             rest.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
             let follow = (members.len() / 3).max(2) - 1;
             let new = self.new_group(sp, lx, ly);
@@ -4175,6 +4213,8 @@ impl World {
         c.charge_t = if c.state == State::Hunting { (c.charge_t - dt).max(0.0) } else { 0.0 };
         c.hurt_t = (c.hurt_t - dt).max(0.0);
         c.vocal_cd = (c.vocal_cd - dt).max(0.0);
+        c.pause_t = (c.pause_t - dt).max(0.0);
+        c.pause_cd = (c.pause_cd - dt).max(0.0);
         c.courted_t = (c.courted_t - dt).max(0.0);
         let max_h = c.max_health();
         if c.health > max_h {
@@ -4241,7 +4281,7 @@ impl World {
         let defender = c.sp == ANKY || armoured(&c);
         // (a calm animal looks round properly every third step - still about 20 times a second at
         // normal speed - while one already fleeing, wary or fighting keeps watching every step)
-        let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || c.flee_t > 0.0 || dt > 0.1;
+        let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || c.flee_t > 0.0 || c.pause_t > 0.0 || dt > 0.1;
         let scan_now = alert || (c.id as u64 + self.step_count) % 3 == 0;
         if !decided && scan_now {
             let (mut danger, wary) = match self.sight_of(&c).filter(|s| s.scanned) {
@@ -4315,6 +4355,7 @@ impl World {
                 // danger wakes sleepers and ends a rest (original L1786-1788)
                 c.sleep_t = 0.0;
                 c.rest_t = 0.0;
+                c.pause_t = 0.0;
                 // Fight or flight: aggression, own size and fearsomeness against the threat's, herd size.
                 let mut nerve = self.fight_or_flight(&c, pid, group);
                 // Commitment: one already standing its ground holds while it can (it breaks only when
@@ -4339,6 +4380,7 @@ impl World {
                     }
                 }
                 let pred = pid.and_then(|id| self.get(id)).copied();
+                let mut saved = None;
                 match (nerve, pred) {
                     // bold animals charge a predator that is coming for them (or right on top of
                     // them); one that is retreating, resting or just passing is watched, not chased
@@ -4378,6 +4420,7 @@ impl World {
                                 if !turned && q.state != State::Vendetta && (q.stat(AGG) < if pack_raptor { 7.0 } else { 9.0 } || q.health < q.max_health() * if pack_raptor { 0.35 } else { 0.5 }) {
                                     if q.state != State::Fleeing {
                                         c.drove_off = c.drove_off.saturating_add(1);
+                                        saved = q.target_id;
                                     }
                                     q.flee_t = 6.0;
                                     q.state = State::Fleeing;
@@ -4391,6 +4434,7 @@ impl World {
                                 q.bleed_t = q.bleed_t.min(((q.health - q.max_health() * 0.12) / 2.4).max(0.0));
                                 // being driven off by prey teaches caution (sometimes too much)
                                 let phobic = self.rng.chance(0.3) && add_loss(q, c.sp);
+                                self.thank(saved, &c);
                                 let qname = self.name_of(p.id, p.sp);
                                 if turned {
                                     self.note_vendetta(p.id, p.sp, c.id, c.sp);
@@ -4495,6 +4539,7 @@ impl World {
                                         if !turned && !matches!(q.state, State::Duelling | State::Vendetta) && knocked {
                                             if q.state != State::Fleeing {
                                                 c.drove_off = c.drove_off.saturating_add(1);
+                                                saved = q.target_id;
                                             }
                                             q.flee_t = 6.0;
                                             q.state = State::Fleeing;
@@ -4518,6 +4563,7 @@ impl World {
                                             q.bleed_t = q.bleed_t.min(((q.health - q.max_health() * 0.12) / rate).max(0.0));
                                         }
                                         let (qid, qsp) = (q.id, q.sp);
+                                        self.thank(saved, &c);
                                         if turned {
                                             self.note_vendetta(qid, qsp, c.id, c.sp);
                                         }
@@ -4661,11 +4707,26 @@ impl World {
                 c.thirst = (c.thirst + gulp).min(100.0);
                 self.stats.water_drunk += gulp;
                 decided = true;
-            } else if let Some((wx, wy, _)) = near {
+            } else if let Some((wx, wy, wd)) = near {
                 c.state = State::SeekingWater;
                 c.tx = wx;
                 c.ty = wy;
                 frac = if c.thirst < 20.0 { 0.8 } else { 0.55 };
+                // Look before going down to the water: a thinking plant- or egg-eater (Intelligence 4+, or
+                // any that remembers danger there) stops for a moment 90-240 short of it. While it stands it
+                // looks round every step and minds hunters from as far off as an idle animal does, not the
+                // shorter distance of one intent on its drink. Not when it is parched.
+                if !c.is_carn() && c.thirst > 12.0 && c.pause_cd <= 0.0 && (90.0..240.0).contains(&wd) {
+                    let feared = in_danger(&c, wx, wy);
+                    if feared || c.stat(INT) >= 4.0 {
+                        c.pause_t = 0.8 + 0.1 * c.stat(INT) + if feared { 0.8 } else { 0.0 };
+                        c.pause_cd = 40.0;
+                        self.probe.pauses += 1;
+                    }
+                }
+                if c.pause_t > 0.0 {
+                    frac = 0.0;
+                }
                 decided = true;
             }
         }
@@ -4802,20 +4863,27 @@ impl World {
             && c.health > max_h * 0.6
             && ((wooing && !recheck) || self.breeding_room(&c))
         {
-            let mut best: Option<(usize, f32)> = None;
+            let mut best: Option<(usize, f32, f32)> = None;
             for (j, f) in self.creatures.iter().enumerate() {
                 if !f.alive || f.sp != c.sp || f.male || !f.is_adult() || f.age > def.breed_max_s() || f.breed_cd > 0.0 || f.nest.is_some() || f.hunger < if wooing && c.target_id == Some(f.id) { 45.0 } else { 52.0 } {
                     continue;
                 }
                 let d = dist(c.x, c.y, f.x, f.y);
-                if d < def.mating_call_range && best.map_or(true, |b| d < b.1) {
-                    best = Some((j, d));
+                // (an earlier mate is worth going up to twice as far for, his mother or a rival are last choices)
+                let taste = d * match c.tie_to(f.id) {
+                    Some(b) if b.tie == Tie::Mate => 1.0 - 0.5 * b.s / bonds::TIE_MAX,
+                    Some(b) if matches!(b.tie, Tie::Mother | Tie::Rival | Tie::Better) => 3.0,
+                    _ if f.mother_id() == Some(c.id) => 3.0,
+                    _ => 1.0,
+                };
+                if d < def.mating_call_range && best.map_or(true, |b| taste < b.2) {
+                    best = Some((j, d, taste));
                 }
             }
             if best.is_none() {
                 self.stats.no_mate[c.sp] += 1;
             }
-            if let Some((j, d)) = best {
+            if let Some((j, d, _)) = best {
                 let f = self.creatures[j];
                 c.target_id = Some(f.id);
                 self.stats.mate_seek[c.sp] += 1;
@@ -4867,6 +4935,8 @@ impl World {
                             generation: gen,
                         });
                         self.creatures[j].nest = Some(nid);
+                        learn(&mut c, f.id, f.sp, Tie::Mate, bonds::TIE_CLUTCH);
+                        learn(&mut self.creatures[j], c.id, c.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         // (Baryonyx rest longer between clutches, at the person's request)
                         let slow = breed_cd_mult(c.sp);
                         self.creatures[j].breed_cd = slow * MOTHER_COOLDOWN;
@@ -5024,7 +5094,16 @@ impl World {
                 // (in a drift or troop the young keep to the middle: their places are drawn in towards the
                 // centre - a hatchling's to 35% of the usual distance, growing out to the full spread)
                 let inner = if small_herd(c.sp) { 0.35 + 0.65 * c.growth().min(1.0) } else { 1.0 };
-                let (tx, ty) = (gtx + c.slot_x * inner, gty + c.slot_y * inner);
+                let (mut tx, mut ty) = (gtx + c.slot_x * inner, gty + c.slot_y * inner);
+                // (a youngster keeps by its own mother rather than by the middle of the herd; raptor packs are close enough already)
+                let mum = self.mother_near(&c).filter(|m| !tight && dist(m.0, m.1, self.groups[gi].cx, self.groups[gi].cy) < self.leash(gi) * 1.5);
+                if let Some((mx, my, _)) = mum {
+                    // (on the move it makes for just ahead of her, or it would keep overshooting and turning back)
+                    let k = 0.35;
+                    let (vx, vy) = c.mother_id().and_then(|id| self.get(id)).map_or((0.0, 0.0), |m| (m.vx, m.vy));
+                    tx = mx + c.slot_x * k + vx * 1.5;
+                    ty = my + c.slot_y * k + vy * 1.5;
+                }
                 let d = dist(c.x, c.y, tx, ty);
                 c.tx = tx;
                 c.ty = ty;
@@ -5129,6 +5208,11 @@ impl World {
                                 };
                                 c.slot_x = (c.slot_x + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
                                 c.slot_y = (c.slot_y + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
+                                // (companions drift towards each other's place in the herd)
+                                if let Some(o) = c.companion().and_then(|id| self.get(id)).filter(|o| o.group == c.group) {
+                                    c.slot_x += (o.slot_x - c.slot_x) * 0.4;
+                                    c.slot_y += (o.slot_y - c.slot_y) * 0.4;
+                                }
                                 c.wander_t = self.rng.range(6.0, 14.0);
                             }
                             if def.diet == Diet::Herb && c.hunger < 95.0 {
@@ -5159,7 +5243,21 @@ impl World {
                     }
                 }
             } else {
-                if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 40.0 {
+                let mum = self.mother_near(&c);
+                if let Some((mx, my, md)) = mum.filter(|m| m.2 > 220.0) {
+                    // (a youngster of a solitary kind trails after its mother)
+                    let k = 110.0 / md.max(1.0);
+                    c.tx = mx + (c.x - mx) * k;
+                    c.ty = my + (c.y - my) * k;
+                    c.wander_t = 3.0;
+                } else if mum.is_some() {
+                    if c.wander_t <= 0.0 {
+                        let (x, y) = self.near_point_land(c.x, c.y, 90.0);
+                        c.tx = x;
+                        c.ty = y;
+                        c.wander_t = self.rng.range(4.0, 9.0);
+                    }
+                } else if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 40.0 {
                     let range = 900.0 + def.territorial_radius * 3.0;
                     let mut pick = (c.x, c.y);
                     // (the best of a few places round its home range, by where its kind lives - wave 1)
@@ -5373,6 +5471,9 @@ impl World {
                 *e = (was, c.state, now);
             }
         }
+        if c.alive {
+            self.take_stock(&mut c, dt);
+        }
         // (others only change this creature during their own updates, which our copy already holds)
         self.creatures[i] = c;
     }
@@ -5455,7 +5556,7 @@ impl World {
                 if danger.map_or(true, |t| d < t.2) {
                     danger = Some((o.x, o.y, d, Some(o.id)));
                 }
-            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) { 0.6 } else { 1.0 } {
+            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * (1.0 + 0.5 * c.dread(o.id)) * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) && c.pause_t <= 0.0 { 0.6 } else { 1.0 } {
                 // (once wary it stays wary a little further out, so it doesn't flick in and out at the edge)
                 if wary.map_or(true, |t| d < t.2) {
                     wary = Some((o.x, o.y, d));
@@ -5480,7 +5581,7 @@ impl World {
             }
             // (the same rule update_creature uses to decide whether it looks round this step)
             let flee_t = (c.flee_t - dt).max(0.0);
-            let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || flee_t > 0.0 || dt > 0.1;
+            let alert = matches!(c.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Sentry) || flee_t > 0.0 || c.pause_t - dt > 0.0 || dt > 0.1;
             if alert || (c.id as u64 + me.step_count) % 3 == 0 {
                 let (d, w) = me.scan_threats(c, c.vision());
                 s.scanned = true;
@@ -5613,6 +5714,8 @@ impl World {
             if c.is_phobic(o.sp) {
                 berth *= 1.4;
             }
+            // (the very hunter that bit it, or that it saw strike a herd-mate, is given more room still)
+            berth *= 1.0 + 0.4 * c.dread(o.id);
             // (how far the hunter is looking: less when resting or eating, not at all asleep)
             let watching = match o.state {
                 State::Sleeping => 0.0,
@@ -5976,7 +6079,7 @@ impl World {
             c.kills_by[o.sp] = c.kills_by[o.sp].saturating_add(1);
             self.probe.vendetta_won[c.sp] += 1;
             if c.is_carn() {
-                self.note_attack(oi);
+                self.note_attack(oi, c.id);
             }
             if c.is_carn() {
                 c.hunger = (c.hunger + 30.0).min(100.0); // the first gulp, as for any kill
@@ -5998,7 +6101,7 @@ impl World {
             self.push_log(msg, (230, 170, 120));
         }
         if c.is_carn() {
-            self.note_attack(oi);
+            self.note_attack(oi, c.id);
         }
         // the foe may turn on it in turn; if it doesn't, and isn't already fighting back, it runs
         if !self.provoke_at(oi, c) {
@@ -6104,6 +6207,10 @@ impl World {
             if o.sp == c.sp && (o.growth() < 1.0 || c.growth() < 1.0) {
                 continue;
             }
+            // a mate, a companion or its mother is welcome
+            if c.dear(o.id) {
+                continue;
+            }
             // a beaten or crippled neighbour is no challenge: it is left alone, not pecked at again and
             // again (if it is worth eating, hunger and the hunt decide that, not temper)
             if o.health < o.max_health() * 0.4 || o.injury_speed() < 0.7 || (o.state == State::Fleeing && o.flee_t > 0.0) {
@@ -6137,8 +6244,12 @@ impl World {
         if c.sp == TREX && o.sp == TREX {
             rate *= 2.0; // rexes keep to themselves
         }
+        // an old rival gets under its skin sooner, the more so the more aggressive it is
+        rate *= 1.0 + 0.1 * c.stat(AGG) * c.tie_of(o.id, Tie::Rival);
         c.irate = (c.irate + rate * dt).min(10.0);
-        if c.irate < 5.0 {
+        let better = c.tie_of(o.id, Tie::Better) > 0.0;
+        // (one giving way to an animal that beat it sees that through, though its temper is already gone)
+        if c.irate < 5.0 && !(better && c.state == State::Wary && c.flee_t > 0.0) {
             return false;
         }
         // two grown male T. rex are rivals: no shoving matches - fight it out or give way (females and
@@ -6159,15 +6270,19 @@ impl World {
             *frac = 0.5;
             return true;
         }
-        // Too fearsome to confront? Back off instead, and keep backing off for a few seconds rather than
+        // Too fearsome to confront, or one it has lost to before? Back off instead, and keep backing off for a few seconds rather than
         // turning to square up to the next one in reach.
         let backing_off = c.state == State::Wary && c.flee_t > 0.0;
         // (a Troodon never squares up to anyone: it slips away)
-        if backing_off || c.sp == TROO || gives_way(c, self.side_of(c), self.side_of(&o)) {
+        if backing_off || c.sp == TROO || better || gives_way(c, self.side_of(c), self.side_of(&o)) {
             if !backing_off {
                 c.flee_t = 3.0;
                 c.fx = o.x;
                 c.fy = o.y;
+                if better {
+                    // (it knows where it stands: no simmering, so it doesn't back off and return over and over)
+                    c.irate = 0.0;
+                }
             }
             c.state = State::Wary;
             let (px, py) = self.flee_point(c);
@@ -6228,6 +6343,7 @@ impl World {
                 p.fy = c.y;
                 p.state = State::Fleeing;
                 phobic = add_loss(p, c.sp);
+                learn(p, c.id, c.sp, Tie::Better, bonds::TIE_LOST);
             }
             let (pid, psp) = (p.id, p.sp);
             if turned {
@@ -7133,6 +7249,8 @@ impl World {
                 let mut s = -d + opp - (o.might() / self.side_of(c).max(0.1)).min(2.0) * 165.0 * (1.3 - agg * 0.1);
                 // experience: hunters favour prey they have brought down before
                 s += 30.0 * c.kills_by[o.sp].min(10) as f32;
+                // the very animal that hurt it is a less tempting mark, least so to a bold hunter
+                s -= 250.0 * c.tie_of(o.id, Tie::Quarry) * (1.3 - agg * 0.1);
                 // intelligence: don't waste effort on prey it can't catch, and prefer prey that is
                 // already struggling (going uphill, wading, exhausted)
                 let int = c.stat(INT) / 10.0;
@@ -7719,7 +7837,7 @@ impl World {
                 if turned {
                     self.note_vendetta(prey.id, prey.sp, c.id, c.sp);
                 }
-                self.note_attack(ti);
+                self.note_attack(ti, c.id);
                 if let Some(ev) = lasting {
                     let msg = format!("{} {} in an attack by a {}", self.name_of(prey.id, prey.sp), ev, def.name);
                     self.push_log(msg, (230, 170, 120));
@@ -7927,6 +8045,10 @@ impl World {
                         continue;
                     }
                     if c.target_id == Some(o.id) {
+                        continue;
+                    }
+                    // a youngster and its mother keep together
+                    if (c.mother_id() == Some(o.id) && c.growth() < bonds::LEAVES_MOTHER) || (o.mother_id() == Some(c.id) && o.growth() < bonds::LEAVES_MOTHER) {
                         continue;
                     }
                     // a suitor coming to court is let close
