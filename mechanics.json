@@ -293,5 +293,8 @@
 {"name": "keeping by its mother", "group": "behaviour", "value": "(Jon, 22 Dec 2026) until 72% grown, except in tight raptor packs", "estimated": true},
 {"name": "choice of mate", "group": "breeding", "value": "(Jon, 22 Dec 2026) distance x (1 - 0.5 x strength/30) for an earlier mate, x3 for his mother, his young or a rival", "estimated": true},
 {"name": "looking before drinking", "group": "behaviour", "value": "(Jon, 22 Dec 2026) stops 0.8 + 0.1 x Intelligence s (+0.8 s where it remembers danger) 90-240 from the water, at most every 40 s", "estimated": true},
-{"name": "head turn", "group": "render", "value": "up to 60 degrees towards what it attends to", "source": "head_turn in src/render.rs"}
+{"name": "head turn", "group": "render", "value": "up to 60 degrees towards what it attends to", "source": "head_turn in src/render.rs"},
+{"name": "Utahraptor ambush", "group": "hunting", "value": "(Jon, 22 Dec 2026) bands as well as lone ones lie in wait in cover by drinking places; habitat jungle +0.6, river +0.5, plains +0.1, else -0.3", "estimated": true},
+{"name": "Utahraptor and grown giants", "group": "hunting", "value": "(Jon, 22 Dec 2026) a band attacks a grown Ankylosaurus, Brachiosaurus, Triceratops or Stegosaurus only if it is under 60% health, seriously wounded, lamed or in water deeper than 0.3", "estimated": true},
+{"name": "raptor grip", "group": "combat", "value": "(Jon, 22 Dec 2026) prey no heavier than a pack raptor is pinned by its bite: no counter-blow, slowed 2.5 s", "estimated": true}
 ]}
