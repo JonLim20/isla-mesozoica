@@ -309,10 +309,10 @@ impl World {
                     if col.count < 0.5 {
                         col.count = 0.0;
                     }
-                    let food = sg_food(r.animal) * c.calorie_mult().max(0.5);
-                    let def = c.def();
+                    // (a lizard is worth the same to every small hunter, however little it needs)
+                    let food = sg_food(r.animal) * c.calorie_mult().max(1.0);
                     c.hunger = (c.hunger + food).min(100.0);
-                    c.thirst = (c.thirst + food * food_water(c.sp) * def.thirst_burn / def.hunger_burn).min(100.0);
+                    c.thirst = (c.thirst + food * c.food_quench()).min(100.0);
                     self.stats.food_eaten += food;
                     self.probe.sg_catches[c.sp] += 1;
                 } else if let Some(rr) = self.runners.get_mut(ri) {
