@@ -83,6 +83,9 @@ rival, or one they have lost to and give way to. They stop to look before going 
 towards whatever has their attention. The panel (and the phone's Stats card) says why the selected animal is doing
 what it is doing, and whom it knows. Old saves still load; their animals get to know each other afresh. Soak reports
 gain a TIES line, and `ISLA_LOOK=<n>` with `--screenshot` picks the n-th good-sized animal looking to one side.
+Every animal also has a temperament - curiosity, sociability and nerve - inherited like its stats, with something to
+gain and something to lose at either end. Curious ones go off to look at carcasses, ponds and other animals. Old saves
+still load. Soak reports gain TEMPER lines.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).

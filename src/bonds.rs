@@ -218,8 +218,11 @@ impl World {
         });
         if let Some(&j) = id.and_then(|id| self.index.get(&id)) {
             let (oid, osp) = (self.creatures[j].id, self.creatures[j].sp);
-            learn(c, oid, osp, Tie::Companion, TIE_CALM);
-            learn(&mut self.creatures[j], c.id, c.sp, Tie::Companion, TIE_CALM);
+            // (a sociable animal grows attached up to half as fast again, a loner as much slower)
+            let k = 1.0 + 0.5 * c.lean(SOC);
+            learn(c, oid, osp, Tie::Companion, TIE_CALM * k);
+            let k = 1.0 + 0.5 * self.creatures[j].lean(SOC);
+            learn(&mut self.creatures[j], c.id, c.sp, Tie::Companion, TIE_CALM * k);
         }
     }
 
@@ -286,6 +289,9 @@ impl World {
             if !busy || glance(4.0, 1.4) {
                 return Some((h.x, h.y));
             }
+        }
+        if c.lure != Lure::None {
+            return Some(c.curio);
         }
         // stopped to look before going down to drink, or on sentry: one side, then the other
         if c.pause_t > 0.0 || c.state == State::Sentry {
@@ -376,6 +382,10 @@ impl World {
         if c.pause_t > 0.0 {
             return if in_danger(c, c.x, c.y) { "Stopping short of the water: it remembers danger here".into() } else { "Stopping to look before it goes down to drink".into() };
         }
+        if c.lure != Lure::None && c.state == State::Wandering {
+            let what = World::lure_name(c.lure);
+            return if dist(c.x, c.y, c.curio.0, c.curio.1) <= 80.0 + c.radius() { format!("Curious: taking a look at {}", what) } else { format!("Curious: off to look at {}", what) };
+        }
         match c.state {
             State::Vendetta => foe(c.irate_at).map_or("Fighting for its life".into(), |f| format!("Past caring about its wounds: fighting {}", f)),
             State::Fleeing => {
@@ -386,6 +396,7 @@ impl World {
             State::Wary => match self.who_at(c, c.fx, c.fy) {
                 Some(o) if c.tie_of(o.id, Tie::Better) > 0.0 => format!("Giving way to {}{}", self.name_of(o.id, o.sp), self.history_with(c, o.id)),
                 Some(o) if c.is_phobic(o.sp) => format!("Keeping away from {}: it has learned to fear its kind", self.name_of(o.id, o.sp)),
+                Some(o) if c.temper[NRV] > 0.0 && c.temper[NRV] <= 3.0 => format!("Nervous of {}{}", self.name_of(o.id, o.sp), self.history_with(c, o.id)),
                 Some(o) => format!("Keeping its distance from {}{}", self.name_of(o.id, o.sp), self.history_with(c, o.id)),
                 None => "Keeping its distance until it feels safe".into(),
             },
@@ -460,7 +471,9 @@ impl World {
                 }
             }
             State::Grazing | State::Foraging => {
-                if c.hunger < 30.0 {
+                if c.def().diet == Diet::Herb && in_danger(c, c.x, c.y) && c.hunger < desperate(c) && c.lean(NRV) > 0.3 {
+                    "Steady enough to feed where it was once frightened".into()
+                } else if c.hunger < 30.0 {
                     "Very hungry: food comes first".into()
                 } else {
                     pal.map_or("Hungry, and after food".into(), |p| format!("Hungry; {} is close by", p))
