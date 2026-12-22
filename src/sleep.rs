@@ -151,12 +151,20 @@ impl World {
 
     /// Whether `c` wants to bed down.
     pub fn sleepy(&self, c: &Creature) -> bool {
-        let want = c.sleep_need + CLOCK_PULL * (1.0 - wakefulness(c.sp, self.time_of_day()));
+        // (a pack hunts together, so it sleeps together: with most of the others down it soon lies down too, and with
+        // most of them up it stays up longer)
+        let pack = self.pack_asleep(c).map_or(0.0, |a| (a - 0.4) * 40.0);
+        let want = c.sleep_need + pack + CLOCK_PULL * (1.0 - wakefulness(c.sp, self.time_of_day()));
         // (once it has set off for bed it doesn't change its mind over a point or two)
         want > if c.state == State::SeekingShelter || c.state == State::Roused { SLEEPY - 5.0 } else { SLEEPY }
     }
 
     /// Whether it is this member's turn to keep watch over its sleeping herd (0.8 of the herd's nights are its own).
+    /// The share of a hunting pack that is asleep (None for a loner or any other herd).
+    fn pack_asleep(&self, c: &Creature) -> Option<f32> {
+        let g = &self.groups[self.group_idx(c.group.filter(|_| pack_raptor(c.sp))?)?];
+        (g.count >= 2).then(|| g.asleep as f32 / g.count as f32)
+    }
     fn on_watch(&self, c: &Creature, group: Option<usize>) -> bool {
         let Some(gi) = group else { return false };
         if self.groups[gi].count < 3 || c.growth() < 0.7 || c.sleep_need > 92.0 {
@@ -355,7 +363,9 @@ impl World {
         let called = pack_raptor(c.sp) && c.growth() > 0.5 && c.hunger < 80.0 && c.sleep_need < if close_pack(c.sp) { 60.0 } else { 75.0 } && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
         if c.state == State::Sleeping && c.sleep_t > 0.0 {
             let clock = wakefulness(c.sp, self.time_of_day());
-            let rested = c.sleep_need <= 3.0 || (clock > 0.6 && c.sleep_need < 22.0);
+            // (and once most of its pack is up, it gets up with them unless it is still very short of sleep)
+            let up = clock > 0.6 && c.sleep_need < 45.0 && self.pack_asleep(c).map_or(false, |a| a < 0.5);
+            let rested = c.sleep_need <= 3.0 || (clock > 0.6 && c.sleep_need < 22.0) || up;
             // (hunger or thirst gets it up; when it is worn out for want of sleep, only a sharper need does)
             let pang = if c.sleep_need > 85.0 { 7.0 } else { 16.0 };
             if rested || called || c.hunger < pang || c.thirst < pang {

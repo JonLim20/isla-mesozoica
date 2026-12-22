@@ -188,7 +188,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
         mating_call_range: 10500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
-        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 2, body: Body::Oviraptor,
+        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 3, body: Body::Oviraptor,
     },
     SpeciesDef {
         id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
