@@ -46,6 +46,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    Struthiomimus high (259, plan 20-60), T. rex high (60, plan 6-20). Utahraptor fell from 23 to 10 in PR #27's small
    test, which did not include PR #26. Whether curiosity and sociability pay their way is also open. In the wave 1 test
    Brachiosaurus rarely reached the highlands in the dry season.
+   Appetite now falls with body size below radius 14 too (22 Dec 2026; "Appetite follows body size" in MECHANICS.md), tested only
+   on 3 islands x 100 days: check it in the next long run.
 3. **Sound plan follow-ups.** T. rex closed-mouth booms or a dramatic roar is unanswered. The plan's four code fixes
    are not done: hunters growl at random even while stalking, kills play the prey's voice, all 19 species share one alarm, and
    plant-eaters' strikes are silent. Small game makes no sound.

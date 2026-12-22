@@ -1003,8 +1003,9 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
   day records counts per species, juveniles/adults/elders, births, deaths, kills and mean stats.
 
 ### Round 4 additions (asked for by the person; design choices, estimated)
-- **Calorie need**: hunger burn x (body radius / 14)^1.5, at least 1. An adult Brachiosaurus is about
-  x2, a T. rex about x1.7, Baryonyx and Ankylosaurus barely above 1, small species 1. Brachiosaurus
+- **Calorie need**: hunger burn x (body radius / 14)^1.5 (since 22 Dec 2026 ^0.3 below radius 14, where it was 1:
+  see "Appetite follows body size"). An adult Brachiosaurus is about
+  x2, a T. rex about x1.7, Baryonyx and Ankylosaurus barely above 1, small species 0.8-0.9. Brachiosaurus
   eat foliage at 7 x that factor per second, and tree foliage regrows 0.08/s.
 - **Fight or flight**: courage = Aggression/10 x (0.5 + odds) + 0.03 x herd size (up to 8) + 0.5
   (armoured or giant adults, or a parent with Aggression 6+ on a nest). odds = own might /
@@ -2047,6 +2048,44 @@ starved, clutches).
 - **Selection**: island-born animals still average close to 5.5 in every trait. 100 days is about one long life, too
   short to see any temperament win out.
 - Speed: about 3% slower (12.2 s against 11.8 s for 4 islands x 10 days, three times each).
+
+### Appetite follows body size (Jon, 22 Dec 2026; estimated)
+Appetite (`Creature::calorie_mult`) used to stop falling at body radius 14, so a 20 kg Psittacosaurus needed as much as
+a 2,600 kg Parasaurolophus. Now it goes on falling below that: (radius / 14)^0.3 (`APPETITE_SMALL`), with ^1.5 above 14 as
+before. Average adults: Velociraptor 0.78, Psittacosaurus 0.79, Dryosaurus 0.85, Struthiomimus and Protoceratops 0.88,
+Deinonychus 0.90, Parasaurolophus 0.99; the young of every kind need less too. Everything weighted by appetite follows: hunger, rough
+forage, and the food-per-mouth and prey-per-hunter breeding checks.
+- Food still brings the same share of an animal's water (`Creature::food_quench`), so eating less doesn't mean drinking more.
+- Small game is worth the same to a small hunter as before.
+
+**Test**: 3 islands x 100 days (seeds 1-3), against the same seeds before. Mean of days 51-100 (island range):
+
+| Species | Before | Now |
+|---|---|---|
+| Dryosaurus | 123 (109-140) | 128 (98-182) |
+| Parasaurolophus | 105 (68-151) | 120 (76-169) |
+| Ankylosaurus | 26 (20-32) | 40 (35-48) |
+| Brachiosaurus | 56 (30-89) | 37 (28-45) |
+| Oviraptor | 48 (33-57) | 40 (19-58) |
+| Deinonychus | 52 (38-69) | 74 (47-105) |
+| Baryonyx | 30 (29-31) | 38 (27-48) |
+| Tyrannosaurus rex | 12 (6-23) | 22 (16-25) |
+| Utahraptor | 35 (29-43) | 36 (16-69) |
+| Troodon | 50 (38-58) | 26 (21-35) |
+| Velociraptor | 55 (12-90) | 68 (62-77) |
+| Psittacosaurus | 126 (91-154) | 152 (139-159) |
+| Triceratops | 38 (35-42) | 39 (32-43) |
+| Protoceratops | 74 (52-92) | 96 (84-111) |
+| Struthiomimus | 65 (43-90) | 52 (46-58) |
+| Deinosuchus | 11 (9-15) | 7 (5-9) |
+| Stegosaurus | 21 (6-37) | 23 (16-32) |
+| Pachycephalosaurus | 29 (18-44) | 26 (9-43) |
+| Carnotaurus | 17 (13-19) | 20 (15-23) |
+
+- All animals together on day 100: 974, 946, 1036 before, 1045, 1037, 1009 now. No species fell to none.
+- Tried first: ^1.5 at every size, which grew the island to about 2,000 animals (raptors about four times as many), and
+  ^0.6, which gave about 1,320.
+- 100 days on 3 islands shows there is no early collapse or explosion; it says little about single species or the long run.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.

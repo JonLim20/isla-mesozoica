@@ -2932,7 +2932,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             tooltip = Some((
                 "Calorie need".to_string(),
                 format!(
-                    "Big bodies burn more food: (body radius / 14)^1.5, never below 1. This one needs x{:.2} its species' listed hunger burn, more when moving, uphill or swimming. Adult Brachiosaurus need about 2x, T. rex about 1.7x.",
+                    "Big bodies burn more food and small ones less: (body radius / 14)^1.5 above radius 14, ^0.3 below. This one needs x{:.2} its species' listed hunger burn, more when moving, uphill or swimming. Adult Brachiosaurus need about 2x, T. rex about 1.7x, Psittacosaurus about 0.8x.",
                     cal
                 ),
             ));
