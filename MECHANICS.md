@@ -2209,11 +2209,18 @@ sleep it needed. Noise near by may wake it (+12), and it may stir on its own (+4
 again. The deeper its need, the less wakes it, so a bad night doesn't spiral. Hunger or thirst below 16 gets it up. A hunter below
 58 hunger hunts before it goes to sleep. Sleepers burn food and water at 20%.
 
+**Packs sleep as one.** A Deinonychus, Utahraptor or Velociraptor lies down sooner when most of its pack is asleep and stays up
+longer when most are awake (up to 24 or 16 points of sleep need), and gets up with the others once its need is under 45. Before, packs
+were half asleep at any hour and hunted short-handed.
+
 **Night** cuts sight to 95% of daylight for night kinds, 75% for dawn and dusk kinds, 55% for round-the-clock kinds and 40% for
 day kinds; ears and noses work as well as by day. Nobody is faster at night.
 
 **Other changes.** An egg thief waits for its moment and goes through with a dash once close (it used to swing between creeping and
 dashing). Deinonychus and Utahraptor breed when fed above 60 (were 64 and 68), since hunters that sleep are seldom so full.
+Hunters that lie in wait by water (Utahraptor, T. rex, a lone Deinonychus) now go looking for prey for about half a minute or more
+between waits, and seldom wait at night, when little comes to drink: hundreds of waits had brought a handful of bites, and
+Utahraptor spent a sixth of its time at it. Oviraptor lays 3 eggs (was 2; its fossil nests hold many more).
 
 **Skipping time.** The +1 day and +5 days buttons are gone. To daytime, +1 day, +6 hours and +1 hour replace them, with a Stop button;
 pause and speed are unchanged. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own

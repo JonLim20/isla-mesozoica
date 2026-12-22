@@ -7771,7 +7771,10 @@ impl World {
                 c.ty = c.y;
                 return true;
             }
-            if ambusher && c.hunger < 65.0 && c.hunger > 15.0 && (c.state == State::Ambushing || self.rng.chance(0.25 * dt)) {
+            // (it goes looking for prey between waits, about half a minute at least, and seldom waits by night, when
+            // little comes to drink)
+            let wait = 0.03 * (1.0 - 0.8 * self.night());
+            if ambusher && c.hunger < 65.0 && c.hunger > 15.0 && (c.state == State::Ambushing || self.rng.chance(wait * dt)) {
                 if c.state != State::Ambushing {
                     // the nearest drinking place with cover beside it
                     if let Some((wx, wy, wd)) = self.nearest_water(c.x, c.y, false) {
