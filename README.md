@@ -23,7 +23,7 @@ Screens under 700 pixels wide (phones) start in the phone view.
 Dinosaur art: the dinosaurs' heads, torsos and tails come from the person's parts sheets (newmodelparts.png,
 and utahraptor.png for Utahraptor); long necks are painted to match, and legs and arms are hidden. Press R to
 switch to the earlier drawn shapes and back; start with `ISLA_ART=classic` to begin with the drawn shapes.
-A copy of the drawing code from before the parts art is in `backup/art-before-model-parts/`.
+(The backup of the drawing code from before the parts art isn't in this repo.)
 
 F6 saves the island to `isla_save.bin` beside the program; F9 loads it back.
 F5 starts a new island, but first warns that the current one (and its history) will be lost: F5 again or Enter
@@ -39,8 +39,9 @@ builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=histor
 Rain ponds fill now and then and dry up over about 20 days (`ISLA_POND=1` with `--screenshot` shows one).
 `ISLA_DT=<seconds>` runs `--soak` at a smaller step (the window steps at its frame time); the soak report
 includes path straightness by activity.
-The island is 50% bigger than it used to be (26450 x 18600, see MECHANICS.md) with the same 312 starting
-dinosaurs, so they have more room to grow into. Saves from the smaller map no longer load.
+The island is 50% bigger than it used to be (26450 x 18600, see MECHANICS.md) and opened with the same 312
+dinosaurs, giving them more room to grow into; the seven species added since bring the start to 442. Saves from
+the smaller map no longer load.
 Every new island (each start, F5) has its own shape but the reference island's land area and roughly its
 proportions of biomes, water and resources (see MECHANICS.md). `--terrain-stats <n>` compares n islands with
 the reference, `--terrain-png <seed> file.png` draws one, and `ISLA_TERRAIN=classic` uses the earlier
@@ -102,8 +103,8 @@ The page has to be served over http (e.g. `python3 -m http.server -d web 8000`);
 won't load the game.
 
 GitHub Actions (`.github/workflows/pages.yml`) builds the browser version on every pull request and publishes
-it to GitHub Pages on every merge to main. Pages has to be switched on once; see "Publishing on GitHub Pages"
-in `docs/HANDOVER.md` (including the route for keeping this repo private on GitHub Free).
+it to GitHub Pages on every merge to main. The game is at https://jonlim20.github.io/isla-mesozoica/;
+see "Publishing on GitHub Pages" in `docs/HANDOVER.md` (including a route that works with a private repo).
 
 What differs in the browser:
 - F6/F9 keep the save in the browser's own storage (IndexedDB) instead of `isla_save.bin`.
