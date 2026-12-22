@@ -75,8 +75,9 @@ the spikes keep their shape. With a creature selected the census shows two colum
 `ISLA_SPECIES` now runs 0-18, and `ISLA_CARCASS=1` shows Triceratops, Stegosaurus, Carnotaurus and
 Pachycephalosaurus carcasses. Saves from before wave 3 no longer load.
 Animals standing their ground now and then back away slowly, still facing the threat, and lunge when it comes
-in reach. T. rex is the apex predator: nothing hunts a grown one, prey blows land on it at 60%, and
-Carnotaurus give way to it. The Stegosaurus torso is drawn with a rounded outline.
+in reach. Each kind has its own natural fearsomeness (T. rex 9, Psittacosaurus 1.8) and body weight, and every
+animal sizes others up by the two together: who it hunts, faces, keeps clear of or gives a carcass up to.
+T. rex comes out on top on those numbers alone; no rule names it. Heavy animals shrug off part of lighter ones' blows. The Stegosaurus torso is drawn with a rounded outline.
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
