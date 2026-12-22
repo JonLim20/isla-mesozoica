@@ -2216,6 +2216,10 @@ were half asleep at any hour and hunted short-handed.
 **Night** cuts sight to 95% of daylight for night kinds, 75% for dawn and dusk kinds, 55% for round-the-clock kinds and 40% for
 day kinds; ears and noses work as well as by day. Nobody is faster at night.
 
+**Packs prowl at night** (Jon). In the dark a Deinonychus, Utahraptor or Velociraptor pack goes hunting at a hunger of 90, 82 and 78 (78, 70
+and 60 by day), turns towards a herd it scents even when it was on its way elsewhere, and prefers sleeping herds (one fully asleep counts as
+half as far). Deinonychus and Utahraptor no longer lie down again in the depth of night; they sleep it off over midday.
+
 **Other changes.** An egg thief waits for its moment and goes through with a dash once close (it used to swing between creeping and
 dashing). Deinonychus and Utahraptor breed when fed above 60 (were 64 and 68), since hunters that sleep are seldom so full.
 Hunters that lie in wait by water (Utahraptor, T. rex, a lone Deinonychus) now go looking for prey for about half a minute or more
@@ -2261,6 +2265,10 @@ each island's peak):
   far fewer animals up and about.
 - Lives are doubled, so the same time covers about half as many generations as the earlier test.
 - Not tested: longer than 12.5 days, with recolonisation on, or by hand on a real phone.
+
+The test above was made before packs prowled at night. With it, on 8 of the same islands (seeds 701-708, 12.5 days), kills an hour between
+23:00 and 05:00 went from 6% below daytime (08:00 to 18:00) to 27% above it. Species lost per island went from 1.0 to 1.25 on
+those islands, within chance. Psittacosaurus, Dryosaurus and Protoceratops lasted on all 8. Deinonychus stayed as rare as before.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.

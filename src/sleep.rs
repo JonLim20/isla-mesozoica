@@ -93,7 +93,8 @@ pub fn wakefulness(sp: usize, tod: f32) -> f32 {
         Habit::Twilight => {
             let midday = ramp(tod, 0.10, 0.16) * (1.0 - ramp(tod, 0.48, 0.54));
             let deep = ramp(tod, 0.78, 0.81) * (1.0 - ramp(tod, 0.90, 0.93));
-            1.0 - (0.85 * midday).max(0.6 * deep)
+            // (the packs among them keep going through the night and sleep it off over midday)
+            1.0 - (0.85 * midday).max(if pack_raptor(sp) { 0.1 } else { 0.6 } * deep)
         }
         Habit::Both => 0.75 - 0.4 * night,
     }
@@ -311,6 +312,10 @@ impl World {
     }
 
     /// Whether a herd of this kind is due to settle for its main sleep around now.
+    /// Whether a pack of this kind is on the prowl: raptors, in the dark.
+    pub(super) fn prowling(&self, sp: usize) -> bool {
+        pack_raptor(sp) && self.night() > 0.5
+    }
     pub(super) fn settling_time(&self, sp: usize) -> bool {
         let t = self.time_of_day();
         match habit(sp) {
