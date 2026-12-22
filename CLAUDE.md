@@ -2,13 +2,14 @@
 
 Rust + macroquad dinosaur ecosystem simulation by Jon (Dr. Jonathan Lim, JTech) and team. It is the base for
 a later "dino survivor game". Targets: desktop, browser (wasm), later phone (PWA / Android). Start with
-`docs/HANDOVER.md` (status, open items) and `docs/NEXT_UPDATE_PLAN.md` (the agreed next phase).
+`docs/HANDOVER.md` (status, open items). `docs/NEXT_UPDATE_PLAN.md` is the plan for the big ecosystem update;
+all three of its waves are built, so don't build them again.
 
 ## Design rules (Jon's, keep to them)
 - Species survive **on their own merits**: adaptations, habitat, diet, water needs, defences, behaviour.
   No artificial rules that keep a species alive, and **no species minimum or maximum populations**.
 - Extinctions, booms and busts are acceptable results; this is a scientific enquiry. Tune adaptations, not
-  outcomes. The only outside help planned is recolonisation from the sea (see the plan), with an off switch.
+  outcomes. The only outside help is recolonisation from the sea, with an off switch (F7).
 - Herbivores should be super efficient at browsing and should not starve unless critically wounded and
   unable to see or reach food in time.
 - Breeding and behaviour should use what an animal can sense (its condition, its home range), not
@@ -19,7 +20,8 @@ a later "dino survivor game". Targets: desktop, browser (wasm), later phone (PWA
 1. Branch from main, make the change, keep `MECHANICS.md`, `mechanics.json` and `README.md` in step with it.
 2. Test (below), push the branch, open a PR, and **merge it without asking** (his standing instruction).
    If a permission system blocks the merge, ask him once in a plain question naming the PR.
-3. Merging to main publishes the browser build to GitHub Pages via `.github/workflows/pages.yml`.
+3. Merging to main publishes the browser build to GitHub Pages via `.github/workflows/pages.yml`. If the game itself
+   changed, also update the shared Claude artifact "Isla Mesozoica" (`isla.wasm`, plus any changed `web/` files).
 4. Say plainly what was and wasn't tested (e.g. "not playtested in a live browser").
 
 ## Build and test
@@ -37,15 +39,15 @@ a later "dino survivor game". Targets: desktop, browser (wasm), later phone (PWA
 - Bump `SAVE_VERSION` in `src/main.rs` when the save layout or map size changes.
 
 ## Code map
-`src/sim.rs` (simulation, ~7.4k lines; `DAY_SECONDS` = 45), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/temper.rs` (curiosity, sociability, nerve), `src/species.rs` (species table),
+`src/sim.rs` (simulation, ~8.6k lines; `DAY_SECONDS` = 45), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/temper.rs` (curiosity, sociability, nerve), `src/species.rs` (species table),
 `src/render.rs` (drawing, UI, phone view, `draw_tail`), `src/terrain.rs` (island generator),
 `src/main.rs` (app, saves, CLI options), `src/audio.rs`, `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
 (dinosaur parts sheets: rows are species, 20 parts per row; Utahraptor has its own sheet),
 `src/history.rs` (J window), `web/index.html` (page, IndexedDB save hooks).
 
 ## Art rules
-- New dinosaurs use **Jon's own sprite sheet** (supplied 20 Dec 2026; must be added to the repo). Never use
-  Claude-drawn dinosaur parts. Apply the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
+- New dinosaurs use **Jon's own sprite sheet** (`assets/sprites/source/new_species_parts.png`). Never use
+  Claude-drawn dinosaur parts. Keep to the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
 - The dinosaur sounds (Riria / Ririsaurus) are development placeholders; see CREDITS.md for their terms.
 

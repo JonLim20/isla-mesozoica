@@ -32,7 +32,7 @@ This table covers 24 behaviours from the simulation. Twelve have no sound or the
 | Hatching | Eggs hatch | Peeps from inside the egg, then chirps | Nothing |
 | Contact call | Dryosaurus or Psittacosaurus cut off from its group | Short repeated contact call | Call voice |
 | Standing sentry | One herd member keeps watch | Quiet until it gives the alarm | Nothing (fine) |
-| Alarm, fleeing | A threat is seen and the animal runs; every 4 s at most | Short, sharp alarm call, different for each species | The same grunt for all 12 species |
+| Alarm, fleeing | A threat is seen and the animal runs; every 4 s at most | Short, sharp alarm call, different for each species | The same grunt for all 19 species |
 | Standing its ground | A threat is seen and the animal stays; or an intruder lingers too close | Plant-eaters hiss, huff and snap beaks; predators growl or boom | Roar for meat-eaters, growl for others |
 | Fighting off a predator | A plant-eater charges and strikes a hunter | Weapon sounds: club thud, tail swish, horn clash, stomp | Nothing |
 | Shove, headbutt | Personal-space scuffle | Body thump and grunt | Growl |
@@ -42,13 +42,13 @@ This table covers 24 behaviours from the simulation. Twelve have no sound or the
 | Kill | Prey brought down | The victim’s death cry and a thud scaled to its size; then a low boom from T. rex or Baryonyx | Uses the victim’s species, so plant-eaters die silently |
 | Injured | Wounded | Distress call | Nothing |
 | Death from other causes | Starving, thirst, old age | Collapse thud scaled to size | Nothing |
-| Washed ashore | Recolonisation (planned) | Surf, then the newcomer’s contact call | Not built yet |
+| Washed ashore | Recolonisation from the sea | Surf, then the newcomer’s contact call | Nothing |
 
 ## Sounds by species
 
-Each of the 19 species gets its own call, alarm and set of other sounds. The 12 in the game now use the placeholder recordings listed in the last column. The 7 planned species arrive in waves 2 and 3.
+Each of the 19 species gets its own call, alarm and set of other sounds. All 19 are in the game and use placeholder recordings. The last column lists them for the first 12; the 7 added in waves 2 and 3 have theirs in `audio.rs`.
 
-### In the game now
+### The first 12 species
 
 | Species | What it does | Calls | Alarm and threat | Other sounds | Placeholder now |
 | --- | --- | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Each of the 19 species gets its own call, alarm and set of other sounds. The 12 
 | Baryonyx | Solitary and territorial; fishes and lies in wait in rivers | Low, crocodile-like booms with the mouth shut | Hiss with jaws open | Splash, jaw snap, wading | Growls |
 | T. rex | Solitary top predator; tracks herds by scent; scavenges; fights rivals for territory | Deep closed-mouth booms and rumbles, not film roars | Low rumble before a charge; bellowing in fights with rivals | Heavy footfalls; bone crunching | Bellows and roars |
 
-### Wave 2 (planned)
+### Added in wave 2
 
 | Species | What it does | Calls | Alarm and threat | Other sounds |
 | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ Each of the 19 species gets its own call, alarm and set of other sounds. The 12 
 | Struthiomimus | Omnivore of the plains; the fastest runner | Ostrich- or emu-like booms | Short honk, then it runs | Rapid, light footfalls; pecking |
 | Deinosuchus | Ambushes animals drinking at rivers and lakes | Crocodile bellows; low rumbles that make the water’s surface dance | Long hiss | Explosive splash; jaws slamming; thrashing roll; hatchlings calling from the egg |
 
-### Wave 3 (planned)
+### Added in wave 3
 
 | Species | What it does | Calls | Alarm and threat | Other sounds |
 | --- | --- | --- | --- | --- |
@@ -82,9 +82,9 @@ Each of the 19 species gets its own call, alarm and set of other sounds. The 12 
 | Carnotaurus | Sprints after mid-sized prey on the open plains | Rasping bellows | Hissing growl | Long pounding strides at full sprint; bite snap |
 | Pachycephalosaurus | Highland plants, seeds and insects | Grunts and honks | Huff, dome lowered | Dome knocks in contests between rivals; pecking at seeds and insects |
 
-## Small game (planned)
+## Small game
 
-Small-game colonies should make background noise while they’re busy and go quiet once they’ve been hunted out. Hunters, and the player, can then find food by ear.
+Small game is in the game but makes no sound yet. Small-game colonies should make background noise while they’re busy and go quiet once they’ve been hunted out. Hunters, and the player, can then find food by ear.
 
 | Kind | Home | Busy colony | Flushed and dashing for cover |
 | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Four fixes in the current code would bring sound in line with behaviour before a
 
 1. **Hunting predators growl at random.** The random sounds in `audio.rs` pick any awake animal on screen, so a sneaking or waiting hunter can give itself away. Animals that are sneaking, stalking, lying in wait or following blood should be skipped.
 2. **Kill sounds use the victim’s voice.** In `sim.rs`, the kill effect is tagged with the prey’s species, and a voice plays only if that species eats meat. Plant-eaters die silently, and a raptor killed by a rex plays a raptor roar. Each kill should play the victim’s death cry, then the hunter’s voice.
-3. **All 12 species share one alarm.** In the sound table in `audio.rs`, every species’ alarm is the same grunt. Each species needs its own alarm call.
+3. **All 19 species share one alarm.** In the sound table in `audio.rs`, every species’ alarm is the same grunt. Each species needs its own alarm call.
 4. **Plant-eaters fighting back make no sound.** A bite only plays a voice when a meat-eater makes it, so Ankylosaurus and Brachiosaurus strikes are silent. These need weapon sounds.
 
 Still missing entirely: drinking, nest guarding, hatching, injury and death from causes other than predators.
