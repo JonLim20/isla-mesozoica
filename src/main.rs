@@ -378,7 +378,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: [false; UI_PARTS], ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: true, phone_stats: false, confirm_new: false },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -1497,6 +1497,10 @@ async fn run(mode: Mode, out: String, prev: isize) {
         ((macroquad::miniquad::date::now() * 1000.0) as u64 % 1_000_000) as u32
     };
     let mut game = Game::new(seed);
+    if mode == Mode::SelfTest {
+        // the self-test checks that every panel draws
+        game.view.ui_hidden = [false; UI_PARTS];
+    }
     // a narrow screen (a phone) starts in the phone view
     if mode == Mode::Play && screen_width() < 700.0 {
         game.view.phone = true;
@@ -1730,13 +1734,18 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             _ => {}
         }
-        // ISLA_UI=menu shows the Interface menu; ISLA_UI=<digits> hides those parts (0-6, see UI_PART_NAMES);
+        // ISLA_UI=menu shows the Interface menu; ISLA_UI=<digits> shows all but those parts (0-6, see UI_PART_NAMES);
+        // ISLA_UI=all shows every part, including those hidden at the start;
         // ISLA_UI=none hides the whole interface (for checking the art)
         if let Ok(v) = std::env::var("ISLA_UI") {
             match v.as_str() {
                 "menu" => game.view.ui_menu = true,
                 // ISLA_UI=phone / phone-closed: the phone view with its species list open / folded
-                "phone" => game.view.phone = true,
+                "phone" => {
+                    game.view.phone = true;
+                    game.view.phone_list = true;
+                }
+                "all" => game.view.ui_hidden = [false; UI_PARTS],
                 // ISLA_UI=confirm-new / phone-confirm-new: the new-island warning (full / phone view)
                 "confirm-new" => game.view.confirm_new = true,
                 "phone-confirm-new" => {
@@ -1758,6 +1767,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.view.ui_hint_at = get_time();
                 }
                 _ => {
+                    game.view.ui_hidden = [false; UI_PARTS];
                     for ch in v.chars().filter_map(|c| c.to_digit(10)) {
                         if (ch as usize) < UI_PARTS {
                             game.view.ui_hidden[ch as usize] = true;
@@ -1835,9 +1845,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
             new_island = false;
             loading_frame().await;
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
-            let phone = game.view.phone;
+            // the interface stays as the person has set it
+            let (phone, phone_list, ui_hidden) = (game.view.phone, game.view.phone_list, game.view.ui_hidden);
             game = Game::new(seed);
             game.view.phone = phone;
+            game.view.phone_list = phone_list;
+            game.view.ui_hidden = ui_hidden;
             inp = Input::default();
             splash_up = true;
         }
