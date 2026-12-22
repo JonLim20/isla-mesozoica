@@ -12,6 +12,9 @@ use std::collections::{HashMap, VecDeque};
 #[path = "bonds.rs"]
 pub mod bonds;
 use bonds::{learn, learn_blow, Tie, Ties};
+#[path = "temper.rs"]
+pub mod temper;
+use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
 
 pub const DT: f32 = 0.25; // original fast-forward step
 pub const DAY_SECONDS: f32 = 45.0; // original: totalSeconds = days * 45
@@ -505,6 +508,22 @@ pub struct Creature {
     pub pause_t: f32,
     #[serde(skip)]
     pub pause_cd: f32,
+    // ---- (Jon, 22 Dec 2026) temperament: see temper.rs (saved after the island, not here)
+    /// Curiosity, sociability, nerve (1-10).
+    #[serde(skip)]
+    pub temper: Temper,
+    /// What it has gone to look at, where that is, and how long it has for the outing, for the look
+    /// itself, and until the next.
+    #[serde(skip)]
+    pub lure: Lure,
+    #[serde(skip)]
+    pub curio: (f32, f32),
+    #[serde(skip)]
+    pub curio_t: f32,
+    #[serde(skip)]
+    pub curio_look: f32,
+    #[serde(skip)]
+    pub curio_cd: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -724,7 +743,13 @@ pub fn in_danger(c: &Creature, x: f32, y: f32) -> bool {
 /// Whether (x, y) lies in a place this animal remembers as dangerous, and it isn't desperate enough for
 /// food to brave it.
 pub fn shuns(c: &Creature, x: f32, y: f32) -> bool {
-    c.hunger >= DANGER_DESPERATE && in_danger(c, x, y)
+    c.hunger >= desperate(c) && in_danger(c, x, y)
+}
+
+/// The hunger below which it eats where it is afraid to: 25, up to 40 for a steady animal and down to 10
+/// for a nervous one (Nerve).
+pub fn desperate(c: &Creature) -> f32 {
+    DANGER_DESPERATE + 15.0 * c.lean(NRV)
 }
 
 /// Feeding or drinking at a well-known place goes better: up to +30% at a spot used 10+ times.
@@ -1002,7 +1027,8 @@ impl Creature {
         (self.radius() / 14.0).powf(1.5).max(1.0)
     }
     pub fn personal_space(&self) -> f32 {
-        let base = self.def().territorial_radius * (0.35 + 0.05 * self.stat(AGG)) + self.radius() * 2.0;
+        // (a sociable animal minds company less: up to 20% either way)
+        let base = self.def().territorial_radius * (0.35 + 0.05 * self.stat(AGG)) * (1.0 - 0.2 * self.lean(SOC)) + self.radius() * 2.0;
         if self.sp == TREX {
             base * 2.5
         } else {
@@ -1051,7 +1077,8 @@ pub fn side(might: f32, n: usize) -> f32 {
 /// and hunger makes any hunter bolder (down to x0.6 when starving).
 /// Aggression 5.5 fed: 0.67; starving: 0.4. Aggression 10 fed: 0.35.
 pub fn odds_wanted(c: &Creature) -> f32 {
-    (1.05 - 0.07 * c.stat(AGG)) * (0.6 + 0.4 * (c.hunger / 60.0).clamp(0.0, 1.0))
+    // (a steady hunter takes on up to 12% worse odds, a nervous one wants as much better)
+    (1.05 - 0.07 * c.stat(AGG)) * (0.6 + 0.4 * (c.hunger / 60.0).clamp(0.0, 1.0)) * (1.0 - 0.12 * c.lean(NRV))
 }
 
 /// Whether `c` gives way to `o` (at a carcass, or when it comes too close) rather than contest it: when
@@ -1257,6 +1284,10 @@ pub struct Nest {
     pub father_group: Option<u32>,
     pub m_stats: [f32; 6],
     pub f_stats: [f32; 6],
+    #[serde(skip)]
+    pub m_temper: Temper,
+    #[serde(skip)]
+    pub f_temper: Temper,
     pub m_look: Look,
     pub f_look: Look,
     pub generation: u32,
@@ -1508,6 +1539,10 @@ pub struct Probe {
     /// (memory of individuals) hunters driven off another animal, and stops to look before drinking.
     pub rescues: u32,
     pub pauses: u32,
+    /// (temperament) outings to look at something, those that found good feeding, and how each fared.
+    pub outings: u32,
+    pub finds: u32,
+    pub temper: temper::TemperTable,
     pub vendetta_won: [u32; NSP],
     pub vendetta_lost: [u32; NSP],
     pub vendetta_off: [u32; NSP],
@@ -2238,6 +2273,12 @@ impl World {
             ties: Default::default(),
             pause_t: 0.0,
             pause_cd: 0.0,
+            temper: random_temper(id, x, y),
+            lure: Lure::None,
+            curio: (-1e6, -1e6),
+            curio_t: 0.0,
+            curio_look: 0.0,
+            curio_cd: 0.0,
             fatigue,
             sleep_t: 0.0,
             rest_t: 0.0,
@@ -3282,6 +3323,12 @@ impl World {
             }
         }
         self.fade_all_ties();
+        for c in self.creatures.iter().filter(|c| c.alive && c.growth() >= 1.0) {
+            temper::tally(&mut self.probe.temper, c, |t| {
+                t.days += 1;
+                t.fed += c.hunger as f64;
+            });
+        }
         if (day - 1) % SEASON_DAYS == 0 {
             self.push_log(format!("Season turns: {}", season.name()), (160, 210, 240));
         }
@@ -3430,6 +3477,7 @@ impl World {
                 let male = self.rng.chance(0.5);
                 let mut c = self.new_creature(n.sp, n.x + k as f32 * 6.0, n.y, s, male, true);
                 c.stats = inherit_stats(&mut self.rng, &n.m_stats, &n.f_stats);
+                c.temper = inherit_temper(c.id, n.x, n.y, &n.m_temper, &n.f_temper);
                 c.look = Look::inherit(&mut self.rng, &n.m_look, &n.f_look);
                 c.generation = n.generation;
                 c.health = c.max_health();
@@ -3810,7 +3858,8 @@ impl World {
                 if c.growth() < 0.8 || agg < 7.0 {
                     continue;
                 }
-                let p_day = FISSION_DAY * ((agg - 6.0) / 4.0).powi(2);
+                // (a loner is readier to go, a sociable one less so)
+                let p_day = FISSION_DAY * ((agg - 6.0) / 4.0).powi(2) * (1.0 - 0.6 * c.lean(SOC));
                 if self.rng.chance(p_day * dt / DAY_SECONDS) {
                     leader = Some(m);
                     break;
@@ -4215,6 +4264,11 @@ impl World {
         c.vocal_cd = (c.vocal_cd - dt).max(0.0);
         c.pause_t = (c.pause_t - dt).max(0.0);
         c.pause_cd = (c.pause_cd - dt).max(0.0);
+        c.curio_t = (c.curio_t - dt).max(0.0);
+        c.curio_cd = (c.curio_cd - dt).max(0.0);
+        if c.lure != Lure::None && dist(c.x, c.y, c.curio.0, c.curio.1) <= 70.0 + c.radius() {
+            c.curio_look = (c.curio_look - dt).max(0.0);
+        }
         c.courted_t = (c.courted_t - dt).max(0.0);
         let max_h = c.max_health();
         if c.health > max_h {
@@ -4233,7 +4287,8 @@ impl World {
         // with each wound, in proportion to the share of its health lost. Otherwise it drains. A
         // panicking runner stumbles (everything stops for a moment) and may bolt somewhere foolish (see
         // flee_point).
-        let timid = (1.5 - 0.11 * c.stat(AGG)).max(0.3);
+        // (a steady animal panics up to 40% more slowly, a nervous one as much faster)
+        let timid = (1.5 - 0.11 * c.stat(AGG)).max(0.3) * (1.0 - 0.4 * c.lean(NRV));
         // (wounds and bleeding only - wasting from hunger or thirst doesn't count)
         let lost = if c.hurt_t > 0.0 || c.bleed_t > 0.0 { (c.last_health - c.health).max(0.0) } else { 0.0 };
         c.last_health = c.health;
@@ -4719,7 +4774,7 @@ impl World {
                 if !c.is_carn() && c.thirst > 12.0 && c.pause_cd <= 0.0 && (90.0..240.0).contains(&wd) {
                     let feared = in_danger(&c, wx, wy);
                     if feared || c.stat(INT) >= 4.0 {
-                        c.pause_t = 0.8 + 0.1 * c.stat(INT) + if feared { 0.8 } else { 0.0 };
+                        c.pause_t = (0.8 + 0.1 * c.stat(INT) + if feared { 0.8 } else { 0.0 }) * (1.0 - 0.4 * c.lean(NRV));
                         c.pause_cd = 40.0;
                         self.probe.pauses += 1;
                     }
@@ -4919,6 +4974,8 @@ impl World {
                         let incubation = (36.0 + 0.9 * def.base_radius) * LIFE_SCALE;
                         let gen = c.generation.max(f.generation) + 1;
                         self.stats.clutches[c.sp] += 1;
+                        temper::tally(&mut self.probe.temper, &c, |t| t.clutches += 1);
+                        temper::tally(&mut self.probe.temper, &f, |t| t.clutches += 1);
                         self.nests.push(Nest {
                             id: nid,
                             sp: c.sp,
@@ -4930,6 +4987,8 @@ impl World {
                             father_group: c.group,
                             m_stats: f.stats,
                             f_stats: c.stats,
+                            m_temper: f.temper,
+                            f_temper: c.temper,
                             m_look: f.look,
                             f_look: c.look,
                             generation: gen,
@@ -5077,6 +5136,16 @@ impl World {
             }
         }
 
+        // ---------------- off to look at something (temper.rs)
+        if c.lure != Lure::None {
+            if decided {
+                // (more pressing business: fed, thirsty, tired or threatened, it lets it go)
+                c.lure = Lure::None;
+            } else {
+                decided = self.follow_lure(&mut c, &mut frac);
+            }
+        }
+
         // ---------------- herd life, resting, wandering
         if !decided {
             if let Some(gi) = group {
@@ -5206,6 +5275,8 @@ impl World {
                                     DEINO => 70.0,
                                     _ => 110.0,
                                 };
+                                // (a sociable animal keeps nearer the middle, a loner nearer the edge)
+                                let lim = lim * (1.0 - 0.35 * c.lean(SOC));
                                 c.slot_x = (c.slot_x + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
                                 c.slot_y = (c.slot_y + self.rng.range(-35.0, 35.0)).clamp(-lim, lim);
                                 // (companions drift towards each other's place in the herd)
@@ -5214,6 +5285,7 @@ impl World {
                                     c.slot_y += (o.slot_y - c.slot_y) * 0.4;
                                 }
                                 c.wander_t = self.rng.range(6.0, 14.0);
+                                self.find_lure(&mut c);
                             }
                             if def.diet == Diet::Herb && c.hunger < 95.0 {
                                 self.nibble(&mut c, dt);
@@ -5258,7 +5330,9 @@ impl World {
                         c.wander_t = self.rng.range(4.0, 9.0);
                     }
                 } else if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 40.0 {
-                    let range = 900.0 + def.territorial_radius * 3.0;
+                    self.find_lure(&mut c);
+                    // (a curious loner roams up to 35% further)
+                    let range = (900.0 + def.territorial_radius * 3.0) * (1.0 + 0.35 * c.lean(CUR));
                     let mut pick = (c.x, c.y);
                     // (the best of a few places round its home range, by where its kind lives - wave 1)
                     let mut best = f32::MIN;
@@ -5556,7 +5630,7 @@ impl World {
                 if danger.map_or(true, |t| d < t.2) {
                     danger = Some((o.x, o.y, d, Some(o.id)));
                 }
-            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * (1.0 + 0.5 * c.dread(o.id)) * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) && c.pause_t <= 0.0 { 0.6 } else { 1.0 } {
+            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * (1.0 + 0.5 * c.dread(o.id)) * (1.0 - 0.3 * c.lean(NRV)) * if c.lure != Lure::None { 0.6 } else { 1.0 } * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) && c.pause_t <= 0.0 { 0.6 } else { 1.0 } {
                 // (once wary it stays wary a little further out, so it doesn't flick in and out at the edge)
                 if wary.map_or(true, |t| d < t.2) {
                     wary = Some((o.x, o.y, d));
@@ -5632,7 +5706,8 @@ impl World {
             }
         }
         let young = if small_herd(c.sp) && c.growth() < 0.72 { 0.25 } else { 0.0 };
-        let k = (0.25 + 0.04 * c.stat(INT)).min(0.6) + young;
+        // (and a sociable animal runs with the others more than a loner does)
+        let k = (0.25 + 0.04 * c.stat(INT)).min(0.6) + young + 0.12 * c.lean(SOC);
         px += (g.cx - c.x) * k;
         py += (g.cy - c.y) * k;
         (px, py)
@@ -5716,6 +5791,8 @@ impl World {
             }
             // (the very hunter that bit it, or that it saw strike a herd-mate, is given more room still)
             berth *= 1.0 + 0.4 * c.dread(o.id);
+            // (a steady animal lets hunters come up to 25% nearer before it minds; a nervous one the reverse)
+            berth *= 1.0 - 0.25 * c.lean(NRV);
             // (how far the hunter is looking: less when resting or eating, not at all asleep)
             let watching = match o.state {
                 State::Sleeping => 0.0,
@@ -6546,12 +6623,14 @@ impl World {
             }
             if let Some((hx, hy, leash)) = herd {
                 let dh = dist(p.x, p.y, hx, hy);
-                s -= dh * 0.05; // stay with the herd (was 0.03)
+                // (a sociable one feeds closer in, on what the others have left; a loner ranges wider)
+                let close = 1.0 + 0.6 * c.lean(SOC);
+                s -= dh * 0.05 * close; // stay with the herd (was 0.03)
                 // and plants beyond the edge of the herd are hardly worth the walk: safety lies in
                 // numbers (a thoughtful animal weighs that more)
                 // (hunger loosens the bond: below hunger 25 it forages wherever the food is)
                 if dh > leash {
-                    s -= (dh - leash) * (0.12 + 0.02 * c.stat(INT)) * ((c.hunger - 25.0) / 45.0).clamp(0.0, 1.0);
+                    s -= (dh - leash) * close * (0.12 + 0.02 * c.stat(INT)) * ((c.hunger - 25.0) / 45.0).clamp(0.0, 1.0);
                 }
             }
             if best.map_or(true, |b| s > b.1) {
@@ -6608,7 +6687,8 @@ impl World {
         // still nothing, and getting hungry: it follows its nose to the nearest food further off (any
         // plant - or, for a Brachiosaurus, any tree - with a little left), out to HERB_SEARCH x its sight
         if c.hunger < 45.0 && !omni {
-            let far = (c.vision() * HERB_SEARCH).min(2400.0);
+            // (a curious one casts about up to 35% further, an incurious one less)
+            let far = (c.vision() * HERB_SEARCH).min(2400.0) * (1.0 + 0.35 * c.lean(CUR));
             let mut out = Vec::new();
             let mut best: Option<(f32, f32, f32)> = None;
             if c.sp == BRACH {
@@ -8365,6 +8445,16 @@ impl World {
             }
             if c.state == State::Vendetta {
                 self.probe.vendetta_lost[c.sp] += 1;
+            }
+            if c.growth() >= 1.0 {
+                temper::tally(&mut self.probe.temper, c, |t| {
+                    // (old age says nothing about temperament)
+                    match c.cause {
+                        "old age" => {}
+                        "starvation" | "thirst" => t.other_deaths += 1,
+                        _ => t.killed += 1,
+                    }
+                });
             }
             let key = format!("{} {} {}", c.def().name, c.cause, if c.growth() < 1.0 { "juv" } else { "adult" });
             *self.causes.entry(key).or_insert(0) += 1;
