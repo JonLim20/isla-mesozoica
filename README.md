@@ -11,9 +11,10 @@ slower and makes dinosaurs hungrier.
 The map uses the person's pixel-art sprite pack (assets/sprites) and the dinosaurs speak with the person's
 dinosaur recordings (assets/sounds); both are the person's own files, listed in CREDITS.md, and must not be
 redistributed. Press X to turn sound off. Press I to hide the interface, or O to choose which parts of it to show.
+The island events (messages) and the minimap are hidden at the start; turn them on with O.
 
 **Phone view.** The Phone view button in the top bar swaps the interface for a species list with each
-species' population, folded behind a Population header (tap it to open or close the list). Tapping a
+species' population, folded behind a Population header (closed at the start; tap it to open or close the list). Tapping a
 species follows one of them; Full view brings the whole interface back. Along the bottom, +1 day and
 +5 days skip ahead, and Stats opens a card with the selected dinosaur's condition, what it is doing and
 its six stats (x closes it). Reset island, under Full view, starts a new island after a warning. Drag to pan
