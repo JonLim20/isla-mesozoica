@@ -114,6 +114,10 @@ What differs in the browser:
   Add to Home Screen, then open the game from its icon, which runs without browser bars
   (`web/manifest.webmanifest` and the Apple meta tags in `web/index.html`). The Home Screen copy keeps its
   own save storage, separate from Safari's.
+- The page draws the splash while an island is made (a pixel-art island rising from the sea, from Start and
+  Reset island until the first game frame is drawn). The game blocks the page while it makes the island, so the
+  splash moves by CSS transform and opacity only, which browsers keep running. It fits any screen, upright or
+  sideways. The desktop version shows a line of text instead.
 - Once the game has started, the browser asks before leaving or reloading the page (a real F5 when the game
   doesn't have the keyboard, Ctrl+R, pull-to-refresh), since that would lose the island.
 - The forecast (G) runs a slice at a time between frames, since browsers give the game no threads. For the
@@ -123,4 +127,5 @@ What differs in the browser:
 
 Code notes: `src/clock.rs` replaces `std::time::Instant` (which crashes in browsers); `sim::ForecastRun` is the
 step-by-step forecast; `read_save_bytes` / `write_save_bytes` in `main.rs` switch between the file and the
-page's storage hooks (`isla_save_put/len/get`, defined in `web/index.html`).
+page's storage hooks (`isla_save_put/len/get`, defined in `web/index.html`). `splash` in `main.rs` drives the
+page's splash through `isla_splash` (1 = making an island, 2 = getting the sounds ready, 0 = playing).
