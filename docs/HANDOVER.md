@@ -48,6 +48,11 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    Brachiosaurus rarely reached the highlands in the dry season.
    Appetite now falls with body size below radius 14 too (22 Dec 2026; "Appetite follows body size" in MECHANICS.md), tested only
    on 3 islands x 100 days: check it in the next long run.
+   Behaviour fixes for coexistence (22 Dec 2026; "Living together without newcomers" in MECHANICS.md): with recolonisation off,
+   1.9 species are lost per island in 500 days (was 6.6). Not all reach Jon's 9 islands in 10 yet. He wants T. rex to be a
+   steady handful. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
+   animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
+   their art and code.
 3. **Sound plan follow-ups.** T. rex closed-mouth booms or a dramatic roar is unanswered. The plan's four code fixes
    are not done: hunters growl at random even while stalking, kills play the prey's voice, all 19 species share one alarm, and
    plant-eaters' strikes are silent. Small game makes no sound.

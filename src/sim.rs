@@ -478,7 +478,7 @@ pub struct Creature {
     /// Fights lost against each species; enough of them make a phobia.
     pub losses: [u8; NSP],
     /// Bit per species it has become afraid of.
-    pub phobia: u16,
+    pub phobia: u32,
     /// Remembered places where it found food, water, fish or prey.
     pub spots: [Spot; 4],
     // ---- injuries
@@ -782,6 +782,31 @@ pub fn add_loss(c: &mut Creature, sp: usize) -> bool {
         return true;
     }
     false
+}
+
+/// How heavily a rival's appetite weighs on an animal judging whether its home range can feed young: its
+/// own kind, which wants the same meals in the same places, counts OWN_KIND_RIVAL times over, any other
+/// kind OTHER_KIND_RIVAL. So a common species holds itself back first and a rare one finds room. (It is no
+/// rival to itself: it counts itself once.)
+pub const OWN_KIND_RIVAL: f32 = 2.0;
+pub const OTHER_KIND_RIVAL: f32 = 0.5;
+/// Every other hunter steps aside for a T. rex, so only another rex is a serious rival to one.
+pub const REX_OWN_RIVAL: f32 = 5.0;
+pub const REX_OTHER_RIVAL: f32 = 0.25;
+fn rival_weight(c: &Creature, o: &Creature) -> f32 {
+    if o.id == c.id {
+        1.0
+    } else if c.sp == TREX {
+        if o.sp == TREX {
+            REX_OWN_RIVAL
+        } else {
+            REX_OTHER_RIVAL
+        }
+    } else if o.sp == c.sp {
+        OWN_KIND_RIVAL
+    } else {
+        OTHER_KIND_RIVAL
+    }
 }
 
 impl Creature {
@@ -1090,6 +1115,10 @@ pub fn odds_wanted(c: &Creature) -> f32 {
     // (a steady hunter takes on up to 12% worse odds, a nervous one wants as much better)
     (1.05 - 0.07 * c.stat(AGG)) * (0.6 + 0.4 * (c.hunger / 60.0).clamp(0.0, 1.0)) * (1.0 - 0.12 * c.lean(NRV))
 }
+
+/// The odds a hunter wants before it goes for a sound, grown giant (Ankylosaurus, Triceratops, Stegosaurus,
+/// Brachiosaurus) while it isn't starving.
+pub const GIANT_ODDS: f32 = 1.6;
 
 /// Whether `c` gives way to `o` (at a carcass, or when it comes too close) rather than contest it: when
 /// `o`'s side is mightier than its own by more than its nerve allows (x1.0 at Aggression 1 to x1.6 at 10).
@@ -3132,7 +3161,9 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, o.x, o.y);
-            if o.sp == c.sp && d < crowd_r {
+            // (a loner that has only come to call or answer a mate is a visitor, not a neighbour)
+            let visitor = def.solitary && matches!(o.state, State::SeekingMate | State::Courting);
+            if o.sp == c.sp && d < crowd_r && !visitor {
                 same += 1;
             }
             if o.def().diet != Diet::Carn && o.sp != BRACH && d < 500.0 {
@@ -3188,7 +3219,7 @@ impl World {
                     BARY => 2.0,
                     _ => PREY_PER_HUNTER,
                 };
-                if self.local_prey_per_hunter(c.x, c.y, HOME_RANGE_CARN) < bar {
+                if self.prey_per_rival(c, HOME_RANGE_CARN) < bar {
                     return false;
                 }
                 // Baryonyx also need fish: they breed only while the fish in the rivers and lakes of their
@@ -3233,7 +3264,7 @@ impl World {
                     // omnivores live on eggs, carrion, crabs and plants: well fed, and plants not scarce on
                     // the island (being fed alone let Troodon lay 950 clutches in 1200 days)
                     // (wave 1: the plants of its own home range, not the island's)
-                    c.hunger > 60.0 && self.local_food_per_mouth_omni(c.x, c.y, HOME_RANGE_HERB) >= OMNI_FOOD
+                    c.hunger > 60.0 && self.omni_food_per_rival(c, HOME_RANGE_HERB) >= OMNI_FOOD
                 } else if c.sp == BRACH {
                     // browsers need tree foliage
                     let mut out = Vec::new();
@@ -3249,7 +3280,7 @@ impl World {
                     // their range is grazed bare (the fast-breeding Psittacosaurus stop a little sooner, at
                     // HERB_FOOD_PSIT (540) food per grazing mouth; the others at HERB_FOOD (430))
                     self.local_food(c.x, c.y, 500.0) / (grazers as f32 + 1.0) >= if c.sp == PSIT { 64.0 } else { 55.0 }
-                        && self.local_food_per_mouth(c.x, c.y, HOME_RANGE_HERB) >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD }
+                        && self.food_per_rival(c, HOME_RANGE_HERB) >= if c.sp == PSIT { HERB_FOOD_PSIT } else { HERB_FOOD }
                 }
             }
         }
@@ -3524,6 +3555,15 @@ impl World {
     /// (wave 1) Ground-plant food per grazing mouth within `r` of (x, y), mouths weighted by appetite and
     /// size as the old island-wide figure was (Brachiosaurus, which browse trees, don't count).
     pub fn local_food_per_mouth(&self, x: f32, y: f32, r: f32) -> f32 {
+        self.food_per_mouth_weighed(x, y, r, |_| 1.0)
+    }
+
+    /// The same as a grazer weighs it up before breeding (see `rival_weight`).
+    fn food_per_rival(&self, c: &Creature, r: f32) -> f32 {
+        self.food_per_mouth_weighed(c.x, c.y, r, |o| rival_weight(c, o))
+    }
+
+    fn food_per_mouth_weighed(&self, x: f32, y: f32, r: f32, weight: impl Fn(&Creature) -> f32) -> f32 {
         let food = self.local_food(x, y, r);
         let mut near = Vec::new();
         self.creature_grid.query(x, y, r, &mut near);
@@ -3531,7 +3571,7 @@ impl World {
             .iter()
             .map(|&j| &self.creatures[j as usize])
             .filter(|o| o.alive && grazing_mouth(o.sp) && dist(x, y, o.x, o.y) < r)
-            .map(|o| o.calorie_mult() * o.size().max(0.3))
+            .map(|o| weight(o) * o.calorie_mult() * o.size().max(0.3))
             .sum();
         food / mouths.max(1.0)
     }
@@ -3539,6 +3579,15 @@ impl World {
     /// (wave 1) Ground-plant food per mouth within `r` as an omnivore sees it: grazers and omnivores both
     /// count as mouths (weighted by appetite and size).
     pub fn local_food_per_mouth_omni(&self, x: f32, y: f32, r: f32) -> f32 {
+        self.omni_food_weighed(x, y, r, |_| 1.0)
+    }
+
+    /// The same as an omnivore weighs it up before breeding (see `rival_weight`).
+    fn omni_food_per_rival(&self, c: &Creature, r: f32) -> f32 {
+        self.omni_food_weighed(c.x, c.y, r, |o| rival_weight(c, o))
+    }
+
+    fn omni_food_weighed(&self, x: f32, y: f32, r: f32, weight: impl Fn(&Creature) -> f32) -> f32 {
         let food = self.local_food(x, y, r);
         let mut near = Vec::new();
         self.creature_grid.query(x, y, r, &mut near);
@@ -3546,13 +3595,23 @@ impl World {
             .iter()
             .map(|&j| &self.creatures[j as usize])
             .filter(|o| o.alive && o.def().diet != Diet::Carn && o.sp != BRACH && dist(x, y, o.x, o.y) < r)
-            .map(|o| o.calorie_mult() * o.size().max(0.3))
+            .map(|o| weight(o) * o.calorie_mult() * o.size().max(0.3))
             .sum();
         food / mouths.max(1.0)
     }
 
     /// (wave 1) Huntable animals per hunter within `r` (hunters weighted by appetite, Baryonyx half).
     pub fn local_prey_per_hunter(&self, x: f32, y: f32, r: f32) -> f32 {
+        self.prey_per_hunter_weighed(x, y, r, false, |_| 1.0)
+    }
+
+    /// The same as a hunter weighs it up before breeding (see `rival_weight`). A T. rex counts the armoured
+    /// giants as game too: it is the one hunter that brings them down alone.
+    fn prey_per_rival(&self, c: &Creature, r: f32) -> f32 {
+        self.prey_per_hunter_weighed(c.x, c.y, r, c.sp == TREX, |o| rival_weight(c, o))
+    }
+
+    fn prey_per_hunter_weighed(&self, x: f32, y: f32, r: f32, giants: bool, weight: impl Fn(&Creature) -> f32) -> f32 {
         let mut near = Vec::new();
         self.creature_grid.query(x, y, r, &mut near);
         let mut prey = 0.0f32;
@@ -3563,8 +3622,8 @@ impl World {
                 continue;
             }
             if c.is_carn() {
-                hunters += c.calorie_mult() * if c.sp == BARY { 0.5 } else { 1.0 };
-            } else if !armoured(c) {
+                hunters += weight(c) * c.calorie_mult() * if c.sp == BARY { 0.5 } else { 1.0 };
+            } else if giants || !armoured(c) {
                 prey += 1.0;
             }
         }
@@ -3997,7 +4056,12 @@ impl World {
                 let mut rivals = 0.0;
                 for c in self.creatures.iter().filter(|c| c.alive) {
                     let d = dist(x, y, c.x, c.y);
-                    if c.def().diet != Diet::Carn && d < 1500.0 {
+                    if armoured(c) {
+                        // (no meal for a pack, and no place to stroll into)
+                        if d < 600.0 {
+                            rivals += 0.5;
+                        }
+                    } else if c.def().diet != Diet::Carn && d < 1500.0 {
                         prey += 1.0;
                     } else if c.is_carn() && c.group != Some(gid) && d < 1200.0 {
                         rivals += 1.0;
@@ -4923,14 +4987,16 @@ impl World {
             // re-makes the crowding and food check every 2 s rather than every step: re-made every
             // step, as the animals round him moved and his hunger dipped, he flicked between courting
             // and his herd many times a second)
-            && c.hunger > if wooing { 50.0 } else { 55.0 }
-            && c.thirst > if wooing { 45.0 } else { 50.0 }
+            // (a solitary suitor may have days to walk to the only female about: once on his way he puts up
+            // with more hunger and thirst before he gives up)
+            && c.hunger > if !wooing { 55.0 } else if def.solitary { 38.0 } else { 50.0 }
+            && c.thirst > if !wooing { 50.0 } else if def.solitary { 35.0 } else { 45.0 }
             && c.health > max_h * 0.6
             && ((wooing && !recheck) || self.breeding_room(&c))
         {
             let mut best: Option<(usize, f32, f32)> = None;
             for (j, f) in self.creatures.iter().enumerate() {
-                if !f.alive || f.sp != c.sp || f.male || !f.is_adult() || f.age > def.breed_max_s() || f.breed_cd > 0.0 || f.nest.is_some() || f.hunger < if wooing && c.target_id == Some(f.id) { 45.0 } else { 52.0 } {
+                if !f.alive || f.sp != c.sp || f.male || !f.is_adult() || f.age > def.breed_max_s() || f.breed_cd > 0.0 || f.nest.is_some() || f.hunger < if !(wooing && c.target_id == Some(f.id)) { 52.0 } else if def.solitary { 36.0 } else { 45.0 } {
                     continue;
                 }
                 let d = dist(c.x, c.y, f.x, f.y);
@@ -5032,6 +5098,37 @@ impl World {
                         self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 260.0);
                     }
                 }
+                decided = true;
+            }
+        }
+
+        // ---------------- a solitary female ready to breed answers a far-off suitor's calls and goes to meet him
+        // (herd and pack kinds find their mates in the group)
+        let answering = c.state == State::SeekingMate;
+        if !decided
+            && !c.male
+            && def.solitary
+            && c.is_adult()
+            && c.age <= def.breed_max_s()
+            && c.breed_cd <= 0.0
+            && c.nest.is_none()
+            && c.state != State::Sleeping
+            && c.hunger > if answering { 40.0 } else { 52.0 }
+            && c.thirst > if answering { 38.0 } else { 50.0 }
+            && c.health > max_h * 0.6
+            && self.breeding_season_ok(c.sp)
+        {
+            let suitor = self
+                .creatures
+                .iter()
+                .filter(|m| m.alive && m.male && m.sp == c.sp && m.state == State::SeekingMate && m.target_id == Some(c.id))
+                .map(|m| (dist(c.x, c.y, m.x, m.y), m.x, m.y))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, x, y)) = suitor.filter(|s| s.0 > 150.0) {
+                c.state = State::SeekingMate;
+                c.tx = x;
+                c.ty = y;
+                frac = 0.7;
                 decided = true;
             }
         }
@@ -5385,7 +5482,9 @@ impl World {
         // and pushed it aside again, so the goal crept further off every step - many times faster at the
         // window's small steps than in the soak - and animals walked long curves to their food or water)
         let (start_x, start_y, goal_x, goal_y) = (c.x, c.y, c.tx, c.ty);
-        if def.diet != Diet::Carn && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta) {
+        // (hunters too, round the giants, unless they are after something: see `giant_to_avoid`)
+        let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
+        if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta) {
             self.detour_round_predators(&mut c);
         }
         self.move_creature(&mut c, frac, dt);
@@ -5660,7 +5759,7 @@ impl World {
         let one = |i: usize| -> Sight {
             let c = &me.creatures[i];
             let mut s = Sight { id: c.id, ..Default::default() };
-            if !c.alive || !(c.def().diet != Diet::Carn || pack_raptor(c.sp) || c.sp == CARN) {
+            if !c.alive {
                 return s;
             }
             // (the same rule update_creature uses to decide whether it looks round this step)
@@ -5765,6 +5864,11 @@ impl World {
         }
     }
 
+    /// A giant that a hunter not after it had better walk round: one mighty enough to maul it.
+    pub fn giant_to_avoid(&self, c: &Creature, o: &Creature) -> bool {
+        c.is_carn() && o.alive && armoured(o) && c.target_id != Some(o.id) && c.committed_to != Some(o.id) && o.might() > self.side_of(c) * 0.6
+    }
+
     /// Every hunter `c` fears and can see within `range`, with the berth it gives each. A cleverer
     /// animal gives a wider berth and reads where a moving hunter is heading: it judges the hunter by
     /// where it will be a moment from now (up to 1.2 s ahead at Intelligence 10), not where it is.
@@ -5779,7 +5883,8 @@ impl World {
         let mut out = Vec::new();
         for &j in &near {
             let o = &self.creatures[j as usize];
-            if !self.fears(c, o) {
+            let giant = self.giant_to_avoid(c, o);
+            if !giant && !self.fears(c, o) {
                 continue;
             }
             let d = dist(c.x, c.y, o.x, o.y);
@@ -5810,6 +5915,11 @@ impl World {
                 _ => 1.0,
             };
             let sight = o.vision() * self.vision_mult() * watching;
+            if giant {
+                // (room enough not to rile it: its own personal space and a little more)
+                out.push(Seen { x: o.x, y: o.y, berth: o.personal_space().max(o.radius() * 4.0) + c.radius() + 40.0, fear: o.fear(), hunting: false });
+                continue;
+            }
             out.push(Seen { x: o.x + o.vx * lead, y: o.y + o.vy * lead, berth: Seen::berth_for(berth, sight, int), fear: o.fear(), hunting });
         }
         out
@@ -7101,6 +7211,11 @@ impl World {
         // Whatever its tastes, a hunter leaves alone what is too mighty for it (Jon, 22 Dec 2026): fearsomeness
         // and weight against its own, its boldness and its hunger.
         ok = ok && odds >= odds_wanted(c);
+        // Nor does it pick a fight with a sound, grown giant unless its side is far the mightier or it is close
+        // to starving: the meal isn't worth its life while there is easier game about.
+        if armoured(o) && o.growth() > 0.65 && c.hunger > 25.0 && !self.in_trouble(o) && c.committed_to != Some(o.id) {
+            ok = ok && odds >= GIANT_ODDS;
+        }
         // A hungry predator (under 30) turns on a weakened predator - hurt, badly wounded or lamed, and
         // less mighty than itself - even one of its own kind, as long as it isn't a pack-mate.
         // Hungry predators turn on other predators: under 45, a weakened or clearly smaller one of
@@ -7724,7 +7839,7 @@ impl World {
         // (even a pack quits armoured prey once badly hurt; only the most aggressive fight on)
         // (a Velociraptor knows a Psittacosaurus' beak can't really hurt it: it fights on to 18%)
         let staple = c.sp == VELO && prey.sp == PSIT;
-        let hurt_limit = if armoured { 0.45 + 0.025 * int_k } else if staple { 0.18 } else if in_pack { 0.3 + 0.012 * int_k } else if committed { 0.22 + 0.02 * int_k } else { 0.45 };
+        let hurt_limit = if armoured { 0.6 + 0.025 * int_k } else if staple { 0.18 } else if in_pack { 0.3 + 0.012 * int_k } else if committed { 0.22 + 0.02 * int_k } else { 0.45 };
         let reckless = (agg >= 9.0 && !armoured) || agg >= 9.6 || (in_pack && !armoured && agg >= 6.5) || (!armoured && agg >= 7.0 && int_k < 4.0) || (staple && (in_pack || agg >= 5.0));
         let timid_retreat = committed && fighting_back && agg < 4.0 && self.rng.chance(0.15 * dt);
         if (c.health < c.max_health() * hurt_limit && !reckless && fighting_back) || timid_retreat {
@@ -8659,5 +8774,48 @@ mod might_tests {
         assert!(w.in_trouble(&tric));
         // the raptor grip holds prey no heavier than the raptor
         assert!(SPECIES[STRU].mass <= SPECIES[UTAH].mass && SPECIES[PARA].mass > SPECIES[UTAH].mass);
+    }
+
+    #[test]
+    fn a_fear_of_one_kind_is_not_a_fear_of_another() {
+        let mut w = World::new(1);
+        let mut velo = avg(&mut w, VELO);
+        while !add_loss(&mut velo, PACH) {}
+        assert!(velo.is_phobic(PACH));
+        for sp in (0..NSP).filter(|&sp| sp != PACH) {
+            assert!(!velo.is_phobic(sp), "{}", SPECIES[sp].name);
+        }
+    }
+
+    #[test]
+    fn hunters_give_giants_a_wide_berth_unless_after_them() {
+        let mut w = World::new(1);
+        let (mut utah, mut rex) = (avg(&mut w, UTAH), avg(&mut w, TREX));
+        let (anky, brach, dryo) = (avg(&mut w, ANKY), avg(&mut w, BRACH), avg(&mut w, DRYO));
+        assert!(w.giant_to_avoid(&utah, &anky) && w.giant_to_avoid(&utah, &brach) && !w.giant_to_avoid(&utah, &dryo));
+        utah.committed_to = Some(anky.id);
+        assert!(!w.giant_to_avoid(&utah, &anky), "one it is hunting is no reason to turn aside");
+        // a rex with easier game about leaves a sound Ankylosaurus alone; a starving one tries it
+        assert!(!w.valid_prey(&rex, &anky, false));
+        rex.hunger = 15.0;
+        assert!(w.valid_prey(&rex, &anky, false));
+    }
+
+    #[test]
+    fn its_own_kind_crowds_an_animal_most() {
+        let mut w = World::new(1);
+        w.creatures.clear();
+        for (sp, n) in [(DEINO, 8), (UTAH, 1), (DRYO, 30)] {
+            for _ in 0..n {
+                let c = avg(&mut w, sp);
+                w.creatures.push(c);
+            }
+        }
+        w.creature_grid.clear();
+        for i in 0..w.creatures.len() {
+            w.creature_grid.insert(i as u32, 0.0, 0.0);
+        }
+        let (deino, utah) = (w.creatures[0], w.creatures[8]);
+        assert!(w.prey_per_rival(&utah, 500.0) > 2.0 * w.prey_per_rival(&deino, 500.0));
     }
 }

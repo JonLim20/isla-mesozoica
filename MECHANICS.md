@@ -1429,6 +1429,7 @@ hunters keep to where the prey is (x1.3).
   omnivore also lives on eggs, carrion, shellfish and small game), and hunger over 60.
 - Brachiosaurus: foliage per Brachiosaurus in the home range >= FOLIAGE_PER_BRACH 480 (was 1200 island-wide),
   plus the 40-per-browser check within 600 as before.
+- (Since 22 Dec 2026 mouths and hunters are now weighed by kind: see "Living together without newcomers".)
 - Hunters: huntable animals per appetite-weighted hunter of every kind in the home range >= PREY_PER_HUNTER
   2.9 (was 2.2 island-wide); Velociraptor 2.7 (was 2.1); Baryonyx 2.0 (was 1.5). The territory check
   (prey per same-species rival) is unchanged.
@@ -2102,6 +2103,63 @@ forage, and the food-per-mouth and prey-per-hunter breeding checks.
 - Tried first: ^1.5 at every size, which grew the island to about 2,000 animals (raptors about four times as many), and
   ^0.6, which gave about 1,320.
 - 100 days on 3 islands shows there is no early collapse or explosion; it says little about single species or the long run.
+
+### Living together without newcomers (Jon, 22 Dec 2026; values estimated)
+Jon's aim: with recolonisation off, every species lasts 500 days on at least 9 islands in 10, by its own behaviour. The
+changes, none of them a cap or a rescue:
+- **Its own kind crowds an animal most.** The home-range breeding checks (food per mouth, prey per hunter) now weigh each
+  rival's appetite x2 when it is of the animal's own kind (`OWN_KIND_RIVAL`) and x0.5 when it isn't (`OTHER_KIND_RIVAL`);
+  the animal itself counts once. Before, every mouth counted the same, so the commonest species shut the rare ones out.
+  Brachiosaurus foliage and Baryonyx fish are as before.
+- **T. rex** is given way to by every other hunter, so only another rex is a serious rival to one: x5 for a rex, x0.25 for
+  others (`REX_OWN_RIVAL`, `REX_OTHER_RIVAL`). It counts the armoured giants as prey in that check, as it hunts them.
+- **Loners find each other.** A solitary suitor on his way keeps going until hunger 38 or thirst 35 (was 50 and 45), and
+  she may be as hungry as 36 (was 45). A solitary female fit to breed that he is calling walks to meet him. Before, he
+  gave up on the way and both died of old age. Loners that have only come to mate no longer count as crowding.
+- **Hunters walk round giants** (Jon): a hunter that sees a grown Ankylosaurus, Brachiosaurus, Triceratops or Stegosaurus
+  mightier than 0.6 of its side keeps out of its personal space (at least 4 body radii) unless it is hunting, stalking or
+  committed to a quarry. Packs choosing where to go count giants within 600 as a drawback; they used to count as prey.
+- **Hunters pick their fights with giants.** A sound, grown giant is attacked only at odds of 1.6 or better (`GIANT_ODDS`),
+  unless the hunter is below 25 hunger, and a hunter breaks off from one at 60% health + 2.5% per Intelligence (was 45%).
+- **Fears no longer mix.** The list of feared species had room for 16, so fear of Stegosaurus, Pachycephalosaurus or
+  Carnotaurus was also fear of Dryosaurus, Parasaurolophus or Ankylosaurus. This changes the save layout
+  (`SAVE_VERSION` 11): older saves don't load.
+- Deinosuchus and Carnotaurus start with 12 animals (was 6).
+
+**Test**: 500 days, recolonisation off; 20 islands before (seeds 1-20), 30 new islands now (seeds 301-330). Species lost
+per island: 6.6 before, 1.9 now. Numbers are the mean of days 200-500 (mean of each island's peak):
+
+| Species | Died out before | Died out now | Number before | Number now |
+|---|---|---|---|---|
+| Dryosaurus | 8 of 20 | 3 of 30 | 49 (171) | 65 (166) |
+| Parasaurolophus | 3 of 20 | 3 of 30 | 135 (211) | 60 (143) |
+| Ankylosaurus | 8 of 20 | 0 of 30 | 16 (43) | 62 (87) |
+| Brachiosaurus | 0 of 20 | 0 of 30 | 56 (82) | 53 (76) |
+| Oviraptor | 5 of 20 | 4 of 30 | 29 (68) | 77 (124) |
+| Deinonychus | 0 of 20 | 0 of 30 | 113 (160) | 84 (116) |
+| Baryonyx | 2 of 20 | 0 of 30 | 33 (52) | 61 (81) |
+| Tyrannosaurus rex | 6 of 20 | 9 of 30 | 30 (50) | 12 (24) |
+| Utahraptor | 12 of 20 | 3 of 30 | 16 (40) | 55 (79) |
+| Troodon | 6 of 20 | 1 of 30 | 19 (46) | 64 (94) |
+| Velociraptor | 5 of 20 | 0 of 30 | 57 (124) | 89 (131) |
+| Psittacosaurus | 5 of 20 | 0 of 30 | 76 (205) | 95 (193) |
+| Triceratops | 3 of 20 | 0 of 30 | 63 (101) | 47 (76) |
+| Protoceratops | 7 of 20 | 3 of 30 | 79 (173) | 69 (138) |
+| Struthiomimus | 0 of 20 | 1 of 30 | 183 (258) | 173 (239) |
+| Deinosuchus | 19 of 20 | 5 of 30 | 0 (8) | 18 (35) |
+| Stegosaurus | 11 of 20 | 6 of 30 | 23 (44) | 30 (53) |
+| Pachycephalosaurus | 14 of 20 | 10 of 30 | 19 (56) | 51 (93) |
+| Carnotaurus | 18 of 20 | 8 of 30 | 2 (14) | 23 (55) |
+
+- T. rex's highest number on any island was 35.
+- Still short of 9 in 10: Oviraptor, Deinosuchus, Stegosaurus, Carnotaurus, T. rex and Pachycephalosaurus.
+- With recolonisation on (4 islands x 300 days, seeds 401-404) no species was missing at the end; T. rex averaged 8, 9, 13
+  and 36 over days 100-300, with peaks of 15, 15, 19 and 50. Not tested beyond 500 days.
+- T. rex trade-off: counting other hunters x0.5 and its own kind x2, as other species do, it averaged 60 and lasted on
+  12 islands of 12; at about 12 it is rare, and small numbers die out by chance.
+- Tried and dropped: hunters eating sooner, switching to common prey, stronger habitat preference, crowded loners moving
+  away, judging a home by prey size or by plant kinds, and ending fights to the death among a species' own kind (no
+  difference, so those stay as they were). Removing the fixed neighbour limits outright let Troodon reach about 800.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
