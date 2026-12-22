@@ -323,5 +323,6 @@
 {"name": "woken from sleep", "group": "sleep", "value": "fatigue +12 by danger or noise, +4 on its own", "estimated": true},
 {"name": "herd watch", "group": "sleep", "value": "1 in 5 members, in turns of 120 s", "estimated": true},
 {"name": "sleeping burn", "group": "sleep", "value": 0.2, "unit": "x resting hunger and thirst", "estimated": true},
-{"name": "hunter hunts before sleeping", "group": "sleep", "value": "below 58 hunger (45 when its sleep need is above 90)", "estimated": true}
+{"name": "hunter hunts before sleeping", "group": "sleep", "value": "below 58 hunger (45 when its sleep need is above 90)", "estimated": true},
+{"name": "night prowl", "group": "behaviour", "value": "raptor packs in the dark: hunt below hunger 90 (Deinonychus), 82 (Utahraptor), 78 (Velociraptor); turn to a scented herd at 0.1/s even on the way elsewhere; a sleeping herd counts as half as far", "estimated": true}
 ]}

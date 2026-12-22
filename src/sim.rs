@@ -5056,6 +5056,8 @@ impl World {
                         DSUC => 50.0,
                         _ => 60.0,
                     };
+                    // (Jon, 22 Dec 2026) by night a pack takes its chances sooner, while its prey sleeps and sees badly
+                    let peckish = if self.prowling(c.sp) { f32::max(peckish + 12.0, 78.0) } else { peckish };
                     // Baryonyx fish first unless prey is right there (original L2043: preyDist > 190)
                     // (a hungry one goes for a small animal it can see rather than fish)
                     let ambush_range = if c.hunger < 50.0 { vision * 0.7 } else { 190.0 };
@@ -7736,7 +7738,10 @@ impl World {
             // packs follow herd scent when nothing is in sight (original range 2600), avoiding other packs
             if is_pack {
                 if let Some(gi) = group {
-                    if self.groups[gi].state == GroupState::CalmGrazing {
+                    // (by night it goes from herd to herd: it turns towards one it scents even on its way elsewhere,
+                    // and makes for sleeping ones first)
+                    let prowl = self.prowling(c.sp);
+                    if self.groups[gi].state == GroupState::CalmGrazing || (prowl && self.rng.chance(0.1 * dt)) {
                         let (gx, gy, gid) = (self.groups[gi].cx, self.groups[gi].cy, self.groups[gi].id);
                         let range = 2600.0 * (0.7 + 0.06 * c.stat(ALE)) * if c.hunger < 50.0 { 2.0 } else { 1.0 };
                         let mut best: Option<(f32, f32, f32)> = None;
@@ -7744,7 +7749,10 @@ impl World {
                             if SPECIES[g.sp].diet == Diet::Carn || g.sp == BRACH {
                                 continue;
                             }
-                            let d = dist(gx, gy, g.cx, g.cy);
+                            let mut d = dist(gx, gy, g.cx, g.cy);
+                            if prowl {
+                                d *= 1.0 - 0.5 * g.asleep as f32 / g.count.max(1) as f32;
+                            }
                             let crowded = self.groups.iter().any(|p| p.sp == c.sp && p.id != gid && dist(p.tx, p.ty, g.cx, g.cy) < 900.0);
                             if d < range && !crowded && best.map_or(true, |b| d < b.2) {
                                 best = Some((g.cx, g.cy, d));
