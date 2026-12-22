@@ -2268,7 +2268,9 @@ each island's peak):
 
 The test above was made before packs prowled at night. With it, on 8 of the same islands (seeds 701-708, 12.5 days), kills an hour between
 23:00 and 05:00 went from 6% below daytime (08:00 to 18:00) to 27% above it. Species lost per island went from 1.0 to 1.25 on
-those islands, within chance. Psittacosaurus, Dryosaurus and Protoceratops lasted on all 8. Deinonychus stayed as rare as before.
+those islands, within chance. Psittacosaurus, Dryosaurus and Protoceratops lasted on all 8. Deinonychus
+did not recover (16 at the end on average, 23 before), Carnotaurus averaged 31 (50 before) and Pachycephalosaurus lasted on 5 of 8 (7 before);
+8 islands are too few to tell such changes from chance.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
