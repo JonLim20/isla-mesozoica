@@ -1586,10 +1586,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
         for _ in 0..60 {
             game.world.step(DT);
         }
-        // ISLA_DAYS=<n> runs the island n days on first (for checking the History window)
-        if let Some(n) = std::env::var("ISLA_DAYS").ok().and_then(|v| v.parse::<u32>().ok()) {
-            let end = game.world.day() + n;
-            while game.world.day() < end {
+        // ISLA_DAYS=<n> runs the island n days on first, parts of a day allowed (for checking the History window, or 0.7
+        // for a picture at night)
+        if let Some(n) = std::env::var("ISLA_DAYS").ok().and_then(|v| v.parse::<f32>().ok()) {
+            let end = game.world.time + n * DAY_SECONDS;
+            while game.world.time < end {
                 game.world.step(DT);
             }
         }
