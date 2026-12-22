@@ -1232,6 +1232,20 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
 - Test option: `ISLA_UI=menu` (the checklist), `ISLA_UI=none` (all hidden), `ISLA_UI=all` (all shown) or
   digits 0-6 to show all but those parts, with `--screenshot`.
 
+### Night light panel (asked for by Jon, 22 Dec 2026)
+- A slider for how much light is left in full night, from 0% (pitch dark) to 100% (as bright as day), in
+  1% steps; 55% is the level the game has always used and is where it starts. It is for finding the right
+  darkness for the later player mode.
+- Open it with Q, the Night light button beside the overlays, or the Night light button in the phone view.
+  It shows the chosen level, the light on screen now (dusk runs from about 19:55 to 21:30, dawn from about
+  04:35 to 06:00) and the clock.
+- Hold night keeps the picture at full night at any hour, since night lasts only about 15 seconds at x1.
+  The island's clock runs on underneath. -1 and +1 step finely; Reset goes back to 55%.
+- **Picture only:** the animals' senses, sleep and hunting don't use it. The level lasts through a new island
+  or a loaded save, but not a restart. Rain and dry-season haze are drawn over it as before.
+- Test options with `--screenshot`: `ISLA_UI=night` or `phone-night`, and `ISLA_NIGHT=<0-100>` (holds night
+  at that level).
+
 ### Psittacosaurus: harder to find, harder to catch (asked for by the person; estimated)
 Before this, about 80% of Psittacosaurus died to hunters, and T. rex - which caught about half of those it
 went after - killed nearly as many as Velociraptor, their specialist hunter.
@@ -2096,5 +2110,6 @@ Click a census row to jump to that species. Click the minimap (hidden at the sta
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
+Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
 F7: recolonisation from the sea on or off (wave 1; off makes extinctions final).

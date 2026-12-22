@@ -63,6 +63,7 @@
 {"name": "pan", "group": "controls", "value": "WASD / arrows / drag", "estimated": true},
 {"name": "skip day", "group": "controls", "value": "N (1 day), M (5 days)", "estimated": true},
 {"name": "sound on/off", "group": "controls", "value": "X", "estimated": true},
+{"name": "night light", "group": "controls", "value": 55, "unit": "% of daylight left in full night (Q panel: 0-100, picture only)", "source": "original look; slider requested by Jon"},
 {"name": "interface at the start", "group": "controls", "value": "island events (messages) and minimap hidden (O shows them); phone view species list folded", "estimated": false},
 {"name": "hunger multiplier (all species)", "group": "species", "value": 1.15, "source": "person's request; value estimated (1.3 starved the island)"},
 {"name": "oviraptor hunger burn", "group": "species", "value": 0.39, "source": "person's request (x3 of original 0.13)"},
