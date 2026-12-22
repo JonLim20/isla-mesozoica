@@ -581,7 +581,15 @@ pub fn habitat(sp: usize, b: Biome, season: Season, dry: bool, pond: bool) -> f3
             Jungle => -0.6,
             _ => -0.3,
         },
-        // (Troodon, Deinonychus, Utahraptor and T. rex: no preference of their own in wave 1; they go where
+        // Utahraptor: riverside forest and its edges, cover to ambush from (the Yellow Cat Member's wooded
+        // rivers among open floodplain)
+        UTAH => match b {
+            Jungle => 0.6,
+            River => 0.5,
+            Plains => 0.1,
+            _ => -0.3,
+        },
+        // (Troodon, Deinonychus and T. rex: no preference of their own in wave 1; they go where
         // their food is)
         _ => 0.0,
     }

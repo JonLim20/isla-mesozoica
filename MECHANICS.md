@@ -1944,6 +1944,54 @@ and newcomers from the sea:
 - Speed: four islands run for 6 and for 30 days, three times each, took the same time as before within the spread
   between repeats (30 days: 55-61 s before, 56 s now).
 
+### Utahraptor, an ambusher that picks its fights (Jon, 22 Dec 2026; all estimated)
+The long test of "Fearsomeness by nature, and weight" (PR #24) confirmed that Utahraptor dropped: a mean of 9 in the
+last 200 days, against 32 in the wave 3 test, with nearly every island needing newcomers. It mostly died fighting
+grown giants (Brachiosaurus, Triceratops, Stegosaurus, Ankylosaurus) and T. rex: judging prey by might alone had let average
+bands attack grown horned and spiked giants that only very bold bands tried before. Jon asked for behaviours that
+help it survive, from what is known about it:
+
+- **Ambush.** A band now lies in wait in cover by drinking places, as lone ones did. (Built heavily, with leg
+  proportions of an ambusher rather than a runner: Kirkland et al. 1993; Paul 2016.)
+- **Habitat.** It favours forest and riverbanks (jungle +0.6, river +0.5, plains +0.1, elsewhere -0.3), after the
+  wooded rivers and open floodplain of the Yellow Cat Member where it is found.
+- **Giants only in trouble.** A band attacks a grown Ankylosaurus, Brachiosaurus, Triceratops or Stegosaurus only
+  when it is under 60% health, seriously wounded, lamed or in deep water (`in_trouble`), and the odds still suit it.
+  (The Stikes Quarry block holds Utahraptor of all ages with an iguanodont, thought mired in quicksand: Kirkland et
+  al. 2016. Whether they hunted together there is not settled.)
+- **Raptor grip.** Any pack raptor pins prey no heavier than itself: it can't strike back and is slowed for 2.5 s
+  (Fowler et al. 2011, on Deinonychus and its relatives). By mass, this helps the heavy Utahraptor most.
+
+**Test: 7 islands x 1,000 days** (seeds 1-7; stopped there at Jon's request, so not the full 16), PR #24 against this
+change, both without PR #25's memory of each other or PR #27's temperament. Mean of the last 200 days (island range), and newcomers:
+
+| Species | PR #24 | Now | Arrivals before / now |
+|---|---|---|---|
+| Dryosaurus | 12.7 (8-21) | 15.3 (10-24) | 532 / 376 |
+| Parasaurolophus | 46.1 (9-113) | 60.7 (10-132) | 194 / 214 |
+| Ankylosaurus | 12.1 (9-17) | 12.7 (7-23) | 378 / 400 |
+| Brachiosaurus | 33.4 (7-72) | 45.8 (12-57) | 62 / 20 |
+| Oviraptor | 25.7 (11-49) | 33.4 (12-93) | 152 / 166 |
+| Deinonychus | 36.3 (9-88) | 30.1 (7-61) | 157 / 91 |
+| Baryonyx | 16.4 (10-25) | 23.3 (9-58) | 84 / 92 |
+| Tyrannosaurus rex | 58.5 (10-109) | 59.9 (31-98) | 61 / 40 |
+| Utahraptor | 9.3 (7-13) | 18.5 (9-44) | 504 / 230 |
+| Troodon | 35.8 (15-65) | 36.2 (13-81) | 100 / 81 |
+| Velociraptor | 25.0 (10-48) | 28.3 (11-45) | 331 / 457 |
+| Psittacosaurus | 29.9 (14-50) | 77.7 (27-174) | 247 / 110 |
+| Triceratops | 46.5 (8-116) | 37.6 (9-106) | 96 / 101 |
+| Protoceratops | 60.2 (14-147) | 82.8 (13-171) | 82 / 132 |
+| Struthiomimus | 341.5 (246-437) | 258.7 (38-449) | 0 / 20 |
+| Deinosuchus | 10.9 (9-14) | 10.3 (8-14) | 456 / 413 |
+| Stegosaurus | 21.7 (8-29) | 17.8 (9-48) | 284 / 232 |
+| Pachycephalosaurus | 16.2 (8-32) | 30.8 (8-111) | 338 / 216 |
+| Carnotaurus | 17.4 (9-27) | 15.2 (11-20) | 213 / 306 |
+
+- Utahraptor from day 200 on: a mean of 14 before, 26 now. It still ends low on most islands: T. rex is now its
+  main killer (444 of 1,211 violent deaths).
+- Tried and left out: having any badly outmatched but faster animal run rather than fight to the death. Over
+  4 islands (two of them cut short) it did not help Utahraptor further.
+
 ### Temperament: curiosity, sociability and nerve (Jon, 22 Dec 2026; all estimated)
 Three traits beside the six stats (`src/temper.rs`), 1-10 and rolled and inherited the same way (founders and arrivals
 normal(5.5, 1.7); hatchlings 65% from their parents, with a nudge). They don't fade with age, and neither end is

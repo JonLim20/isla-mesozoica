@@ -77,7 +77,7 @@ Pachycephalosaurus carcasses. Saves from before wave 3 no longer load.
 Animals standing their ground now and then back away slowly, still facing the threat, and lunge when it comes
 in reach. Each kind has its own natural fearsomeness (T. rex 9, Psittacosaurus 1.8) and body weight, and every
 animal sizes others up by the two together: who it hunts, faces, keeps clear of or gives a carcass up to.
-T. rex comes out on top on those numbers alone; no rule names it. Heavy animals shrug off part of lighter ones' blows. The Stegosaurus torso is drawn with a rounded outline.
+T. rex comes out on top on those numbers alone; no rule names it. Heavy animals shrug off part of lighter ones' blows. Utahraptor bands lie in ambush by water and take on grown giants only when these are hurt or bogged down. The Stegosaurus torso is drawn with a rounded outline.
 Animals remember each other: a mother, a mate, a companion, the hunter that bit them or struck their herd, a
 rival, or one they have lost to and give way to. They stop to look before going down to drink, and turn their heads
 towards whatever has their attention. The panel (and the phone's Stats card) says why the selected animal is doing
