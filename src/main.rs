@@ -1438,12 +1438,36 @@ fn main() {
     macroquad::Window::from_config(window_conf(), run(mode, out, prev as isize));
 }
 
+// In the browser the page draws the splash (a rising island, web/index.html) over the canvas, because it
+// can keep moving while the game is busy making the island.
+#[cfg(target_arch = "wasm32")]
+extern "C" {
+    fn isla_splash(stage: i32);
+}
+
+const SPLASH_OFF: i32 = 0;
+const SPLASH_ISLAND: i32 = 1;
+const SPLASH_SOUNDS: i32 = 2;
+
+fn splash(stage: i32) {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        isla_splash(stage)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = stage;
+}
+
 async fn loading_frame() {
-    for _ in 0..2 {
+    splash(SPLASH_ISLAND);
+    // (a few frames, so the browser has the page's splash moving before the island is made)
+    for _ in 0..4 {
         clear_background(Color::from_rgba(14, 38, 66, 255));
         let msg = "Raising Isla Mesozoica from the sea...";
-        let m = measure_text(msg, None, 30, 1.0);
-        draw_text(msg, (screen_width() - m.width) * 0.5, screen_height() * 0.5, 30.0, Color::new(0.96, 0.85, 0.6, 1.0));
+        // shrunk to fit a narrow window
+        let size = (30.0 * screen_width() * 0.9 / measure_text(msg, None, 30, 1.0).width).min(30.0).floor();
+        let m = measure_text(msg, None, size as u16, 1.0);
+        draw_text(msg, (screen_width() - m.width) * 0.5, screen_height() * 0.5, size, Color::new(0.96, 0.85, 0.6, 1.0));
         next_frame().await;
     }
 }
@@ -1478,6 +1502,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         game.view.phone = true;
     }
     // sounds only when someone is playing (never for pictures or tests)
+    splash(SPLASH_SOUNDS);
     let mut sound = if mode == Mode::Play { Some(audio::Audio::load().await) } else { None };
     if let Some(au) = &sound {
         game.world.push_log(format!("Sound ready: {} dinosaur voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
@@ -1765,6 +1790,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
 
     // set when the new-island warning is confirmed; the island is replaced at the top of the loop
     let mut new_island = false;
+    let mut splash_up = true;
     loop {
         let dt = get_frame_time().min(0.1);
         #[cfg(windows)]
@@ -1813,6 +1839,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game = Game::new(seed);
             game.view.phone = phone;
             inp = Input::default();
+            splash_up = true;
         }
 
         if mode == Mode::SelfTest {
@@ -2064,6 +2091,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
             break;
         }
         next_frame().await;
+        // the island has been drawn, so the page can take its splash away
+        if splash_up {
+            splash(SPLASH_OFF);
+            splash_up = false;
+        }
     }
 }
 
