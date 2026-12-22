@@ -1294,7 +1294,8 @@ went after - killed nearly as many as Velociraptor, their specialist hunter.
   map of the wrong size.
 - The classic generator (`ISLA_TERRAIN=classic`) also grows, but its fixed thresholds give it more river
   than 1.5x (the reference shows 6372 river cells); only the natural generator is calibrated.
-- **Psittacosaurus breeders.** With half as much food again and the same starting animals, every plant
+- **Psittacosaurus breeders** (superseded: PR #13 removed this rule along with the species minimums, and wave 1
+  replaced the island-wide food bar; the results below are from before both). With half as much food again and the same starting animals, every plant
   eater booms in the first month (Psittacosaurus to about 200 by day 25). That generation, born within a
   few weeks, passes breeding age (day ~50 of a 61-day life) together; while their head count still
   looked healthy, the island-wide food bar (HERB_FOOD_PSIT, with meadows full of Parasaurolophus and
