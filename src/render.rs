@@ -2729,7 +2729,8 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
         extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
     }
     extra.push((temper_line(c), TEMPER_COLOR));
-    extra.push((format!("By nature: {}. {}", c.temper_words(), sleep::habit(c.sp).describe()), dim));
+    extra.push((format!("By nature: {}", c.temper_words()), dim));
+    extra.push((sleep::habit(c.sp).describe().to_string(), dim));
     for l in world.ties_text(c).into_iter().take(3) {
         extra.extend(wrap_px(&l, w - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
     }
@@ -3034,7 +3035,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
         }
         extra.insert(0, (temper_line(c), TEMPER_COLOR));
-        extra.insert(1, (format!("By nature: {}. {}", c.temper_words(), sleep::habit(c.sp).describe()), dim));
+        extra.insert(1, (format!("By nature: {}", c.temper_words()), dim));
+        extra.insert(2, (sleep::habit(c.sp).describe().to_string(), dim));
         for l in world.ties_text(c) {
             extra.extend(wrap_px(&l, PANEL_W - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
         }

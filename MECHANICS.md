@@ -2177,7 +2177,7 @@ Plants grow at 40% of their pace at night.
 **Lives** are twice as long: 1.5 to 4.2 real hours by kind (3 to 8 days), with 3.5 times the childhood, so most young spend at
 least a night beside their parents, and twice the rest between clutches. Compared over the same real time, without newcomers:
 
-| Season | Lives | Islands | Species lost per island |
+| Season | Lives | Islands | Species lost per island (one animal or none left) |
 |---|---|---|---|
 | 30 min | as before | 2 | 11.0 |
 | 10 min | as before | 2 | 5.5 |
@@ -2228,7 +2228,39 @@ search grid, plants growing in turns, one step in four).
 
 **Saves** from before (`SAVE_VERSION` 11 and below) don't load. The history graph is kept by the hour.
 
-@@RESULTS@@
+**Test**: 12.5 days (22,500 s, the same time as the 500 old days of the test above), recolonisation off, 24 new islands (seeds
+701-724), against the 30 islands of the test above. Species lost per island: 1.9 before, 0.9 now. Numbers are the mean from day 5 on (mean of
+each island's peak):
+
+| Species | Died out before | Died out now | Number before | Number now |
+|---|---|---|---|---|
+| Dryosaurus | 3 of 30 | 1 of 24 | 65 | 64 (108) |
+| Parasaurolophus | 3 of 30 | 1 of 24 | 60 | 62 (93) |
+| Ankylosaurus | 0 of 30 | 0 of 24 | 62 | 66 (82) |
+| Brachiosaurus | 0 of 30 | 0 of 24 | 53 | 61 (78) |
+| Oviraptor | 4 of 30 | 0 of 24 | 77 | 71 (109) |
+| Deinonychus | 0 of 30 | 3 of 24 | 84 | 26 (43) |
+| Baryonyx | 0 of 30 | 0 of 24 | 61 | 58 (71) |
+| Tyrannosaurus rex | 9 of 30 | 6 of 24 | 12 | 10 (15) |
+| Utahraptor | 3 of 30 | 3 of 24 | 55 | 21 (30) |
+| Troodon | 1 of 30 | 0 of 24 | 64 | 43 (62) |
+| Velociraptor | 0 of 30 | 0 of 24 | 89 | 70 (103) |
+| Psittacosaurus | 0 of 30 | 0 of 24 | 95 | 92 (143) |
+| Triceratops | 0 of 30 | 0 of 24 | 47 | 58 (76) |
+| Protoceratops | 3 of 30 | 1 of 24 | 69 | 72 (105) |
+| Struthiomimus | 1 of 30 | 0 of 24 | 173 | 142 (191) |
+| Deinosuchus | 5 of 30 | 0 of 24 | 18 | 30 (37) |
+| Stegosaurus | 6 of 30 | 1 of 24 | 30 | 31 (44) |
+| Pachycephalosaurus | 10 of 30 | 6 of 24 | 51 | 22 (40) |
+| Carnotaurus | 8 of 30 | 0 of 24 | 23 | 46 (60) |
+
+- 15 of 19 species last on at least 9 islands in 10 (13 before). Short of it: Deinonychus and Utahraptor (21 of 24 each), T. rex and
+  Pachycephalosaurus (18 of 24 each). Islands differ widely, so a difference of one or two is chance.
+- Deinonychus and Utahraptor are less than half as common as before. T. rex averages 10, with a highest of 30 on any island.
+- Kills peak at dawn (06:00) and around 20:00. The middle of the night is a little quieter than the day (about 10% fewer kills an hour), with
+  far fewer animals up and about.
+- Lives are doubled, so the same time covers about half as many generations as the earlier test.
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand on a real phone.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
