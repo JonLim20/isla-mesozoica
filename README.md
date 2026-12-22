@@ -15,12 +15,16 @@ The island events (messages) and the minimap are hidden at the start; turn them 
 
 **Phone view.** The Phone view button in the top bar swaps the interface for a species list with each
 species' population, folded behind a Population header (closed at the start; tap it to open or close the list). Tapping a
-species follows one of them; Full view brings the whole interface back. Along the bottom, +1 day and
-+5 days skip ahead, and Stats opens a card with the selected dinosaur's condition, what it is doing and
+species follows one of them; Full view brings the whole interface back. Along the bottom, To daytime,
++1 day, +6 h and +1 h skip ahead (Stop ends a skip early), and Stats opens a card with the selected dinosaur's condition, what it is doing and
 its six stats (x closes it). Reset island, under Full view, starts a new island after a warning. Drag to pan
 and pinch to zoom.
 Night light, under Reset island, opens the panel described next.
 Screens under 700 pixels wide (phones) start in the phone view.
+
+**Day and night.** A day lasts 30 minutes at x1: 20 of daylight and 10 of night. Each kind is active by day, by night, at
+dawn and dusk, or round the clock, and needs its sleep: the Sleep need bar sits beside Fatigue. Herds move to sheltered roosts
+for the night. N skips to daytime, M a day, comma 6 hours and full stop 1 hour. See "Day, night and sleep" in MECHANICS.md.
 
 **Night light.** Q (or the Night light button) opens a slider for how bright the night is drawn, 0-100%
 (normally 55%), with the light on screen now. Hold night shows full night at any hour while you choose. It
@@ -37,13 +41,13 @@ F5 starts a new island, but first warns that the current one (and its history) w
 goes ahead, Esc or Cancel keeps the island. `ISLA_UI=confirm-new` (or `phone-confirm-new`) with `--screenshot`
 shows the warning.
 
-J opens the island's history: each species' head count once a day up to now (click a species to hide its
+J opens the island's history: each species' head count once an hour up to now (click a species to hide its
 line, hover the graph to read a day), with tabs for causes of death, who killed whom, births and deaths
 with each species' peak and low, and age at death. `src/history.rs` records it; saves keep it in bytes after
 the world, so saves from before it still load (their history starts on the day they are loaded) and older
 builds can still load new saves. Test options: `ISLA_DAYS=<n> ISLA_WINDOW=history ISLA_TAB=<0-3>` with
 `--screenshot` runs n days first and shows a tab; `ISLA_LOADTEST=1` loads `ISLA_SAVE` and reports it.
-Rain ponds fill now and then and dry up over about 20 days (`ISLA_POND=1` with `--screenshot` shows one).
+Rain ponds fill now and then and dry up over about 15 minutes (`ISLA_POND=1` with `--screenshot` shows one).
 `ISLA_DT=<seconds>` runs `--soak` at a smaller step (the window steps at its frame time); the soak report
 includes path straightness by activity.
 The island is 50% bigger than it used to be (26450 x 18600, see MECHANICS.md) and opened with the same 312
@@ -101,7 +105,8 @@ Check options: `--sound-load` (loads every sound through the audio engine withou
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
 `--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days with 4 or fewer and
-with none, births, deaths and arrivals); `ISLA_SEED=<n>` starts a different island, for
+with none, births, deaths and arrivals); `--soak` takes parts of a day (12.5 days, 22,500 s, equals the 500 old 45 s days of earlier tests);
+`ISLA_PROF=1` adds where the time went, `ISLA_IMMIGRATION=off` stops newcomers. `ISLA_SEED=<n>` starts a different island, for
 checking balance across several (see the balance pass in MECHANICS.md).
 Rules and numbers: see MECHANICS.md.
 

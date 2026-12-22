@@ -730,15 +730,7 @@ impl Audio {
         }
         let (jungle, plains, hills, coast, water) = (jungle / n, plains / n, hills / n, coast / n, water / n);
         let tod = world.time_of_day();
-        let night = if tod > 0.58 && tod < 0.645 {
-            (tod - 0.58) / 0.065
-        } else if (0.645..0.94).contains(&tod) {
-            1.0
-        } else if tod >= 0.94 {
-            1.0 - (tod - 0.94) / 0.06
-        } else {
-            0.0
-        };
+        let night = crate::sim::sleep::night_depth(tod);
         let day = 1.0 - night;
         let morning = if tod < 0.2 { 1.0 + (0.2 - tod) * 4.0 } else { 1.0 };
         let near = ((zoom - 0.12) / 0.6).clamp(0.0, 1.0);

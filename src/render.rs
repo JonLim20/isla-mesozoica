@@ -355,21 +355,10 @@ pub struct View {
 /// The light left at night unless the person changes it.
 pub const NIGHT_LIGHT: f32 = 0.55;
 
-/// How far into night it is at `tod` (0 = 06:00): 0 by day, 1 in full night, in between at dusk and dawn.
-pub fn night_depth(tod: f32) -> f32 {
-    if tod > 0.58 && tod < 0.645 {
-        (tod - 0.58) / 0.065
-    } else if (0.645..0.94).contains(&tod) {
-        1.0
-    } else if tod >= 0.94 {
-        1.0 - (tod - 0.94) / 0.06
-    } else {
-        0.0
-    }
-}
+pub use crate::sim::sleep::night_depth;
 
 /// The time of day as a 24-hour clock.
-fn clock_text(tod: f32) -> String {
+pub fn clock_text(tod: f32) -> String {
     let hours = (tod * 24.0 + 6.0) % 24.0;
     format!("{:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32)
 }
@@ -405,6 +394,53 @@ impl View {
     }
 }
 
+/// The steps the time buttons take (Jon, 22 Dec 2026).
+#[derive(Clone, Copy, PartialEq)]
+pub enum SkipTo {
+    /// The next full daylight, soon after sunrise.
+    Daytime,
+    /// This many hours of the island's clock (24: the same time tomorrow).
+    Hours(u32),
+}
+
+pub const SKIPS: [SkipTo; 4] = [SkipTo::Daytime, SkipTo::Hours(24), SkipTo::Hours(6), SkipTo::Hours(1)];
+
+impl SkipTo {
+    pub fn label(self) -> &'static str {
+        match self {
+            SkipTo::Daytime => "To daytime",
+            SkipTo::Hours(24) => "+1 day",
+            SkipTo::Hours(6) => "+6 hours",
+            _ => "+1 hour",
+        }
+    }
+    fn short(self) -> &'static str {
+        match self {
+            SkipTo::Hours(6) => "+6 h",
+            SkipTo::Hours(1) => "+1 h",
+            s => s.label(),
+        }
+    }
+    fn doing(self) -> &'static str {
+        match self {
+            SkipTo::Daytime => "Skipping to daytime...",
+            SkipTo::Hours(24) => "Skipping 1 day...",
+            SkipTo::Hours(6) => "Skipping 6 hours...",
+            _ => "Skipping 1 hour...",
+        }
+    }
+    /// How many seconds of the island's life that is from `time`.
+    pub fn seconds(self, time: f32) -> f32 {
+        match self {
+            SkipTo::Hours(h) => h as f32 * crate::sim::sleep::HOUR,
+            SkipTo::Daytime => {
+                let left = (0.03 - (time / DAY_SECONDS).fract()).rem_euclid(1.0) * DAY_SECONDS;
+                if left < 1.0 { left + DAY_SECONDS } else { left }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct HudOut {
     pub consumed: bool,
@@ -421,8 +457,9 @@ pub struct HudOut {
     pub toggle: Option<u8>,
     pub save_game: bool,
     pub load_game: bool,
-    /// Skip ahead this many days (the phone view's buttons).
-    pub ff_days: Option<u32>,
+    /// Skip ahead (the time buttons), or stop a skip under way.
+    pub skip: Option<SkipTo>,
+    pub stop_skip: bool,
     /// The person confirmed the new-island warning: replace this island with a new one.
     pub new_island: bool,
 }
@@ -1046,7 +1083,7 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
     use crate::parts::*;
     let def = &SPECIES[k.sp];
     let frac = (k.meat / k.max).clamp(0.0, 1.0);
-    let age = (k.age / (crate::sim::CARCASS_DAYS * crate::sim::DAY_SECONDS)).clamp(0.0, 1.0);
+    let age = (k.age / (crate::sim::CARCASS_BEATS * crate::sim::BEAT)).clamp(0.0, 1.0);
     let seed = ((k.x * 0.37 + k.y * 0.71).abs() as u32).wrapping_mul(2_654_435_761);
     let (bl, _bw, neck0, _head0, _tail0, _biped) = body_dims(def.body);
     let h = k.heading;
@@ -2254,7 +2291,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
             State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
             State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),
-            State::Sentry => Some(Color::new(1.0, 0.9, 0.4, 0.9)),
+            State::Sentry | State::Roused => Some(Color::new(1.0, 0.9, 0.4, 0.9)),
             State::Fishing => Some(Color::new(0.4, 0.9, 0.9, 0.9)),
             State::SeekingMate | State::Courting | State::GuardingNest => Some(Color::new(1.0, 0.5, 0.8, 0.9)),
             State::Defending | State::Irate | State::Duelling => Some(Color::new(1.0, 0.55, 0.1, 0.9)),
@@ -2439,7 +2476,7 @@ fn days(age: f32) -> f32 {
 
 /// The phone view's whole interface: a species list that folds away behind a population header,
 /// and a button back to the full view. Sized for fingers rather than a mouse.
-fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Option<(f32, u32)>, out: &mut HudOut) {
+fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Option<(f32, SkipTo)>, out: &mut HudOut) {
     let sw = screen_width();
     let sh = screen_height();
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
@@ -2516,34 +2553,39 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
         out.consumed = true;
     }
 
-    // Bottom row: skip 1 or 5 days on the left, the stats card's small button on the right
+    // Bottom row: the time buttons on the left, the stats card's small button on the right
     let row_y = sh - pad - 40.0;
     if let Some((frac, d)) = ff {
         // while skipping ahead, its progress takes the place of the buttons
         let pw = (sw - pad * 2.0).min(360.0);
         let px = (sw - pw) * 0.5;
         panel(px, row_y - 8.0, pw, 48.0);
-        text(&format!("Skipping {} day{}...", d, if d == 1 { "" } else { "s" }), px + 12.0, row_y + 12.0, 18.0, cream);
-        draw_rectangle(px + 12.0, row_y + 22.0, pw - 24.0, 10.0, Color::new(1.0, 1.0, 1.0, 0.1));
-        draw_rectangle(px + 12.0, row_y + 22.0, (pw - 24.0) * frac, 10.0, Color::new(0.96, 0.78, 0.40, 1.0));
+        text(d.doing(), px + 12.0, row_y + 12.0, 18.0, cream);
+        draw_rectangle(px + 12.0, row_y + 22.0, pw - 96.0, 10.0, Color::new(1.0, 1.0, 1.0, 0.1));
+        draw_rectangle(px + 12.0, row_y + 22.0, (pw - 96.0) * frac, 10.0, Color::new(0.96, 0.78, 0.40, 1.0));
+        if button(Rect::new(px + pw - 72.0, row_y - 3.0, 64.0, 38.0), "Stop", click, out) {
+            out.stop_skip = true;
+        }
         if in_rect(Rect::new(px, row_y - 8.0, pw, 48.0)) {
             out.consumed = true;
         }
     } else {
-        if button(Rect::new(pad, row_y, 84.0, 40.0), "+1 day", click, out) {
-            out.ff_days = Some(1);
+        let gap = 5.0;
+        let room = (sw - pad * 2.0 - 64.0 - gap * 4.0).min(380.0);
+        let mut bx = pad;
+        for (k, share) in SKIPS.iter().zip([0.35, 0.25, 0.2, 0.2]) {
+            let bw = room * share;
+            if button(Rect::new(bx, row_y, bw, 40.0), k.short(), click, out) {
+                out.skip = Some(*k);
+            }
+            bx += bw + gap;
         }
-        if button(Rect::new(pad + 92.0, row_y, 90.0, 40.0), "+5 days", click, out) {
-            out.ff_days = Some(5);
-        }
-        // the day, between the skip buttons and Stats (when there is room)
-        let day = format!("Day {}", world.day());
-        let m = measure_text(&day, None, 18, 1.0);
-        let (l, r) = (pad + 190.0, sw - pad - 72.0);
-        if r - l > m.width + 8.0 {
-            let tx = (l + r - m.width) * 0.5;
-            panel(tx - 8.0, row_y + 6.0, m.width + 16.0, 28.0);
-            text(&day, tx, row_y + 26.0, 18.0, cream);
+        // the day and the clock, above the buttons
+        if !view.phone_stats && !view.night_panel {
+            let day = format!("Day {}  {}  {}", world.day(), clock_text(world.time_of_day()), world.season().name());
+            let m = measure_text(&day, None, 18, 1.0);
+            panel(pad, row_y - 36.0, m.width + 16.0, 28.0);
+            text(&day, pad + 8.0, row_y - 16.0, 18.0, cream);
         }
     }
     let sb = Rect::new(sw - pad - 64.0, row_y, 64.0, 40.0);
@@ -2687,14 +2729,14 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
         extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
     }
     extra.push((temper_line(c), TEMPER_COLOR));
-    extra.push((format!("By nature: {}", c.temper_words()), dim));
+    extra.push((format!("By nature: {}. {}", c.temper_words(), sleep::habit(c.sp).describe()), dim));
     for l in world.ties_text(c).into_iter().take(3) {
         extra.extend(wrap_px(&l, w - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
     }
     let mut why = wrap_px(&world.thought(c), w - 24.0, 14);
     why.retain(|l| !l.is_empty());
     let why = &why[..why.len().min(2)];
-    let h = 40.0 + why.len() as f32 * 16.0 + tag_lines.len() as f32 * 16.0 + 5.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
+    let h = 40.0 + why.len() as f32 * 16.0 + tag_lines.len() as f32 * 16.0 + 6.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
     let y = bottom - h;
     panel(x, y, w, h);
     if in_rect(Rect::new(x, y, w, h)) {
@@ -2720,6 +2762,8 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     bar(x + 12.0, yy, bw, c.thirst / 100.0, Color::new(0.3, 0.6, 0.95, 1.0), &format!("Thirst {:.0}", c.thirst));
     yy += 16.0;
     bar(x + 12.0, yy, bw, c.fatigue / 100.0, Color::new(0.65, 0.5, 0.95, 1.0), &format!("Fatigue {:.0}", c.fatigue));
+    yy += 16.0;
+    bar(x + 12.0, yy, bw, c.sleep_need / 100.0, Color::new(0.72, 0.76, 0.88, 1.0), &format!("Sleep need {:.0}", c.sleep_need));
     yy += 16.0;
     bar(x + 12.0, yy, bw, c.panic / 100.0, Color::new(0.95, 0.95, 0.4, 1.0), &format!("Panic {:.0}", c.panic));
     yy += 30.0;
@@ -2759,7 +2803,7 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     }
 }
 
-pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
+pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, SkipTo)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     // while the new-island warning is up, it alone takes taps and clicks
     let modal = view.confirm_new;
     view.night_slider = None; // (set again if the Night light panel is drawn)
@@ -2813,7 +2857,7 @@ fn draw_confirm_new(view: &mut View, click: Option<Vec2>, out: &mut HudOut) {
     }
 }
 
-fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, u32)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
+fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, SkipTo)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     let mut out = HudOut::default();
     let mut tooltip: Option<(String, String)> = None;
     let sw = screen_width();
@@ -2846,11 +2890,9 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     text("ISLA MESOZOICA", 12.0, 23.0, 24.0, Color::new(0.96, 0.78, 0.40, 1.0));
     let clock = clock_text(world.time_of_day());
     let info = format!(
-        "Day {}   {} ({}/{})   {}   {}   Population {}",
+        "Day {}   {}   {}   {}   Population {}",
         world.day(),
         world.season().name(),
-        world.season_day(),
-        SEASON_DAYS,
         world.weather.name(),
         clock,
         world.creatures.len()
@@ -2992,14 +3034,14 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             extra.extend(wrap_px(&format!("Knows a {}", places.join(", ")), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, dim)));
         }
         extra.insert(0, (temper_line(c), TEMPER_COLOR));
-        extra.insert(1, (format!("By nature: {}", c.temper_words()), dim));
+        extra.insert(1, (format!("By nature: {}. {}", c.temper_words(), sleep::habit(c.sp).describe()), dim));
         for l in world.ties_text(c) {
             extra.extend(wrap_px(&l, PANEL_W - 24.0, 14).into_iter().take(1).map(|l| (l, TIE_COLOR)));
         }
         let mut why = wrap_px(&world.thought(c), PANEL_W - 24.0, 15);
         why.retain(|l| !l.is_empty());
         let why = &why[..why.len().min(2)];
-        let h = 462.0 + (extra.len() + why.len()) as f32 * 16.0;
+        let h = 478.0 + (extra.len() + why.len()) as f32 * 16.0;
         let y0 = (top + ph + 8.0).min(sh - h - if view.ui_shows(6) { 34.0 } else { 6.0 });
         panel(px, y0, PANEL_W, h);
         if in_rect(Rect::new(px, y0, PANEL_W, h)) {
@@ -3030,6 +3072,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         bar(px + 12.0, yy, 140.0, c.thirst / 100.0, Color::new(0.3, 0.6, 0.95, 1.0), &format!("Thirst {:.0}", c.thirst));
         yy += 16.0;
         bar(px + 12.0, yy, 140.0, c.fatigue / 100.0, Color::new(0.65, 0.5, 0.95, 1.0), &format!("Fatigue {:.0}", c.fatigue));
+        yy += 16.0;
+        bar(px + 12.0, yy, 140.0, c.sleep_need / 100.0, Color::new(0.72, 0.76, 0.88, 1.0), &format!("Sleep need {:.0}", c.sleep_need));
         yy += 16.0;
         bar(px + 12.0, yy, 140.0, c.irate / 10.0, Color::new(1.0, 0.5, 0.15, 1.0), "Temper");
         yy += 16.0;
@@ -3094,7 +3138,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             text(l, px + 12.0, yy, 15.0, cream);
             yy += 16.0;
         }
-        text(&format!("Age {:.1} days ({:.0}% of a {:.0}-day life)", days(c.age), c.life_frac() * 100.0, days(d.lifespan_s())), px + 12.0, yy, 15.0, dim);
+        text(&format!("Age {:.1} days ({:.0}% of a {:.1}-day life)", days(c.age), c.life_frac() * 100.0, days(d.lifespan_s())), px + 12.0, yy, 15.0, dim);
         yy += 17.0;
         let biome = world.terrain.biome_at(c.x, c.y).name();
         let ground = if c.depth > 0.02 { format!("{} - water depth {:.0}%", biome, c.depth * 100.0) } else { format!("{}  altitude {:.0} m", biome, world.terrain.height_at(c.x, c.y) * 0.1) };
@@ -3222,6 +3266,18 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if button(r, "Night light [Q]", click, &mut out) {
         view.toggle_night_panel();
     }
+    let ty = oy + 28.0;
+    text("Time", bx, ty + 16.0, 16.0, dim);
+    let mut tx = bx + 80.0;
+    for (k, key) in SKIPS.iter().zip(["N", "M", ",", "."]) {
+        let label = format!("{} [{}]", k.label(), key);
+        let w = measure_text(&label, None, 16, 1.0).width + 14.0;
+        if button(Rect::new(tx, ty, w, 22.0), &label, click, &mut out) {
+            out.skip = Some(*k);
+        }
+        tx += w + 6.0;
+    }
+    let oy = ty;
     if view.show_resources {
         let ly2 = oy + 28.0;
         panel(bx, ly2, 400.0, 58.0);
@@ -3276,7 +3332,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N/M: skip 1/5 days  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to daytime  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,
@@ -3332,7 +3388,10 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         let x = (sw - w) * 0.5;
         let y = sh * 0.45;
         panel(x - 10.0, y - 34.0, w + 20.0, 64.0);
-        text(&format!("Simulating {} day(s)...", d), x, y - 10.0, 20.0, cream);
+        text(d.doing(), x, y - 10.0, 20.0, cream);
+        if button(Rect::new(x + w - 60.0, y - 29.0, 60.0, 24.0), "Stop", click, &mut out) {
+            out.stop_skip = true;
+        }
         draw_rectangle(x, y, w, 12.0, Color::new(1.0, 1.0, 1.0, 0.1));
         draw_rectangle(x, y, w * frac, 12.0, Color::new(0.96, 0.78, 0.40, 1.0));
     }
@@ -3515,8 +3574,8 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
     let dim = Color::new(0.7, 0.7, 0.62, 1.0);
     text(&format!("Simulate copies of today's island into the future ({} separate runs, averaged):", fc.n_runs), x + 14.0, y + 52.0, 17.0, cream);
-    for (k, d) in [10u32, 30, 90].iter().enumerate() {
-        if button(Rect::new(x + 600.0 + k as f32 * 120.0, y + 36.0, 110.0, 26.0), &format!("{} days", d), click, out) {
+    for (k, d) in [1u32, 2, 4].iter().enumerate() {
+        if button(Rect::new(x + 600.0 + k as f32 * 120.0, y + 36.0, 110.0, 26.0), &format!("{} day{}", d, if *d == 1 { "" } else { "s" }), click, out) {
             out.forecast_days = Some(*d);
         }
     }
@@ -3524,7 +3583,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
         let bw = w - 28.0;
         draw_rectangle(x + 14.0, y + 80.0, bw, 14.0, Color::new(1.0, 1.0, 1.0, 0.1));
         draw_rectangle(x + 14.0, y + 80.0, bw * done as f32 / total.max(1) as f32, 14.0, Color::new(0.96, 0.78, 0.40, 1.0));
-        text(&format!("Simulating... {} of {} run-days", done, total), x + 14.0, y + 116.0, 17.0, cream);
+        text(&format!("Simulating... {:.0}%", done as f32 * 100.0 / total.max(1) as f32), x + 14.0, y + 116.0, 17.0, cream);
         return;
     }
     if fc.runs.is_empty() {
@@ -3562,7 +3621,7 @@ fn draw_forecast(world: &World, fc: &ForecastView, click: Option<Vec2>, out: &mu
         }
     }
     text("today", cx - 10.0, cy + ch + 18.0, 14.0, dim);
-    text(&format!("+{} days", len - 1), cx + cw - 50.0, cy + ch + 18.0, 14.0, dim);
+    text(&format!("+{} hours", len - 1), cx + cw - 50.0, cy + ch + 18.0, 14.0, dim);
 
     // table
     let tx = cx + cw + 30.0;
@@ -3640,7 +3699,7 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     let h = (screen_height() - 70.0).min(720.0);
     let hist = &world.history;
     let now_day = world.time / DAY_SECONDS + 1.0;
-    let title = if hist.started { format!("Island history  (day {} to day {})", hist.start_day, now_day as u32) } else { "Island history".to_string() };
+    let title = if hist.started { format!("Island history  (day {} to day {})", hist.start_day / 24, now_day as u32) } else { "Island history".to_string() };
     let (x, y) = window_frame(&title, w, h, click, out);
     let cream = Color::new(0.95, 0.91, 0.80, 1.0);
     let dim = Color::new(0.7, 0.7, 0.62, 1.0);
@@ -3701,10 +3760,11 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     let gy = y + 50.0;
     let gw = lx - gx - 26.0;
     let gh = 300.0;
-    let d0 = hist.start_day as f32;
-    let d1 = now_day.max(d0 + 1.0);
+    // (samples are taken by the hour; the graph counts in days)
+    let d0 = hist.start_day as f32 / 24.0;
+    let d1 = now_day.max(d0 + 0.25);
     // the samples, plus where things stand right now
-    let mut pts: Vec<(f32, [u32; NSP])> = hist.points.iter().map(|p| (p.day as f32, p.counts)).collect();
+    let mut pts: Vec<(f32, [u32; NSP])> = hist.points.iter().map(|p| (p.day as f32 / 24.0, p.counts)).collect();
     pts.push((now_day, live));
     let mut top = 0u32;
     for (_, c) in &pts {
@@ -3733,12 +3793,12 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     }
     // day ticks at a round step
     let span = d1 - d0;
-    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0].into_iter().find(|s| span / s <= 8.0).unwrap_or(5000.0);
+    let step = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0].into_iter().find(|s| span / s <= 8.0).unwrap_or(5000.0);
     let mut d = (d0 / step).ceil() * step;
     while d <= d1 {
         let xx = px(d);
         draw_line(xx, gy, xx, gy + gh, 1.0, grid);
-        let lab = format!("{:.0}", d);
+        let lab = if step < 1.0 { format!("{}", d) } else { format!("{:.0}", d) };
         let tw = measure_text(&lab, None, 14, 1.0).width;
         if xx - tw * 0.5 > gx - 4.0 && xx + tw * 0.5 < gx + gw - 24.0 {
             text(&lab, xx - tw * 0.5, gy + gh + 16.0, 14.0, dim);
@@ -3785,7 +3845,7 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
     for e in &hist.events {
         if !view.hist_hide[e.sp] {
             let col = rgb(SPECIES[e.sp].color);
-            let (ex, ey) = (px(e.day as f32), py(0.0));
+            let (ex, ey) = (px(e.day as f32 / 24.0), py(0.0));
             if e.extinct {
                 draw_line(ex - 5.0, ey - 5.0, ex + 5.0, ey + 5.0, 2.0, col);
                 draw_line(ex - 5.0, ey + 5.0, ex + 5.0, ey - 5.0, 2.0, col);
@@ -3795,7 +3855,7 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
         }
     }
     if hist.points.len() < 2 {
-        text("Lines grow as the days pass (one sample a day).", gx + 12.0, gy + 22.0, 16.0, dim);
+        text("Lines grow as time passes (one sample an hour of the island's clock).", gx + 12.0, gy + 22.0, 16.0, dim);
     }
     // read-out under the mouse
     if Rect::new(gx, gy, gw, gh).contains(mouse) {
@@ -3811,7 +3871,7 @@ fn draw_history(world: &World, view: &mut View, click: Option<Vec2>, out: &mut H
         let byy = gy + 8.0;
         draw_rectangle(bx, byy, bw, bh, Color::new(0.10, 0.09, 0.07, 0.95));
         draw_rectangle_lines(bx, byy, bw, bh, 1.0, Color::new(0.96, 0.78, 0.40, 0.7));
-        let lab = if (pd - now_day).abs() < 0.01 { "Now".to_string() } else { format!("Day {:.0}", pd) };
+        let lab = if (pd - now_day).abs() < 0.01 { "Now".to_string() } else { format!("Day {}  {}", pd as u32, clock_text(pd.fract())) };
         text(&lab, bx + 8.0, byy + 19.0, 16.0, Color::new(1.0, 0.85, 0.5, 1.0));
         for (k, &sp) in rows.iter().enumerate() {
             let ry = byy + 37.0 + k as f32 * 17.0;
@@ -3964,8 +4024,8 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
     let gh = h - 54.0;
     let mid = y + 14.0 + gh * 0.5;
     let pts = &hist.points[1.min(hist.points.len())..];
-    let group_days = ((pts.len() as f32 / 120.0).ceil() as usize).max(1) as u32 * hist.span.max(1);
-    let title = if group_days > 1 { format!("Births (up) and deaths (down) per day, whole island ({}-day averages)", group_days) } else { "Births (up) and deaths (down) per day, whole island".to_string() };
+    let group_hours = ((pts.len() as f32 / 120.0).ceil() as usize).max(1) as u32 * hist.span.max(1);
+    let title = if group_hours > 1 { format!("Births (up) and deaths (down) per hour, whole island ({}-hour averages)", group_hours) } else { "Births (up) and deaths (down) per hour, whole island".to_string() };
     text(&title, x, y + 6.0, 14.0, dim);
     draw_rectangle(gx, y + 14.0, gw, gh, Color::new(0.0, 0.0, 0.0, 0.25));
     draw_line(gx, mid, gx + gw, mid, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
@@ -3976,16 +4036,16 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
     let mut series: Vec<(f32, f32)> = Vec::new();
     for chunk in pts.chunks(group) {
         let last = chunk[chunk.len() - 1];
-        let days = (last.day - prev).max(1) as f32;
-        let b = chunk.iter().map(|p| p.births.iter().sum::<u32>()).sum::<u32>() as f32 / days;
-        let d = chunk.iter().map(|p| p.deaths.iter().sum::<u32>()).sum::<u32>() as f32 / days;
+        let hours = (last.day - prev).max(1) as f32;
+        let b = chunk.iter().map(|p| p.births.iter().sum::<u32>()).sum::<u32>() as f32 / hours;
+        let d = chunk.iter().map(|p| p.deaths.iter().sum::<u32>()).sum::<u32>() as f32 / hours;
         top = top.max(b).max(d);
         series.push((b, d));
         prev = last.day;
     }
     let top = nice_max(top);
     if series.is_empty() {
-        text("The first full day isn't over yet.", gx + 10.0, mid - 10.0, 15.0, dim);
+        text("The first hour isn't over yet.", gx + 10.0, mid - 10.0, 15.0, dim);
     } else {
         let bw = gw / series.len() as f32;
         for (i, (b, d)) in series.iter().enumerate() {
@@ -3999,7 +4059,7 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
     right_text(&format!("{:.0}", top), gx - 4.0, y + 26.0, 13.0, dim);
     right_text("0", gx - 4.0, mid + 4.0, 13.0, dim);
     right_text(&format!("{:.0}", top), gx - 4.0, y + 14.0 + gh, 13.0, dim);
-    text(&format!("Day {}", hist.start_day), gx, y + 30.0 + gh, 13.0, dim);
+    text(&format!("Day {}", hist.start_day / 24), gx, y + 30.0 + gh, 13.0, dim);
     right_text("now", gx + gw, y + 30.0 + gh, 13.0, dim);
     // extinctions and returns
     let ev: Vec<String> = hist
@@ -4007,7 +4067,7 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
         .iter()
         .rev()
         .take(4)
-        .map(|e| format!("day {}: {} {}", e.day, SPECIES[e.sp].name, if e.extinct { "died out" } else { "returned" }))
+        .map(|e| format!("day {}: {} {}", e.day / 24, SPECIES[e.sp].name, if e.extinct { "died out" } else { "returned" }))
         .collect();
     let line = if ev.is_empty() { "No species has died out since the record began.".to_string() } else { ev.join(";  ") };
     text(&line, x, y + h - 4.0, 15.0, if ev.is_empty() { dim } else { Color::new(1.0, 0.6, 0.5, 1.0) });
@@ -4038,8 +4098,8 @@ fn history_births(hist: &History, x: f32, y: f32, w: f32, h: f32, cream: Color, 
             (format!("{}", arrived), if arrived > 0 { Color::new(0.75, 0.85, 1.0, 1.0) } else { cream }),
             (format!("{}", died), cream),
             (format!("{:+}", net), if net < 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else if net > 0 { Color::new(0.6, 0.95, 0.6, 1.0) } else { cream }),
-            (format!("{} ({})", hist.peak[sp].0, hist.peak[sp].1), cream),
-            (format!("{} ({})", hist.low[sp].0, hist.low[sp].1), if hist.low[sp].0 == 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else { cream }),
+            (format!("{} ({})", hist.peak[sp].0, hist.peak[sp].1 / 24), cream),
+            (format!("{} ({})", hist.low[sp].0, hist.low[sp].1 / 24), if hist.low[sp].0 == 0 { Color::new(1.0, 0.6, 0.5, 1.0) } else { cream }),
         ];
         for (k, (v, col)) in vals.iter().enumerate() {
             let cw = cols[k + 1].0;
@@ -4081,7 +4141,7 @@ fn history_ages(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color
             right_text(&format!("{:.1} days", hist.age_days[sp] / n as f64), cx + cols[2].0 - 6.0, ry + 14.0, 15.0, cream);
         }
         cx += cols[2].0;
-        right_text(&format!("{:.0} days", life), cx + cols[3].0 - 6.0, ry + 14.0, 15.0, dim);
+        right_text(&format!("{:.1} days", life), cx + cols[3].0 - 6.0, ry + 14.0, 15.0, dim);
         cx += cols[3].0;
         let bx = cx + 14.0;
         let bw = bar_w - 24.0;
