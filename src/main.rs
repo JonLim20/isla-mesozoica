@@ -1258,6 +1258,7 @@ fn soak_inner(days: f32) {
         "sprang clear of a losing fight: {}",
         (0..NSP).filter(|&s| w.probe.sprang_clear[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.sprang_clear[s])).collect::<Vec<_>>().join("  ")
     );
+    println!("bites at heavier quarry with 0/1/2/3+ pack-mates at it too: Dein {:?}  Utah {:?}", w.probe.pack_bites[0], w.probe.pack_bites[1]);
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
     ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
     println!("path straightness (trips of 200+ walked: count, mean net/walked, ended by arriving / change of mind / new state, mean walked, mean goal drift, goal shifts of 5-80 per 100 walked):");

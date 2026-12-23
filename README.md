@@ -100,7 +100,8 @@ gain and something to lose at either end. Curious ones go off to look at carcass
 still load. Soak reports gain TEMPER lines.
 Animals feel crowded mostly by their own kind before breeding, loners walk to meet a calling mate, and hunters walk round
 giants unless they are after something. A T. rex weighs up what a fight would cost, breaks off a losing one and rests until it heals. Soak reports
-gain a "sprang clear" line. Saves from before this (save version 10) don't load.
+gain a "sprang clear" line. Deinonychus and Utahraptor bite big prey harder when pack-mates are at it too (soak reports gain a
+"bites at heavier quarry" line). Saves from before this (save version 10) don't load.
 Small dinosaurs eat less than big ones, down to the smallest hatchling (it used to level off at mid size).
 Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 

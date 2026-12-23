@@ -2315,6 +2315,33 @@ Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same island
 - Results from 8 islands misled more than once here; 24 were needed.
 - Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
+### Raptor packs bite harder together (23 Dec 2026; values estimated)
+A Deinonychus or Utahraptor bites 50% harder for each pack-mate at the same quarry with it, up to 150% (three or more): while they hold
+on, the quarry can't swing round, so each can bite deep. It counts in hunts and in fights to the death.
+- Only pack-mates after the same animal and within 40 of their own reach of it count.
+- Only on quarry heavier than the raptor. Lighter prey is pinned already ("raptor prey restraint").
+- A lone raptor bites as before.
+
+Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same islands before and after. "Lost" means one or none left.
+
+| | Lost before | Lost now | Mean at the end before | now |
+|---|---|---|---|---|
+| Deinonychus | 7 | 4 | 13 | 19 |
+| Utahraptor | 4 | 4 | 23 | 18 |
+| Dryosaurus | 1 | 0 | 48 | 56 |
+| T. rex | 3 | 0 | 12 | 18 |
+| Pachycephalosaurus | 5 | 6 | 38 | 24 |
+| Stegosaurus | 4 | 4 | 28 | 24 |
+| Psittacosaurus | 1 | 2 | 95 | 93 |
+| Species lost per island | 1.17 | 1.04 | | |
+
+- All of these differences are within chance, the Deinonychus gain included. The raptors did not boom: their highest numbers were as before
+  (Deinonychus 52 an island on average, 49 before; Utahraptor 36 both times).
+- 44% of Deinonychus bites on heavier quarry had a pack-mate at it too, and 19% of Utahraptor bites (their bands are looser).
+- **Tried and left out**, on the same 24 islands: blows of Ankylosaurus, Triceratops and Stegosaurus growing in step with their bodies
+  (Deinonychus lost on 9, Utahraptor on 7), and shrunken raptor packs following each other's calls and joining up (7 and 5).
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip to daytime (06:43). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
