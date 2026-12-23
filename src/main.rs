@@ -1254,6 +1254,10 @@ fn soak_inner(days: f32) {
         "fights to the death (turned / won / died fighting / foe got away): {}",
         (0..NSP).map(|s| format!("{} {}/{}/{}/{}", tag(s), w.probe.vendettas[s], w.probe.vendetta_won[s], w.probe.vendetta_lost[s], w.probe.vendetta_off[s])).collect::<Vec<_>>().join("  ")
     );
+    println!(
+        "sprang clear of a losing fight: {}",
+        (0..NSP).filter(|&s| w.probe.sprang_clear[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.sprang_clear[s])).collect::<Vec<_>>().join("  ")
+    );
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
     ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
     println!("path straightness (trips of 200+ walked: count, mean net/walked, ended by arriving / change of mind / new state, mean walked, mean goal drift, goal shifts of 5-80 per 100 walked):");

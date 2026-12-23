@@ -88,7 +88,7 @@
 {"name": "serious wound speed", "group": "injuries", "value": 0.6, "source": "person's request (was 0.75); value estimated"},
 {"name": "broken leg speed", "group": "injuries", "value": 0.28, "source": "person's request (was 0.35); value estimated"},
 {"name": "t. rex rival resolve to fight", "group": "behaviour", "value": "Aggression + 3 x health gap + 0.75 x fearsomeness gap >= 6", "estimated": true},
-{"name": "t. rex duel quits below", "group": "behaviour", "value": "0.35 - 0.04 x Aggression of health", "estimated": true},
+{"name": "t. rex duel quits below", "group": "behaviour", "value": "0.70 - 0.035 x Aggression of health", "estimated": true},
 {"name": "t. rex flees a rival for", "group": "behaviour", "value": 35, "unit": "s", "estimated": true},
 {"name": "oviraptor max speed (round 14)", "group": "species", "value": 112, "source": "person's request (original 74); value estimated"},
 {"name": "egg value", "group": "food", "value": 35, "estimated": true},
@@ -324,5 +324,10 @@
 {"name": "herd watch", "group": "sleep", "value": "1 in 5 members, in turns of 120 s", "estimated": true},
 {"name": "sleeping burn", "group": "sleep", "value": 0.2, "unit": "x resting hunger and thirst", "estimated": true},
 {"name": "hunter hunts before sleeping", "group": "sleep", "value": "below 58 hunger (45 when its sleep need is above 90)", "estimated": true},
-{"name": "night prowl", "group": "behaviour", "value": "raptor packs in the dark: hunt below hunger 90 (Deinonychus), 82 (Utahraptor), 78 (Velociraptor); turn to a scented herd at 0.1/s even on the way elsewhere; a sleeping herd counts as half as far", "estimated": true}
+{"name": "night prowl", "group": "behaviour", "value": "raptor packs in the dark: hunt below hunger 90 (Deinonychus), 82 (Utahraptor), 78 (Velociraptor); turn to a scented herd at 0.1/s even on the way elsewhere; a sleeping herd counts as half as far", "estimated": true},
+{"name": "t. rex cost of a fight", "group": "behaviour", "value": "how long the foe would last x how hard it hits back, as a share of the rex's health now; x0.4 for quarry no heavier, x0.6 if asleep or in trouble", "estimated": true},
+{"name": "t. rex stake in a fight", "group": "behaviour", "value": "(0.34 + 0.04 x Aggression) x (2 - hunger/60, from 1 to 2) of its health; dearer prey and foes are left alone", "estimated": true},
+{"name": "t. rex breaks off a fight", "group": "behaviour", "value": "its own above a cost of 1, a foe's above 0.35, if 1.1x as fast as the foe", "estimated": true},
+{"name": "t. rex mends", "group": "behaviour", "value": "no hunting below 60% health or with a serious wound, until 80%, unless hunger is 35 or less", "estimated": true},
+{"name": "t. rex courting", "group": "breeding", "value": "a male that has set out keeps going; picks only a female whose home range could feed young", "estimated": true}
 ]}
