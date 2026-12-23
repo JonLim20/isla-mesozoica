@@ -83,6 +83,7 @@ enum Mode {
     SelfTest,
     SoundLoad,
     Bench,
+    RuinsFilm,
 }
 
 #[derive(Default)]
@@ -970,7 +971,7 @@ fn write_results(path: &str, steps: &[TestStep]) {
 
 fn window_conf() -> macroquad::conf::Conf {
     macroquad::conf::Conf {
-        miniquad_conf: Conf { window_title: TITLE.to_string(), window_width: 1440, window_height: 900, high_dpi: false, sample_count: 4, ..Default::default() },
+        miniquad_conf: Conf { window_title: TITLE.to_string(), window_width: if std::env::var("ISLA_CAM").is_ok() { 800 } else { 1440 }, window_height: if std::env::var("ISLA_CAM").is_ok() { 600 } else { 900 }, high_dpi: false, sample_count: 4, ..Default::default() },
         // far bigger batches than the default (10000 / 5000): every dinosaur is drawn from dozens of
         // shapes, and small batches meant hundreds of separate trips to the graphics card per frame
         draw_call_vertex_capacity: 60000,
@@ -1460,6 +1461,23 @@ fn main() {
             "--bench" => {
                 mode = Mode::Bench;
             }
+            "--ruins-film" if i + 1 < args.len() => {
+                mode = Mode::RuinsFilm;
+                out = args[i + 1].clone();
+                i += 1;
+            }
+            // EXPERIMENT: the building tests (see ruins.rs)
+            "--ruins-test" if i + 1 < args.len() => {
+                let seed: u32 = std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+                let (mut w, _, _) = World::ruins_world(seed);
+                match args[i + 1].as_str() {
+                    "move" => w.ruins_movement(),
+                    m if m.starts_with("mem-") => w.ruins_memory(seed, &m[4..]),
+                    "chase" => w.ruins_chases(seed),
+                    _ => w.ruins_shelter(seed),
+                }
+                return;
+            }
             "--sprite-rows" => {
                 print!("{}", sprites::report());
                 return;
@@ -1538,6 +1556,41 @@ async fn loading_frame() {
     }
 }
 
+/// EXPERIMENT: `--ruins-film <scene>` writes raw 800 x 600 RGBA frames (20 a second) to standard output.
+/// ISLA_SECS: how long; ISLA_PACE: how many times faster than life; ISLA_CAM=x,y,zoom from the yard's middle.
+async fn ruins_film(scene: &str) {
+    use std::io::Write;
+    let mut so = std::fs::File::create(std::env::var("ISLA_OUT").unwrap()).unwrap();
+    let num = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+    let (secs, pace) = (num("ISLA_SECS", 15.0), num("ISLA_PACE", 1.0));
+    let cv: Vec<f32> = std::env::var("ISLA_CAM").unwrap_or("-129,0,1.3".into()).split(',').filter_map(|v| v.parse().ok()).collect();
+    let mut game = Game::new(1);
+    let (w, cx, cy) = World::ruins_world(3);
+    game.world = w;
+    game.art = Art::new(&game.world);
+    game.view.night_light = 0.55;
+    let errands = game.world.ruins_scene(scene);
+    (game.cam.x, game.cam.y, game.cam.zoom, game.cam.target_zoom) = (cx + cv[0], cy + cv[1], cv[2], cv[2]);
+    for f in 0..(secs * 20.0) as u32 {
+        let steps = (pace * 2.0).ceil().max(1.0);
+        for _ in 0..steps as u32 {
+            game.world.ruins_scene_step(&errands, pace / 20.0 / steps);
+        }
+        render::draw_world(&game.world, &game.art, &game.cam, &game.view, f as f32 / 20.0);
+        for c in &game.world.creatures {
+            let s = game.cam.to_screen(c.x, c.y);
+            let label = if c.state == State::Sleeping { format!("{} (asleep)", c.def().name) } else { c.def().name.to_string() };
+            let m = measure_text(&label, None, 18, 1.0);
+            let y = s.y - c.radius() * game.cam.zoom * 1.7 - 8.0;
+            draw_rectangle(s.x - m.width * 0.5 - 3.0, y - 14.0, m.width + 6.0, 18.0, Color::new(0.0, 0.0, 0.0, 0.55));
+            draw_text(&label, s.x - m.width * 0.5, y, 18.0, WHITE);
+        }
+        let img = get_screen_data();
+        so.write_all(&img.bytes).unwrap();
+        next_frame().await;
+    }
+}
+
 async fn run(mode: Mode, out: String, prev: isize) {
     let background = mode != Mode::Play;
     #[cfg(windows)]
@@ -1548,6 +1601,10 @@ async fn run(mode: Mode, out: String, prev: isize) {
     loading_frame().await;
     if mode == Mode::Bench {
         bench().await;
+        return;
+    }
+    if mode == Mode::RuinsFilm {
+        ruins_film(&out).await;
         return;
     }
     if mode == Mode::SoundLoad {

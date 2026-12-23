@@ -17,6 +17,8 @@ pub mod temper;
 use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
 #[path = "sleep.rs"]
 pub mod sleep;
+#[path = "ruins.rs"]
+pub mod ruins;
 
 pub const DT: f32 = 0.25; // original fast-forward step
 /// A day of the island's clock (Jon, 22 Dec 2026): 20 minutes of daylight and 10 of night (it was 45 s).
@@ -1880,6 +1882,9 @@ pub struct World {
     pub colonies: Vec<crate::smallgame::Colony>,
     #[serde(skip)]
     pub runners: Vec<crate::smallgame::Runner>,
+    /// EXPERIMENT: test buildings (see ruins.rs); None in the game.
+    #[serde(skip)]
+    pub ruins: Option<ruins::Ruins>,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -1987,6 +1992,7 @@ impl World {
             recol_log: Vec::new(),
             colonies: Vec::new(),
             runners: Vec::new(),
+            ruins: None,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -2912,6 +2918,9 @@ impl World {
     /// above the undergrowth, though trees and boulders still hide them.
     pub fn view_blocked(&self, ax: f32, ay: f32, bx: f32, by: f32, target_r: f32) -> bool {
         let d = dist(ax, ay, bx, by);
+        if self.wall_between(ax, ay, bx, by) {
+            return true;
+        }
         if d < 70.0 {
             return false;
         }
@@ -5036,6 +5045,9 @@ impl World {
         // ---------------- sleep (sleep.rs)
         if !decided {
             decided = self.sleep_or_watch(&mut c, dt, &mut frac, group);
+        }
+        if !decided && self.ruins.is_some() {
+            decided = self.out_of_the_rain(&mut c, dt, &mut frac);
         }
 
         // ---------------- nest guarding
@@ -8267,7 +8279,7 @@ impl World {
         }
         // a pack that has been spotted at close quarters rushes in rather than lying in wait
         let pack_rush = in_pack && !unaware && d < sneak_range;
-        if d <= reach {
+        if d <= reach && !self.wall_between(c.x, c.y, prey.x, prey.y) {
             c.state = State::Hunting;
             c.tx = prey.x + prey.vx * lead;
             c.ty = prey.y + prey.vy * lead;
@@ -8697,6 +8709,17 @@ impl World {
                     }
                 }
             }
+            // EXPERIMENT: round the walls and through the doors
+            if let Some(mut r) = self.ruins.take() {
+                if r.routing {
+                    let (wx, wy) = r.waypoint(c.id, c.x, c.y, c.tx, c.ty, ruins::shoulder(c), self.time);
+                    let l = dist(wx, wy, c.x, c.y);
+                    if (wx, wy) != (c.tx, c.ty) || r.gap(c.x, c.y) < 60.0 {
+                        (dx, dy) = if l > 0.5 { ((wx - c.x) / l, (wy - c.y) / l) } else { (0.0, 0.0) };
+                    }
+                }
+                self.ruins = Some(r);
+            }
             let look = 60.0 + c.radius();
             if !self.terrain.is_land(c.x + dx * look, c.y + dy * look) {
                 let base = dy.atan2(dx);
@@ -8839,6 +8862,14 @@ impl World {
                     ny = rk.y + (ny - rk.y) / od * min;
                 }
             }
+        }
+        if let Some(r) = &self.ruins {
+            let (sx, sy) = r.stop(c.x, c.y, nx, ny, ruins::shoulder(c));
+            if (sx, sy) != (nx, ny) && dt > 0.0 {
+                // (a wall takes the speed that was going into it)
+                (c.vx, c.vy) = ((sx - c.x) / dt, (sy - c.y) / dt);
+            }
+            (nx, ny) = (sx, sy);
         }
         if self.terrain.is_land(nx, ny) {
             let h0 = self.terrain.height_at(c.x, c.y);

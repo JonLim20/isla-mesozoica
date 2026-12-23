@@ -177,7 +177,7 @@ impl World {
 
     /// How good a place (x, y) is for `c` to sleep, from what it can see of the ground: cover, height above the
     /// land around, remembered danger, water, and neighbours already bedded there.
-    fn shelter_score(&self, c: &Creature, x: f32, y: f32) -> f32 {
+    pub(super) fn shelter_score(&self, c: &Creature, x: f32, y: f32) -> f32 {
         if !self.terrain.is_land(x, y) || self.terrain.water_at(x, y) != Water::None {
             return -10.0;
         }
@@ -185,7 +185,7 @@ impl World {
         // (undergrowth hides a small animal; nothing much hides a giant, which relies on its size and its herd)
         let hides = (1.0 - (r - 9.0) / 12.0).clamp(0.15, 1.0);
         let day_sleeper = matches!(habit(c.sp), Habit::Night | Habit::Twilight);
-        let mut s = 0.0;
+        let mut s = self.roof_score(c, x, y);
         let mut out = Vec::new();
         if self.in_cover(x, y) {
             s += 1.4 * hides;
@@ -250,6 +250,9 @@ impl World {
         }
         if c.good_nights > 0 && dist(c.bed.0, c.bed.1, ox, oy) < reach * 1.5 {
             cands.push(c.bed);
+        }
+        if self.ruins.is_some() {
+            cands.extend(self.roofed_spots(c, reach));
         }
         let mut best = (c.x, c.y);
         let mut top = f32::MIN;

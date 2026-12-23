@@ -585,6 +585,13 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     draw_tiles(world, art, cam);
     let vsize = vec2(art.veg.width() * VEG_CELL * cam.zoom, art.veg.height() * VEG_CELL * cam.zoom);
     draw_texture_ex(&art.veg, tl.x, tl.y, WHITE, DrawTextureParams { dest_size: Some(vsize), ..Default::default() });
+    if let Some(r) = &world.ruins {
+        for m in &r.rooms {
+            let (a, b) = (cam.to_screen(m.x0, m.y0), cam.to_screen(m.x1, m.y1));
+            let c = match m.building { 0 => Color::new(0.42, 0.34, 0.25, 1.0), 1 => Color::new(0.60, 0.62, 0.58, 1.0), _ => Color::new(0.46, 0.46, 0.47, 1.0) };
+            draw_rectangle(a.x, a.y, b.x - a.x, b.y - a.y, c);
+        }
+    }
     if view.show_resources {
         draw_texture_ex(&art.res, tl.x, tl.y, WHITE, DrawTextureParams { dest_size: Some(vsize), ..Default::default() });
     }
@@ -861,6 +868,16 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         let shown = c.radius() * c.draw_scale() * z >= 4.5;
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
         draw_creature(c, cam, t, view.selected == Some(c.id), turn);
+    }
+
+    if let Some(r) = &world.ruins {
+        let k = crate::sim::ruins::WALL * cam.zoom;
+        for (grow, c) in [(1.5, Color::new(0.10, 0.10, 0.11, 1.0)), (0.0, Color::new(0.78, 0.76, 0.70, 1.0))] {
+            for w in &r.walls {
+                let (a, b) = (cam.to_screen(w.0, w.1), cam.to_screen(w.2, w.3));
+                draw_rectangle(a.x - k - grow, a.y - k - grow, b.x - a.x + 2.0 * (k + grow), b.y - a.y + 2.0 * (k + grow), c);
+            }
+        }
     }
 
     // Trees go over the animals (they can hide under the canopy). One picture sheet, already sorted
