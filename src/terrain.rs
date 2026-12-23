@@ -9,11 +9,12 @@ use std::collections::BinaryHeap;
 
 // The island was made 50% bigger (by area) on 2026-12-20: both sides x1.225 (sqrt 1.5). It was
 // 21600 x 15200 (432 x 304 cells).
-pub const WORLD_W: f32 = 26450.0;
-pub const WORLD_H: f32 = 18600.0;
+// (PREVIEW: the size2 and size4 build features make the island two or four times the area, for trials.)
+pub const WORLD_W: f32 = if cfg!(feature = "size4") { 52900.0 } else if cfg!(feature = "size2") { 37400.0 } else { 26450.0 };
+pub const WORLD_H: f32 = if cfg!(feature = "size4") { 37200.0 } else if cfg!(feature = "size2") { 26300.0 } else { 18600.0 };
 pub const CELL_SIZE: f32 = 50.0;
-pub const GRID_W: usize = 529; // ceil(26450 / 50)
-pub const GRID_H: usize = 372; // ceil(18600 / 50)
+pub const GRID_W: usize = (WORLD_W / CELL_SIZE) as usize;
+pub const GRID_H: usize = (WORLD_H / CELL_SIZE) as usize;
 /// The map's area against the original 432 x 304 cells (about 1.5). Counts of things set out on the
 /// island (plants, trees, boulders, scenery, fresh-water cells) are scaled by it so their density stays
 /// the same; the starting dinosaurs are not.

@@ -624,6 +624,8 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    crate::ruins_art::draw_ground(cam);
+
     // Scenery, undergrowth and plants are drawn grouped by picture sheet (shadows, then rocks, then the
     // plant sheet, then the tree sheet, then plain shapes), so the graphics card gets a handful of
     // large batches instead of switching pictures thousands of times a frame.
@@ -862,6 +864,8 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
         draw_creature(c, cam, t, view.selected == Some(c.id), turn);
     }
+
+    crate::ruins_art::draw_roofs(cam);
 
     // Trees go over the animals (they can hide under the canopy). One picture sheet, already sorted
     // so nearer trees overlap farther ones; their shadows were drawn with the ground.

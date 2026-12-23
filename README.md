@@ -145,3 +145,15 @@ Code notes: `src/clock.rs` replaces `std::time::Instant` (which crashes in brows
 step-by-step forecast; `read_save_bytes` / `write_save_bytes` in `main.rs` switch between the file and the
 page's storage hooks (`isla_save_put/len/get`, defined in `web/index.html`). `splash` in `main.rs` drives the
 page's splash through `isla_splash` (1 = making an island, 2 = getting the sounds ready, 0 = playing).
+
+## Preview: abandoned settlements (not in the game)
+
+`src/ruins.rs` lays out towns, villages, outposts, shacks, broken roads and multi-room buildings from an island's seed.
+Nothing in the simulation uses it; it is only reached by these options:
+
+- `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
+  `island`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
+  `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
+- `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
+- `cargo build --features size2` (or `size4`) makes the island 2 or 4 times the area, for trials; `ISLA_ANIMALS=<n>`
+  starts it with n times the animals. Saves from different sizes don't mix.
