@@ -91,6 +91,15 @@ pub fn grazing_mouth(sp: usize) -> bool {
     (SPECIES[sp].diet == Diet::Herb && sp != BRACH) || sp == STRU
 }
 
+/// How near its reach of the quarry a pack-mate has to be to count as attacking it too.
+const PACK_ON_R: f32 = 40.0;
+
+/// How much harder a raptor bites big quarry with `mates` pack-mates at it too: while they hold on it can't swing round, so each
+/// can bite deep. 50% a pack-mate, up to 150%.
+pub fn pack_bite(mates: usize) -> f32 {
+    1.0 + 0.5 * mates.min(3) as f32
+}
+
 /// The size over which a herd or pack splits in two.
 pub fn group_cap(sp: usize) -> usize {
     match sp {
@@ -1755,6 +1764,8 @@ pub struct Probe {
     pub sg_pounces: [u32; NSP],
     /// (Jon's rule, 21 Dec 2026) Herds that split because an aggressive member broke away, per species.
     pub fissions: [u32; NSP],
+    /// Bites at heavier quarry with 0, 1, 2, 3+ pack-mates at it too (Deinonychus, Utahraptor).
+    pub pack_bites: [[u32; 4]; 2],
     pub sg_catches: [u32; NSP],
     /// Runners each small-game hunter went after, and those of them that reached cover.
     pub sg_chased: [u32; NSP],
@@ -6430,6 +6441,23 @@ impl World {
         self.probe.sprang_clear[c.sp] += 1;
     }
 
+    /// How many pack-mates of Deinonychus or Utahraptor `c` are at the same quarry with it, close enough to bite. Only
+    /// for quarry heavier than itself: on a smaller one there is no room for more (and it is pinned already).
+    fn pack_on(&self, c: &Creature, prey: &Creature) -> usize {
+        if !matches!(c.sp, DEINO | UTAH) || c.group.is_none() || prey.mass() <= c.mass() {
+            return 0;
+        }
+        self.of_kind[c.sp]
+            .iter()
+            .map(|&j| &self.creatures[j as usize])
+            .filter(|o| {
+                o.alive && o.id != c.id && o.group == c.group
+                    && (o.target_id == Some(prey.id) || (o.state == State::Vendetta && o.irate_at == Some(prey.id)))
+                    && dist(o.x, o.y, prey.x, prey.y) < o.radius() + prey.radius() + PACK_ON_R
+            })
+            .count()
+    }
+
     /// Whether `c` can outrun `foe` from here (wounds and water slow a runner). One that can't had better face it.
     fn can_outrun(&self, c: &Creature, foe: &Creature) -> bool {
         let pace = |a: &Creature| a.def().max_speed * a.speed_mult() * (0.6 + 0.4 * a.growth()) * self.water_factor(a);
@@ -6526,7 +6554,7 @@ impl World {
         } else if c.sp == PSIT && o.sp == VELO {
             dmg *= 0.5; // the beak mostly snaps at air, as when standing its ground
         }
-        dmg *= blow_share(c.mass(), o.mass());
+        dmg *= blow_share(c.mass(), o.mass()) * pack_bite(self.pack_on(c, &o));
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
         let Some(&oi) = self.index.get(&o.id) else { return true };
         let p = &mut self.creatures[oi];
@@ -8260,6 +8288,11 @@ impl World {
                 if prey.sp == ANKY {
                     dmg *= 0.3; // armour (the original 0.45, made tougher at the person's request)
                 }
+                let mates = self.pack_on(c, &prey);
+                dmg *= pack_bite(mates);
+                if prey.mass() > c.mass() && matches!(c.sp, DEINO | UTAH) {
+                    self.probe.pack_bites[(c.sp == UTAH) as usize][mates.min(3)] += 1;
+                }
                 if staple {
                     dmg *= 1.35; // sickle claws through a small, lightly built body
                 }
@@ -9098,6 +9131,31 @@ mod might_tests {
         assert!(w.mending(&hurt) && !w.mending(&rex));
         hurt.hunger = 20.0;
         assert!(!w.mending(&hurt), "hunger sends it out again");
+    }
+
+    #[test]
+    fn raptors_bite_big_quarry_harder_together() {
+        let mut w = World::new(1);
+        w.creatures.clear();
+        let (mut a, mut b) = (avg(&mut w, DEINO), avg(&mut w, DEINO));
+        let (mut para, mut psit) = (avg(&mut w, PARA), avg(&mut w, PSIT));
+        for (i, c) in [&mut a, &mut b, &mut para, &mut psit].into_iter().enumerate() {
+            c.id = 90_000 + i as u32;
+            (c.x, c.y) = (1000.0, 1000.0);
+        }
+        (a.group, b.group) = (Some(1), Some(1));
+        b.target_id = Some(para.id);
+        psit.adult_scale = 0.5;
+        w.creatures = vec![a, b, para, psit];
+        w.of_kind[DEINO] = vec![0, 1];
+        assert_eq!(w.pack_on(&a, &para), 1);
+        assert_eq!(w.pack_on(&a, &psit), 0, "not on prey lighter than itself");
+        w.creatures[1].x += 1000.0;
+        assert_eq!(w.pack_on(&a, &para), 0, "a pack-mate far off is no help");
+        w.creatures[1].x -= 1000.0;
+        w.creatures[1].group = Some(2);
+        assert_eq!(w.pack_on(&a, &para), 0, "nor is another pack");
+        assert_eq!((pack_bite(0), pack_bite(1), pack_bite(9)), (1.0, 1.5, 2.5));
     }
 
     #[test]

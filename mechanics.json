@@ -329,5 +329,6 @@
 {"name": "t. rex stake in a fight", "group": "behaviour", "value": "(0.34 + 0.04 x Aggression) x (2 - hunger/60, from 1 to 2) of its health; dearer prey and foes are left alone", "estimated": true},
 {"name": "t. rex breaks off a fight", "group": "behaviour", "value": "its own above a cost of 1, a foe's above 0.35, if 1.1x as fast as the foe", "estimated": true},
 {"name": "t. rex mends", "group": "behaviour", "value": "no hunting below 60% health or with a serious wound, until 80%, unless hunger is 35 or less", "estimated": true},
-{"name": "t. rex courting", "group": "breeding", "value": "a male that has set out keeps going; picks only a female whose home range could feed young", "estimated": true}
+{"name": "t. rex courting", "group": "breeding", "value": "a male that has set out keeps going; picks only a female whose home range could feed young", "estimated": true},
+{"name": "raptor pack bite", "group": "combat", "value": "Deinonychus, Utahraptor: x(1 + 0.5 per pack-mate at the same quarry, up to 3), only on quarry heavier than itself", "estimated": true}
 ]}

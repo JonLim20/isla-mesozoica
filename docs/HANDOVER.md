@@ -55,7 +55,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    time; short of Jon's 9 islands in 10: Deinonychus, Utahraptor, T. rex, Pachycephalosaurus. He wants T. rex to be a
    steady handful. T. rex now picks its fights (23 Dec 2026; "T. rex picks its fights" in MECHANICS.md) and lasts on 21 of
    24 islands (was 15). The same for the two raptors, and four versions of a warier Pachycephalosaurus, didn't clearly help
-   and were left out. Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
+   and were left out. Raptor packs now bite big prey harder together
+   (23 Dec 2026; "Raptor packs bite harder together"): no harm seen, Deinonychus lost on 4 of 24 (was 7, within chance). Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
 3. **Sound plan follow-ups.** T. rex closed-mouth booms or a dramatic roar is unanswered. The plan's four code fixes
