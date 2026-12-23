@@ -177,7 +177,7 @@ impl World {
 
     /// How good a place (x, y) is for `c` to sleep, from what it can see of the ground: cover, height above the
     /// land around, remembered danger, water, and neighbours already bedded there.
-    fn shelter_score(&self, c: &Creature, x: f32, y: f32) -> f32 {
+    pub(super) fn shelter_score(&self, c: &Creature, x: f32, y: f32) -> f32 {
         if !self.terrain.is_land(x, y) || self.terrain.water_at(x, y) != Water::None {
             return -10.0;
         }
@@ -185,7 +185,7 @@ impl World {
         // (undergrowth hides a small animal; nothing much hides a giant, which relies on its size and its herd)
         let hides = (1.0 - (r - 9.0) / 12.0).clamp(0.15, 1.0);
         let day_sleeper = matches!(habit(c.sp), Habit::Night | Habit::Twilight);
-        let mut s = 0.0;
+        let mut s = self.roof_score(c, x, y);
         let mut out = Vec::new();
         if self.in_cover(x, y) {
             s += 1.4 * hides;
@@ -251,10 +251,19 @@ impl World {
         if c.good_nights > 0 && dist(c.bed.0, c.bed.1, ox, oy) < reach * 1.5 {
             cands.push(c.bed);
         }
+        cands.extend(self.roofed_spots(c, ox, oy, reach));
+        // (a herd member keeps to its herd, wherever its own favourite place is)
+        let den = self.den_pull(c).filter(|_| group.is_none() || dist(c.den.0, c.den.1, ox, oy) < reach * 1.5);
+        if den.is_some() {
+            cands.push(c.den);
+        }
         let mut best = (c.x, c.y);
         let mut top = f32::MIN;
         for (x, y) in cands {
             let mut s = self.shelter_score(c, x, y) - 0.8 * dist(x, y, c.x, c.y) / 700.0;
+            if (x, y) == c.den {
+                s += den.unwrap_or(0.0);
+            }
             if (x, y) == c.bed {
                 s += 0.2 * c.good_nights.min(4) as f32;
             }
@@ -301,7 +310,7 @@ impl World {
                 s -= 0.6;
             }
             if Some((x, y)) == old {
-                s += 0.5;
+                s += 0.8;
             }
             if s > top {
                 top = s;
@@ -335,6 +344,7 @@ impl World {
         if c.state == State::Sleeping {
             c.fatigue = (c.fatigue + FRIGHT_FATIGUE).min(100.0);
             c.good_nights = 0;
+            indoors::slept_badly(c);
             // (it takes a moment to scramble up, longer from a deep sleep)
             c.stumble_t = c.stumble_t.max(0.4 + 0.008 * c.sleep_need);
             c.wakings = c.wakings.saturating_add(1);
@@ -376,6 +386,7 @@ impl World {
             if rested || called || c.hunger < pang || c.thirst < pang {
                 if rested {
                     c.good_nights = c.good_nights.saturating_add(1);
+                    indoors::slept_well(c);
                     c.wakings = 0;
                     c.has_bed = false;
                 }
@@ -515,6 +526,7 @@ impl World {
         c.state = State::Sleeping;
         self.stats.sleeps += 1;
         self.probe.beds[c.sp].0 += 1;
+        self.probe.beds_in[c.sp] += u32::from(self.indoors(c.x, c.y));
         self.probe.beds[c.sp].1 += u32::from(self.in_cover(c.x, c.y));
         self.probe.beds[c.sp].2 += u32::from(self.prominence(c.x, c.y) > 0.2);
         stay(c);

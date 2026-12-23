@@ -1,5 +1,5 @@
-// PREVIEW ONLY: draws the settlements of ruins.rs into a screenshot, with plain placeholder shapes. The furniture is
-// decoration to show what a room is for; the rooms, walls and doors are the generator's own.
+// Draws the settlements of ruins.rs with plain placeholder shapes. The furniture is decoration to show what a room is
+// for (animals walk over it); the rooms, walls and doors are the ones the animals have to deal with (indoors.rs).
 
 use crate::noise::Rng;
 use crate::render::Cam;
@@ -7,11 +7,7 @@ use crate::ruins::*;
 use crate::sim::*;
 use crate::species::*;
 use macroquad::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
-
-/// The settlements being shown, if any (set once, by the ISLA_RUINS screenshot option).
-pub static SHOWN: OnceLock<Ruins> = OnceLock::new();
+use crate::sim::indoors::Nav;
 
 fn c(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgba(r, g, b, 255)
@@ -37,33 +33,15 @@ fn seen(cam: &Cam, x: f32, y: f32, r: f32) -> bool {
     s.x > -r && s.y > -r && s.x < screen_width() + r && s.y < screen_height() + r
 }
 
-/// Roofs are drawn from far off, and lifted away close up (ISLA_RUINS_ROOFS=1 or 0 to choose).
+/// Roofs are drawn from far off, and lifted away close up so that the animals inside can be seen.
 fn roofs(cam: &Cam) -> bool {
-    std::env::var("ISLA_RUINS_ROOFS").map_or(cam.zoom < 0.3, |v| v == "1")
-}
-
-/// Time spent drawing the settlements (microseconds) and how often, for the report at the end of a screenshot.
-static SPENT: AtomicU64 = AtomicU64::new(0);
-static TIMES: AtomicU64 = AtomicU64::new(0);
-
-pub fn report() {
-    let n = TIMES.load(Ordering::Relaxed);
-    if n > 0 {
-        println!("settlements drawn {} times, {:.3} ms each", n, SPENT.load(Ordering::Relaxed) as f64 / 1000.0 / n as f64);
-    }
+    cam.zoom < 0.3
 }
 
 /// Everything under the animals.
-pub fn draw_ground(cam: &Cam) {
-    let t0 = crate::clock::Instant::now();
-    if let Some(r) = SHOWN.get() {
-        ground(r, cam);
-        SPENT.fetch_add((t0.elapsed().as_secs_f64() * 1e6) as u64, Ordering::Relaxed);
-        TIMES.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-fn ground(r: &Ruins, cam: &Cam) {
+pub fn draw_ground(world: &World, cam: &Cam) {
+    let Some(nav) = &world.nav else { return };
+    let r = &nav.ruins;
     let z = cam.zoom;
     let wide = |w: f32| (w * z).max(if w > 40.0 { 2.6 } else { 1.8 });
     for (edge, only_bridges) in [(true, false), (false, false), (true, true), (false, true)] {
@@ -131,19 +109,20 @@ fn ground(r: &Ruins, cam: &Cam) {
         }
     }
     let up = roofs(cam);
-    for b in r.buildings.iter().filter(|b| seen(cam, b.x, b.y, (b.w + b.h) * 0.6)) {
+    for (i, b) in r.buildings.iter().enumerate().filter(|(_, b)| seen(cam, b.x, b.y, (b.w + b.h) * 0.6)) {
         for q in &b.rooms {
             // (the shadow falls the same way whichever way the building faces)
             let (dx, dy) = turn(10.0, 12.0, -b.angle);
             block(b, cam, q.x0 + dx, q.y0 + dy, q.x1 + dx, q.y1 + dy, Color::new(0.0, 0.0, 0.0, 0.16));
         }
         if !up {
-            floors(b, cam);
+            floors(nav, i, cam);
         }
     }
 }
 
-fn floors(b: &Building, cam: &Cam) {
+fn floors(nav: &Nav, house: usize, cam: &Cam) {
+    let b = &nav.ruins.buildings[house];
     let z = cam.zoom;
     let near = |x0: f32, y0: f32, x1: f32, y1: f32| {
         b.openings.iter().any(|o| {
@@ -247,10 +226,10 @@ fn floors(b: &Building, cam: &Cam) {
     }
     // walls, with pale tops
     let t = 3.2f32.max(1.1 / z);
-    for (x0, y0, x1, y1) in b.walls() {
+    for &(x0, y0, x1, y1) in &nav.walls[house] {
         block(b, cam, x0 - t, y0 - t, x1 + t, y1 + t, c(64, 58, 54));
     }
-    for (x0, y0, x1, y1) in b.walls() {
+    for &(x0, y0, x1, y1) in &nav.walls[house] {
         block(b, cam, x0 - t * 0.45, y0 - t * 0.45, x1 + t * 0.45, y1 + t * 0.45, c(196, 186, 170));
     }
     for (i, o) in b.openings.iter().enumerate() {
@@ -281,8 +260,8 @@ fn floors(b: &Building, cam: &Cam) {
 }
 
 /// Roofs go over the animals.
-pub fn draw_roofs(cam: &Cam) {
-    let Some(r) = SHOWN.get() else { return };
+pub fn draw_roofs(world: &World, cam: &Cam) {
+    let Some(r) = world.nav.as_ref().map(|n| &n.ruins) else { return };
     if !roofs(cam) {
         return;
     }
@@ -316,8 +295,8 @@ pub fn draw_roofs(cam: &Cam) {
 }
 
 /// Names over the settlements (whole-island pictures) and a caption.
-pub fn draw_labels(cam: &Cam) {
-    let Some(r) = SHOWN.get() else { return };
+pub fn draw_labels(world: &World, cam: &Cam) {
+    let Some(r) = world.nav.as_ref().map(|n| &n.ruins) else { return };
     let tag = |s: &str, x: f32, y: f32, size: f32| {
         let m = measure_text(s, None, size as u16, 1.0);
         draw_rectangle(x - m.width * 0.5 - 6.0, y - size * 0.75, m.width + 12.0, size, Color::new(0.05, 0.08, 0.1, 0.72));
@@ -351,28 +330,15 @@ pub fn draw_labels(cam: &Cam) {
     }
 }
 
-/// ISLA_RUINS=<view>: puts settlements on the island in front of the camera. Views: island, port, town, village:<n>,
-/// outpost:<n>, or a kind of building, such as factory:<n>. The world is only ever drawn after this, never stepped.
-pub fn stage(world: &mut World, decor: &mut Vec<crate::render::Decor>, cam: &mut Cam, view: &str) {
-    let ruins = generate(&world.terrain);
-    decor.retain(|d| !ruins.built_on(d.x, d.y, 14.0));
+/// ISLA_RUINS=<view>: points the camera of a screenshot at a settlement. Views: island, port, town, village:<n>,
+/// outpost:<n>, or a kind of building, such as factory:<n>, with a few animals set down inside it.
+pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
+    let Some(nav) = world.nav.clone() else { return };
+    let ruins = &nav.ruins;
     let (what, nth) = view.split_once(':').map_or((view, 0), |(a, b)| (a, b.parse().unwrap_or(0)));
-    world.trees.retain(|t| !ruins.built_on(t.x, t.y, 20.0));
-    world.plants.retain(|t| t.kind >= FISH || !ruins.built_on(t.x, t.y, 8.0));
-    world.cover.retain(|t| !ruins.built_on(t.x, t.y, 20.0));
-    world.rocks.retain(|t| !ruins.built_on(t.x, t.y, t.r + 10.0));
-    world.colonies.retain(|t| !ruins.built_on(t.x, t.y, 10.0));
-    world.creatures.retain(|t| !ruins.buildings.iter().any(|b| b.covers(t.x, t.y, 40.0)));
     world.names.clear();
     world.bookmarks.clear();
     let mut rng = Rng::new(world.terrain.seed as u64 + 77);
-    for &(x, y, g) in &ruins.greens {
-        match g {
-            Green::Tree => world.trees.push(Tree { x, y, r: rng.range(20.0, 32.0), kind: rng.below(2) as u8, foliage: 60.0, max: 60.0 }),
-            Green::Fruit => world.trees.push(Tree { x, y, r: rng.range(12.0, 16.0), kind: 3, foliage: 60.0, max: 60.0 }),
-            Green::Shrub => world.plants.push(Plant { x, y, food: 26.0, max: 30.0, kind: if rng.chance(0.5) { P_FRUIT } else { P_FERN }, vigor: 1.0 }),
-        }
-    }
     let mut fit = |x: f32, y: f32, w: f32, h: f32| {
         cam.x = x;
         cam.y = y;
@@ -418,5 +384,4 @@ pub fn stage(world: &mut World, decor: &mut Vec<crate::render::Decor>, cam: &mut
         println!("no {} on this island", view);
     }
     println!("seed {}: {} buildings, {} settlements, view {}, {:.2} px a unit", world.terrain.seed, ruins.buildings.len(), ruins.settlements.len(), view, cam.zoom);
-    let _ = SHOWN.set(ruins);
 }

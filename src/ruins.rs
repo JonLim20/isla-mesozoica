@@ -1,5 +1,5 @@
-// PREVIEW ONLY: a generator of abandoned human settlements for an island. Nothing in the simulation uses it.
-// It is reached only from `--ruins-stats` and the ISLA_RUINS screenshot option, so the live game is unchanged.
+// Lays out the abandoned human settlements of an island. indoors.rs is how the animals live with them, and
+// ruins_art.rs draws them.
 //
 // From the island's seed it sets out two towns (one a port where the coast allows), villages, outposts and lone
 // shacks, a decayed road network between them, and the rooms and doors of every building.
@@ -10,6 +10,7 @@
 
 use crate::noise::{noise2, Rng};
 use crate::terrain::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{BinaryHeap, HashMap};
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -26,7 +27,7 @@ fn more(n: usize) -> usize {
 /// Share of doors standing open.
 const OPEN: f32 = 0.5;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Shack,
     House,
@@ -44,7 +45,28 @@ pub enum Kind {
     DryDock,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Shack => "shack",
+            Kind::House => "house",
+            Kind::Shop => "shop",
+            Kind::Garage => "garage",
+            Kind::Barn => "barn",
+            Kind::Chapel => "chapel",
+            Kind::Market => "market",
+            Kind::Clinic => "clinic",
+            Kind::School => "school",
+            Kind::Hotel => "hotel",
+            Kind::Hospital => "hospital",
+            Kind::Warehouse => "warehouse",
+            Kind::Factory => "factory",
+            Kind::DryDock => "dry dock",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Use {
     Room,
     Hall,
@@ -56,7 +78,7 @@ pub enum Use {
     Basin,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Room {
     pub x0: f32,
     pub y0: f32,
@@ -77,7 +99,7 @@ impl Room {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Opening {
     /// Middle of the gap, in the building's frame.
     pub x: f32,
@@ -93,7 +115,7 @@ pub struct Opening {
     pub b: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Building {
     pub kind: Kind,
     pub x: f32,
@@ -105,7 +127,7 @@ pub struct Building {
     pub openings: Vec<Opening>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Site {
     Town,
     Port,
@@ -113,7 +135,7 @@ pub enum Site {
     Outpost,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settlement {
     pub site: Site,
     pub x: f32,
@@ -126,7 +148,7 @@ pub struct Settlement {
     gates: Vec<(f32, f32)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Road {
     pub pts: Vec<(f32, f32)>,
     pub width: f32,
@@ -135,14 +157,14 @@ pub struct Road {
 }
 
 /// Somewhere to drink: a pond in a park or on a green, a fountain basin still holding rain, or a trough.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Drink {
     Pond,
     Fountain,
     Trough,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Pool {
     pub x: f32,
     pub y: f32,
@@ -151,14 +173,14 @@ pub struct Pool {
 }
 
 /// Something growing: gardens run wild, parks, orchards.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Green {
     Tree,
     Fruit,
     Shrub,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Ruins {
     pub pools: Vec<Pool>,
     pub greens: Vec<(f32, f32, Green)>,
@@ -659,6 +681,8 @@ impl Building {
             }
         }
         let mut out = Vec::new();
+        let mut lines: Vec<_> = lines.into_iter().collect();
+        lines.sort_by_key(|l| l.0);
         for ((v, l), mut s) in lines {
             s.sort_by(|a, b| a.0.total_cmp(&b.0));
             let mut spans: Vec<(f32, f32)> = Vec::new();
@@ -671,7 +695,8 @@ impl Building {
             for o in self.openings.iter().filter(|o| o.vertical == v) {
                 let (line, p) = if v { (o.x, o.y) } else { (o.y, o.x) };
                 if ((line * 10.0).round() as i32 - l).abs() <= 1 {
-                    spans = minus(&spans, p - o.width * 0.5, p + o.width * 0.5);
+                    // (cut back by half a wall's thickness, so that the gap is the full width)
+                    spans = minus(&spans, p - o.width * 0.5 - 3.0, p + o.width * 0.5 + 3.0);
                 }
             }
             let l = l as f32 / 10.0;
@@ -705,7 +730,7 @@ impl Building {
         }
     }
 
-    fn corners(&self, margin: f32) -> [(f32, f32); 4] {
+    pub fn corners(&self, margin: f32) -> [(f32, f32); 4] {
         let (w, h) = (self.w * 0.5 + margin, self.h * 0.5 + margin);
         [self.to_world(-w, -h), self.to_world(w, -h), self.to_world(w, h), self.to_world(-w, h)]
     }

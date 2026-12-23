@@ -2342,6 +2342,58 @@ Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same island
   (Deinonychus lost on 9, Utahraptor on 7), and shrunken raptor packs following each other's calls and joining up (7 and 5).
 - Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
+### Buildings animals can use (23 Dec 2026; values estimated)
+Every new island has abandoned settlements (`src/ruins.rs` lays them out from the seed: 2 towns, villages, outposts, lone shacks,
+broken roads, about half the doors open). Buildings are solid. Animals walk round them, go in, shelter, sleep, hide and hunt in them
+(`src/indoors.rs`). Nothing here looks at a species or at how many of it are left: it all follows from an animal's breadth, wits, needs and memory.
+Islands saved before this load as they were, without buildings.
+
+**Walls and doors.** An animal is 0.75 of its body circle across the shoulders. It fits through an opening if half the gap, less 2, is
+at least that. A T. rex gets into a factory or a dry dock, not a house. Closed doors stay closed. Walls stop movement, sight and blows, and hold in
+small game on the run.
+- **Ways** are planned on a grid of 4-unit cells that knows how much clear ground is round each one: out by the best door of the
+  building it is in, in by the best door of the one it is going to. An animal keeps to the way it chose for up to 40 s, unless its goal moves. If wedged
+  for a second it backs off to where there is more room.
+- Food, prey, carcasses, nests and small game in a room it can't get into are left alone. A hunter whose quarry has got into
+  such a room hangs about the door for its usual search time, then gives up.
+- **Paving**: x1.1 speed for every animal.
+- **Town water**: ponds and basins laid out with a settlement can be drunk from.
+
+**Shelter.** A roof adds to a place's score as a bed (thick undergrowth is worth 1.4 to a small animal): +0.6, up to +0.8 more the fewer kinds
+of hunter could follow it in, and +0.8 in rain. In rain, animals with a roof in reach go and wait under it. A small animal out in the
+rain burns up to 12% more food.
+
+**Rooms the hunter can't enter.** An animal in flight may think of a room its hunter is too broad for: chance 0.25 + 0.075 x Intelligence,
+asked every 5 s at most, among rooms within 180 + 45 x Intelligence (never further than it can see), or one it has slept in within 700. It runs there only if
+it would be at every point of the way before the hunter. Inside, it moves away from the door and waits 10 + 2 x Intelligence s after the hunter has
+gone, or until hunger or thirst drives it out. Caught in a room the hunter can enter, it makes for a way out.
+
+**Favourite places.**
+- *Beds*: each good sleep in the same place adds 0.6 to its pull, up to 6 of them, from up to 1,500 away. Being frightened awake halves it. A
+  herd member goes to its own favourite only if the herd is near it.
+- *Small game*: a hunter of small game remembers where it caught it (spots of 120, so two buildings are told apart). Each catch there, up to 8, is worth
+  40 when it chooses where to hunt; an animal at home counts 25. It goes back from up to 2,000 away (700 with a pack). A place with nothing left in it loses half its hold.
+- About 35% of the buildings that can be entered start with a den of small mammals, lizards or roaches.
+
+**Checks** (`--indoor-test <name>`, lone animals on real islands, one kind at a time):
+
+| Check | Result |
+|---|---|
+| `move`: in to the innermost room and out again, every kind, seeds 8, 12 and 21 | 1,745 of 1,746 in, all of those out |
+| `herd`: 8 together, 60 s, six kinds | 523 of 528 in, all out |
+| `chase`: caught by a building, against in the open (7 pairings, seeds 3 and 8) | 256 of 420, against 325 of 420 |
+| `night`: asleep indoors, put out near a town at dusk | dry 15 of 70, wet 58 of 71 |
+| `rain`: indoors after a minute | dry 12 of 102, wet 78 of 102 |
+| `den`: put 700 away, asleep in the same building that night | 22 of 48 after 4 good nights, 1 of 48 after none |
+| `vermin`: hungry Velociraptor put 600 away, back at the den in 90 s (seeds 3, 8 and 12, before the last change to ways) | 31 of 60 after 5 catches, 5 of 60 after none |
+
+- Prey caught by a building had mostly not thought of a room, or had the hunter too close already. Struthiomimus gains most.
+- Deinonychus after Dryosaurus could not be tried: both fit the same doors.
+- Kinds active at night were not tried in `night`.
+- Speed: a run of 0.3 days takes about 1.3 times as long as before, the island's making included (one core).
+
+@@BALANCE@@
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip to daytime (06:43). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.

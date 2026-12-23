@@ -309,8 +309,30 @@ struct SaveMeta {
     speed: usize,
 }
 
+/// The bytes of a save.
+fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
+    let put = |out: &mut Vec<u8>, r: bincode::Result<Vec<u8>>| r.map(|b| out.extend_from_slice(&b)).map_err(|e| e.to_string());
+    let mut out = SAVE_MAGIC.to_vec();
+    put(&mut out, bincode::serialize(&(meta, world)))?;
+    // the history goes after the world, where older versions of the game ignore it
+    put(&mut out, bincode::serialize(&world.history))?;
+    // and the rain ponds after it
+    put(&mut out, bincode::serialize(&world.pools))?;
+    // and who knows whom after those
+    put(&mut out, bincode::serialize(&world.ties_out()))?;
+    // and their temperaments after that
+    put(&mut out, bincode::serialize(&world.tempers_out()))?;
+    // and the buildings and favourite sleeping places after those
+    put(&mut out, bincode::serialize(&(world.nav.as_ref().map(|n| &n.ruins), world.dens_out())))?;
+    Ok(out)
+}
+
 fn read_save() -> Result<(SaveMeta, World), String> {
-    let bytes = read_save_bytes().ok_or_else(|| "no saved island yet (press F6 to save one)".to_string())?;
+    island_from(&read_save_bytes().ok_or_else(|| "no saved island yet (press F6 to save one)".to_string())?)
+}
+
+/// An island from the bytes of a save.
+fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     if bytes.len() < 8 || &bytes[..8] != SAVE_MAGIC {
         return Err("the save file isn't an island save".into());
     }
@@ -334,6 +356,12 @@ fn read_save() -> Result<(SaveMeta, World), String> {
                 // then their temperaments
                 if let Ok(t) = bincode::deserialize_from(&mut tail) {
                     tempers = t;
+                    // then its buildings, and the animals' favourite sleeping places (an island from before there
+                    // were any stays without)
+                    if let Ok((Some(r), dens)) = bincode::deserialize_from::<_, (Option<ruins::Ruins>, sim::indoors::Dens)>(&mut tail) {
+                        world.build(r);
+                        world.dens_in(dens);
+                    }
                 }
             }
         }
@@ -506,19 +534,7 @@ impl Game {
     /// weather) plus the camera and selection to SAVE_FILE.
     fn save_game(&mut self) {
         let meta = SaveMeta { version: SAVE_VERSION, cam: (self.cam.x, self.cam.y, self.cam.target_zoom), selected: self.view.selected, speed: self.speed };
-        let result = bincode::serialize(&(&meta, &self.world)).map_err(|e| e.to_string()).and_then(|body| {
-            let mut out = SAVE_MAGIC.to_vec();
-            out.extend_from_slice(&body);
-            // the history goes after the world, where older versions of the game ignore it
-            out.extend_from_slice(&bincode::serialize(&self.world.history).map_err(|e| e.to_string())?);
-            // and the rain ponds after it
-            out.extend_from_slice(&bincode::serialize(&self.world.pools).map_err(|e| e.to_string())?);
-            // and who knows whom after those
-            out.extend_from_slice(&bincode::serialize(&self.world.ties_out()).map_err(|e| e.to_string())?);
-            // and their temperaments after that
-            out.extend_from_slice(&bincode::serialize(&self.world.tempers_out()).map_err(|e| e.to_string())?);
-            write_save_bytes(&out).map(|_| out.len())
-        });
+        let result = island_bytes(&meta, &self.world).and_then(|out| write_save_bytes(&out).map(|_| out.len()));
         let msg = match result {
             Ok(n) => format!("Island saved (day {}, {} animals, {:.1} MB). F9 loads it.", self.world.day(), self.world.creatures.len(), n as f32 / 1_048_576.0),
             Err(e) => format!("Could not save the island: {}", e),
@@ -1426,6 +1442,12 @@ fn soak_inner(days: f32) {
             }
         }
     }
+    {
+        let beds: u32 = w.probe.beds.iter().map(|b| b.0).sum();
+        println!("INDOORS beds {} of {}, ran for a safe room {}, held out {}, small-game trips {}, ways planned {}", w.probe.beds_in.iter().sum::<u32>(), beds, w.probe.bolted.iter().sum::<u32>(), w.probe.held_out.iter().sum::<u32>(), w.probe.vermin_trips, w.routes.plans);
+        println!("INDOORBEDS {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.probe.beds_in[s], w.probe.beds[s].0)).collect::<Vec<_>>().join("  "));
+        println!("HELDOUT {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.probe.held_out[s], w.probe.bolted[s])).collect::<Vec<_>>().join("  "));
+    }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
     for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
         let cs: Vec<&Creature> = w.creatures.iter().filter(|c| c.sp == sp).collect();
@@ -1493,8 +1515,13 @@ fn main() {
                 return;
             }
             "--ruins-stats" if i + 1 < args.len() => {
-                // PREVIEW: abandoned settlements laid out on n islands, and checked (see ruins.rs)
+                // abandoned settlements laid out on n islands, and checked (see ruins.rs)
                 ruins::stats(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--indoor-test" if i + 1 < args.len() => {
+                // how animals manage in buildings: move, herd, chase, night, rain or den (see indoors_test.rs)
+                World::indoor_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
                 return;
             }
             "--self-test" if i + 1 < args.len() => {
@@ -1887,10 +1914,10 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
     }
 
-    // PREVIEW: ISLA_RUINS=<view> with --screenshot draws abandoned settlements on the island (see ruins_art.rs)
+    // ISLA_RUINS=<view> with --screenshot points the camera at an abandoned settlement (see ruins_art.rs)
     if mode == Mode::Screenshot {
         if let Ok(v) = std::env::var("ISLA_RUINS") {
-            ruins_art::stage(&mut game.world, &mut game.art.decor, &mut game.cam, &v);
+            ruins_art::stage(&mut game.world, &mut game.cam, &v);
             game.paused = true;
             game.view.selected = None;
             game.view.follow = false;
@@ -2072,8 +2099,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
             );
         }
         let hud = game.draw(click);
-        if mode == Mode::Screenshot {
-            ruins_art::draw_labels(&game.cam);
+        if mode == Mode::Screenshot && std::env::var("ISLA_RUINS").is_ok() {
+            ruins_art::draw_labels(&game.world, &game.cam);
         }
         game.apply(click, &hud);
         // (the warning's New island button; the island is replaced at the start of the next frame)
@@ -2091,7 +2118,6 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
         if mode == Mode::Screenshot && frame >= 120 {
             save_screenshot(&out);
-            ruins_art::report();
             break;
         }
         if mode == Mode::SelfTest && frame > 82 && game.ff_left == 0 {
@@ -2508,5 +2534,49 @@ fn audit(days: u32) {
     println!("Stuck (not moving though its goal is far), seconds per animal-minute:");
     for ((sp, st), v) in s.iter().take(10) {
         println!("  {:16} {:20} {:.3}", SPECIES[*sp].name, st, per_min(*v, *sp));
+    }
+}
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    fn meta() -> SaveMeta {
+        SaveMeta { version: SAVE_VERSION, cam: (0.0, 0.0, 1.0), selected: None, speed: 1 }
+    }
+
+    #[test]
+    fn buildings_and_favourite_beds_survive_a_save() {
+        let mut w = World::new(5);
+        for _ in 0..40 {
+            w.step(0.25);
+        }
+        let b = w.nav.as_ref().unwrap().ruins.buildings[0].clone();
+        w.creatures[0].den = (b.x, b.y);
+        w.creatures[0].den_n = 3;
+        let id = w.creatures[0].id;
+        let (_, mut back) = island_from(&island_bytes(&meta(), &w).unwrap()).unwrap();
+        let (n, m) = (w.nav.clone().unwrap(), back.nav.clone().unwrap());
+        assert_eq!(n.ruins.buildings.len(), m.ruins.buildings.len());
+        assert_eq!(n.fits, m.fits);
+        assert_eq!(n.walls, m.walls);
+        let c = back.creatures.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((c.den, c.den_n), ((b.x, b.y), 3));
+        for _ in 0..40 {
+            back.step(0.25);
+        }
+    }
+
+    #[test]
+    fn an_island_from_before_buildings_loads_without_them() {
+        let mut w = World::new(5);
+        w.nav = None;
+        let whole = island_bytes(&meta(), &w).unwrap();
+        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len();
+        let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
+        assert!(back.nav.is_none());
+        assert_eq!(back.creatures.len(), w.creatures.len());
+        for _ in 0..40 {
+            back.step(0.25);
+        }
     }
 }
