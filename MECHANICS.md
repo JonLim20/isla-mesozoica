@@ -699,8 +699,8 @@ sleep count briefly exceeded its size.
   Intelligence s (+8 once it has drawn blood), then gives up.
 - **Boulders**: up to 2,600 tries, kept 30 apart, in every biome (most on the hills), radius 14-34 (x1.3 on hills). Animals steer
   round them and can't walk through them.
-- **Utahraptor** (new): radius 13, top speed 78, health 230, bite 46, sight 400, 12 at the start in four
-  bands of three. Bands split above 4 (Deinonychus 6), call each other in less often (25% when hungry, 6%
+- **Utahraptor** (new): radius 13, top speed 78, health 230, bite 46, sight 400, 24 at the start in eight
+  bands of three (12 in four until 23 Dec 2026). Bands split above 4 (Deinonychus 6), call each other in less often (25% when hungry, 6%
   otherwise, always for prey over 220 health), drop a pack target 900 from the band (Deinonychus 1300),
   and only one in four flanks. Prefers Parasaurolophus (+180); also takes Dryosaurus, Oviraptor, Troodon
   and young Ankylosaurus or Brachiosaurus. Its claws leave 5 s bleeding wounds. Fears only T. rex and
@@ -2414,6 +2414,10 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 - Hunters shut out of a room, all islands: roared 1,236 times (quarry came out in sight 115), hid 756 (247), too hungry to stay 1,609. That is about 150 an
   island, too few to move the balance.
 - An earlier run on the same islands, before animals were stopped from getting trapped in buildings, lost 1.38 an island.
+
+### Twice the raptors at the start (Jon, 23 Dec 2026)
+A new island starts with 48 Deinonychus (twelve packs of four, was 24) and 24 Utahraptor (eight bands of three, was 12). The balance has
+not been tested with these numbers; every balance result above was measured with the old ones.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
