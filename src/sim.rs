@@ -1167,11 +1167,10 @@ pub fn blow_share(striker_mass: f32, struck_mass: f32) -> f32 {
     (striker_mass / struck_mass.max(0.01)).cbrt().clamp(0.3, 1.0)
 }
 
-/// The hunters that weigh up a fight before and during it: Deinonychus and Utahraptor, lightly built, that one
-/// good blow can cripple, and T. rex, long-lived and slow to replace. (Velociraptor lives on small game that
-/// can't do it much harm.)
+/// The hunters that weigh up a fight before and during it: T. rex, long-lived and slow to replace.
+/// (Tried for Deinonychus and Utahraptor too: see "T. rex picks its fights" in MECHANICS.md.)
 pub fn weighs_fights(sp: usize) -> bool {
-    matches!(sp, DEINO | UTAH | TREX)
+    sp == TREX
 }
 
 /// Seconds between one animal's blows.
@@ -1193,14 +1192,12 @@ pub fn blow_from(a: &Creature, b: &Creature) -> f32 {
     a.damage() * armour * bulk
 }
 
-/// What fighting `foe` to the end would cost `c`, as a share of the health it has now, with `helpers` of its
-/// pack biting too: how long the foe would last against them, times how hard it hits back. Above 1 `c` would be
-/// dead first. Everything in it can be seen: size, build, weapons, wounds.
-pub fn fight_cost(c: &Creature, foe: &Creature, helpers: usize) -> f32 {
-    let bites = blow_from(c, foe) / blow_gap(c) * (1 + helpers) as f32;
-    let lasts = foe.health / bites.max(0.1);
-    let blows = blow_from(foe, c) / blow_gap(foe);
-    lasts * blows / c.health.max(1.0)
+/// What fighting `foe` to the end would cost `c`, as a share of the health it has now: how long the foe would last
+/// against its bites, times how hard it hits back. Above 1 `c` would be dead first. Everything in it can be seen:
+/// size, build, weapons, wounds.
+pub fn fight_cost(c: &Creature, foe: &Creature) -> f32 {
+    let lasts = foe.health / (blow_from(c, foe) / blow_gap(c)).max(0.1);
+    lasts * blow_from(foe, c) / blow_gap(foe) / c.health.max(1.0)
 }
 
 /// The share of its health such a hunter will stake on a fight: more when bold or hungry.
@@ -1209,14 +1206,14 @@ pub fn stake(c: &Creature) -> f32 {
     (0.34 + 0.04 * c.stat(AGG)) * (2.0 - (c.hunger / 60.0).clamp(0.0, 1.0))
 }
 
-/// What going after `o` is likely to cost `c`: a quarry it can pin hardly gets a blow in.
-pub fn hunt_cost(c: &Creature, o: &Creature, helpers: usize) -> f32 {
-    fight_cost(c, o, helpers) * if o.mass() <= c.mass() { 0.4 } else { 1.0 }
+/// Whether `c` would take on `o` as a meal (hunters that don't weigh their fights always would).
+pub fn dares(c: &Creature, o: &Creature) -> bool {
+    !weighs_fights(c.sp) || hunt_cost(c, o) <= stake(c)
 }
 
-/// Whether `c` would take on `o` as a meal (hunters that don't weigh their fights always would).
-pub fn dares(c: &Creature, o: &Creature, helpers: usize) -> bool {
-    !weighs_fights(c.sp) || hunt_cost(c, o, helpers) <= stake(c)
+/// What going after `o` is likely to cost `c`: a quarry no heavier than itself gets fewer blows in.
+fn hunt_cost(c: &Creature, o: &Creature) -> f32 {
+    fight_cost(c, o) * if o.mass() <= c.mass() { 0.4 } else { 1.0 }
 }
 
 /// The might of an average full-grown animal of a kind.
@@ -1271,7 +1268,7 @@ pub fn provoke(rng: &mut Rng, v: &mut Creature, a: &Creature) -> bool {
         return false;
     }
     // (a hunter that weighs its fights, sees it would lose and can outrun the other gets clear instead)
-    if weighs_fights(v.sp) && fight_cost(v, a, 0) > stake(v) && v.def().max_speed * v.speed_mult() > a.def().max_speed * a.speed_mult() * 1.1 {
+    if weighs_fights(v.sp) && fight_cost(v, a) > stake(v) && v.def().max_speed * v.speed_mult() > a.def().max_speed * a.speed_mult() * 1.1 {
         return false;
     }
     v.state = State::Vendetta;
@@ -3449,7 +3446,6 @@ impl World {
                 self.creature_grid.query(c.x, c.y, r, &mut near);
                 let mut prey = 0.0f32;
                 let mut rivals = 0.0f32;
-                let pack = self.pack_help(c);
                 for &j in &near {
                     let o = &self.creatures[j as usize];
                     if !o.alive || dist(c.x, c.y, o.x, o.y) > r {
@@ -3460,7 +3456,7 @@ impl World {
                         rivals += 1.0;
                     } else if c.sp == VELO && o.is_carn() {
                         rivals += 0.2;
-                    } else if (self.valid_prey(c, o, false) || (o.def().diet != Diet::Carn && o.sp != BRACH)) && dares(c, o, pack) {
+                    } else if (self.valid_prey(c, o, false) || (o.def().diet != Diet::Carn && o.sp != BRACH)) && dares(c, o) {
                         prey += 1.0;
                     }
                 }
@@ -3819,16 +3815,7 @@ impl World {
     /// giants as game too: it is the one hunter that brings them down alone. A hunter that weighs its fights counts
     /// only what it would dare to take.
     fn prey_per_rival(&self, c: &Creature, r: f32) -> f32 {
-        let pack = self.pack_help(c);
-        self.prey_per_hunter_weighed(c.x, c.y, r, |o| (c.sp == TREX || !armoured(o)) && dares(c, o, pack), |o| rival_weight(c, o))
-    }
-
-    /// The pack-mates `c` can call on for a hunt (at most 4 get to bite at once).
-    fn pack_help(&self, c: &Creature) -> usize {
-        if !pack_raptor(c.sp) {
-            return 0;
-        }
-        c.group.and_then(|g| self.group_idx(g)).map_or(0, |gi| self.groups[gi].count.clamp(1, 5) - 1)
+        self.prey_per_hunter_weighed(c.x, c.y, r, |o| (c.sp == TREX || !armoured(o)) && dares(c, o), |o| rival_weight(c, o))
     }
 
     fn prey_per_hunter_weighed(&self, x: f32, y: f32, r: f32, game: impl Fn(&Creature) -> bool, weight: impl Fn(&Creature) -> f32) -> f32 {
@@ -4644,11 +4631,10 @@ impl World {
         // ---------------- a hunter that weighs its fights springs clear of an animal that turns on it
         if !decided && weighs_fights(c.sp) && c.state != State::Vendetta {
             if let Some(o) = self.coming_for(&c) {
-                let helpers = self.helpers(&c, o.id);
-                // (one more bite or two and it is over; or the foe is no match for it)
-                if fight_cost(&c, &o, helpers) > 0.35 && self.can_outrun(&c, &o) {
-                    if helpers == 0 && c.target_id == Some(o.id) {
-                        // on its own it lets the quarry go
+                // (not from one that is no match for it, or a bite or two from death)
+                if fight_cost(&c, &o) > 0.35 && self.can_outrun(&c, &o) {
+                    if c.target_id == Some(o.id) {
+                        // it lets the quarry go
                         c.target_id = None;
                         c.committed_to = None;
                         c.hunt_rest = 15.0;
@@ -5169,7 +5155,7 @@ impl World {
                     // (and having given up, it keeps foraging until it is back over 22, rather than
                     // flicking between the chase and its scraps as its hunger crosses 12 each way)
                     let gives_up = (c.hunger < 12.0 || (c.state == State::SnappingInsects && c.hunger < 22.0)) && c.committed_to.is_none() && c.state != State::Feeding;
-                    // one that is hurt lies up until it has healed rather than hunt (it still eats what the pack kills)
+                    // one that is hurt lies up until it has healed rather than hunt (it still eats from a carcass)
                     let mending = self.mending(&c);
                     if mending && c.committed_to.is_none() {
                         c.hunt_rest = c.hunt_rest.max(1.0);
@@ -5452,7 +5438,7 @@ impl World {
                 c.ty = self.groups[gi].cy + c.slot_y * 0.5;
                 frac = 0.45;
                 decided = true;
-            } else if c.rest_t > 0.0 || c.fatigue > 85.0 || (c.fatigue > 46.0 && self.rng.chance(0.03 * dt)) || (self.mending(&c) && group.map_or(true, |gi| dist(c.x, c.y, self.groups[gi].cx, self.groups[gi].cy) < self.leash(gi) * 0.6)) {
+            } else if c.rest_t > 0.0 || c.fatigue > 85.0 || (c.fatigue > 46.0 && self.rng.chance(0.03 * dt)) || self.mending(&c) {
                 if c.rest_t <= 0.0 {
                     // (worn out, it rests until it has its breath back)
                     c.rest_t = self.rng.range(8.0, 18.0) * if c.fatigue > 85.0 { 1.6 } else { 1.0 };
@@ -6423,26 +6409,13 @@ impl World {
         true
     }
 
-    /// A Deinonychus, Utahraptor or T. rex too badly hurt to hunt safely, and fed enough to wait: under 60% health or
+    /// A hunter that weighs its fights, too badly hurt to hunt safely, and fed enough to wait: under 60% health or
     /// seriously wounded (once lying up, until 80%).
     fn mending(&self, c: &Creature) -> bool {
         weighs_fights(c.sp) && c.hunger > 35.0 && (c.wound_serious > 0.0 || c.health < c.max_health() * if c.state == State::Resting { 0.8 } else { 0.6 })
     }
 
-    /// Pack-mates of `c` within 260 that are after the same animal.
-    fn helpers(&self, c: &Creature, foe: u32) -> usize {
-        let Some(g) = c.group else { return 0 };
-        let called = self.group_idx(g).map_or(false, |gi| self.groups[gi].hunt_target == Some(foe));
-        self.of_kind[c.sp]
-            .iter()
-            .map(|&j| &self.creatures[j as usize])
-            .filter(|o| o.alive && o.id != c.id && o.group == Some(g) && o.growth() > 0.5 && dist(o.x, o.y, c.x, c.y) < 260.0)
-            .filter(|o| o.irate_at == Some(foe) || (o.flee_t <= 0.0 && (called || o.target_id == Some(foe))))
-            .count()
-    }
-
-    /// Get out of reach of `foe` for a few seconds. On a pack hunt it doesn't give up the quarry: the others keep
-    /// biting while it is chased, and it comes back once the quarry has turned elsewhere.
+    /// Get out of reach of `foe` for a few seconds.
     fn spring_clear(&mut self, c: &mut Creature, foe: &Creature) {
         c.state = State::Fleeing;
         c.flee_t = 3.0;
@@ -6511,7 +6484,7 @@ impl World {
             return false;
         };
         // a hunter that weighs its fights breaks off one that is going against it
-        if weighs_fights(c.sp) && fight_cost(c, &o, self.helpers(c, o.id)) > 1.0 && self.can_outrun(c, &o) {
+        if weighs_fights(c.sp) && fight_cost(c, &o) > 1.0 && self.can_outrun(c, &o) {
             end(self, c);
             self.spring_clear(c, &o);
             *frac = 1.0;
@@ -6780,7 +6753,7 @@ impl World {
         // turning to square up to the next one in reach.
         let backing_off = c.state == State::Wary && c.flee_t > 0.0;
         // (a Troodon never squares up to anyone: it slips away)
-        if backing_off || c.sp == TROO || better || gives_way(c, self.side_of(c), self.side_of(&o)) || (weighs_fights(c.sp) && fight_cost(c, &o, 0) > stake(c)) {
+        if backing_off || c.sp == TROO || better || gives_way(c, self.side_of(c), self.side_of(&o)) || (weighs_fights(c.sp) && fight_cost(c, &o) > stake(c)) {
             if !backing_off {
                 c.flee_t = 3.0;
                 c.fx = o.x;
@@ -7753,9 +7726,8 @@ impl World {
                 }
                 let mut opp = self.opportunity(&o);
                 if weighs_fights(c.sp) {
-                    // what bringing it down is likely to cost, with the pack it can call on (a quarry it can pin
-                    // hardly gets a blow in, and one asleep or in trouble is half beaten)
-                    let mut cost = hunt_cost(c, &o, if could_pack { pack_size.min(5) - 1 } else { 0 });
+                    // what bringing it down is likely to cost (one asleep or in trouble is half beaten)
+                    let mut cost = hunt_cost(c, &o);
                     if o.state == State::Sleeping || self.in_trouble(&o) {
                         cost *= 0.6;
                     }
@@ -9116,22 +9088,14 @@ mod might_tests {
     }
 
     #[test]
-    fn raptors_weigh_what_a_fight_would_cost() {
+    fn a_rex_weighs_what_a_fight_would_cost() {
         let mut w = World::new(1);
-        let (deino, para) = (avg(&mut w, DEINO), avg(&mut w, PARA));
-        let mut anky = avg(&mut w, ANKY);
-        anky.born = true;
-        anky.age = 0.3 * anky.def().growth_s(); // about half grown: not yet armoured, but it can swing its club
-        assert!(!armoured(&anky));
-        assert!(fight_cost(&deino, &anky, 3) > stake(&deino), "a pack leaves a half-grown Ankylosaurus alone");
-        assert!(fight_cost(&deino, &para, 3) < stake(&deino), "and still takes a Parasaurolophus");
-        assert!(fight_cost(&deino, &para, 0) > fight_cost(&deino, &para, 3), "numbers make a fight cheaper");
-        let mut starving = deino;
-        starving.hunger = 5.0;
-        assert!(stake(&starving) > stake(&deino));
-        let mut hurt = deino;
+        let (rex, anky, para) = (avg(&mut w, TREX), avg(&mut w, ANKY), avg(&mut w, PARA));
+        assert!(dares(&rex, &anky) && dares(&rex, &para));
+        let mut hurt = rex;
         hurt.health *= 0.4;
-        assert!(w.mending(&hurt) && !w.mending(&deino));
+        assert!(!dares(&hurt, &anky) && dares(&hurt, &para), "a wounded rex leaves the tail club alone");
+        assert!(w.mending(&hurt) && !w.mending(&rex));
         hurt.hunger = 20.0;
         assert!(!w.mending(&hurt), "hunger sends it out again");
     }
@@ -9142,8 +9106,8 @@ mod might_tests {
         let rex = avg(&mut w, TREX);
         let mut beaten = rex;
         beaten.health *= 0.3;
-        assert!(fight_cost(&rex, &rex, 0) > stake(&rex));
-        assert!(fight_cost(&rex, &beaten, 0) < stake(&rex));
+        assert!(fight_cost(&rex, &rex) > stake(&rex));
+        assert!(fight_cost(&rex, &beaten) < stake(&rex));
     }
 
     #[test]

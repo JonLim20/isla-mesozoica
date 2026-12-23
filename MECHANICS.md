@@ -229,7 +229,7 @@ sleep count briefly exceeded its size.
   - It goes for its foe at full speed and strikes its full bite, butt or club (armour, the Velociraptor's
     edge on Psittacosaurus and the Psittacosaurus' poor beak against Velociraptor count as usual;
     Deinonychus and Utahraptor bites bleed). No floors: either can die. It ignores wounds, panic, hunger,
-    other threats and its herd until the fight ends.
+    other threats and its herd until the fight ends. (T. rex breaks off a losing fight: see "T. rex picks its fights".)
   - It stops only when the foe dies, or gets away: beyond its sight (at least 500) x 1.1, or fleeing and
     not caught within 12 + 2 x Aggression seconds. One already fighting to the death keeps its foe;
     pack- and herd-mates never turn on each other.
@@ -625,7 +625,7 @@ sleep count briefly exceeded its size.
   3 x (own health fraction - rival's) + 0.75 x (own fearsomeness - rival's) +/- 1. At 6+ a rex attacks
   ("Fighting a rival"): bites at 55% of full strength with no holding back until the rival flees, dies or
   gets 700 away, and quits itself only below 35% - 4% per Aggression point of its health (Aggression 9+
-  fights to the death). A rex that is attacked fights back or, if its resolve is low, flees far (35 s,
+  fights to the death; since 23 Dec 2026 it quits sooner, see "T. rex picks its fights"). A rex that is attacked fights back or, if its resolve is low, flees far (35 s,
   about 1,500 units, no sleeping on the way); one that is merely crowded by a stronger male just gives it
   room. Females, and a male with a female, simply keep their distance (no squabbles). Neither duellist
   sleeps mid-fight, a sleeping animal no longer wakes to shove a neighbour and doze straight off, and a
@@ -2271,6 +2271,49 @@ The test above was made before packs prowled at night. With it, on 8 of the same
 those islands, within chance. Psittacosaurus, Dryosaurus and Protoceratops lasted on all 8. Deinonychus
 did not recover (16 at the end on average, 23 before), Carnotaurus averaged 31 (50 before) and Pachycephalosaurus lasted on 5 of 8 (7 before);
 8 islands are too few to tell such changes from chance.
+
+### T. rex picks its fights (23 Dec 2026; values estimated)
+With recolonisation off, T. rex died out on 9 of 24 islands. About 30% of its deaths were in fights to the death, many with animals it
+could have walked away from. It now weighs up a fight before and during it, from what it can see: size, build, weapons and wounds. It
+gets no extra health and there is no cap on its numbers.
+- **Cost of a fight** = how long the foe would last against its bites x how hard the foe hits back, as a share of the health it has
+  now (above 1 it would be dead first). A quarry no heavier than itself costs 0.4 of that, and one asleep or in trouble 0.6 of that again.
+- **Stake**, the share of its health it will risk = (0.34 + 0.04 x Aggression) x (2 - hunger/60, from 1 to 2). At Aggression 5.5: 0.56
+  when fed, 1.1 when starving. An average healthy rex still takes on a grown Ankylosaurus (0.46); a wounded one does not.
+- **Choosing prey:** it skips quarry that costs more than its stake and prefers cheaper quarry.
+- **When struck,** it doesn't turn on a foe that costs more than its stake if it can outrun it (1.1x its speed). It backs off instead of
+  shoving such an animal.
+- **Breaking off:** it leaves a fight to the death once the cost passes 1, and springs clear (3 s of flight, no hunting for 3.5 s) of an
+  animal fighting it to the death when the cost passes 0.35, if it can outrun it. If it can't, it fights on: turning its back on a
+  Deinosuchus at the water's edge got it killed.
+- **Mending:** below 60% health, or with a serious wound, it rests instead of hunting until 80%, unless its hunger falls to 35 or less.
+- **Duels:** a rival quits below 70% - 3.5% per Aggression point of its health (was 35% - 4%).
+- **Courting:** a male that has set out for a female no longer gives up when he gets a little hungry or crosses poor ground, and he sets
+  out only for a female whose own home range could feed young.
+- **Judging a home to breed:** only prey it would dare to take counts.
+
+Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same islands before and after. "Lost" means one or none left.
+
+| | Lost before | Lost now | Mean at the end before | now |
+|---|---|---|---|---|
+| T. rex | 9 | 3 | 10 | 15 |
+| Deinonychus | 5 | 7 | 23 | 21 |
+| Utahraptor | 5 | 4 | 21 | 23 |
+| Pachycephalosaurus | 6 | 5 | 27 | 32 |
+| Dryosaurus | 1 | 1 | 67 | 58 |
+| Carnotaurus | 3 | 0 | | |
+| Stegosaurus | 1 | 4 | | |
+| Species lost per island | 1.50 | 1.17 | | |
+
+- T. rex lasts on 21 of 24 islands (15 before), just short of 9 in 10. Its highest number averages 25 an island (19 before), with 36 the
+  most on any. Fights to the death are about 7% of its deaths (30% before) and old age 49% (33% before).
+- For the other species a difference of a few islands is within chance. Stegosaurus (4 lost, 1 before) is the one to watch.
+- **Tried and left out: the same for Deinonychus and Utahraptor.** On the same 24 islands Deinonychus was lost on 4 and Utahraptor on 4,
+  little different from before, while Dryosaurus was lost on 3 (1 before) and 5 in an earlier version. `weighs_fights` in `src/sim.rs`
+  is the switch.
+- **Tried and left out: Pachycephalosaurus** seeing further, fleeing uphill, sleeping high, and keeping in closer bands. None clearly helped.
+- Results from 8 islands misled more than once here; 24 were needed.
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
