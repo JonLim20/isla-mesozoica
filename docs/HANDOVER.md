@@ -1,4 +1,4 @@
-# Isla Mesozoica handover (updated 22 Dec 2026)
+# Isla Mesozoica handover (updated 23 Dec 2026)
 
 For carrying on development in a new Claude project or from another account. Everything a new Claude session needs is
 in this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by Claude Code), `MECHANICS.md` (how
@@ -53,7 +53,9 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    Behaviour fixes for coexistence (22 Dec 2026; "Living together without newcomers" in MECHANICS.md): with recolonisation off,
    1.9 species are lost per island in 500 days (was 6.6). With the 30-minute day it is 0.9 in the same
    time; short of Jon's 9 islands in 10: Deinonychus, Utahraptor, T. rex, Pachycephalosaurus. He wants T. rex to be a
-   steady handful. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
+   steady handful. T. rex now picks its fights (23 Dec 2026; "T. rex picks its fights" in MECHANICS.md) and lasts on 21 of
+   24 islands (was 15). The same for the two raptors, and four versions of a warier Pachycephalosaurus, didn't clearly help
+   and were left out. Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
 3. **Sound plan follow-ups.** T. rex closed-mouth booms or a dramatic roar is unanswered. The plan's four code fixes
