@@ -1,0 +1,360 @@
+// Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+use super::indoors::*;
+use super::*;
+
+impl World {
+    fn lab(seed: u32) -> World {
+        let mut w = World::new(seed);
+        w.immigration = false;
+        w.wipe(0.3, Weather::Mild);
+        w
+    }
+    /// Take every animal off the island and set the clock and the weather.
+    fn wipe(&mut self, tod: f32, weather: Weather) {
+        self.creatures.clear();
+        self.groups.clear();
+        self.carcasses.clear();
+        self.nests.clear();
+        self.weather = weather;
+        self.weather_timer = 1e9;
+        self.time = DAY_SECONDS * (2.0 + tod);
+        self.last_beat = (self.time / BEAT) as u32;
+        self.last_hour = self.hour();
+        self.routes = Routes::default();
+        self.rebuild_index();
+    }
+    fn put(&mut self, sp: usize, x: f32, y: f32) -> u32 {
+        let k = self.rng.range(0.86, 1.0);
+        let male = self.rng.chance(0.5);
+        let id = self.spawn(sp, x, y, k, male, None);
+        let c = self.creatures.last_mut().unwrap();
+        prime(c);
+        self.rebuild_index();
+        id
+    }
+    /// Clear ground outdoors, `d` beyond a building's walls at about this bearing.
+    fn outside(&self, b: usize, a: f32, d: f32, sh: f32) -> Option<(f32, f32)> {
+        let nav = self.nav.as_ref().unwrap();
+        let h = &nav.ruins.buildings[b];
+        (0..12).find_map(|k| {
+            let a = a + k as f32 * 0.52;
+            let (x, y) = h.to_world(a.cos() * (h.w * 0.5 + d), a.sin() * (h.h * 0.5 + d));
+            (nav.room_at(x, y).is_none() && nav.way_in(x, y) >= sh && self.terrain.is_land(x, y) && self.terrain.water_at(x, y) == Water::None).then_some((x, y))
+        })
+    }
+    fn walk(&mut self, gx: f32, gy: f32, near: f32, limit: f32, dt: f32) -> Option<f32> {
+        let mut t = 0.0;
+        while t < limit {
+            let mut c = self.creatures[0];
+            c.state = State::Migrating;
+            (c.tx, c.ty) = (gx, gy);
+            self.move_creature(&mut c, 0.7, dt);
+            self.creatures[0] = c;
+            self.time += dt;
+            t += dt;
+            if dist(c.x, c.y, gx, gy) < near {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    pub fn indoor_test(seed: u32, what: &str) {
+        let dt = std::env::var("ISLA_DT").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0 / 30.0);
+        let mut w = World::lab(seed);
+        let nav = w.nav.clone().unwrap();
+        let houses = &nav.ruins.buildings;
+        match what {
+            // every kind into the innermost room it fits of each of 40 buildings, and out again on the far side
+            "move" => {
+                let step = (houses.len() / 40).max(1);
+                for sp in 0..NSP {
+                    let (mut tries, mut ins, mut outs, mut secs) = (0, 0, 0, 0.0);
+                    for b in (0..houses.len()).step_by(step) {
+                        w.wipe(0.3, Weather::Mild);
+                        let sh = SPECIES[sp].base_radius * SHOULDER * 1.05;
+                        let rooms: Vec<usize> = (0..houses[b].rooms.len()).filter(|&r| nav.fits[b][r] >= sh && houses[b].rooms[r].kind != crate::ruins::Use::Basin).collect();
+                        let Some(&r) = rooms.last() else { continue };
+                        let Some((x, y)) = w.outside(b, b as f32, 70.0, sh) else { continue };
+                        let m = houses[b].rooms[r].mid();
+                        let (gx, gy) = houses[b].to_world(m.0, m.1);
+                        w.put(sp, x, y);
+                        tries += 1;
+                        let limit = 4000.0 / SPECIES[sp].max_speed + 30.0;
+                        if let Some(t) = w.walk(gx, gy, 16.0, limit, dt) {
+                            ins += 1;
+                            secs += t;
+                            if let Some((x, y)) = w.outside(b, b as f32 + 3.1, 70.0, sh) {
+                                let ok = w.walk(x, y, 25.0, limit, dt).is_some();
+                                outs += ok as u32;
+                                if !ok { println!("stuck-out {} {} {} at {:.0},{:.0} for {:.0},{:.0}", SPECIES[sp].name, houses[b].kind.name(), b, w.creatures[0].x, w.creatures[0].y, x, y); }
+                            }
+                        } else {
+                            println!("stuck-in {} {} {} at {:.0},{:.0} for {:.0},{:.0}", SPECIES[sp].name, houses[b].kind.name(), b, w.creatures[0].x, w.creatures[0].y, gx, gy);
+                        }
+                    }
+                    println!("move {:<18} tried {:3} in {:3} out {:3} mean {:.0}s", SPECIES[sp].name, tries, ins, outs, secs / ins.max(1) as f32);
+                }
+            }
+            // a herd sent through a building's rooms, all at once: how many are in by the time limit, and out again
+            "herd" => {
+                for sp in [DRYO, PSIT, PROTO, STRU, VELO, PARA] {
+                    let n = 8;
+                    let (mut all, mut ins, mut outs, mut last) = (0, 0, 0, 0.0f32);
+                    let sh = SPECIES[sp].base_radius * SHOULDER * 1.05;
+                    let fit: Vec<(usize, usize)> = (0..houses.len()).filter_map(|b| (0..houses[b].rooms.len()).filter(|&r| nav.fits[b][r] >= sh && houses[b].rooms[r].w() * houses[b].rooms[r].h() > 60.0 * sh * sh).last().map(|r| (b, r))).collect();
+                    for &(b, r) in fit.iter().step_by((fit.len() / 10).max(1)) {
+                        w.wipe(0.3, Weather::Mild);
+                        let Some((x, y)) = w.outside(b, b as f32, 90.0, sh) else { continue };
+                        for k in 0..n {
+                            let (a, d) = (k as f32 * 2.4, 10.0 * (k as f32).sqrt());
+                            w.put(sp, x + a.cos() * d, y + a.sin() * d);
+                            w.creatures.last_mut().unwrap().group = Some(1);
+                        }
+                        let m = houses[b].rooms[r].mid();
+                        let inner = houses[b].to_world(m.0, m.1);
+                        let away = w.outside(b, b as f32 + 3.1, 110.0, sh).unwrap_or((x, y));
+                        all += n;
+                        for (leg, goal) in [(0, inner), (1, away)] {
+                            let mut done = vec![false; n];
+                            let mut t = 0.0;
+                            while t < 60.0 && done.iter().any(|d| !d) {
+                                for i in 0..n {
+                                    let mut c = w.creatures[i];
+                                    c.state = State::Migrating;
+                                    let q = (goal.0 + (i as f32 * 2.4).cos() * 14.0, goal.1 + (i as f32 * 2.4).sin() * 14.0);
+                                    (c.tx, c.ty) = q;
+                                    w.move_creature(&mut c, 0.7, dt);
+                                    done[i] |= if leg == 0 { nav.room_at(c.x, c.y) == Some((b, r)) } else { nav.room_at(c.x, c.y).map(|k| k.0) != Some(b) && dist(c.x, c.y, q.0, q.1) < 60.0 };
+                                    w.creatures[i] = c;
+                                }
+                                w.time += dt;
+                                t += dt;
+                                w.rebuild_index();
+                            }
+                            let k = done.iter().filter(|d| **d).count();
+                            if leg == 0 { ins += k; last = last.max(t); } else { outs += k; }
+                        }
+                    }
+                    println!("herd {:<18} sent {} in {} out {} slowest herd in {:.0}s", SPECIES[sp].name, all, ins, outs, last);
+                }
+            }
+            // a hunter comes upon prey 60-160 from a building with a room it can't follow it into
+            "chase" => {
+                // (ISLA_GAP: how far off the hunter starts)
+                let gap = std::env::var("ISLA_GAP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(280.0);
+                for (h, n, p) in [(TREX, 1, DRYO), (TREX, 1, PARA), (CARN, 1, DRYO), (CARN, 1, PROTO), (UTAH, 1, PROTO), (UTAH, 1, STRU), (DEINO, 3, DRYO), (VELO, 3, PSIT)] {
+                    let mut tally = [[0u32; 3]; 2];
+                    for near in [0, 1] {
+                        let sh = SPECIES[p].base_radius * SHOULDER * 1.05;
+                        let hs = SPECIES[h].base_radius * SHOULDER * 0.86;
+                        let fit: Vec<usize> = (0..houses.len()).filter(|&b| nav.fits[b].iter().any(|&f| f >= sh && f < hs || (hs <= sh && f >= sh))).collect();
+                        for k in 0..if fit.is_empty() { 0 } else { 30 } {
+                            w.wipe(0.35, Weather::Mild);
+                            let b = fit[(k * 7) % fit.len()];
+                            // (the same distance apart, by the building or far out of sight of any)
+                            let Some((mut x, mut y)) = w.outside(b, k as f32 * 1.7, 60.0 + (k % 6) as f32 * 20.0, sh) else { continue };
+                            if near == 0 {
+                                for j in 0..400 {
+                                    let a = j as f32 * 2.4;
+                                    let (u, v) = (x + a.cos() * (900.0 + j as f32 * 6.0), y + a.sin() * (900.0 + j as f32 * 6.0));
+                                    if nav.far_from_all(u, v) && w.terrain.is_land(u, v) && w.terrain.biome_at(u, v) == Biome::Plains && w.terrain.water_at(u, v) == Water::None { (x, y) = (u, v); break; }
+                                }
+                            }
+                            let id = w.put(p, x, y);
+                            let a = (y - houses[b].y).atan2(x - houses[b].x) + (k % 5) as f32 * 0.5 - 1.0;
+                            let (hx, hy) = (x + a.cos() * gap, y + a.sin() * gap);
+                            if n > 1 { w.spawn_group(h, hx, hy, n) } else { w.put(h, hx, hy); }
+                            for c in w.creatures.iter_mut() {
+                                prime(c);
+                                c.hunger = if c.id == id { 95.0 } else { 18.0 };
+                                if c.id != id {
+                                    c.target_id = Some(id);
+                                    (c.last_seen_x, c.last_seen_y) = (x, y);
+                                }
+                            }
+                            w.turn_out();
+                            w.rebuild_index();
+                            let mut t = 0.0;
+                            let mut end = 2;
+                            while t < 90.0 {
+                                w.step(dt.max(0.05));
+                                t += dt.max(0.05);
+                                let Some(v) = w.get(id) else { end = 0; break };
+                                if v.state == State::HoldingOut { end = 1; }
+                            }
+                            tally[near][end] += 1;
+                        }
+                    }
+                    println!("chase {:<14} x{} after {:<16} in the open: caught {:2} of {:2} | by a building: caught {:2} of {:2}, held out indoors {:2}", SPECIES[h].name, n, SPECIES[p].name, tally[0][0], tally[0].iter().sum::<u32>(), tally[1][0], tally[1].iter().sum::<u32>(), tally[1][1]);
+                }
+            }
+            // prey in a room, its hunter 90 from the building and too big for the door: dull, clever, and clever but very hungry
+            "siege" => {
+                for (h, n, p) in [(TREX, 1, DRYO), (CARN, 1, PROTO), (UTAH, 1, PROTO), (UTAH, 3, STRU), (VELO, 3, PSIT)] {
+                    for (tag, int, hunger) in [("dull", 2.0, 45.0), ("clever", 9.0, 45.0), ("very hungry", 9.0, 20.0)] {
+                        let sh = SPECIES[p].base_radius * SHOULDER * 1.05;
+                        let hs = SPECIES[h].base_radius * SHOULDER * 0.86;
+                        let fit: Vec<(usize, usize)> = (0..houses.len()).filter_map(|b| (0..houses[b].rooms.len()).find(|&r| nav.fits[b][r] >= sh && nav.fits[b][r] < hs && houses[b].rooms[r].kind != crate::ruins::Use::Basin).map(|r| (b, r))).collect();
+                        let (mut all, mut caught, mut out, mut stay, mut round, mut moved) = (0, 0, 0, 0.0, 0.0, 0.0f32);
+                        let before = w.probe.sieges;
+                        for k in 0..if fit.is_empty() { 0 } else { 24 } {
+                            w.wipe(0.35, Weather::Mild);
+                            let (b, r) = fit[(k * 7) % fit.len()];
+                            let Some((hx, hy)) = w.outside(b, k as f32 * 1.7, 90.0, hs) else { continue };
+                            let m = houses[b].rooms[r].mid();
+                            let (x, y) = houses[b].to_world(m.0, m.1);
+                            let id = w.put(p, x, y);
+                            if n > 1 { w.spawn_group(h, hx, hy, n) } else { w.put(h, hx, hy); }
+                            for c in w.creatures.iter_mut() {
+                                prime(c);
+                                c.hunger = if c.id == id { 95.0 } else { hunger };
+                                if c.id != id {
+                                    c.stats[INT] = int;
+                                    c.target_id = Some(id);
+                                    (c.last_seen_x, c.last_seen_y) = (x, y);
+                                } else {
+                                    c.hide_t = 20.0;
+                                    c.hole = (x, y);
+                                }
+                            }
+                            w.turn_out();
+                            w.rebuild_index();
+                            let (mut t, mut left, mut last) = (0.0, false, None::<f32>);
+                            all += 1;
+                            while t < 150.0 {
+                                w.step(dt.max(0.05));
+                                t += dt.max(0.05);
+                                let Some(v) = w.get(id) else { caught += 1; break };
+                                left |= !w.indoors(v.x, v.y);
+                                if let Some(c) = w.creatures.iter().find(|c| c.sp == h) {
+                                    if c.siege.left > 0.0 {
+                                        stay += dt.max(0.05);
+                                        moved += c.speed_now * dt.max(0.05);
+                                        let a = (c.y - houses[b].y).atan2(c.x - houses[b].x);
+                                        if let Some(l) = last { let d = (a - l + 9.42478).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; round += d.abs(); }
+                                        last = Some(a);
+                                    }
+                                }
+                            }
+                            out += left as u32;
+                        }
+                        let s = w.probe.sieges;
+                        let d: Vec<u32> = (0..5).map(|i| s[i] - before[i]).collect();
+                        let a = all.max(1) as f32;
+                        println!("siege {:<18} x{} {:<16} {:<12} of {:2}: roared {:2} hid {:2} left hungry {:2} | came out in sight {:2} | stayed {:3.0}s, walked {:4.0}, {:.1} times round | prey left {:2}, caught {:2}", SPECIES[h].name, n, SPECIES[p].name, tag, all, d[0], d[1], d[2], d[3] + d[4], stay / a, moved / a, round / a / std::f32::consts::TAU, out, caught);
+                    }
+                }
+            }
+            // where animals starting 40-260 from a building sleep, or wait out the rain
+            "night" | "rain" => {
+                for wet in [false, true] {
+                    let mut sum = [0u32; 3];
+                    let mut row = String::new();
+                    for sp in (0..NSP).filter(|&s| !aquatic(s)) {
+                        let mut got = [0u32; 3];
+                        for k in 0..6 {
+                            w.wipe(if what == "night" { 0.64 } else { 0.2 }, if wet { Weather::Monsoon } else { Weather::Mild });
+                            let fit: Vec<usize> = (0..houses.len()).filter(|&b| nav.fits[b].iter().any(|&f| f >= SPECIES[sp].base_radius * SHOULDER)).collect();
+                            if fit.is_empty() { continue }
+                            let b = fit[(k * 11 + sp) % fit.len()];
+                            let Some((x, y)) = w.outside(b, k as f32, 40.0 + k as f32 * 40.0, 10.0) else { continue };
+                            w.put(sp, x, y);
+                            let mut t = 0.0;
+                            let (mut seen, mut inside) = (false, false);
+                            while t < if what == "night" { 500.0 } else { 60.0 } && !seen {
+                                w.step(0.1);
+                                t += 0.1;
+                                let Some(c) = w.creatures.first() else { break };
+                                seen = if what == "night" { c.state == State::Sleeping } else { t > 58.0 };
+                                inside = w.indoors(c.x, c.y);
+                            }
+                            got[0] += 1;
+                            got[1] += seen as u32;
+                            got[2] += (seen && inside) as u32;
+                        }
+                        for i in 0..3 { sum[i] += got[i]; }
+                        row += &format!(" {} {}/{}", &SPECIES[sp].name[..4], got[2], got[1]);
+                    }
+                    println!("{} {}: indoors {} of {} ({} put out):{}", what, if wet { "wet" } else { "dry" }, sum[2], sum[1], sum[0], row);
+                }
+            }
+            // a hungry hunter of small game, put 600 from a stocked den indoors where it has made 0 or 5 catches
+            "vermin" => {
+                for uses in [0u8, 5] {
+                    let (mut back, mut all) = (0, 0);
+                    for sp in [VELO] {
+                        let sh = SPECIES[sp].base_radius * SHOULDER * 1.05;
+                        let dens: Vec<usize> = (0..w.colonies.len()).filter(|&i| w.indoors(w.colonies[i].x, w.colonies[i].y) && nav.width_to(w.colonies[i].x, w.colonies[i].y) >= sh).collect();
+                        for k in 0..20.min(dens.len()) {
+                            w.wipe(if sp == VELO { 0.78 } else { 0.4 }, Weather::Mild);
+                            let i = dens[k * dens.len() / 20.min(dens.len())];
+                            w.colonies[i].count = w.colonies[i].cap * 0.7;
+                            w.colonies[i].rest_t = 0.0;
+                            let (dx, dy) = (w.colonies[i].x, w.colonies[i].y);
+                            let Some((b, _)) = nav.room_at(dx, dy) else { continue };
+                            let Some((x, y)) = w.outside(b, k as f32, 600.0, 10.0) else { continue };
+                            w.put(sp, x, y);
+                            let c = &mut w.creatures[0];
+                            c.hunger = 45.0;
+                            c.spots[0] = Spot { x: dx, y: dy, kind: VERMIN, uses };
+                            let mut t = 0.0;
+                            let mut there = false;
+                            while t < 90.0 && !there && !w.creatures.is_empty() {
+                                w.step(0.1);
+                                t += 0.1;
+                                there = w.creatures.first().map_or(false, |c| dist(c.x, c.y, dx, dy) < 110.0);
+                            }
+                            all += 1;
+                            back += there as u32;
+                        }
+                    }
+                    println!("vermin den after {} catches: went there {} of {}", uses, back, all);
+                }
+            }
+            // the pull of a favourite bed: moved 900 away after 0 or 4 good nights in a room, does it go back?
+            _ => {
+                for nights in [0u8, 4] {
+                    let (mut back, mut all) = (0, 0);
+                    for sp in [DRYO, OVI, TROO, PROTO, PACH, CARN] {
+                        for k in 0..8 {
+                            w.wipe(0.64, Weather::Mild);
+                            let sh = SPECIES[sp].base_radius * SHOULDER * 1.05;
+                            let fit: Vec<(usize, usize)> = (0..houses.len()).flat_map(|b| (0..houses[b].rooms.len()).map(move |r| (b, r))).filter(|&(b, r)| nav.fits[b][r] >= sh).collect();
+                            let (b, r) = fit[(k * 37 + sp) % fit.len()];
+                            let m = houses[b].rooms[r].mid();
+                            let den = houses[b].to_world(m.0, m.1);
+                            let Some((x, y)) = w.outside(b, k as f32, 700.0, 10.0) else { continue };
+                            w.put(sp, x, y);
+                            let c = &mut w.creatures[0];
+                            (c.den, c.den_n) = (den, nights);
+                            if matches!(sleep::habit(sp), sleep::Habit::Night) { w.time += DAY_SECONDS * 0.4; }
+                            let mut t = 0.0;
+                            while t < 700.0 && w.creatures.first().map_or(false, |c| c.state != State::Sleeping) {
+                                w.step(0.1);
+                                t += 0.1;
+                            }
+                            let Some(c) = w.creatures.first() else { continue };
+                            all += 1;
+                            back += (nav.room_at(c.x, c.y).map(|q| q.0) == Some(b)) as u32;
+                        }
+                    }
+                    println!("den after {} good nights: back in the same building {} of {}", nights, back, all);
+                }
+            }
+        }
+        println!("ways planned {}", w.routes.plans);
+    }
+}
+
+/// Grown, whole, fed and rested, with no thought of breeding.
+fn prime(c: &mut Creature) {
+    let def = c.def();
+    c.age = def.growth_s() + (def.lifespan_s() - def.growth_s()) * 0.3;
+    c.health = c.max_health();
+    c.breed_cd = 1e6;
+    c.sleep_need = c.sleep_need.min(if c.is_carn() { 40.0 } else { 60.0 });
+    c.hunger = 95.0;
+    c.thirst = 95.0;
+}

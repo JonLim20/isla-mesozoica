@@ -17,6 +17,10 @@ pub mod temper;
 use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
 #[path = "sleep.rs"]
 pub mod sleep;
+#[path = "indoors.rs"]
+pub mod indoors;
+#[path = "indoors_test.rs"]
+mod indoors_test;
 
 pub const DT: f32 = 0.25; // original fast-forward step
 /// A day of the island's clock (Jon, 22 Dec 2026): 20 minutes of daylight and 10 of night (it was 45 s).
@@ -368,6 +372,12 @@ pub enum State {
     Ambushing,
     /// (wave 1) Working a small-game colony: creeping up, then pouncing on what bursts out.
     HuntingSmallGame,
+    /// In a room its hunter is too big to get into, waiting for it to go (indoors.rs).
+    HoldingOut,
+    /// Under a roof, or on its way to one, until the rain stops.
+    Sheltering,
+    /// Its quarry is in a room it can't get into: it roars and circles the place (indoors.rs).
+    Besieging,
 }
 
 impl State {
@@ -409,6 +419,9 @@ impl State {
             State::Vendetta => "Fighting to the death",
             State::Ambushing => "Making for an ambush by water",
             State::HuntingSmallGame => "Hunting small game",
+            State::HoldingOut => "Safe where its hunter can't follow",
+            State::Sheltering => "Sheltering from the rain",
+            State::Besieging => "Roaring at prey it can't reach",
         }
     }
 }
@@ -570,6 +583,33 @@ pub struct Creature {
     pub curio_look: f32,
     #[serde(skip)]
     pub curio_cd: f32,
+    // ---- (Jon, 23 Dec 2026) buildings: see indoors.rs
+    /// Its favourite place to sleep, and how firmly it is attached to it (saved after the island, not here).
+    #[serde(skip)]
+    pub den: (f32, f32),
+    #[serde(skip)]
+    pub den_n: u8,
+    /// The place indoors it is running to (negative: none), and how long before it thinks again.
+    #[serde(skip)]
+    pub hole: (f32, f32),
+    #[serde(skip)]
+    pub hole_t: f32,
+    /// Wedged against boulders or walls: the way it goes to get free, and for how much longer.
+    #[serde(skip)]
+    pub side: f32,
+    #[serde(skip)]
+    pub side_t: f32,
+    /// Outside the room its quarry has got into (see `besiege`).
+    #[serde(skip)]
+    pub siege: crate::indoors::Siege,
+    /// How much longer it stays put after its hunter has gone.
+    #[serde(skip)]
+    pub hide_t: f32,
+    /// Where it is sheltering from the rain (negative: nowhere), and its patience with getting there.
+    #[serde(skip)]
+    pub dry: (f32, f32),
+    #[serde(skip)]
+    pub dry_t: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -647,7 +687,7 @@ pub struct BloodDrop {
 }
 pub const BLOOD_LIFE: f32 = 90.0;
 
-/// A remembered place. kind: 0 meadow, 1 water, 2 fishing spot, 3 hunting ground, 4 place of danger.
+/// A remembered place. kind: 0 meadow, 1 water, 2 fishing spot, 3 hunting ground, 4 place of danger, 5 small game.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Spot {
     pub x: f32,
@@ -656,7 +696,9 @@ pub struct Spot {
     pub uses: u8,
 }
 
-pub const SPOT_NAMES: [&str; 5] = ["meadow", "watering place", "fishing spot", "hunting ground", "place of danger"];
+pub const SPOT_NAMES: [&str; 6] = ["meadow", "watering place", "fishing spot", "hunting ground", "place of danger", "small-game spot"];
+/// A place where it has caught small game (23 Dec 2026).
+pub const VERMIN: u8 = 5;
 /// A place where a plant-eater was attacked, or saw another animal attacked (round 27).
 pub const DANGER: u8 = 4;
 /// How far round a place of danger a plant-eater keeps away from when choosing where to eat: 400, plus
@@ -729,8 +771,10 @@ pub fn remember(c: &mut Creature, x: f32, y: f32, kind: u8) {
     if kind == 0 && in_danger(c, x, y) {
         return;
     }
+    // (one den is one place: two buildings close together are remembered apart)
+    let same = if kind == VERMIN { 120.0 } else { 350.0 };
     for s in c.spots.iter_mut() {
-        if s.uses > 0 && s.kind == kind && dist(s.x, s.y, x, y) < 350.0 {
+        if s.uses > 0 && s.kind == kind && dist(s.x, s.y, x, y) < same {
             s.uses = s.uses.saturating_add(1).min(30);
             s.x = s.x * 0.8 + x * 0.2;
             s.y = s.y * 0.8 + y * 0.2;
@@ -1629,6 +1673,9 @@ pub struct Seen {
     pub berth: f32,
     pub fear: f32,
     pub hunting: bool,
+    /// How broad it is across the shoulders (0: a giant, not a hunter), and how fast it runs.
+    pub girth: f32,
+    pub pace: f32,
 }
 
 impl Seen {
@@ -1691,6 +1738,15 @@ pub struct Probe {
     pub sprang_clear: [u32; NSP],
     /// Per species: times it bedded down, in cover, and on raised ground.
     pub beds: [(u32, u32, u32); NSP],
+    /// Buildings: beds made indoors, runs for a room the hunter can't get into, times that held it off, and trips
+    /// back to a remembered small-game spot.
+    pub beds_in: [u32; NSP],
+    pub bolted: [u32; NSP],
+    pub held_out: [u32; NSP],
+    /// Hunters shut out of a room: roared and circled, hid and waited, left too hungry to wait; and quarry seen coming out
+    /// by a roaring and by a waiting one.
+    pub sieges: [u32; 5],
+    pub vermin_trips: u32,
     /// Kills by the hour of the clock; by species caught, bites that landed on a sleeper and kills at night.
     pub kills_hour: [u32; 24],
     pub struck_asleep: [u32; NSP],
@@ -1880,6 +1936,12 @@ pub struct World {
     pub colonies: Vec<crate::smallgame::Colony>,
     #[serde(skip)]
     pub runners: Vec<crate::smallgame::Runner>,
+    /// (Jon, 23 Dec 2026) The abandoned settlements, as the animals find their way about them (see indoors.rs; the
+    /// layout is saved after the island), and the ways they are following.
+    #[serde(skip)]
+    pub nav: Option<std::sync::Arc<indoors::Nav>>,
+    #[serde(skip)]
+    pub routes: indoors::Routes,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -1987,14 +2049,23 @@ impl World {
             recol_log: Vec::new(),
             colonies: Vec::new(),
             runners: Vec::new(),
+            nav: None,
+            routes: Default::default(),
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
             w.water_grid.insert(i as u32, wp.x, wp.y);
         }
         w.populate_flora();
+        w.settle();
         w.populate_colonies();
+        w.indoor_dens();
         w.populate_fauna();
+        w.turn_out();
+        // PREVIEW: ISLA_ANIMALS=<n> sets out the starting animals n times over (for trials of bigger islands)
+        for _ in 1..std::env::var("ISLA_ANIMALS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1) {
+            w.populate_fauna();
+        }
         let n = w.creatures.len();
         w.push_log(format!("The island wakes: {} dinosaurs roam Isla Mesozoica.", n), (230, 220, 170));
         w
@@ -2481,6 +2552,16 @@ impl World {
             curio_t: 0.0,
             curio_look: 0.0,
             curio_cd: 0.0,
+            den: (x, y),
+            den_n: 0,
+            hole: (-1.0, -1.0),
+            hole_t: 0.0,
+            side: 0.0,
+            side_t: 0.0,
+            siege: Default::default(),
+            hide_t: 0.0,
+            dry: (-1.0, -1.0),
+            dry_t: 0.0,
             fatigue,
             sleep_t: 0.0,
             rest_t: 0.0,
@@ -2789,7 +2870,7 @@ impl World {
         let pool = if permanent_only {
             None
         } else {
-            self.pools.iter().filter_map(|p| p.drink_point(x, y)).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
+            self.pools.iter().filter_map(|p| p.drink_point(x, y)).filter(|w| self.can_drink_at(w.0, w.1)).chain(self.town_water(x, y, |x, y| self.can_drink_at(x, y))).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
         };
         let found = self.nearest_mapped_water(x, y, permanent_only);
         match (found, pool) {
@@ -2802,7 +2883,7 @@ impl World {
     /// pond.
     pub fn drinkable_at(&self, x: f32, y: f32) -> bool {
         let w = self.terrain.water_at(x, y);
-        (w != Water::None && (w != Water::Seasonal || self.ponds_active())) || self.pools.iter().any(|p| p.contains(x, y))
+        (w != Water::None && (w != Water::Seasonal || self.ponds_active())) || self.pools.iter().any(|p| p.contains(x, y)) || self.in_town_water(x, y)
     }
 
     /// How much species `sp` likes the place (x, y): its habitat from the literature (species::habitat),
@@ -2830,7 +2911,7 @@ impl World {
                     continue;
                 }
                 let d = dist(x, y, wp.x, wp.y);
-                if d <= r && best.map_or(true, |b| d < b.2) {
+                if d <= r && best.map_or(true, |b| d < b.2) && self.can_drink_at(wp.x, wp.y) {
                     best = Some((wp.x, wp.y, d));
                 }
             }
@@ -2861,7 +2942,7 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, wp.x, wp.y);
-            if d <= reach && !shuns(c, wp.x, wp.y) && best.map_or(true, |b| d < b.2) {
+            if d <= reach && !shuns(c, wp.x, wp.y) && best.map_or(true, |b| d < b.2) && self.can_drink_at(wp.x, wp.y) {
                 best = Some((wp.x, wp.y, d));
             }
         }
@@ -2870,6 +2951,11 @@ impl World {
                 if d <= reach && !shuns(c, x, y) && best.map_or(true, |b| d < b.2) {
                     best = Some((x, y, d));
                 }
+            }
+        }
+        if let Some(t) = self.town_water(c.x, c.y, |x, y| !shuns(c, x, y)) {
+            if t.2 <= reach && best.map_or(true, |b| t.2 < b.2) {
+                best = Some(t);
             }
         }
         best.or(Some(near))
@@ -2912,6 +2998,9 @@ impl World {
     /// above the undergrowth, though trees and boulders still hide them.
     pub fn view_blocked(&self, ax: f32, ay: f32, bx: f32, by: f32, target_r: f32) -> bool {
         let d = dist(ax, ay, bx, by);
+        if self.wall_between(ax, ay, bx, by) {
+            return true;
+        }
         if d < 70.0 {
             return false;
         }
@@ -3733,7 +3822,10 @@ impl World {
             for k in 0..n.eggs {
                 let s = 0.86 + self.rng.f() * 0.14;
                 let male = self.rng.chance(0.5);
-                let mut c = self.new_creature(n.sp, n.x + k as f32 * 6.0, n.y, s, male, true);
+                // (side by side, but not through the wall of the room the nest is in)
+                let x = n.x + k as f32 * 6.0;
+                let x = if self.wall_between(n.x, n.y, x + 6.0, n.y) { n.x + k as f32 * 0.5 } else { x };
+                let mut c = self.new_creature(n.sp, x, n.y, s, male, true);
                 c.stats = inherit_stats(&mut self.rng, &n.m_stats, &n.f_stats);
                 c.temper = inherit_temper(c.id, n.x, n.y, &n.m_temper, &n.f_temper);
                 c.look = Look::inherit(&mut self.rng, &n.m_look, &n.f_look);
@@ -4573,6 +4665,7 @@ impl World {
         c.pause_cd = (c.pause_cd - dt).max(0.0);
         c.curio_t = (c.curio_t - dt).max(0.0);
         c.curio_cd = (c.curio_cd - dt).max(0.0);
+        c.hole_t = (c.hole_t - dt).max(0.0);
         if c.lure != Lure::None && dist(c.x, c.y, c.curio.0, c.curio.1) <= 70.0 + c.radius() {
             c.curio_look = (c.curio_look - dt).max(0.0);
         }
@@ -4732,7 +4825,12 @@ impl World {
                     }
                 }
             }
-            if let Some((tx, ty, _, pid)) = danger.filter(|_| !frozen) {
+            // out of its hunter's reach indoors it needn't run (indoors.rs)
+            if !frozen && !decided && (danger.is_some() || wary.is_some()) && self.hold_out(&mut c, true, dt, &mut frac) {
+                c.sleep_t = 0.0;
+                c.rest_t = 0.0;
+                decided = true;
+            } else if let Some((tx, ty, _, pid)) = danger.filter(|_| !frozen) {
                 // danger wakes sleepers and ends a rest (original L1786-1788)
                 self.startled(&mut c);
                 c.pause_t = 0.0;
@@ -4775,7 +4873,7 @@ impl World {
                         c.ty = p.y;
                         frac = 0.9;
                         let dd = dist(c.x, c.y, p.x, p.y);
-                        if dd < radius + p.radius() + 10.0 && c.attack_cd <= 0.0 {
+                        if dd < radius + p.radius() + 10.0 && !self.wall_between(c.x, c.y, p.x, p.y) && c.attack_cd <= 0.0 {
                             c.attack_cd = 1.5;
                             c.lunge_t = 0.35;
                             c.heading = (p.y - c.y).atan2(p.x - c.x);
@@ -4834,8 +4932,11 @@ impl World {
                         c.fx = tx;
                         c.fy = ty;
                         c.flee_t = 4.0;
-                        let (mut px, mut py) = self.flee_point(&c);
-                        if c.sp == PSIT {
+                        let hole = self.bolt_hole(&mut c);
+                        let (mut px, mut py) = hole.unwrap_or_else(|| self.flee_point(&c));
+                        if hole.is_some() {
+                            // (it runs for a doorway: indoors.rs)
+                        } else if c.sp == PSIT {
                             // a flushed troop scatters: each bolts off at its own angle (up to 75 degrees
                             // either side of straight away), so a hunter can't follow them all
                             let k = ((c.id.wrapping_mul(2_654_435_761) >> 8) % 1000) as f32 / 1000.0 - 0.5;
@@ -4885,7 +4986,7 @@ impl World {
                                 && ((matches!(p.state, State::Hunting | State::Duelling) && (p.target_id == Some(c.id) || p.committed_to == Some(c.id)))
                                     || (p.state == State::Vendetta && p.irate_at == Some(c.id))
                                     || dd < radius + p.radius() + 14.0);
-                            if dd < lunge_reach && attacking {
+                            if dd < lunge_reach && attacking && !self.wall_between(c.x, c.y, p.x, p.y) {
                                 // the lunge: a short rush at it, and a blow when in contact
                                 c.tx = p.x;
                                 c.ty = p.y;
@@ -4965,10 +5066,13 @@ impl World {
                     }
                 }
                 decided = true;
+            } else if c.flee_t > 0.0 && c.state == State::Fleeing && self.made_it(&mut c) && self.hold_out(&mut c, false, dt, &mut frac) {
+                decided = true;
             } else if c.flee_t > 0.0 && c.state == State::Fleeing {
                 if dist(c.x, c.y, c.tx, c.ty) < 60.0 || c.wander_t <= 0.0 {
-                    let (mut px, mut py) = self.flee_point(&c);
-                    if let Some(gi) = group {
+                    let hole = self.bolt_hole(&mut c);
+                    let (mut px, mut py) = hole.unwrap_or_else(|| self.flee_point(&c));
+                    if let Some(gi) = group.filter(|_| hole.is_none()) {
                         (px, py) = self.herd_flight(&c, gi, px, py);
                     }
                     c.tx = px;
@@ -4998,6 +5102,14 @@ impl World {
             c.ty = py;
             frac = 0.9;
             decided = true;
+        }
+
+        // ---------------- its hunter has only just gone from the door: it stays where it is a while (indoors.rs)
+        if !decided && c.hide_t > 0.0 {
+            decided = self.hold_out(&mut c, false, dt, &mut frac);
+            if !decided {
+                c.hide_t = 0.0;
+            }
         }
 
         // ---------------- phobias: keep well away from a kind of dinosaur it has learned to fear
@@ -5036,6 +5148,11 @@ impl World {
         // ---------------- sleep (sleep.rs)
         if !decided {
             decided = self.sleep_or_watch(&mut c, dt, &mut frac, group);
+        }
+
+        // ---------------- in out of the rain (indoors.rs)
+        if !decided {
+            decided = self.out_of_the_rain(&mut c, dt, &mut frac, group);
         }
 
         // ---------------- nest guarding
@@ -5172,7 +5289,7 @@ impl World {
                         c.hunt_rest = c.hunt_rest.max(1.0);
                         c.target_id = None;
                     }
-                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -5720,7 +5837,7 @@ impl World {
         let (start_x, start_y, goal_x, goal_y) = (c.x, c.y, c.tx, c.ty);
         // (hunters too, round the giants, unless they are after something: see `giant_to_avoid`)
         let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
-        if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta) {
+        if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut) {
             self.detour_round_predators(&mut c);
         }
         self.move_creature(&mut c, frac, dt);
@@ -5737,7 +5854,7 @@ impl World {
         // resting and sleeping burn less (original activityMult: sleeping 0.25, resting 0.35 vs 0.42+)
         let rest = match c.state {
             State::Sleeping => sleep::SLEEP_BURN,
-            State::Resting | State::Roused | State::LyingInWait | State::GuardingNest | State::Sentry => 0.75,
+            State::Resting | State::Roused | State::Sheltering | State::HoldingOut | State::LyingInWait | State::GuardingNest | State::Sentry => 0.75,
             _ => 1.0,
         };
         // Fatigue is stamina: a walk costs little and a run a lot, a rest wins back 2.4 a second, sleep more
@@ -5747,6 +5864,7 @@ impl World {
         match c.state {
             State::Sleeping => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             State::Resting => c.fatigue = (c.fatigue - 2.4 * dt).max(0.0),
+            State::Sheltering | State::HoldingOut if frac <= 0.0 => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             State::Roused => {}
             // keeping watch wears an animal down a little
             State::GuardingNest | State::Sentry => c.fatigue = (c.fatigue + 0.2 * tire * dt).min(100.0),
@@ -5756,7 +5874,7 @@ impl World {
         let swim = 1.0 + c.depth * 0.6;
         // (everyone grows hungry 15% faster than the original's rates, at the person's request; 30% was
         // tried and starved the island)
-        let hunger_rate = HUNGER_MULT * def.hunger_burn * c.calorie_mult() * rest * (1.0 + 2.0 * def.move_cost_mult * speed_frac * c.effort * swim);
+        let hunger_rate = HUNGER_MULT * def.hunger_burn * c.calorie_mult() * rest * self.chill(&c) * (1.0 + 2.0 * def.move_cost_mult * speed_frac * c.effort * swim);
         // original dryThirstMult (L1606)
         let thirst_w = match self.weather {
             Weather::Dry => 1.24,
@@ -6166,10 +6284,10 @@ impl World {
             let sight = o.vision() * self.vision_mult() * watching;
             if giant {
                 // (room enough not to rile it: its own personal space and a little more)
-                out.push(Seen { x: o.x, y: o.y, berth: o.personal_space().max(o.radius() * 4.0) + c.radius() + 40.0, fear: o.fear(), hunting: false });
+                out.push(Seen { x: o.x, y: o.y, berth: o.personal_space().max(o.radius() * 4.0) + c.radius() + 40.0, fear: o.fear(), hunting: false, girth: 0.0, pace: 0.0 });
                 continue;
             }
-            out.push(Seen { x: o.x + o.vx * lead, y: o.y + o.vy * lead, berth: Seen::berth_for(berth, sight, int), fear: o.fear(), hunting });
+            out.push(Seen { x: o.x + o.vx * lead, y: o.y + o.vy * lead, berth: Seen::berth_for(berth, sight, int), fear: o.fear(), hunting, girth: indoors::shoulder(o), pace: o.def().max_speed * o.speed_mult() * 1.15 });
         }
         out
     }
@@ -6377,7 +6495,7 @@ impl World {
         c.tx = o.x;
         c.ty = o.y;
         *frac = 1.0;
-        if d < c.radius() + o.radius() + 18.0 && c.attack_cd <= 0.0 {
+        if d < c.radius() + o.radius() + 18.0 && c.attack_cd <= 0.0 && !self.wall_between(c.x, c.y, o.x, o.y) {
             c.attack_cd = 1.25;
             c.lunge_t = 0.35;
             c.heading = (o.y - c.y).atan2(o.x - c.x);
@@ -6539,7 +6657,7 @@ impl World {
         c.heading = (o.y - c.y).atan2(o.x - c.x);
         *frac = 1.0;
         let reach = c.radius() + o.radius() + if c.is_carn() { 18.0 } else { 16.0 };
-        if d > reach || c.attack_cd > 0.0 {
+        if d > reach || c.attack_cd > 0.0 || self.wall_between(c.x, c.y, o.x, o.y) {
             return true;
         }
         // a blow: its full bite, butt or club
@@ -7195,7 +7313,7 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, n.x, n.y);
-            if d < smell && best.map_or(true, |b| d < b.1) {
+            if d < smell && best.map_or(true, |b| d < b.1) && self.can_get_to(c, n.x, n.y) {
                 best = Some((ni, d));
             }
         }
@@ -7332,7 +7450,7 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, k.x, k.y);
-            if d < r && k.meat > 1.0 && best.map_or(true, |b| d < b.1) {
+            if d < r && k.meat > 1.0 && best.map_or(true, |b| d < b.1) && self.can_get_to(c, k.x, k.y) {
                 best = Some((i, d));
             }
         }
@@ -7356,7 +7474,7 @@ impl World {
         self.creature_grid.query(c.x, c.y, r, &mut near);
         near.iter().any(|&j| {
             let o = &self.creatures[j as usize];
-            dist(c.x, c.y, o.x, o.y) < r && self.valid_prey(c, o, false)
+            dist(c.x, c.y, o.x, o.y) < r && self.valid_prey(c, o, false) && self.can_get_to(c, o.x, o.y)
         })
     }
 
@@ -7749,7 +7867,8 @@ impl World {
                     continue;
                 }
                 // hills, foliage and rocks hide prey (close up it is smelled and heard anyway)
-                if !self.can_see(c, &o, vision) {
+                // (and one in a room too narrow for the hunter is no use to it)
+                if !self.can_see(c, &o, vision) || !self.can_get_to(c, o.x, o.y) {
                     continue;
                 }
                 let mut opp = self.opportunity(&o);
@@ -8059,6 +8178,7 @@ impl World {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;
             c.search_t = search_budget;
+            c.siege.left = 0.0;
         }
         c.target_id = Some(tid);
         let d = dist(c.x, c.y, prey.x, prey.y);
@@ -8069,7 +8189,11 @@ impl World {
             c.hunt_rest = 6.0;
             return false;
         }
-        if self.can_see(c, &prey, vision * 1.3) {
+        // a quarry gone where the hunter can't squeeze in: it roars and circles, lies in wait, or leaves it
+        if let Some(stays) = self.besiege(c, &prey, vision, group, dt, frac) {
+            return stays;
+        }
+        if self.can_see(c, &prey, vision * 1.3) && self.can_get_to(c, prey.x, prey.y) {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;
             c.search_t = search_budget;
@@ -8267,7 +8391,7 @@ impl World {
         }
         // a pack that has been spotted at close quarters rushes in rather than lying in wait
         let pack_rush = in_pack && !unaware && d < sneak_range;
-        if d <= reach {
+        if d <= reach && !self.wall_between(c.x, c.y, prey.x, prey.y) {
             c.state = State::Hunting;
             c.tx = prey.x + prey.vx * lead;
             c.ty = prey.y + prey.vy * lead;
@@ -8594,6 +8718,8 @@ impl World {
         let mut dy = c.ty - c.y;
         let d = (dx * dx + dy * dy).sqrt();
         let mut want = 0.0;
+        // (how far to the next turn, when it is picking its way round walls)
+        let mut leg = None;
         if d > 4.0 && frac > 0.0 {
             dx /= d;
             dy /= d;
@@ -8697,8 +8823,25 @@ impl World {
                     }
                 }
             }
+            // (one making for a room out of a hunter's reach, or in it, is not turned aside by anything)
+            if c.state == State::HoldingOut || (c.state == State::Fleeing && c.hole_t > 0.0 && (c.tx, c.ty) == c.hole) {
+                (dx, dy) = ((c.tx - c.x) / d, (c.ty - c.y) / d);
+            }
+            // round walls and through doors (indoors.rs)
+            if self.nav.is_some() {
+                if let Some((wx, wy)) = self.way_round(c) {
+                    let l = dist(wx, wy, c.x, c.y);
+                    (dx, dy) = if l > 0.5 { ((wx - c.x) / l, (wy - c.y) / l) } else { (0.0, 0.0) };
+                    leg = Some(l);
+                }
+            }
+            // (working itself free of a corner)
+            if c.side_t > 0.0 {
+                c.side_t -= dt;
+                (dx, dy) = (c.side.cos(), c.side.sin());
+            }
             let look = 60.0 + c.radius();
-            if !self.terrain.is_land(c.x + dx * look, c.y + dy * look) {
+            if leg.is_none() && !self.terrain.is_land(c.x + dx * look, c.y + dy * look) {
                 let base = dy.atan2(dx);
                 'search: for k in 1..8 {
                     for s in [-1.0f32, 1.0] {
@@ -8750,7 +8893,10 @@ impl World {
                 cond *= 0.78; // original bleed slowdown
             }
             let youth = 0.6 + 0.4 * c.growth();
-            want = def.max_speed * c.speed_mult() * frac * slope_factor * cond * youth * self.water_factor(c);
+            want = def.max_speed * c.speed_mult() * frac * slope_factor * cond * youth * self.water_factor(c) * self.paving(c);
+            if leg == Some(0.0) {
+                want = 0.0;
+            }
             if !matches!(c.state, State::Hunting | State::Fleeing) {
                 want = want.min(d * 1.5);
             }
@@ -8773,7 +8919,8 @@ impl World {
             let accel = (3.0 * dt).min(1.0);
             // (close to a still target - food, water, a mate - it simply turns to it: arcing there would
             // carry it round and round)
-            let near_goal = d < 120.0 && !matches!(c.state, State::Fleeing | State::Hunting);
+            // (among walls it picks its way, turning on the spot)
+            let near_goal = leg.is_some() || d < 120.0 && !matches!(c.state, State::Fleeing | State::Hunting);
             let a_want = dy.atan2(dx);
             let a_new = if want_s <= 0.1 {
                 // stopping: it keeps its line as it slows
@@ -8818,7 +8965,7 @@ impl World {
             if od > 0.01 && od < min {
                 let push = (min - od) / min * 30.0 * dt;
                 let (px, py) = (c.x + ox / od * push, c.y + oy / od * push);
-                if self.terrain.is_land(px, py) {
+                if self.terrain.is_land(px, py) && (self.nav.is_none() || self.walls_stop(c, px, py) == (px, py)) {
                     c.x = px;
                     c.y = py;
                 }
@@ -8826,6 +8973,14 @@ impl World {
         }
 
         let (mut nx, mut ny) = (c.x + c.vx * dt, c.y + c.vy * dt);
+        // (it doesn't overrun a doorway it means to turn in at)
+        if let Some(l) = leg {
+            let step = dist(c.x, c.y, nx, ny);
+            if step > l && step > 0.0 {
+                nx = c.x + (nx - c.x) * l / step;
+                ny = c.y + (ny - c.y) * l / step;
+            }
+        }
         // boulders are solid: slide round the edge
         {
             let mut out = Vec::new();
@@ -8837,6 +8992,30 @@ impl World {
                 if od < min && od > 0.01 {
                     nx = rk.x + (nx - rk.x) / od * min;
                     ny = rk.y + (ny - rk.y) / od * min;
+                }
+            }
+        }
+        // walls are solid too, and take the speed that was going into them
+        if self.nav.is_some() && dt > 0.0 {
+            let (sx, sy) = self.walls_stop(c, nx, ny);
+            if (sx, sy) != (nx, ny) {
+                (c.vx, c.vy) = ((sx - c.x) / dt, (sy - c.y) / dt);
+                (nx, ny) = (sx, sy);
+            }
+        }
+        // Wedged between boulders, a boulder and a wall, or at the head of an inlet: it sets off for a moment in a direction that is free.
+        if want * dt > 0.05 && c.side_t <= 0.0 && (dist(c.x, c.y, nx, ny) < want * dt * 0.05 || !self.terrain.is_land(nx, ny)) {
+            let mut out = Vec::new();
+            self.rock_grid.query(c.x, c.y, 90.0, &mut out);
+            let a0 = dy.atan2(dx) + if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+            for k in 0..8 {
+                let a = a0 + k as f32 * 2.4;
+                let (px, py) = (c.x + a.cos() * 8.0, c.y + a.sin() * 8.0);
+                let clear = out.iter().all(|&i| { let q = self.rocks[i as usize]; dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
+                if clear && self.terrain.is_land(px, py) && (self.nav.is_none() || dist(self.walls_stop(c, px, py).0, self.walls_stop(c, px, py).1, px, py) < 3.0) {
+                    c.side = a;
+                    c.side_t = self.rng.range(0.8, 4.0);
+                    break;
                 }
             }
         }
