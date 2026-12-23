@@ -304,6 +304,21 @@ impl Nav {
                     s.clear[i] = 0;
                 }
             }
+            // (2 less than half the gap: nothing walks through a door by the skin of its teeth)
+            for &i in &members {
+                let b = &ruins.buildings[i];
+                for o in b.openings.iter().filter(|o| o.open || o.breach) {
+                    let (hx, hy) = if o.vertical { (WALL + 3.0, o.width * 0.5) } else { (o.width * 0.5, WALL + 3.0) };
+                    let (cx, cy) = b.to_world(o.x, o.y);
+                    let m = hx + hy;
+                    for i in near(&s, cx - m, cy - m, cx + m, cy + m) {
+                        let (u, v) = b.to_local(s.centre(i).0, s.centre(i).1);
+                        if (u - o.x).abs() < hx && (v - o.y).abs() < hy {
+                            s.clear[i] = s.clear[i].min(((o.width * 0.5 - 2.0) * 4.0).clamp(0.0, 255.0) as u8);
+                        }
+                    }
+                }
+            }
             s.reach = s.ways_in();
             sites.push(s);
             for j in (bx[1] / PATCH) as usize..(bx[3] / PATCH) as usize {
@@ -331,12 +346,18 @@ impl Nav {
         }
         let mut nav = Nav { ruins, walls, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
         nav.fits = nav.ruins.buildings.iter().map(|b| widest(b, &nav, None)).collect();
-        // (and no more than the lie of the walls and the ground outside allow)
+        // (more exactly, going by the ground plan that ways are planned on)
         for (b, fits) in nav.ruins.buildings.iter().zip(&mut nav.fits) {
             for (q, f) in b.rooms.iter().zip(fits) {
                 let (x, y) = b.to_world(q.mid().0, q.mid().1);
                 if let Some(s) = nav.sites.iter().find(|s| s.holds(x, y)) {
-                    *f = f.min(s.reach_at(x, y));
+                    // (anywhere in the room: there may be a boulder in the middle)
+                    let (n, m) = ((q.w() / 6.0) as usize, (q.h() / 6.0) as usize);
+                    let best = (1..n.max(2)).flat_map(|i| (1..m.max(2)).map(move |j| (i, j))).map(|(i, j)| {
+                        let (x, y) = b.to_world(q.x0 + q.w() * i as f32 / n.max(2) as f32, q.y0 + q.h() * j as f32 / m.max(2) as f32);
+                        s.reach_at(x, y)
+                    });
+                    *f = best.fold(0.0, f32::max);
                 }
             }
         }
@@ -529,6 +550,7 @@ impl Nav {
         let (mut best, mut best_d) = (start, far(start));
         let start_d = best_d;
         let goal_room = self.room_at(gx, gy);
+        let inside = s.holds(gx, gy);
         let (mut looked, mut clear_run, mut partway) = (0, false, false);
         while let Some((_, i, g)) = heap.pop() {
             let i = i as usize;
@@ -547,6 +569,11 @@ impl Nav {
             // (far enough to be going on with: it will look again on the way; but not in some other building, which may
             // be a dead end)
             if !whole && g > 380.0 && d < start_d - 200.0 && self.room_at(s.centre(i).0, s.centre(i).1).map_or(true, |r| goal_room.map_or(false, |q| q.0 == r.0)) {
+                (best, partway) = (i, true);
+                break;
+            }
+            // (out of the built-up area, bound for somewhere beyond it)
+            if !inside && s.clear[i] as f32 * 0.25 >= sh && (i % s.w == 0 || i < s.w || i % s.w == s.w - 1 || i / s.w == s.h - 1) {
                 (best, partway) = (i, true);
                 break;
             }
@@ -673,6 +700,11 @@ impl Nav {
         if s.open(c.x, c.y, gx, gy, sh) {
             return None;
         }
+        // (boulders and water in the way are for its ordinary steering: only walls need a way worked out)
+        let (ux, uy) = { let d = dist(c.x, c.y, gx, gy).max(0.01); ((gx - c.x) / d * sh, (gy - c.y) / d * sh) };
+        if [-1.0, 0.0, 1.0].iter().all(|k| !s.wall_across(c.x - uy * k, c.y + ux * k, gx - uy * k, gy + ux * k)) {
+            return None;
+        }
         let far = dist(c.x, c.y, gx, gy);
         if let Some(mut r) = rt.held.remove(&c.id) {
             // (it keeps to the way it chose, or it would dither between two doors; one that led nowhere it soon gives up)
@@ -687,6 +719,9 @@ impl Nav {
         }
         let (tx, ty) = if s.holds(gx, gy) { self.standing(s, c.x, c.y, gx, gy, sh) } else { (gx, gy) };
         let (pts, _, good) = self.plan_way(rt, s, c.x, c.y, tx, ty, sh, false);
+        if !good && self.room_at(gx, gy).is_none() && self.room_at(c.x, c.y).map_or(true, |(b, r)| self.fits[b][r] < SLIM) {
+            return None;
+        }
         let first = pts.first().copied();
         if rt.held.len() > 3000 {
             rt.held.retain(|_, r| now - r.at < 20.0);
@@ -948,6 +983,10 @@ impl World {
             })
             .filter(|w| ok(w.0, w.1))
             .min_by(|a, b| a.2.total_cmp(&b.2))
+    }
+    /// Whether the broadest animal could get to the water's edge here: not in a room, or shut in between walls.
+    pub(super) fn can_drink_at(&self, x: f32, y: f32) -> bool {
+        self.nav.as_ref().map_or(true, |n| n.way_in(x, y) >= 18.0 && n.room_at(x, y).is_none())
     }
     pub(super) fn in_town_water(&self, x: f32, y: f32) -> bool {
         self.nav.as_ref().map_or(false, |n| n.ruins.pools.iter().any(|p| dist(x, y, p.x, p.y) < p.r))

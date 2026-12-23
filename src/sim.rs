@@ -591,6 +591,11 @@ pub struct Creature {
     pub hole: (f32, f32),
     #[serde(skip)]
     pub hole_t: f32,
+    /// Wedged against boulders or walls: the way it goes to get free, and for how much longer.
+    #[serde(skip)]
+    pub side: f32,
+    #[serde(skip)]
+    pub side_t: f32,
     /// How much longer it stays put after its hunter has gone.
     #[serde(skip)]
     pub hide_t: f32,
@@ -2542,6 +2547,8 @@ impl World {
             den_n: 0,
             hole: (-1.0, -1.0),
             hole_t: 0.0,
+            side: 0.0,
+            side_t: 0.0,
             hide_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
@@ -2853,7 +2860,7 @@ impl World {
         let pool = if permanent_only {
             None
         } else {
-            self.pools.iter().filter_map(|p| p.drink_point(x, y)).chain(self.town_water(x, y, |_, _| true)).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
+            self.pools.iter().filter_map(|p| p.drink_point(x, y)).filter(|w| self.can_drink_at(w.0, w.1)).chain(self.town_water(x, y, |x, y| self.can_drink_at(x, y))).min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
         };
         let found = self.nearest_mapped_water(x, y, permanent_only);
         match (found, pool) {
@@ -2894,7 +2901,7 @@ impl World {
                     continue;
                 }
                 let d = dist(x, y, wp.x, wp.y);
-                if d <= r && best.map_or(true, |b| d < b.2) {
+                if d <= r && best.map_or(true, |b| d < b.2) && self.can_drink_at(wp.x, wp.y) {
                     best = Some((wp.x, wp.y, d));
                 }
             }
@@ -2925,7 +2932,7 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, wp.x, wp.y);
-            if d <= reach && !shuns(c, wp.x, wp.y) && best.map_or(true, |b| d < b.2) {
+            if d <= reach && !shuns(c, wp.x, wp.y) && best.map_or(true, |b| d < b.2) && self.can_drink_at(wp.x, wp.y) {
                 best = Some((wp.x, wp.y, d));
             }
         }
@@ -3805,7 +3812,10 @@ impl World {
             for k in 0..n.eggs {
                 let s = 0.86 + self.rng.f() * 0.14;
                 let male = self.rng.chance(0.5);
-                let mut c = self.new_creature(n.sp, n.x + k as f32 * 6.0, n.y, s, male, true);
+                // (side by side, but not through the wall of the room the nest is in)
+                let x = n.x + k as f32 * 6.0;
+                let x = if self.wall_between(n.x, n.y, x + 6.0, n.y) { n.x + k as f32 * 0.5 } else { x };
+                let mut c = self.new_creature(n.sp, x, n.y, s, male, true);
                 c.stats = inherit_stats(&mut self.rng, &n.m_stats, &n.f_stats);
                 c.temper = inherit_temper(c.id, n.x, n.y, &n.m_temper, &n.f_temper);
                 c.look = Look::inherit(&mut self.rng, &n.m_look, &n.f_look);
@@ -8811,6 +8821,11 @@ impl World {
                     leg = Some(l);
                 }
             }
+            // (working itself free of a corner)
+            if c.side_t > 0.0 {
+                c.side_t -= dt;
+                (dx, dy) = (c.side.cos(), c.side.sin());
+            }
             let look = 60.0 + c.radius();
             if leg.is_none() && !self.terrain.is_land(c.x + dx * look, c.y + dy * look) {
                 let base = dy.atan2(dx);
@@ -8972,6 +8987,22 @@ impl World {
             if (sx, sy) != (nx, ny) {
                 (c.vx, c.vy) = ((sx - c.x) / dt, (sy - c.y) / dt);
                 (nx, ny) = (sx, sy);
+            }
+        }
+        // Wedged between boulders, a boulder and a wall, or at the head of an inlet: it sets off for a moment in a direction that is free.
+        if want * dt > 0.05 && c.side_t <= 0.0 && (dist(c.x, c.y, nx, ny) < want * dt * 0.05 || !self.terrain.is_land(nx, ny)) {
+            let mut out = Vec::new();
+            self.rock_grid.query(c.x, c.y, 90.0, &mut out);
+            let a0 = dy.atan2(dx) + if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+            for k in 0..8 {
+                let a = a0 + k as f32 * 2.4;
+                let (px, py) = (c.x + a.cos() * 8.0, c.y + a.sin() * 8.0);
+                let clear = out.iter().all(|&i| { let q = self.rocks[i as usize]; dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
+                if clear && self.terrain.is_land(px, py) && (self.nav.is_none() || dist(self.walls_stop(c, px, py).0, self.walls_stop(c, px, py).1, px, py) < 3.0) {
+                    c.side = a;
+                    c.side_t = self.rng.range(0.8, 4.0);
+                    break;
+                }
             }
         }
         if self.terrain.is_land(nx, ny) {
