@@ -48,7 +48,7 @@
 {"name": "t. rex max speed", "group": "species", "value": 67, "source": "SPECIES_DEF"},
 {"name": "dryosaurus hunger burn", "group": "species", "value": 0.28, "unit": "/s", "source": "SPECIES_DEF"},
 {"name": "t. rex hunger burn", "group": "species", "value": 0.075, "unit": "/s", "source": "SPECIES_DEF"},
-{"name": "starting population", "group": "species", "value": 220, "source": "initialCount sum in SPECIES_DEF"},
+{"name": "starting population", "group": "species", "value": 490, "source": "initialCount sum in SPECIES_DEF"},
 {"name": "lifespan scale", "group": "time", "value": 2.4, "source": "person's request: about 1 real hour (1490 s x 2.4 = 3576 s)"},
 {"name": "stat mean", "group": "stats", "value": 5.5, "source": "person's request: normal distribution 1-10"},
 {"name": "stat spread (sd)", "group": "stats", "value": 1.7, "estimated": true},

@@ -2690,7 +2690,8 @@ impl World {
             self.spawn_group(BRACH, x, y, 4);
         }
         let mut packs = Vec::new();
-        for _ in 0..6 {
+        // (twelve packs of four, was six: Jon, 23 Dec 2026)
+        for _ in 0..12 {
             let (x, y) = self.find_land_point(&[Jungle, Plains]);
             packs.push((x, y));
             self.spawn_group(DEINO, x, y, 4);
@@ -2735,8 +2736,8 @@ impl World {
             self.spawn(OVI, x, y, s, i % 2 != 0, None);
             ovi.push((x, y));
         }
-        // Utahraptor: four loose packs of three, away from the Deinonychus packs and big predators
-        for _ in 0..4 {
+        // Utahraptor: eight loose packs of three (was four: Jon, 23 Dec 2026), away from the Deinonychus packs and big predators
+        for _ in 0..8 {
             let mut rules: Vec<Rule> = packs.iter().map(|p| Rule { x: p.0, y: p.1, min: 1400.0 }).collect();
             rules.extend(preds.iter().map(|p| Rule { x: p.0, y: p.1, min: 900.0 }));
             let (x, y) = self.find_spaced_land_point(SPECIES[UTAH].preferred, &rules);
