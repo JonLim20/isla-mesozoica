@@ -2356,8 +2356,8 @@ small game on the run.
   for a second it backs off to where there is more room. Where no wall lies across the line it steers as it does in open country.
 - An animal of any kind that gets nowhere for a while between boulders, at a wall or at an inlet steps aside in a free direction for 0.8 to 4 s. This
   also helps away from buildings.
-- Food, prey, carcasses, nests and small game in a room it can't get into are left alone. A hunter whose quarry has got into
-  such a room hangs about the door for its usual search time, then gives up.
+- Food, prey, carcasses, nests and small game in a room it can't get into are left alone. What a hunter does when its
+  quarry gets into such a room is below.
 - **Paving**: x1.1 speed for every animal.
 - **Town water**: ponds and basins laid out with a settlement can be drunk from. Water that the broadest animals can't reach, or that is inside a room, is not used.
 
@@ -2371,6 +2371,15 @@ rain burns up to 12% more food.
 asked every 5 s at most, among rooms within 180 + 45 x Intelligence (never further than it can see), or one it has slept in within 700. It runs there only if
 it would be at every point of the way before the hunter. Inside, it moves away from the door and waits 10 + 2 x Intelligence s after the hunter has
 gone, or until hunger or thirst drives it out. Caught in a room the hunter can enter, it makes for a way out.
+
+**Shut out** (Jon, 23 Dec 2026). A hunter within 300 of a quarry that is in a room too narrow for it does one of three things. (Deinosuchus just searches, as before.)
+- *Too hungry* (hunger under 30): leaves it and looks for other prey.
+- *Hides and waits*: chance 0.16 x (Intelligence - 3), at most 0.95. It creeps to undergrowth within 220 of the door and in view of it, or else to the
+  wall beside the door, where it can't be seen from inside, and lies in wait for 8 + 6.5 x Intelligence s. It is as hard to notice as any
+  hunter lying in wait. If the quarry comes out in sight, the hunt goes on.
+- *Roars and circles*: otherwise. A roar every 4.5 to 8 s, and round the building (inside a big building: to and fro before the door) for
+  12 + 1.5 x Aggression s, then it gives up. Other animals don't react to the roar itself.
+- A pack does what the first of it does. It leaves early if its hunger falls below 27.
 
 **Favourite places.**
 - *Beds*: each good sleep in the same place adds 0.6 to its pull, up to 6 of them, from up to 1,500 away. Being frightened awake halves it. A
@@ -2386,6 +2395,7 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 | `move`: in to the innermost room and out again, every kind, seeds 8, 12 and 21 | 1,747 of 1,750 in, all of those out |
 | `herd`: 8 together, 60 s, six kinds | 525 of 528 in, all out |
 | `chase`: caught by a building, against in the open (7 pairings, seeds 3 and 8) | 250 of 420, against 321 of 420 |
+| `siege`: hunter 90 from a building with its quarry in a room it can't enter, 24 each, seeds 3 and 8 | Intelligence 2: roars, about once round in 20 s. Intelligence 9: nearly all hide, about 60 s. Hunger 20: nearly all leave at once |
 | `night`: asleep indoors, put out near a town at dusk | dry 9 of 69, wet 55 of 68 |
 | `rain`: indoors after a minute | dry 14 of 102, wet 85 of 102 |
 | `den`: put 700 away, asleep in the same building that night | 17 of 48 after 4 good nights, 1 of 48 after none |
@@ -2396,7 +2406,14 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 - Kinds active at night were not tried in `night`.
 - Speed: a run of 0.3 days takes 1.3 to 1.6 times as long as before, the island's making included (one core).
 
-@@BALANCE@@
+**Balance** (seeds 701-724, 12.5 days, no newcomers, against the game before buildings; the hunters' waiting included):
+- Species lost per island 1.04 -> 1.46 (within chance: p 0.34). Lost on: Deinonychus 4 -> 9 islands of 24 (p 0.26), T. rex 0 -> 2, Utahraptor 4 -> 6,
+  Stegosaurus 4 -> 6, Pachycephalosaurus 6 -> 7, Psittacosaurus 2 -> 1, Protoceratops 2 -> 1, the rest unchanged.
+- Average numbers: T. rex 21 -> 18 (p 0.005), Deinonychus 33 -> 27 (p 0.015), Struthiomimus 94 -> 77 (p 0.04). Many kinds were compared, so one of these could be luck.
+  Deinonychus kills 11% less a head; T. rex lays 15% fewer clutches a head. The cause is not proved.
+- Hunters shut out of a room, all islands: roared 1,236 times (quarry came out in sight 115), hid 756 (247), too hungry to stay 1,609. That is about 150 an
+  island, too few to move the balance.
+- An earlier run on the same islands, before animals were stopped from getting trapped in buildings, lost 1.38 an island.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
