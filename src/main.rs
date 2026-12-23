@@ -3,6 +3,8 @@
 mod noise;
 mod parts;
 mod render;
+mod ruins;
+mod ruins_art;
 mod history;
 mod sim;
 mod smallgame;
@@ -969,8 +971,10 @@ fn write_results(path: &str, steps: &[TestStep]) {
 }
 
 fn window_conf() -> macroquad::conf::Conf {
+    // (ISLA_SIZE=<width>x<height> for pictures of another shape)
+    let size = std::env::var("ISLA_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))).unwrap_or((1440, 900));
     macroquad::conf::Conf {
-        miniquad_conf: Conf { window_title: TITLE.to_string(), window_width: 1440, window_height: 900, high_dpi: false, sample_count: 4, ..Default::default() },
+        miniquad_conf: Conf { window_title: TITLE.to_string(), window_width: size.0, window_height: size.1, high_dpi: false, sample_count: 4, ..Default::default() },
         // far bigger batches than the default (10000 / 5000): every dinosaur is drawn from dozens of
         // shapes, and small batches meant hundreds of separate trips to the graphics card per frame
         draw_call_vertex_capacity: 60000,
@@ -1488,6 +1492,11 @@ fn main() {
                 terrain_stats(args[i + 1].parse().unwrap_or(10));
                 return;
             }
+            "--ruins-stats" if i + 1 < args.len() => {
+                // PREVIEW: abandoned settlements laid out on n islands, and checked (see ruins.rs)
+                ruins::stats(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
             "--self-test" if i + 1 < args.len() => {
                 mode = Mode::SelfTest;
                 out = args[i + 1].clone();
@@ -1558,7 +1567,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
         return;
     }
     let seed = if background {
-        20261217
+        // (ISLA_SEED picks another island for a picture)
+        std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217)
     } else {
         ((macroquad::miniquad::date::now() * 1000.0) as u64 % 1_000_000) as u32
     };
@@ -1877,6 +1887,18 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
     }
 
+    // PREVIEW: ISLA_RUINS=<view> with --screenshot draws abandoned settlements on the island (see ruins_art.rs)
+    if mode == Mode::Screenshot {
+        if let Ok(v) = std::env::var("ISLA_RUINS") {
+            ruins_art::stage(&mut game.world, &mut game.art.decor, &mut game.cam, &v);
+            game.paused = true;
+            game.view.selected = None;
+            game.view.follow = false;
+            game.view.ui_all_hidden = true;
+            game.view.ui_hint_at = -100.0;
+        }
+    }
+
     // set when the new-island warning is confirmed; the island is replaced at the top of the loop
     let mut new_island = false;
     let mut splash_up = true;
@@ -2050,6 +2072,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
             );
         }
         let hud = game.draw(click);
+        if mode == Mode::Screenshot {
+            ruins_art::draw_labels(&game.cam);
+        }
         game.apply(click, &hud);
         // (the warning's New island button; the island is replaced at the start of the next frame)
         new_island |= hud.new_island;
@@ -2066,6 +2091,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
         if mode == Mode::Screenshot && frame >= 120 {
             save_screenshot(&out);
+            ruins_art::report();
             break;
         }
         if mode == Mode::SelfTest && frame > 82 && game.ff_left == 0 {
@@ -2223,14 +2249,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
 /// Time the parts of a frame (simulation, map, panels, sound, the whole frame) at several zoom
 /// levels on a lived-in island, without making any sound.
 async fn bench() {
+    let t0 = crate::clock::Instant::now();
     let mut game = Game::new(20261217);
+    let memory = || std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM")).map(|l| l[6..].trim().to_string())).unwrap_or_default();
+    println!("island {} x {}: made in {:.2} s, {} animals, {} trees, {} plants, peak memory {}", WORLD_W, WORLD_H, t0.elapsed().as_secs_f32(), game.world.creatures.len(), game.world.trees.len(), game.world.plants.len(), memory());
     let days: u32 = std::env::var("ISLA_BENCH_DAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
     while game.world.day() < days {
         game.world.step(DT);
     }
     game.world.prof = [0.0; 8];
     let t0 = crate::clock::Instant::now();
-    let steps = (DAY_SECONDS / DT) as usize;
+    let steps = std::env::var("ISLA_BENCH_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or((DAY_SECONDS / DT) as usize);
     for _ in 0..steps {
         game.world.step(DT);
     }

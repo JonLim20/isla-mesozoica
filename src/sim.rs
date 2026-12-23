@@ -1995,6 +1995,10 @@ impl World {
         w.populate_flora();
         w.populate_colonies();
         w.populate_fauna();
+        // PREVIEW: ISLA_ANIMALS=<n> sets out the starting animals n times over (for trials of bigger islands)
+        for _ in 1..std::env::var("ISLA_ANIMALS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1) {
+            w.populate_fauna();
+        }
         let n = w.creatures.len();
         w.push_log(format!("The island wakes: {} dinosaurs roam Isla Mesozoica.", n), (230, 220, 170));
         w
