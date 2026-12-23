@@ -376,6 +376,8 @@ pub enum State {
     HoldingOut,
     /// Under a roof, or on its way to one, until the rain stops.
     Sheltering,
+    /// Its quarry is in a room it can't get into: it roars and circles the place (indoors.rs).
+    Besieging,
 }
 
 impl State {
@@ -419,6 +421,7 @@ impl State {
             State::HuntingSmallGame => "Hunting small game",
             State::HoldingOut => "Safe where its hunter can't follow",
             State::Sheltering => "Sheltering from the rain",
+            State::Besieging => "Roaring at prey it can't reach",
         }
     }
 }
@@ -596,6 +599,9 @@ pub struct Creature {
     pub side: f32,
     #[serde(skip)]
     pub side_t: f32,
+    /// Outside the room its quarry has got into (see `besiege`).
+    #[serde(skip)]
+    pub siege: crate::indoors::Siege,
     /// How much longer it stays put after its hunter has gone.
     #[serde(skip)]
     pub hide_t: f32,
@@ -1737,6 +1743,9 @@ pub struct Probe {
     pub beds_in: [u32; NSP],
     pub bolted: [u32; NSP],
     pub held_out: [u32; NSP],
+    /// Hunters shut out of a room: roared and circled, hid and waited, left too hungry to wait; and quarry seen coming out
+    /// by a roaring and by a waiting one.
+    pub sieges: [u32; 5],
     pub vermin_trips: u32,
     /// Kills by the hour of the clock; by species caught, bites that landed on a sleeper and kills at night.
     pub kills_hour: [u32; 24],
@@ -2549,6 +2558,7 @@ impl World {
             hole_t: 0.0,
             side: 0.0,
             side_t: 0.0,
+            siege: Default::default(),
             hide_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
@@ -5279,7 +5289,7 @@ impl World {
                         c.hunt_rest = c.hunt_rest.max(1.0);
                         c.target_id = None;
                     }
-                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -8168,6 +8178,7 @@ impl World {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;
             c.search_t = search_budget;
+            c.siege.left = 0.0;
         }
         c.target_id = Some(tid);
         let d = dist(c.x, c.y, prey.x, prey.y);
@@ -8178,7 +8189,10 @@ impl World {
             c.hunt_rest = 6.0;
             return false;
         }
-        // (a quarry gone where the hunter can't squeeze in is lost too: it waits about by the door a while)
+        // a quarry gone where the hunter can't squeeze in: it roars and circles, lies in wait, or leaves it
+        if let Some(stays) = self.besiege(c, &prey, vision, group, dt, frac) {
+            return stays;
+        }
         if self.can_see(c, &prey, vision * 1.3) && self.can_get_to(c, prey.x, prey.y) {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;

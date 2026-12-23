@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|night|rain|den|vermin`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -188,6 +188,63 @@ impl World {
                         }
                     }
                     println!("chase {:<14} x{} after {:<16} in the open: caught {:2} of {:2} | by a building: caught {:2} of {:2}, held out indoors {:2}", SPECIES[h].name, n, SPECIES[p].name, tally[0][0], tally[0].iter().sum::<u32>(), tally[1][0], tally[1].iter().sum::<u32>(), tally[1][1]);
+                }
+            }
+            // prey in a room, its hunter 90 from the building and too big for the door: dull, clever, and clever but very hungry
+            "siege" => {
+                for (h, n, p) in [(TREX, 1, DRYO), (CARN, 1, PROTO), (UTAH, 1, PROTO), (UTAH, 3, STRU), (VELO, 3, PSIT)] {
+                    for (tag, int, hunger) in [("dull", 2.0, 45.0), ("clever", 9.0, 45.0), ("very hungry", 9.0, 20.0)] {
+                        let sh = SPECIES[p].base_radius * SHOULDER * 1.05;
+                        let hs = SPECIES[h].base_radius * SHOULDER * 0.86;
+                        let fit: Vec<(usize, usize)> = (0..houses.len()).filter_map(|b| (0..houses[b].rooms.len()).find(|&r| nav.fits[b][r] >= sh && nav.fits[b][r] < hs && houses[b].rooms[r].kind != crate::ruins::Use::Basin).map(|r| (b, r))).collect();
+                        let (mut all, mut caught, mut out, mut stay, mut round, mut moved) = (0, 0, 0, 0.0, 0.0, 0.0f32);
+                        let before = w.probe.sieges;
+                        for k in 0..if fit.is_empty() { 0 } else { 24 } {
+                            w.wipe(0.35, Weather::Mild);
+                            let (b, r) = fit[(k * 7) % fit.len()];
+                            let Some((hx, hy)) = w.outside(b, k as f32 * 1.7, 90.0, hs) else { continue };
+                            let m = houses[b].rooms[r].mid();
+                            let (x, y) = houses[b].to_world(m.0, m.1);
+                            let id = w.put(p, x, y);
+                            if n > 1 { w.spawn_group(h, hx, hy, n) } else { w.put(h, hx, hy); }
+                            for c in w.creatures.iter_mut() {
+                                prime(c);
+                                c.hunger = if c.id == id { 95.0 } else { hunger };
+                                if c.id != id {
+                                    c.stats[INT] = int;
+                                    c.target_id = Some(id);
+                                    (c.last_seen_x, c.last_seen_y) = (x, y);
+                                } else {
+                                    c.hide_t = 20.0;
+                                    c.hole = (x, y);
+                                }
+                            }
+                            w.turn_out();
+                            w.rebuild_index();
+                            let (mut t, mut left, mut last) = (0.0, false, None::<f32>);
+                            all += 1;
+                            while t < 150.0 {
+                                w.step(dt.max(0.05));
+                                t += dt.max(0.05);
+                                let Some(v) = w.get(id) else { caught += 1; break };
+                                left |= !w.indoors(v.x, v.y);
+                                if let Some(c) = w.creatures.iter().find(|c| c.sp == h) {
+                                    if c.siege.left > 0.0 {
+                                        stay += dt.max(0.05);
+                                        moved += c.speed_now * dt.max(0.05);
+                                        let a = (c.y - houses[b].y).atan2(c.x - houses[b].x);
+                                        if let Some(l) = last { let d = (a - l + 9.42478).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; round += d.abs(); }
+                                        last = Some(a);
+                                    }
+                                }
+                            }
+                            out += left as u32;
+                        }
+                        let s = w.probe.sieges;
+                        let d: Vec<u32> = (0..5).map(|i| s[i] - before[i]).collect();
+                        let a = all.max(1) as f32;
+                        println!("siege {:<18} x{} {:<16} {:<12} of {:2}: roared {:2} hid {:2} left hungry {:2} | came out in sight {:2} | stayed {:3.0}s, walked {:4.0}, {:.1} times round | prey left {:2}, caught {:2}", SPECIES[h].name, n, SPECIES[p].name, tag, all, d[0], d[1], d[2], d[3] + d[4], stay / a, moved / a, round / a / std::f32::consts::TAU, out, caught);
+                    }
                 }
             }
             // where animals starting 40-260 from a building sleep, or wait out the rain

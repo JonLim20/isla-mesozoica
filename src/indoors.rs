@@ -119,6 +119,25 @@ pub struct Routes {
 /// Animal, its favourite place, and how attached to it it is.
 pub type Dens = Vec<(u32, (f32, f32), u8)>;
 
+/// A hunter hungrier than this doesn't wait about for a quarry it can't get at.
+const TOO_HUNGRY: f32 = 30.0;
+
+/// A hunter outside a room its quarry is in.
+#[derive(Clone, Copy, Default)]
+pub struct Siege {
+    /// How much longer it will stay (0: no such thing going on).
+    pub left: f32,
+    /// Lying in wait, not roaring.
+    pub hidden: bool,
+    /// The building, and the door it watches.
+    pub b: usize,
+    pub door: (f32, f32),
+    /// Where it is going, which way round, and how long it stands (hidden: how long it may take to get there).
+    pub at: (f32, f32),
+    pub turn: f32,
+    pub pause: f32,
+}
+
 pub fn shoulder(c: &Creature) -> f32 {
     c.radius() * SHOULDER
 }
@@ -444,6 +463,18 @@ impl Nav {
     /// The shoulder `c` makes its way with: one that has grown up in a room squeezes out by the way it came in.
     fn squeeze(&self, c: &Creature) -> f32 {
         shoulder(c).min(self.width_to(c.x, c.y)).max(SLIM)
+    }
+
+    /// The door `c` would watch for an animal in room `r` of building `b` (the nearest way out of the building, or of the
+    /// room if `c` is in the same building), and which way is out.
+    fn door_to(&self, b: usize, r: usize, c: &Creature) -> ((f32, f32), f32) {
+        let h = &self.ruins.buildings[b];
+        let inside = self.room_at(c.x, c.y).map(|k| k.0) == Some(b);
+        let best = h.openings.iter().filter(|o| (o.open || o.breach) && if inside { o.a == r || o.b == Some(r) } else { o.b.is_none() }).map(|o| (o, h.to_world(o.x, o.y))).min_by(|p, q| dist(p.1 .0, p.1 .1, c.x, c.y).total_cmp(&dist(q.1 .0, q.1 .1, c.x, c.y)));
+        let Some((o, at)) = best else { return ((h.x, h.y), (c.y - h.y).atan2(c.x - h.x)) };
+        let m = h.rooms[if inside { r } else { o.a }].mid();
+        let away = if o.vertical { (o.x - m.0, 0.0) } else { (0.0, o.y - m.1) };
+        (at, away.1.atan2(away.0) + h.angle)
     }
 
     /// Whether `c` could walk to (x, y), as far as doors go.
@@ -1185,6 +1216,152 @@ impl World {
             }
         }
         true
+    }
+
+    // ------------------------------------------------------------ outside the door
+
+    /// The hunter's side of it: its quarry has got into a room it is too big for. It roars and circles the building, or,
+    /// the cleverer it is the more often, slips out of sight near the door and waits for the quarry to come out. One too
+    /// hungry to stay looks for something else. A pack does what the first of it does.
+    /// None: nothing of the sort, the hunt goes on. Some(false): it has given this one up.
+    pub(super) fn besiege(&mut self, c: &mut Creature, prey: &Creature, vision: f32, group: Option<usize>, dt: f32, frac: &mut f32) -> Option<bool> {
+        let nav = self.nav.clone()?;
+        let shut_out = !nav.can_get_to(c, prey.x, prey.y);
+        if c.siege.left <= 0.0 {
+            // (it has to be near enough to hear and smell it in there)
+            if !shut_out || c.sp == DSUC || dist(c.x, c.y, prey.x, prey.y) > 300.0 {
+                return None;
+            }
+            let (b, r) = nav.room_at(prey.x, prey.y)?;
+            if c.hunger < TOO_HUNGRY {
+                self.probe.sieges[2] += 1;
+                return Some(self.lift_siege(c, group, 2.0));
+            }
+            let int = c.stat(INT);
+            let mate = self.creatures.iter().find(|o| o.id != c.id && o.alive && c.group.is_some() && o.group == c.group && o.siege.left > 0.0 && o.target_id == c.target_id).map(|o| o.siege.hidden);
+            let hidden = mate.unwrap_or_else(|| self.rng.chance(((int - 3.0) * 0.16).clamp(0.0, 0.95)));
+            let (door, out) = nav.door_to(b, r, c);
+            c.siege = Siege { left: if hidden { 8.0 + 6.5 * int } else { 12.0 + 1.5 * c.stat(AGG) }, hidden, b, door, turn: if c.id % 2 == 0 { 1.0 } else { -1.0 }, ..Siege::default() };
+            self.probe.sieges[hidden as usize] += 1;
+            if hidden {
+                c.siege.at = self.hiding_place(c, &nav, door, out);
+                c.siege.pause = 12.0;
+            } else {
+                c.vocal_cd = c.vocal_cd.min(0.5);
+                c.siege.at = (c.x, c.y);
+            }
+        }
+        if !shut_out && self.can_see(c, prey, vision * 1.3) {
+            // out it comes
+            self.probe.sieges[3 + c.siege.hidden as usize] += 1;
+            c.siege.left = 0.0;
+            return None;
+        }
+        c.siege.left -= dt;
+        if c.siege.left <= 0.0 || c.hunger < TOO_HUNGRY - 3.0 {
+            return Some(self.lift_siege(c, group, 8.0));
+        }
+        let door = c.siege.door;
+        c.siege.pause -= dt;
+        (c.tx, c.ty) = (c.x, c.y);
+        if c.siege.hidden {
+            if c.siege.pause > 0.0 && dist(c.x, c.y, c.siege.at.0, c.siege.at.1) > 14.0 {
+                c.state = State::Sneaking;
+                (c.tx, c.ty) = c.siege.at;
+                *frac = 0.5;
+            } else {
+                c.siege.pause = 0.0;
+                c.state = State::LyingInWait;
+                c.heading = (door.1 - c.y).atan2(door.0 - c.x);
+                *frac = 0.0;
+            }
+            return Some(true);
+        }
+        c.state = State::Besieging;
+        if c.vocal_cd <= 0.0 {
+            c.vocal_cd = self.rng.range(4.5, 8.0);
+            c.siege.pause = 1.4;
+            self.fx(Fx::Roar, c.x, c.y, c.sp, (door.1 - c.y).atan2(door.0 - c.x), c.radius() * 4.0);
+        }
+        if c.siege.pause > 0.0 {
+            c.heading = (door.1 - c.y).atan2(door.0 - c.x);
+            *frac = 0.0;
+            return Some(true);
+        }
+        if dist(c.x, c.y, c.siege.at.0, c.siege.at.1) < 35.0 || c.siege.pause < -3.5 {
+            c.siege.pause = 0.0;
+            c.siege.at = self.next_round(c, &nav);
+        }
+        (c.tx, c.ty) = c.siege.at;
+        *frac = 0.6;
+        Some(true)
+    }
+
+    fn lift_siege(&mut self, c: &mut Creature, group: Option<usize>, rest: f32) -> bool {
+        if let Some(gi) = group {
+            if self.groups[gi].hunt_target == c.target_id {
+                self.groups[gi].hunt_target = None;
+            }
+        }
+        c.siege.left = 0.0;
+        c.target_id = None;
+        c.committed_to = None;
+        c.hunt_rest = rest;
+        false
+    }
+
+    /// Somewhere `c` could stand, outdoors or in the building it is in.
+    fn standing_room(&self, c: &Creature, nav: &Nav, x: f32, y: f32) -> bool {
+        nav.room_at(x, y).map(|k| k.0) == nav.room_at(c.x, c.y).map(|k| k.0) && nav.room_to_stand(x, y) >= shoulder(c) && nav.can_get_to(c, x, y) && self.terrain.is_land(x, y) && self.terrain.depth_at(x, y) < 0.3
+    }
+
+    /// The next point on its way round the building (or, inside it, to and fro before the door).
+    fn next_round(&self, c: &mut Creature, nav: &Nav) -> (f32, f32) {
+        let h = &nav.ruins.buildings[c.siege.b];
+        if nav.room_at(c.x, c.y).map(|k| k.0) == Some(c.siege.b) {
+            c.siege.turn = -c.siege.turn;
+            let (dx, dy) = c.siege.door;
+            let a = (c.y - dy).atan2(c.x - dx);
+            return [1.0, 0.6, 0.3].iter().map(|k| a + c.siege.turn * k).map(|a| (dx + a.cos() * 80.0, dy + a.sin() * 80.0)).find(|p| self.standing_room(c, nav, p.0, p.1)).unwrap_or((c.x, c.y));
+        }
+        // (an oval that just clears the corners)
+        let pad = shoulder(c) + 14.0;
+        let (rx, ry) = (h.w * 0.707 + pad, h.h * 0.707 + pad);
+        let (lx, ly) = h.to_local(c.x, c.y);
+        let a = (ly / ry).atan2(lx / rx);
+        for turn in [c.siege.turn, -c.siege.turn] {
+            for k in [0.5, 0.8, 1.1] {
+                let a = a + turn * k;
+                let (x, y) = h.to_world(a.cos() * rx, a.sin() * ry);
+                if self.standing_room(c, nav, x, y) {
+                    c.siege.turn = turn;
+                    return (x, y);
+                }
+            }
+        }
+        (c.x, c.y)
+    }
+
+    /// Undergrowth in sight of the door, or else close against the wall beside it, where it can't be seen from inside.
+    fn hiding_place(&self, c: &Creature, nav: &Nav, door: (f32, f32), out: f32) -> (f32, f32) {
+        let front = (door.0 + out.cos() * 22.0, door.1 + out.sin() * 22.0);
+        let mut near = Vec::new();
+        self.cover_grid.query(door.0, door.1, 220.0, &mut near);
+        let mut spots: Vec<(f32, f32, f32)> = near.iter().map(|&i| self.cover[i as usize]).map(|v| (v.x, v.y, dist(v.x, v.y, door.0, door.1))).filter(|v| v.2 > 50.0 && v.2 < 220.0 && self.standing_room(c, nav, v.0, v.1) && !nav.wall_between(front.0, front.1, v.0, v.1)).collect();
+        spots.sort_by(|a, b| a.2.total_cmp(&b.2));
+        if !spots.is_empty() {
+            let s = spots[c.id as usize % spots.len().min(3)];
+            return (s.0, s.1);
+        }
+        let (r, side) = (c.radius(), if c.id % 2 == 0 { 1.0 } else { -1.0 });
+        for (s, k) in [(side, 1.0), (-side, 1.0), (side, 2.2), (-side, 2.2)] {
+            let (along, off) = (s * (r * 1.4 * k + 24.0), shoulder(c) + 8.0);
+            let (x, y) = (door.0 + out.cos() * off - out.sin() * along, door.1 + out.sin() * off + out.cos() * along);
+            if self.standing_room(c, nav, x, y) {
+                return (x, y);
+            }
+        }
+        (c.x, c.y)
     }
 
     // ------------------------------------------------------------ roofs

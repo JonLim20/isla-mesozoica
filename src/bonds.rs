@@ -278,6 +278,7 @@ impl World {
         match c.state {
             State::Sleeping | State::Courting => return None,
             State::Hunting | State::Stalking | State::Sneaking => return at(c.target_id),
+            State::Besieging | State::LyingInWait if c.siege.left > 0.0 => return Some(c.siege.door),
             State::Irate | State::Duelling | State::Vendetta => return at(c.irate_at),
             // over its shoulder now and then
             State::Fleeing => return glance(2.6, 0.8).then_some((c.fx, c.fy)),
@@ -426,6 +427,14 @@ impl World {
                     }
                 }
                 None => "Hungry, and looking for prey".into(),
+            },
+            State::Besieging => match named(c.target_id.unwrap_or(0)) {
+                Some(n) => format!("{} is in there and it can't get in", n),
+                None => "Its prey is in there and it can't get in".into(),
+            },
+            State::LyingInWait if c.siege.left > 0.0 => match named(c.target_id.unwrap_or(0)) {
+                Some(n) => format!("Hidden, waiting for {} to come out", n),
+                None => "Hidden, waiting for its prey to come out".into(),
             },
             State::LyingInWait | State::Ambushing => "Waiting for something to come close".into(),
             State::Searching => "Lost sight of its prey: checking where it last saw it".into(),

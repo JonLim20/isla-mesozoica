@@ -454,7 +454,7 @@ impl World {
         if (c.hunger < empty || c.thirst < 38.0) && !(dropping && c.hunger > 12.0 && c.thirst > 12.0) {
             return false;
         }
-        if c.committed_to.is_some() || matches!(c.state, State::Courting | State::Feeding | State::Hunting | State::Stalking | State::Sneaking | State::Searching | State::TrackingBlood | State::Drinking) && !dropping {
+        if c.committed_to.is_some() || matches!(c.state, State::Courting | State::Feeding | State::Hunting | State::Stalking | State::Sneaking | State::Searching | State::Besieging | State::TrackingBlood | State::Drinking) && !dropping {
             let busy = c.committed_to.or(c.target_id).and_then(|id| self.get(id)).map_or(false, |p| p.alive && dist(c.x, c.y, p.x, p.y) < c.vision() * 3.0);
             if busy || (c.state == State::Feeding && c.hunger < 90.0) || (c.state == State::Drinking && c.thirst < 95.0) {
                 return false;

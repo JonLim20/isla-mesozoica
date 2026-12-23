@@ -2088,7 +2088,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
 
     let bob = if c.state == State::Grazing { (t * 2.0 + c.x).sin() * 0.15 } else { 0.0 };
     // head up and jaws open while roaring or biting; raptors bare their teeth on the hunt
-    let open = c.lunge_t > 0.0 || matches!(c.state, State::Irate | State::Defending | State::Duelling | State::Vendetta) || ((raptor || utah || velo) && hunting);
+    let open = c.lunge_t > 0.0 || (c.state == State::Besieging && c.siege.pause > 0.0) || matches!(c.state, State::Irate | State::Defending | State::Duelling | State::Vendetta) || ((raptor || utah || velo) && hunting);
     let neck_base = p(bl * 0.75, 0.0);
     let head_pos = p(bl * 0.75 + neck, bob);
     if neck > 0.2 {
@@ -2294,7 +2294,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
 
     if z > 0.9 {
         let badge = match c.state {
-            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
+            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching | State::Besieging => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
             State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
             State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),

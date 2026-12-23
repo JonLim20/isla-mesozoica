@@ -2353,11 +2353,15 @@ at least that. A T. rex gets into a factory or a dry dock, not a house. Closed d
 small game on the run.
 - **Ways** are planned on a grid of 4-unit cells that knows how much clear ground is round each one: out by the best door of the
   building it is in, in by the best door of the one it is going to. An animal keeps to the way it chose for up to 40 s, unless its goal moves. If wedged
-  for a second it backs off to where there is more room.
+  for a second it backs off to where there is more room. Where no wall lies across the line it steers as it does in open country.
+- An animal of any kind that gets nowhere for a while between boulders, at a wall or at an inlet steps aside in a free direction for 0.8 to 4 s. This
+  also helps away from buildings.
 - Food, prey, carcasses, nests and small game in a room it can't get into are left alone. A hunter whose quarry has got into
   such a room hangs about the door for its usual search time, then gives up.
 - **Paving**: x1.1 speed for every animal.
-- **Town water**: ponds and basins laid out with a settlement can be drunk from.
+- **Town water**: ponds and basins laid out with a settlement can be drunk from. Water that the broadest animals can't reach, or that is inside a room, is not used.
+
+**Young** hatch side by side, but never through the wall of the room their nest is in.
 
 **Shelter.** A roof adds to a place's score as a bed (thick undergrowth is worth 1.4 to a small animal): +0.6, up to +0.8 more the fewer kinds
 of hunter could follow it in, and +0.8 in rain. In rain, animals with a roof in reach go and wait under it. A small animal out in the
@@ -2379,18 +2383,18 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 
 | Check | Result |
 |---|---|
-| `move`: in to the innermost room and out again, every kind, seeds 8, 12 and 21 | 1,745 of 1,746 in, all of those out |
-| `herd`: 8 together, 60 s, six kinds | 523 of 528 in, all out |
-| `chase`: caught by a building, against in the open (7 pairings, seeds 3 and 8) | 256 of 420, against 325 of 420 |
-| `night`: asleep indoors, put out near a town at dusk | dry 15 of 70, wet 58 of 71 |
-| `rain`: indoors after a minute | dry 12 of 102, wet 78 of 102 |
-| `den`: put 700 away, asleep in the same building that night | 22 of 48 after 4 good nights, 1 of 48 after none |
-| `vermin`: hungry Velociraptor put 600 away, back at the den in 90 s (seeds 3, 8 and 12, before the last change to ways) | 31 of 60 after 5 catches, 5 of 60 after none |
+| `move`: in to the innermost room and out again, every kind, seeds 8, 12 and 21 | 1,747 of 1,750 in, all of those out |
+| `herd`: 8 together, 60 s, six kinds | 525 of 528 in, all out |
+| `chase`: caught by a building, against in the open (7 pairings, seeds 3 and 8) | 250 of 420, against 321 of 420 |
+| `night`: asleep indoors, put out near a town at dusk | dry 9 of 69, wet 55 of 68 |
+| `rain`: indoors after a minute | dry 14 of 102, wet 85 of 102 |
+| `den`: put 700 away, asleep in the same building that night | 17 of 48 after 4 good nights, 1 of 48 after none |
+| `vermin`: hungry Velociraptor put 600 away, back at the den in 90 s (seeds 3, 8 and 12) | 28 of 60 after 5 catches, 3 of 60 after none |
 
 - Prey caught by a building had mostly not thought of a room, or had the hunter too close already. Struthiomimus gains most.
 - Deinonychus after Dryosaurus could not be tried: both fit the same doors.
 - Kinds active at night were not tried in `night`.
-- Speed: a run of 0.3 days takes about 1.3 times as long as before, the island's making included (one core).
+- Speed: a run of 0.3 days takes 1.3 to 1.6 times as long as before, the island's making included (one core).
 
 @@BALANCE@@
 

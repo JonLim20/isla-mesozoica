@@ -1446,6 +1446,7 @@ fn soak_inner(days: f32) {
         let beds: u32 = w.probe.beds.iter().map(|b| b.0).sum();
         println!("INDOORS beds {} of {}, ran for a safe room {}, held out {}, small-game trips {}, ways planned {}", w.probe.beds_in.iter().sum::<u32>(), beds, w.probe.bolted.iter().sum::<u32>(), w.probe.held_out.iter().sum::<u32>(), w.probe.vermin_trips, w.routes.plans);
         println!("INDOORBEDS {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.probe.beds_in[s], w.probe.beds[s].0)).collect::<Vec<_>>().join("  "));
+        println!("SIEGES roared {} (came out in sight {}), hid and waited {} (came out in sight {}), too hungry to stay {}", w.probe.sieges[0], w.probe.sieges[3], w.probe.sieges[1], w.probe.sieges[4], w.probe.sieges[2]);
         println!("HELDOUT {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.probe.held_out[s], w.probe.bolted[s])).collect::<Vec<_>>().join("  "));
     }
     println!("clutches laid / young hatched: {}", (0..NSP).map(|s| format!("{} {}/{}", tag(s), w.stats.clutches[s], w.stats.hatched[s])).collect::<Vec<_>>().join("  "));
