@@ -156,6 +156,14 @@ impl World {
         self.colonies.push(Colony { x, y, home, animal, count, cap, rest_t: 0.0 });
     }
 
+    /// A den indoors, at a place already chosen (see indoors.rs).
+    pub fn den_at(&mut self, x: f32, y: f32, rng: &mut crate::noise::Rng) {
+        let animal = [A_MAMMAL_GREY, A_MAMMAL_RUSSET, A_ROACH, A_LIZARD_SANDY][rng.below(4)];
+        let cap = rng.range(8.0, 12.0);
+        let count = if rng.chance(0.65) { (cap * rng.range(0.4, 0.9)).round() } else { 0.0 };
+        self.colonies.push(Colony { x, y, home: H_LITTER, animal, count, cap, rest_t: 0.0 });
+    }
+
     /// Each step: colonies regrow and settle; intruders flush their residents; runners dash for cover.
     pub fn update_colonies(&mut self, dt: f32) {
         let season = match self.season() {
@@ -178,11 +186,17 @@ impl World {
             }
         }
         // runners dash for cover, and vanish into it
+        let nav = self.nav.clone();
         for r in &mut self.runners {
             r.age += dt;
             if r.age > SG_ALERT {
-                r.x += r.heading.cos() * r.speed * dt;
-                r.y += r.heading.sin() * r.speed * dt;
+                let (x, y) = (r.x + r.heading.cos() * r.speed * dt, r.y + r.heading.sin() * r.speed * dt);
+                // (indoors it turns along the wall it comes to)
+                if nav.as_ref().map_or(false, |n| n.wall_between(r.x, r.y, x + r.heading.cos() * 5.0, y + r.heading.sin() * 5.0)) {
+                    r.heading += self.rng.range(1.2, 5.0);
+                } else {
+                    (r.x, r.y) = (x, y);
+                }
             }
         }
         for r in self.runners.iter().filter(|r| r.age >= r.life && r.chased_by > 0) {
@@ -209,7 +223,7 @@ impl World {
                 if o.speed_now < o.def().max_speed * 0.3 {
                     reach *= sneak_conceal(o).clamp(0.25, 1.0);
                 }
-                if dist(o.x, o.y, col.x, col.y) < reach {
+                if dist(o.x, o.y, col.x, col.y) < reach && !self.wall_between(o.x, o.y, col.x, col.y) {
                     by = Some((o.x, o.y));
                     break;
                 }
@@ -283,7 +297,7 @@ impl World {
             .iter()
             .enumerate()
             .map(|(i, r)| (i, dist(c.x, c.y, r.x, r.y)))
-            .filter(|&(_, d)| d < vision * 0.5)
+            .filter(|&(i, d)| d < vision * 0.5 && !self.wall_between(c.x, c.y, self.runners[i].x, self.runners[i].y))
             .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         if let Some((ri, d)) = near_runner {
             if self.runners[ri].chased_by == 0 {
@@ -305,6 +319,7 @@ impl World {
                 if self.rng.chance(p) {
                     self.runners.swap_remove(ri);
                     let col = &mut self.colonies[r.colony as usize];
+                    remember(c, col.x, col.y, VERMIN); // a good place for small game
                     col.count = (col.count - 1.0).max(0.0);
                     if col.count < 0.5 {
                         col.count = 0.0;
@@ -331,22 +346,30 @@ impl World {
         }
         // 2. a colony worth working (two or more residents) that it can see, hear or smell
         let sense = vision * 1.6;
+        let already = c.state == State::HuntingSmallGame;
+        // (where it has caught small game before, it hunts more gladly)
+        let spots = c.spots;
+        let fond = |x: f32, y: f32| spots.iter().filter(|m| m.uses > 0 && m.kind == VERMIN && dist(m.x, m.y, x, y) < 120.0).map(|m| 40.0 * m.uses.min(8) as f32).fold(0.0, f32::max);
         let mut best: Option<(usize, f32, f32)> = None;
         for (i, col) in self.colonies.iter().enumerate() {
             if col.count < 2.0 {
                 continue;
             }
             let d = dist(c.x, c.y, col.x, col.y);
-            if d > sense {
+            if d > sense || !self.can_get_to(c, col.x, col.y) {
                 continue;
             }
-            let s = col.count * 25.0 - d * 0.06 + if c.state == State::HuntingSmallGame && dist(col.x, col.y, c.tx, c.ty) < 140.0 { 60.0 } else { 0.0 };
+            let s = col.count * 25.0 - d * 0.06 + if c.state == State::HuntingSmallGame && dist(col.x, col.y, c.tx, c.ty) < 140.0 { 60.0 } else { 0.0 } + fond(col.x, col.y);
             if best.map_or(true, |b| s > b.2) {
                 best = Some((i, d, s));
             }
         }
+        if self.back_to_vermin(c, best.map_or(f32::MIN, |b| b.2), sense, frac) {
+            return true;
+        }
         let Some((ci, d, _)) = best else { return false };
         let col = self.colonies[ci];
+        self.probe.vermin_trips += u32::from(!already && fond(col.x, col.y) > 0.0);
         c.state = State::HuntingSmallGame;
         if col.rest_t > 0.0 && d < 160.0 {
             // they've gone to ground: wait, still, for them to come out again
@@ -360,6 +383,29 @@ impl World {
             // the last stretch at a creep, low and slow
             *frac = if d > 260.0 { 0.5 } else { 0.22 };
         }
+        true
+    }
+
+    /// The place where it has caught the most small game, too far off to see: it goes back there if nothing it can see
+    /// (worth `seen` to it) promises better. It can't know how many are at home, and expects a fair number. If there is
+    /// nothing there any more, the memory fades. (A herd or pack member goes only a short way from the others.)
+    fn back_to_vermin(&mut self, c: &mut Creature, seen: f32, sense: f32, frac: &mut f32) -> bool {
+        let Some(s) = best_spot(c, VERMIN).filter(|s| self.can_get_to(c, s.x, s.y)) else { return false };
+        let d = dist(c.x, c.y, s.x, s.y);
+        if d < 150.0 && !self.colonies.iter().any(|k| k.count >= 2.0 && dist(k.x, k.y, s.x, s.y) < 120.0) {
+            if let Some(m) = c.spots.iter_mut().find(|m| m.kind == VERMIN && m.x == s.x && m.y == s.y) {
+                m.uses /= 2;
+            }
+        }
+        let going = c.state == State::HuntingSmallGame && (c.tx, c.ty) == (s.x, s.y);
+        let hope = 200.0 - d * 0.06 + 40.0 * s.uses.min(8) as f32 + if going { 60.0 } else { 0.0 };
+        if d < sense || d > if c.group.is_some() { 700.0 } else { 2000.0 } || hope <= seen {
+            return false;
+        }
+        self.probe.vermin_trips += u32::from(!going);
+        c.state = State::HuntingSmallGame;
+        (c.tx, c.ty) = (s.x, s.y);
+        *frac = 0.5;
         true
     }
 }

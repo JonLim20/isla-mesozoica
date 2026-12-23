@@ -215,7 +215,10 @@ impl Art {
         res.set_filter(FilterMode::Linear);
         let sprites = Sprites::load();
         crate::parts::init();
-        let decor = make_decor(world);
+        let mut decor = make_decor(world);
+        if let Some(n) = &world.nav {
+            decor.retain(|d| !n.ruins.built_on(d.x, d.y, 14.0));
+        }
         let mut a = Art { terrain: tex, veg, veg_img, veg_timer: 0.0, res, res_img, sprites, decor };
         a.refresh_vegetation(world);
         a
@@ -624,6 +627,8 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    crate::ruins_art::draw_ground(world, cam);
+
     // Scenery, undergrowth and plants are drawn grouped by picture sheet (shadows, then rocks, then the
     // plant sheet, then the tree sheet, then plain shapes), so the graphics card gets a handful of
     // large batches instead of switching pictures thousands of times a frame.
@@ -862,6 +867,8 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
         draw_creature(c, cam, t, view.selected == Some(c.id), turn);
     }
+
+    crate::ruins_art::draw_roofs(world, cam);
 
     // Trees go over the animals (they can hide under the canopy). One picture sheet, already sorted
     // so nearer trees overlap farther ones; their shadows were drawn with the ground.
@@ -2081,7 +2088,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
 
     let bob = if c.state == State::Grazing { (t * 2.0 + c.x).sin() * 0.15 } else { 0.0 };
     // head up and jaws open while roaring or biting; raptors bare their teeth on the hunt
-    let open = c.lunge_t > 0.0 || matches!(c.state, State::Irate | State::Defending | State::Duelling | State::Vendetta) || ((raptor || utah || velo) && hunting);
+    let open = c.lunge_t > 0.0 || (c.state == State::Besieging && c.siege.pause > 0.0) || matches!(c.state, State::Irate | State::Defending | State::Duelling | State::Vendetta) || ((raptor || utah || velo) && hunting);
     let neck_base = p(bl * 0.75, 0.0);
     let head_pos = p(bl * 0.75 + neck, bob);
     if neck > 0.2 {
@@ -2287,7 +2294,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
 
     if z > 0.9 {
         let badge = match c.state {
-            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
+            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching | State::Besieging => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
             State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
             State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),
@@ -3142,7 +3149,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         }
         text(&format!("Age {:.1} days ({:.0}% of a {:.1}-day life)", days(c.age), c.life_frac() * 100.0, days(d.lifespan_s())), px + 12.0, yy, 15.0, dim);
         yy += 17.0;
-        let biome = world.terrain.biome_at(c.x, c.y).name();
+        let indoors = world.nav.as_ref().and_then(|n| n.place_name(c.x, c.y));
+        let biome = indoors.as_deref().unwrap_or(world.terrain.biome_at(c.x, c.y).name());
         let ground = if c.depth > 0.02 { format!("{} - water depth {:.0}%", biome, c.depth * 100.0) } else { format!("{}  altitude {:.0} m", biome, world.terrain.height_at(c.x, c.y) * 0.1) };
         text(&format!("Ground: {}", ground), px + 12.0, yy, 15.0, dim);
         yy += 17.0;

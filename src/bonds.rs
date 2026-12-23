@@ -278,10 +278,11 @@ impl World {
         match c.state {
             State::Sleeping | State::Courting => return None,
             State::Hunting | State::Stalking | State::Sneaking => return at(c.target_id),
+            State::Besieging | State::LyingInWait if c.siege.left > 0.0 => return Some(c.siege.door),
             State::Irate | State::Duelling | State::Vendetta => return at(c.irate_at),
             // over its shoulder now and then
             State::Fleeing => return glance(2.6, 0.8).then_some((c.fx, c.fy)),
-            State::Wary | State::Freezing => return Some((c.fx, c.fy)),
+            State::Wary | State::Freezing | State::HoldingOut => return Some((c.fx, c.fy)),
             State::Defending | State::Mobbing => return None,
             State::SeekingMate => return at(c.target_id),
             _ => {}
@@ -396,6 +397,11 @@ impl World {
                 foe(id).map_or("Running until it feels safe".into(), |f| format!("Running from {}", f))
             }
             State::Freezing => "Keeping dead still, trusting its cover".into(),
+            State::HoldingOut => match self.sight_of(c).and_then(|s| s.danger).and_then(|d| d.3).and_then(named) {
+                Some(n) => format!("{} is too big for the doorway: staying put", n),
+                None => "Waiting to be sure the hunter has gone from the door".into(),
+            },
+            State::Sheltering => "Keeping dry until the rain stops".into(),
             State::Wary => match self.who_at(c, c.fx, c.fy) {
                 Some(o) if c.tie_of(o.id, Tie::Better) > 0.0 => format!("Giving way to {}{}", self.name_of(o.id, o.sp), self.history_with(c, o.id)),
                 Some(o) if c.is_phobic(o.sp) => format!("Keeping away from {}: it has learned to fear its kind", self.name_of(o.id, o.sp)),
@@ -421,6 +427,14 @@ impl World {
                     }
                 }
                 None => "Hungry, and looking for prey".into(),
+            },
+            State::Besieging => match named(c.target_id.unwrap_or(0)) {
+                Some(n) => format!("{} is in there and it can't get in", n),
+                None => "Its prey is in there and it can't get in".into(),
+            },
+            State::LyingInWait if c.siege.left > 0.0 => match named(c.target_id.unwrap_or(0)) {
+                Some(n) => format!("Hidden, waiting for {} to come out", n),
+                None => "Hidden, waiting for its prey to come out".into(),
             },
             State::LyingInWait | State::Ambushing => "Waiting for something to come close".into(),
             State::Searching => "Lost sight of its prey: checking where it last saw it".into(),

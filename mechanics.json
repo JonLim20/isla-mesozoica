@@ -330,5 +330,15 @@
 {"name": "t. rex breaks off a fight", "group": "behaviour", "value": "its own above a cost of 1, a foe's above 0.35, if 1.1x as fast as the foe", "estimated": true},
 {"name": "t. rex mends", "group": "behaviour", "value": "no hunting below 60% health or with a serious wound, until 80%, unless hunger is 35 or less", "estimated": true},
 {"name": "t. rex courting", "group": "breeding", "value": "a male that has set out keeps going; picks only a female whose home range could feed young", "estimated": true},
-{"name": "raptor pack bite", "group": "combat", "value": "Deinonychus, Utahraptor: x(1 + 0.5 per pack-mate at the same quarry, up to 3), only on quarry heavier than itself", "estimated": true}
+{"name": "raptor pack bite", "group": "combat", "value": "Deinonychus, Utahraptor: x(1 + 0.5 per pack-mate at the same quarry, up to 3), only on quarry heavier than itself", "estimated": true},
+{"name": "roads", "group": "movement", "value": "x1.1 speed on paving, every animal", "estimated": true},
+{"name": "doors", "group": "movement", "value": "an animal fits if half the gap less 2 is at least 0.75 of its body radius; about half the doors are open", "estimated": true},
+{"name": "roof over a bed", "group": "behaviour", "value": "+0.6, up to +0.8 more the fewer kinds of hunter fit in, +0.8 in rain (thick undergrowth: 1.4)", "estimated": true},
+{"name": "rain chill", "group": "metabolism", "value": "up to 12% more food burned by small animals in the open in rain", "estimated": true},
+{"name": "safe room", "group": "behaviour", "value": "fleeing: chance 0.25 + 0.075 x Intelligence every 5 s to run for a room its hunter is too broad for, if it gets there first", "estimated": true},
+{"name": "holding out", "group": "behaviour", "value": "stays 10 + 2 x Intelligence s after the hunter has gone, or until hungry or thirsty", "estimated": true},
+{"name": "favourite bed", "group": "behaviour", "value": "+0.6 a good night, up to 6, from up to 1500 away; a fright halves it", "estimated": true},
+{"name": "small-game spot", "group": "behaviour", "value": "+40 a catch there, up to 8 (an animal at home counts 25), from up to 2000 away (700 in a pack)", "estimated": true},
+{"name": "indoor dens", "group": "small game", "value": "in about 35% of enterable buildings, 8-12 animals at most", "estimated": true},
+{"name": "shut out of a room", "group": "behaviour", "value": "hunter roars every 4.5-8 s and circles for 12 + 1.5 x Aggression s; or hides near the door for 8 + 6.5 x Intelligence s (chance 0.16 x (Intelligence - 3), at most 0.95); below hunger 30 it leaves", "estimated": true}
 ]}
