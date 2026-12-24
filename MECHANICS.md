@@ -2591,6 +2591,7 @@ home" means: that is left open on purpose.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
 - **Rounds** are found by searching a room (E, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
+- **Tools**: 1 revolver*, 3 rifle*, 4 scanner, 5 bandage. 2 is kept for the bow* and the middle mouse button for the machete*, neither built yet.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
   the shard shows*. He lands about 4500 to 12000 from it.
 - **Getting out**: with the shard, the scanner radios for a boat to the port town's pier. It comes in 6 hours (7.5 minutes) and stays 3*; missed, another can be called
