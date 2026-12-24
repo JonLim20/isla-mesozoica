@@ -66,7 +66,11 @@ fn side_of_line(px: f32, py: f32, qx: f32, qy: f32, x: f32, y: f32) -> f32 {
     (qx - px) * (y - py) - (qy - py) * (x - px)
 }
 
+#[derive(Clone)]
 struct Site {
+    /// The ground it takes up, and its buildings.
+    ground: [f32; 4],
+    members: Vec<usize>,
     ox: f32,
     oy: f32,
     w: usize,
@@ -85,6 +89,7 @@ struct Site {
     house_at: Vec<Vec<u16>>,
 }
 
+#[derive(Clone)]
 pub struct Nav {
     pub ruins: Ruins,
     /// Each building's walls in its own frame, closed doors left out (for drawing).
@@ -107,6 +112,7 @@ const PATCH_H: usize = (WORLD_H / PATCH) as usize + 1;
 const PAVE_W: usize = (WORLD_W / PAVE) as usize + 1;
 const PAVE_H: usize = (WORLD_H / PAVE) as usize + 1;
 
+#[derive(Clone)]
 struct Door {
     at: (f32, f32),
     /// The opening itself.
@@ -294,6 +300,95 @@ impl Site {
 }
 
 impl Nav {
+    /// The ground plan of one built-up area, with its doors as they stand.
+    fn lay_out(bx: [f32; 4], members: &[usize], ruins: &Ruins, walls: &[Vec<(f32, f32, f32, f32)>], windows: &[Vec<ruins::Window>], terrain: &Terrain, rocks: &[Rock]) -> Site {
+        let (w, h) = ((bx[2] - bx[0]) as usize / CELL as usize, (bx[3] - bx[1]) as usize / CELL as usize);
+        let (bw, bh) = ((w as f32 * CELL / BUCKET).ceil() as usize, (h as f32 * CELL / BUCKET).ceil() as usize);
+        let mut s = Site { ground: bx, members: members.to_vec(), ox: bx[0], oy: bx[1], w, h, bw, bh, clear: vec![(FAR * 4.0) as u8; w * h], reach: Vec::new(), walls: Vec::new(), panes: Vec::new(), wall_at: vec![Vec::new(); bw * bh], house_at: vec![Vec::new(); bw * bh] };
+        for &i in members {
+            let b = &ruins.buildings[i];
+            let shut = b.openings.iter().filter(|o| !o.open && !o.breach).map(|o| if o.vertical { (o.x, o.y - o.width * 0.5 - WALL, o.x, o.y + o.width * 0.5 + WALL) } else { (o.x - o.width * 0.5 - WALL, o.y, o.x + o.width * 0.5 + WALL, o.y) });
+            for (k, q) in walls[i].iter().copied().chain(shut).enumerate() {
+                let (p, r) = (b.to_world(q.0, q.1), b.to_world(q.2, q.3));
+                s.walls.push((p.0, p.1, r.0, r.1));
+                let len = (q.2 - q.0) + (q.3 - q.1);
+                s.panes.push(windows[i].iter().filter(|o| o.wall == k).map(|o| {
+                    let at = if o.vertical { o.y - q.1 } else { o.x - q.0 };
+                    let (u, v) = if o.vertical { (o.x + o.out as f32, o.y) } else { (o.x, o.y + o.out as f32) };
+                    Pane { from: (at - o.width * 0.5) / len, to: (at + o.width * 0.5) / len, out: if o.out == 0 { 0.0 } else { side_of_line(q.0, q.1, q.2, q.3, u, v).signum() } }
+                }).collect());
+            }
+            let c = b.corners(8.0);
+            let edge = |k: fn(&(f32, f32)) -> f32| (c.iter().map(k).fold(f32::MAX, f32::min), c.iter().map(k).fold(f32::MIN, f32::max));
+            let (ex, ey) = (edge(|p| p.0), edge(|p| p.1));
+            for k in s.buckets(ex.0, ey.0, ex.1, ey.1) {
+                s.house_at[k].push(i as u16);
+            }
+        }
+        for (i, q) in s.walls.iter().enumerate() {
+            let pad = 34.0;
+            for k in s.buckets(q.0.min(q.2) - pad, q.1.min(q.3) - pad, q.0.max(q.2) + pad, q.1.max(q.3) + pad) {
+                s.wall_at[k].push(i as u16);
+            }
+        }
+        // the ground plan: how much room there is either side of each cell
+        let near = |s: &Site, x0: f32, y0: f32, x1: f32, y1: f32| {
+            let (a, b) = (s.cell(x0, y0), s.cell(x1, y1));
+            let w = s.w;
+            (a / w..=b / w).flat_map(move |j| (a % w..=b % w).map(move |i| j * w + i))
+        };
+        for k in 0..s.walls.len() {
+            let q = s.walls[k];
+            let m = FAR + WALL + 3.0;
+            for i in near(&s, q.0.min(q.2) - m, q.1.min(q.3) - m, q.0.max(q.2) + m, q.1.max(q.3) + m) {
+                let (x, y) = s.centre(i);
+                let gap = ((seg_dist(q.0, q.1, q.2, q.3, x, y) - WALL) * 4.0).clamp(0.0, 255.0) as u8;
+                s.clear[i] = s.clear[i].min(gap);
+            }
+        }
+        for r in rocks {
+            if !s.holds(r.x, r.y) {
+                continue;
+            }
+            let m = FAR + r.r;
+            for i in near(&s, r.x - m, r.y - m, r.x + m, r.y + m) {
+                let (x, y) = s.centre(i);
+                let gap = ((dist(x, y, r.x, r.y) - r.r) * 4.0).clamp(0.0, 255.0) as u8;
+                s.clear[i] = s.clear[i].min(gap);
+            }
+        }
+        for i in 0..s.clear.len() {
+            let (x, y) = s.centre(i);
+            if !terrain.is_land(x, y) {
+                s.clear[i] = 0;
+            } else if terrain.on_deck(x, y) {
+                // (on a pier, broad animals keep to the middle)
+                let drop = (0..8).filter_map(|k| {
+                    let (dy, dx) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    (1..=(FAR / CELL) as i32).map(|m| m as f32 * CELL).find(|m| !terrain.is_land(x + dx * m, y + dy * m))
+                });
+                s.clear[i] = s.clear[i].min((drop.fold(FAR, f32::min) * 4.0) as u8);
+            }
+        }
+        // (2 less than half the gap: nothing walks through a door by the skin of its teeth)
+        for &i in members {
+            let b = &ruins.buildings[i];
+            for o in b.openings.iter().filter(|o| o.open || o.breach) {
+                let (hx, hy) = if o.vertical { (WALL + 3.0, o.width * 0.5) } else { (o.width * 0.5, WALL + 3.0) };
+                let (cx, cy) = b.to_world(o.x, o.y);
+                let m = hx + hy;
+                for i in near(&s, cx - m, cy - m, cx + m, cy + m) {
+                    let (u, v) = b.to_local(s.centre(i).0, s.centre(i).1);
+                    if (u - o.x).abs() < hx && (v - o.y).abs() < hy {
+                        s.clear[i] = s.clear[i].min(((o.width * 0.5 - 2.0) * 4.0).clamp(0.0, 255.0) as u8);
+                    }
+                }
+            }
+        }
+        s.reach = s.ways_in();
+        s
+    }
+
     pub fn new(ruins: Ruins, terrain: &Terrain, rocks: &[Rock]) -> Nav {
         let walls: Vec<_> = ruins.buildings.iter().map(|b| b.walls()).collect();
         // ISLA_WINDOWS=off leaves the walls blank (for comparisons)
@@ -318,91 +413,7 @@ impl Nav {
         let mut sites = Vec::new();
         for (bx, mut members) in boxes {
             members.sort_unstable();
-            let (w, h) = ((bx[2] - bx[0]) as usize / CELL as usize, (bx[3] - bx[1]) as usize / CELL as usize);
-            let (bw, bh) = ((w as f32 * CELL / BUCKET).ceil() as usize, (h as f32 * CELL / BUCKET).ceil() as usize);
-            let mut s = Site { ox: bx[0], oy: bx[1], w, h, bw, bh, clear: vec![(FAR * 4.0) as u8; w * h], reach: Vec::new(), walls: Vec::new(), panes: Vec::new(), wall_at: vec![Vec::new(); bw * bh], house_at: vec![Vec::new(); bw * bh] };
-            for &i in &members {
-                let b = &ruins.buildings[i];
-                let shut = b.openings.iter().filter(|o| !o.open && !o.breach).map(|o| if o.vertical { (o.x, o.y - o.width * 0.5 - WALL, o.x, o.y + o.width * 0.5 + WALL) } else { (o.x - o.width * 0.5 - WALL, o.y, o.x + o.width * 0.5 + WALL, o.y) });
-                for (k, q) in walls[i].iter().copied().chain(shut).enumerate() {
-                    let (p, r) = (b.to_world(q.0, q.1), b.to_world(q.2, q.3));
-                    s.walls.push((p.0, p.1, r.0, r.1));
-                    let len = (q.2 - q.0) + (q.3 - q.1);
-                    s.panes.push(windows[i].iter().filter(|o| o.wall == k).map(|o| {
-                        let at = if o.vertical { o.y - q.1 } else { o.x - q.0 };
-                        let (u, v) = if o.vertical { (o.x + o.out as f32, o.y) } else { (o.x, o.y + o.out as f32) };
-                        Pane { from: (at - o.width * 0.5) / len, to: (at + o.width * 0.5) / len, out: if o.out == 0 { 0.0 } else { side_of_line(q.0, q.1, q.2, q.3, u, v).signum() } }
-                    }).collect());
-                }
-                let c = b.corners(8.0);
-                let edge = |k: fn(&(f32, f32)) -> f32| (c.iter().map(k).fold(f32::MAX, f32::min), c.iter().map(k).fold(f32::MIN, f32::max));
-                let (ex, ey) = (edge(|p| p.0), edge(|p| p.1));
-                for k in s.buckets(ex.0, ey.0, ex.1, ey.1) {
-                    s.house_at[k].push(i as u16);
-                }
-            }
-            for (i, q) in s.walls.iter().enumerate() {
-                let pad = 34.0;
-                for k in s.buckets(q.0.min(q.2) - pad, q.1.min(q.3) - pad, q.0.max(q.2) + pad, q.1.max(q.3) + pad) {
-                    s.wall_at[k].push(i as u16);
-                }
-            }
-            // the ground plan: how much room there is either side of each cell
-            let near = |s: &Site, x0: f32, y0: f32, x1: f32, y1: f32| {
-                let (a, b) = (s.cell(x0, y0), s.cell(x1, y1));
-                let w = s.w;
-                (a / w..=b / w).flat_map(move |j| (a % w..=b % w).map(move |i| j * w + i))
-            };
-            for k in 0..s.walls.len() {
-                let q = s.walls[k];
-                let m = FAR + WALL + 3.0;
-                for i in near(&s, q.0.min(q.2) - m, q.1.min(q.3) - m, q.0.max(q.2) + m, q.1.max(q.3) + m) {
-                    let (x, y) = s.centre(i);
-                    let gap = ((seg_dist(q.0, q.1, q.2, q.3, x, y) - WALL) * 4.0).clamp(0.0, 255.0) as u8;
-                    s.clear[i] = s.clear[i].min(gap);
-                }
-            }
-            for r in rocks {
-                if !s.holds(r.x, r.y) {
-                    continue;
-                }
-                let m = FAR + r.r;
-                for i in near(&s, r.x - m, r.y - m, r.x + m, r.y + m) {
-                    let (x, y) = s.centre(i);
-                    let gap = ((dist(x, y, r.x, r.y) - r.r) * 4.0).clamp(0.0, 255.0) as u8;
-                    s.clear[i] = s.clear[i].min(gap);
-                }
-            }
-            for i in 0..s.clear.len() {
-                let (x, y) = s.centre(i);
-                if !terrain.is_land(x, y) {
-                    s.clear[i] = 0;
-                } else if terrain.on_deck(x, y) {
-                    // (on a pier, broad animals keep to the middle)
-                    let drop = (0..8).filter_map(|k| {
-                        let (dy, dx) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-                        (1..=(FAR / CELL) as i32).map(|m| m as f32 * CELL).find(|m| !terrain.is_land(x + dx * m, y + dy * m))
-                    });
-                    s.clear[i] = s.clear[i].min((drop.fold(FAR, f32::min) * 4.0) as u8);
-                }
-            }
-            // (2 less than half the gap: nothing walks through a door by the skin of its teeth)
-            for &i in &members {
-                let b = &ruins.buildings[i];
-                for o in b.openings.iter().filter(|o| o.open || o.breach) {
-                    let (hx, hy) = if o.vertical { (WALL + 3.0, o.width * 0.5) } else { (o.width * 0.5, WALL + 3.0) };
-                    let (cx, cy) = b.to_world(o.x, o.y);
-                    let m = hx + hy;
-                    for i in near(&s, cx - m, cy - m, cx + m, cy + m) {
-                        let (u, v) = b.to_local(s.centre(i).0, s.centre(i).1);
-                        if (u - o.x).abs() < hx && (v - o.y).abs() < hy {
-                            s.clear[i] = s.clear[i].min(((o.width * 0.5 - 2.0) * 4.0).clamp(0.0, 255.0) as u8);
-                        }
-                    }
-                }
-            }
-            s.reach = s.ways_in();
-            sites.push(s);
+            sites.push(Nav::lay_out(bx, &members, &ruins, &walls, &windows, terrain, rocks));
             for j in (bx[1] / PATCH) as usize..(bx[3] / PATCH) as usize {
                 for i in (bx[0] / PATCH) as usize..(bx[2] / PATCH) as usize {
                     if i < PATCH_W && j < PATCH_H {
@@ -428,44 +439,74 @@ impl Nav {
         }
         let decks = terrain.decks.clone();
         let mut nav = Nav { decks, ruins, walls, windows, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
-        nav.fits = nav.ruins.buildings.iter().map(|b| widest(b, &nav, None)).collect();
+        let all = nav.ruins.buildings.len();
+        nav.fits = (0..all).map(|i| nav.fits_of(i)).collect();
+        nav.doors = (0..all).map(|i| nav.doors_of(i)).collect();
+        nav
+    }
+
+    /// The widest shoulder that can get to each room of building `i`.
+    fn fits_of(&self, i: usize) -> Vec<f32> {
+        let b = &self.ruins.buildings[i];
+        let mut fits = widest(b, self, None);
         // (more exactly, going by the ground plan that ways are planned on)
-        for (b, fits) in nav.ruins.buildings.iter().zip(&mut nav.fits) {
-            for (q, f) in b.rooms.iter().zip(fits) {
-                let (x, y) = b.to_world(q.mid().0, q.mid().1);
-                if let Some(s) = nav.sites.iter().find(|s| s.holds(x, y)) {
-                    // (anywhere in the room: there may be a boulder in the middle)
-                    let (n, m) = ((q.w() / 6.0) as usize, (q.h() / 6.0) as usize);
-                    let best = (1..n.max(2)).flat_map(|i| (1..m.max(2)).map(move |j| (i, j))).map(|(i, j)| {
-                        let (x, y) = b.to_world(q.x0 + q.w() * i as f32 / n.max(2) as f32, q.y0 + q.h() * j as f32 / m.max(2) as f32);
-                        s.reach_at(x, y)
-                    });
-                    *f = best.fold(0.0, f32::max);
-                }
+        for (q, f) in b.rooms.iter().zip(&mut fits) {
+            let (x, y) = b.to_world(q.mid().0, q.mid().1);
+            if let Some(s) = self.sites.iter().find(|s| s.holds(x, y)) {
+                // (anywhere in the room: there may be a boulder in the middle)
+                let (n, m) = ((q.w() / 6.0) as usize, (q.h() / 6.0) as usize);
+                let best = (1..n.max(2)).flat_map(|i| (1..m.max(2)).map(move |j| (i, j))).map(|(i, j)| {
+                    let (x, y) = b.to_world(q.x0 + q.w() * i as f32 / n.max(2) as f32, q.y0 + q.h() * j as f32 / m.max(2) as f32);
+                    s.reach_at(x, y)
+                });
+                *f = best.fold(0.0, f32::max);
             }
         }
-        nav.doors = nav.ruins.buildings.iter().map(|b| {
-            let free = |k: usize| b.openings[k].open || b.openings[k].breach;
-            (0..b.openings.len()).filter(|&k| b.openings[k].b.is_none() && free(k)).map(|k| {
-                let at = front(b, &b.openings[k]);
-                let ground = nav.site(at.0, at.1).map_or(FAR, |s| s.reach_at(at.0, at.1));
-                let fits = widest(b, &nav, Some(k)).into_iter().map(|f| f.min(ground)).collect();
-                let mut far = vec![f32::MAX; b.openings.len()];
-                far[k] = 0.0;
-                for _ in 0..b.rooms.len() {
-                    for m in 0..far.len() {
-                        for n in (0..far.len()).filter(|&n| n != m && free(n) && free(m)) {
-                            let (o, q) = (&b.openings[m], &b.openings[n]);
-                            if far[m] < f32::MAX && [Some(o.a), o.b].iter().any(|r| r.is_some() && (*r == Some(q.a) || *r == q.b)) {
-                                far[n] = far[n].min(far[m] + dist(o.x, o.y, q.x, q.y));
-                            }
+        fits
+    }
+
+    /// The street doors of building `i` that something can come in by.
+    fn doors_of(&self, i: usize) -> Vec<Door> {
+        let b = &self.ruins.buildings[i];
+        let free = |k: usize| b.openings[k].open || b.openings[k].breach;
+        (0..b.openings.len()).filter(|&k| b.openings[k].b.is_none() && free(k)).map(|k| {
+            let at = front(b, &b.openings[k]);
+            let ground = self.site(at.0, at.1).map_or(FAR, |s| s.reach_at(at.0, at.1));
+            let fits = widest(b, self, Some(k)).into_iter().map(|f| f.min(ground)).collect();
+            let mut far = vec![f32::MAX; b.openings.len()];
+            far[k] = 0.0;
+            for _ in 0..b.rooms.len() {
+                for m in 0..far.len() {
+                    for n in (0..far.len()).filter(|&n| n != m && free(n) && free(m)) {
+                        let (o, q) = (&b.openings[m], &b.openings[n]);
+                        if far[m] < f32::MAX && [Some(o.a), o.b].iter().any(|r| r.is_some() && (*r == Some(q.a) || *r == q.b)) {
+                            far[n] = far[n].min(far[m] + dist(o.x, o.y, q.x, q.y));
                         }
                     }
                 }
-                Door { at, gate: b.to_world(b.openings[k].x, b.openings[k].y), fits, far }
-            }).collect()
-        }).collect();
-        nav
+            }
+            Door { at, gate: b.to_world(b.openings[k].x, b.openings[k].y), fits, far }
+        }).collect()
+    }
+
+    /// Opens or shuts openings, each given as its building and its number there (a gap in a wall that is blocked up counts as shut).
+    fn change(&mut self, which: &[(usize, usize)], open: bool, breach: bool, terrain: &Terrain, rocks: &[Rock]) {
+        for &(b, k) in which {
+            let o = &mut self.ruins.buildings[b].openings[k];
+            (o.open, o.breach) = (open, breach);
+        }
+        let mut all: Vec<usize> = which.iter().map(|w| w.0).collect();
+        all.dedup();
+        for i in 0..self.sites.len() {
+            if self.sites[i].members.iter().any(|m| all.contains(m)) {
+                let s = Nav::lay_out(self.sites[i].ground, &self.sites[i].members, &self.ruins, &self.walls, &self.windows, terrain, rocks);
+                self.sites[i] = s;
+            }
+        }
+        for b in all {
+            self.fits[b] = self.fits_of(b);
+            self.doors[b] = self.doors_of(b);
+        }
     }
 
     fn site(&self, x: f32, y: f32) -> Option<&Site> {
@@ -1093,6 +1134,18 @@ impl World {
 
     // ------------------------------------------------------------ walls and ways
 
+    /// Opens or shuts a door (only the spy has hands for it, or something breaking it down to get at him).
+    pub(super) fn set_door(&mut self, b: usize, k: usize, open: bool, breach: bool) {
+        self.set_doors(&[(b, k)], open, breach);
+    }
+
+    pub(super) fn set_doors(&mut self, which: &[(usize, usize)], open: bool, breach: bool) {
+        let Some(mut nav) = self.nav.take() else { return };
+        std::sync::Arc::make_mut(&mut nav).change(which, open, breach, &self.terrain, &self.rocks);
+        self.nav = Some(nav);
+        self.routes = Routes::default();
+    }
+
     pub fn wall_between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
         self.nav.as_ref().map_or(false, |n| n.wall_between(ax, ay, bx, by))
     }
@@ -1416,7 +1469,10 @@ impl World {
             *frac = 0.0;
             return Some(true);
         }
-        if dist(c.x, c.y, c.siege.at.0, c.siege.at.1) < 35.0 || c.siege.pause < -3.5 {
+        if let Some(at) = self.batters_at(c.id) {
+            // (the door between it and the spy)
+            c.siege.at = at;
+        } else if dist(c.x, c.y, c.siege.at.0, c.siege.at.1) < 35.0 || c.siege.pause < -3.5 {
             c.siege.pause = 0.0;
             c.siege.at = self.next_round(c, &nav);
         }

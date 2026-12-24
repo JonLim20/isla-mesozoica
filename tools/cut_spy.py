@@ -1,7 +1,7 @@
 # Cuts the spy's sprites, his portrait and the tools' pictures out of Dr. Lim's sheets.
 #   python3 tools/cut_spy.py <folder with the three sheets>
-# Writes assets/sprites/spy.png (6 rows of 3 cells, 84 x 68: standing, running, crouching, prone, reloading, swimming;
-# facing down, right, up; the game mirrors "right" for "left") and assets/sprites/spy_ui.png (see src/spy_ui.rs).
+# Writes assets/sprites/spy.png (7 rows of 3 cells, 84 x 68: standing, running, crouching, prone, reloading, swimming,
+# facing down, right, up; the game mirrors "right" for "left"; and three stills of him climbing) and assets/sprites/spy_ui.png (see src/spy_ui.rs).
 import sys
 from collections import deque
 import numpy as np
@@ -51,6 +51,7 @@ rows = [
     (M, [(610, 419, 646, 468), (768, 428, 844, 452), (610, 419, 646, 468)], True),
     (M, [(175, 791, 213, 844), (229, 792, 282, 844), (291, 789, 322, 845)], False),
     (M, [(888, 790, 919, 842), (809, 803, 870, 830), (888, 790, 919, 842)], True),
+    (M, [(486, 789, 513, 847), (537, 789, 564, 847), (588, 789, 615, 847)], False),
 ]
 sheet = Image.new('RGBA', (CW * 3, CH * len(rows)))
 for r, (im, boxes, flip) in enumerate(rows):
@@ -78,4 +79,5 @@ ui.paste(face, (336, 0))                             # his portrait
 put(P, (900, 665, 1108, 795), 336, 176, 128, 72)     # revolver
 put(P, (30, 665, 353, 795), 336, 252, 160, 72)       # rifle (without the silencer: he has none)
 put(P, (470, 648, 566, 800), 336, 328, 72, 108)      # scanner
+put(P, (600, 655, 868, 805), 412, 328, 98, 72)        # machete
 ui.save('assets/sprites/spy_ui.png')
