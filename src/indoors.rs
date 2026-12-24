@@ -99,6 +99,7 @@ pub struct Nav {
     sites: Vec<Site>,
     patch: Vec<u16>,
     paved: Vec<u64>,
+    decks: Vec<Deck>,
 }
 
 const PATCH_W: usize = (WORLD_W / PATCH) as usize + 1;
@@ -300,11 +301,12 @@ impl Nav {
         let windows: Vec<Vec<ruins::Window>> = ruins.buildings.iter().zip(&walls).map(|(b, w)| if blank { Vec::new() } else { b.windows(w) }).collect();
         // built-up areas: buildings whose surroundings overlap are taken together
         let mut boxes: Vec<([f32; 4], Vec<usize>)> = Vec::new();
-        for (i, b) in ruins.buildings.iter().enumerate() {
-            let c = b.corners(PATCH);
+        // (a pier is one too, with no walls: the way back from it has to be found round the water)
+        let plots = ruins.buildings.iter().enumerate().map(|(i, b)| (b.corners(PATCH), vec![i])).chain(ruins.piers.iter().map(|p| (p.corners(), Vec::new())));
+        for (c, member) in plots {
             let lo = |k: fn(&(f32, f32)) -> f32| (c.iter().map(k).fold(f32::MAX, f32::min) / PATCH).floor().max(0.0) * PATCH;
             let hi = |k: fn(&(f32, f32)) -> f32, top: f32| (c.iter().map(k).fold(0.0, f32::max) / PATCH).ceil().min((top / PATCH).ceil()) * PATCH;
-            let mut new = ([lo(|p| p.0), lo(|p| p.1), hi(|p| p.0, WORLD_W), hi(|p| p.1, WORLD_H)], vec![i]);
+            let mut new = ([lo(|p| p.0), lo(|p| p.1), hi(|p| p.0, WORLD_W), hi(|p| p.1, WORLD_H)], member);
             while let Some(k) = boxes.iter().position(|(o, _)| o[0] < new.0[2] && new.0[0] < o[2] && o[1] < new.0[3] && new.0[1] < o[3]) {
                 let (o, m) = boxes.swap_remove(k);
                 new.0 = [o[0].min(new.0[0]), o[1].min(new.0[1]), o[2].max(new.0[2]), o[3].max(new.0[3])];
@@ -375,6 +377,13 @@ impl Nav {
                 let (x, y) = s.centre(i);
                 if !terrain.is_land(x, y) {
                     s.clear[i] = 0;
+                } else if terrain.on_deck(x, y) {
+                    // (on a pier, broad animals keep to the middle)
+                    let drop = (0..8).filter_map(|k| {
+                        let (dy, dx) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                        (1..=(FAR / CELL) as i32).map(|m| m as f32 * CELL).find(|m| !terrain.is_land(x + dx * m, y + dy * m))
+                    });
+                    s.clear[i] = s.clear[i].min((drop.fold(FAR, f32::min) * 4.0) as u8);
                 }
             }
             // (2 less than half the gap: nothing walks through a door by the skin of its teeth)
@@ -417,7 +426,8 @@ impl Nav {
                 }
             }
         }
-        let mut nav = Nav { ruins, walls, windows, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
+        let decks = terrain.decks.clone();
+        let mut nav = Nav { decks, ruins, walls, windows, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
         nav.fits = nav.ruins.buildings.iter().map(|b| widest(b, &nav, None)).collect();
         // (more exactly, going by the ground plan that ways are planned on)
         for (b, fits) in nav.ruins.buildings.iter().zip(&mut nav.fits) {
@@ -474,6 +484,10 @@ impl Nav {
     }
     pub fn far_from_all(&self, x: f32, y: f32) -> bool {
         self.ruins.buildings.iter().all(|b| dist(b.x, b.y, x, y) > 700.0)
+    }
+
+    pub fn on_pier(&self, x: f32, y: f32) -> bool {
+        self.decks.iter().any(|d| d.holds(x, y))
     }
 
     pub fn on_paving(&self, x: f32, y: f32) -> bool {
@@ -815,9 +829,10 @@ impl Nav {
         if s.open(c.x, c.y, gx, gy, sh) {
             return None;
         }
-        // (boulders and water in the way are for its ordinary steering: only walls need a way worked out)
+        // (boulders and water in the way are for its ordinary steering: only walls need a way worked out, and piers)
         let (ux, uy) = { let d = dist(c.x, c.y, gx, gy).max(0.01); ((gx - c.x) / d * sh, (gy - c.y) / d * sh) };
-        if [-1.0, 0.0, 1.0].iter().all(|k| !s.wall_across(c.x - uy * k, c.y + ux * k, gx - uy * k, gy + ux * k)) {
+        let pier = self.on_pier(c.x, c.y) != self.on_pier(gx, gy) || self.on_pier(c.x, c.y) && s.holds(gx, gy);
+        if !pier && [-1.0, 0.0, 1.0].iter().all(|k| !s.wall_across(c.x - uy * k, c.y + ux * k, gx - uy * k, gy + ux * k)) {
             return None;
         }
         let far = dist(c.x, c.y, gx, gy);
@@ -833,6 +848,19 @@ impl Nav {
             }
         }
         let (tx, ty) = if s.holds(gx, gy) { self.standing(s, c.x, c.y, gx, gy, sh) } else { (gx, gy) };
+        // (no way to get any nearer: rather than stand there it goes on as it would in open country, and one jammed in too narrow
+        // a gap first backs out to where there is room)
+        if dist(tx, ty, c.x, c.y) < CELL && dist(gx, gy, c.x, c.y) > 12.0 {
+            if s.clear_at(c.x, c.y) >= sh {
+                return None;
+            }
+            let ring = (1..=6).flat_map(|k| (0..12).map(move |i| (k as f32 * 8.0, i as f32 * std::f32::consts::TAU / 12.0)));
+            return ring.map(|(d, a)| (c.x + a.cos() * d, c.y + a.sin() * d)).find(|p| s.clear_at(p.0, p.1) >= sh + 1.0 && !s.wall_across(c.x, c.y, p.0, p.1));
+        }
+        // (at the edge of a pier, bound for somewhere out at sea: this is as near as it gets)
+        if pier && dist(c.x, c.y, tx, ty) < 12.0 {
+            return None;
+        }
         let (pts, _, good) = self.plan_way(rt, s, c.x, c.y, tx, ty, sh, false);
         if !good && self.room_at(gx, gy).is_none() && self.room_at(c.x, c.y).map_or(true, |(b, r)| self.fits[b][r] < SLIM) {
             return None;
@@ -889,7 +917,7 @@ impl Nav {
 
     /// What a place is called: "a hospital ward".
     pub fn place_name(&self, x: f32, y: f32) -> Option<String> {
-        let (b, r) = self.room_at(x, y)?;
+        let Some((b, r)) = self.room_at(x, y) else { return self.on_pier(x, y).then(|| "pier".to_string()) };
         let b = &self.ruins.buildings[b];
         let house = b.kind.name();
         Some(match b.rooms[r].kind {
@@ -1002,6 +1030,7 @@ impl World {
 
     /// Put these buildings on the island as it stands (a new one, or one just loaded).
     pub fn build(&mut self, r: Ruins) {
+        self.terrain.decks = r.piers.iter().flat_map(|p| p.decks()).collect();
         self.nav = Some(std::sync::Arc::new(Nav::new(r, &self.terrain, &self.rocks)));
         self.routes = Routes::default();
     }

@@ -2503,7 +2503,7 @@ their young, 0-5 drove a hunter off; 9-23 lone hunters and 10-21 packs came to l
 counted). Too short to show extinctions: that needs the 24-island run.
 
 ### Jon's own sounds (24 Dec 2026; volumes estimated)
-All sound is now Jon's generated recordings (`assets/sounds`, 478 clips built in). They replace the 16 re-pitched recordings and the
+All sound is now Jon's generated recordings (`assets/sounds`, 488 clips built in). They replace the 16 re-pitched recordings and the
 footfalls, eating and ambience the program used to make, so the older sound notes above describe what came before. None of it
 affects the animals.
 - **Voices**: each of the 19 species has its own call (3 takes), alarm, threat, cry when hurt, death cry, courtship call and hatchling
@@ -2513,13 +2513,36 @@ affects the animals.
   rest. Hunters that are sneaking, stalking, lying in wait or following blood keep quiet.
 - **Blows** by weapon: tail club, tail spikes, horns, domed head, stomp, claws, small and large bites, a lunge from the water for Deinosuchus.
   Also shoving, falls by size, eggs hatching, drinking, and an egg cracking in a raided nest.
-- **Footfalls**: four body classes, walking, running (above 62% of top speed), in water, and on paving or floors. Loudness
+- **Footfalls**: four body classes, walking, running (above 62% of top speed), in water, on paving or floors, and on a pier's planks. Loudness
   0.25 / 0.32 / 0.42 / 0.6 by class.
-- **Ambience**: twelve 19-20 s loops. New ones: hard wind on peaks, a hush in the middle of the night, the inside of a small or a large
+- **Ambience**: fourteen 19-20 s loops. New ones: hard wind on peaks, a hush in the middle of the night, the inside of a small or a large
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 265 more wait in `assets/sounds/unused`.
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 255 more wait in `assets/sounds/unused`.
+
+### Pier and harbour (24 Dec 2026; values estimated)
+The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.
+- **Pier**: 84-100 wide, about 740 long with its head, which reaches 190-260 to one side. It stands where the shore is near the town, has dry ground
+  behind it and open sea for 220 beyond the head (room for a boat). `Terrain::decks` makes it ground to walk on; `is_land` counts it. It is level,
+  gives no paving boost, and nothing grows on it.
+- **Ways**: broad animals keep to the middle. An animal on the pier bound for the land, or the other way, has its way planned round the water, as it has round walls.
+- **Harbour front**: paving along the shore, and where a way can be found a road to the nearest street (broken like the others). Behind it, facing the sea: harbour office, fish market,
+  boat shed, up to three net stores, a warehouse, each only where it fits. Boats, nets, pots, the derrick and gaps in the planks are decoration.
+- **Sound**: harbour and pier ambience near them, a buoy bell about every 22 s at the pier, wooden footfalls on the deck (small and large).
+
+**Two faults put right**, both in the game since there were buildings:
+- An animal on its way to water keeps to the place it chose unless another is over 25% nearer. Between two at much the same distance, by
+  different doors, it could turn to and fro until it died of thirst (seen in a dry dock).
+- An animal with no way to get any nearer to its goal no longer stands still: it goes on as in open country, or backs out of a gap too narrow for it. Fish and carcasses
+  by the water that it can't get to are left alone by Baryonyx and Deinosuchus.
+
+**Checks**
+- `--ruins-stats 60`: a pier on all 60 islands, walkable to the end, with sea for a boat. Harbour office on all 60, fish market on 51, boat shed on 40.
+- `--indoor-test pier`, seeds 3, 5, 8 and 11: all 19 kinds walk from the land to the end and back, 6 of 6 each. Left at the end thirsty, all came ashore; of those left
+  hungry, some small ones rested or slept there first.
+- 3 days on seeds 701-704, no newcomers, against the game before: deaths by thirst 67 -> 41, by starvation 132 -> 127, ways planned 27% fewer. Too short
+  and too few islands to say anything about balance.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
