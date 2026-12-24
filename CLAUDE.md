@@ -43,7 +43,7 @@ all three of its waves are built, so don't build them again.
 ## Code map
 `src/sim.rs` (simulation, ~8.6k lines; `DAY_SECONDS` = 1800, slow upkeep every `BEAT` = 45 s), `src/sleep.rs` (body clocks, sleep need, beds, waking), `src/bonds.rs` (memory of individuals, attention and thought lines), `src/cries.rs` (distress cries and who answers them), `src/temper.rs` (curiosity, sociability, nerve), `src/indoors.rs` (buildings: walls, ways through doors, shelter, safe rooms, favourite places; `src/indoors_test.rs` checks them), `src/ruins.rs` (settlement generator), `src/ruins_art.rs` (placeholder building art), `src/stories.rs` (life stories: only watch, must never change the simulation; `ISLA_STORIES=1` with `--soak` prints them) and `src/stories_ui.rs` (their pages and notices), `src/species.rs` (species table),
 `src/render.rs` (drawing, UI, phone view, `draw_tail`), `src/terrain.rs` (island generator),
-`src/main.rs` (app, saves, CLI options), `src/audio.rs`, `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
+`src/main.rs` (app, saves, CLI options), `src/audio.rs` (what plays when), `src/spatial.rs` (how distance, side and walls change a sound, and the desktop mixer; the browser's is `Ears` in `web/index.html`), `src/parts.rs` + `assets/sprites/dino_parts*.png/.txt`
 (dinosaur parts sheets: rows are species, 20 parts per row; Utahraptor has its own sheet),
 `src/history.rs` (J window), `web/index.html` (page, IndexedDB save hooks).
 
@@ -52,7 +52,7 @@ all three of its waves are built, so don't build them again.
   Claude-drawn dinosaur parts. Keep to the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
 - Sounds are Jon's own generated recordings, named as in his sound list. Ones without a use yet are in `assets/sounds/unused`: move a file
-  up a folder and play it with `Audio::cue` when its feature is built, and add it to `wanted()` in `src/audio.rs`.
+  up a folder and play it with `Audio::cue` (or `cue_at` for a place in the world) when its feature is built, and add it to `wanted()` in `src/audio.rs`.
 
 ## Cloud-workspace quirks seen so far
 - `gh pr create` has failed; use `gh api repos/JonLim20/isla-mesozoica/pulls -f title=... -f head=<branch>

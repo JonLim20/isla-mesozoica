@@ -8,6 +8,7 @@ mod ruins_art;
 mod history;
 mod sim;
 mod smallgame;
+mod spatial;
 mod species;
 mod audio;
 mod clock;
@@ -1704,6 +1705,11 @@ fn main() {
                 mode = Mode::Screenshot;
                 out = args[i + 1].clone();
                 i += 1;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--spatial-demo" if i + 1 < args.len() => {
+                audio::spatial_demo(&args[i + 1]);
+                return;
             }
             "--sound-load" => {
                 mode = Mode::SoundLoad;

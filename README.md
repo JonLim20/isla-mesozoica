@@ -110,7 +110,7 @@ Small dinosaurs eat less than big ones, down to the smallest hatchling (it used 
 Sounds: every MP3 directly in `assets/sounds` is built in; those for features to come wait in `assets/sounds/unused`. To use one, move it
 up a folder, play it with `Audio::cue("<name without the take number>", volume)` and add the name to `wanted()` in `src/audio.rs` (the self-test
 checks that list). `tools/prepare_sounds.py` readies new recordings.
-Check options: `--sound-load` (loads every sound through the audio engine without playing, prints the count).
+Check options: `--spatial-demo out.wav` (a call at set distances and sides, with its levels), `--sound-load` (loads every sound through the audio engine without playing, prints the count).
 
 Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
 `--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days with 4 or fewer and
