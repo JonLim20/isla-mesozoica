@@ -5185,7 +5185,15 @@ impl World {
         let want_water = c.thirst < 35.0 || (c.thirst < 55.0 && c.hunger > 40.0) || (c.state == State::Drinking && c.thirst < 98.0) || heading_to_water;
         if !decided && want_water && !(eating && c.thirst > 18.0) {
             let in_water = self.drinkable_at(c.x, c.y);
-            let near = if in_water { None } else { self.water_for(&c) };
+            let mut near = if in_water { None } else { self.water_for(&c) };
+            // (on its way to water it keeps to the place it chose unless another is clearly nearer: two at much the same distance, by
+            // different doors, could hold it dithering between them until it died of thirst)
+            if let Some(n) = near.filter(|_| c.state == State::SeekingWater) {
+                let d = dist(c.x, c.y, c.tx, c.ty);
+                if n.2 > 45.0 && n.2 > d * 0.75 && (n.0, n.1) != (c.tx, c.ty) && self.drinkable_at(c.tx, c.ty) && !shuns(&c, c.tx, c.ty) {
+                    near = Some((c.tx, c.ty, d));
+                }
+            }
             if in_water || near.map_or(false, |n| n.2 < 45.0) {
                 if c.state != State::Drinking {
                     if self.pools.iter().any(|p| p.wet() && dist(p.x, p.y, c.x, c.y) < p.radius() + 50.0) {
@@ -7488,7 +7496,7 @@ impl World {
         let mut best_k: Option<(usize, f32)> = None;
         for (ki, k) in self.carcasses.iter().enumerate() {
             let d = dist(c.x, c.y, k.x, k.y);
-            if k.meat < 5.0 || d > 1500.0 || best_k.map_or(false, |b| d >= b.1) {
+            if k.meat < 5.0 || d > 1500.0 || best_k.map_or(false, |b| d >= b.1) || !self.can_get_to(c, k.x, k.y) {
                 continue;
             }
             let by_water = self.terrain.water_at(k.x, k.y) != Water::None || self.nearest_water(k.x, k.y, false).map_or(false, |w| w.2 < 260.0);
@@ -7526,7 +7534,8 @@ impl World {
         let mut best: Option<(usize, f32)> = None;
         for &pi in &out {
             let p = &self.plants[pi as usize];
-            if p.kind < FISH || p.food < p.max * 0.14 {
+            // (a river can run on under a harbour shed: no use to one that can't get in)
+            if p.kind < FISH || p.food < p.max * 0.14 || !self.can_get_to(c, p.x, p.y) {
                 continue;
             }
             let d = dist(c.x, c.y, p.x, p.y);

@@ -158,6 +158,6 @@ animals can use" in MECHANICS.md. Options:
   `island`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
   `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
 - `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
-- `--indoor-test move|herd|chase|siege|night|rain|den|vermin` checks how animals manage in buildings.
+- `--indoor-test move|herd|chase|siege|night|rain|den|vermin|pier` checks how animals manage in buildings.
 - `cargo build --features size2` (or `size4`) makes the island 2 or 4 times the area, for trials; `ISLA_ANIMALS=<n>`
   starts it with n times the animals. Saves from different sizes don't mix.

@@ -43,6 +43,11 @@ pub enum Kind {
     Warehouse,
     Factory,
     DryDock,
+    // (added on 24 Dec 2026; saves know a kind by its place in this list)
+    HarbourOffice,
+    BoatShed,
+    FishMarket,
+    NetStore,
 }
 
 impl Kind {
@@ -62,6 +67,10 @@ impl Kind {
             Kind::Warehouse => "warehouse",
             Kind::Factory => "factory",
             Kind::DryDock => "dry dock",
+            Kind::HarbourOffice => "harbour office",
+            Kind::BoatShed => "boat shed",
+            Kind::FishMarket => "fish market",
+            Kind::NetStore => "net store",
         }
     }
 }
@@ -180,6 +189,58 @@ pub enum Green {
     Shrub,
 }
 
+/// A pier: a long deck from the quay out to sea with a wider head across its end, where a boat can lie alongside.
+/// In its own frame y runs out to sea from the shoreline, x along the shore.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Pier {
+    pub x: f32,
+    pub y: f32,
+    pub angle: f32,
+    /// From the shoreline to the head, and the deck's width.
+    pub len: f32,
+    pub w: f32,
+    /// The head: from x0 to x1, and its depth.
+    pub x0: f32,
+    pub x1: f32,
+    pub depth: f32,
+    /// The line of the paved harbour front.
+    pub quay: Vec<(f32, f32)>,
+}
+
+/// How far the deck reaches back over the shore; how much of its edge is railing and kerb; open sea a boat needs off the head.
+const PIER_ROOT: f32 = 60.0;
+const PIER_EDGE: f32 = 7.0;
+const BERTH: f32 = 220.0;
+/// Width of the harbour front.
+const QUAY: f32 = 84.0;
+
+impl Pier {
+    pub fn to_world(&self, x: f32, y: f32) -> (f32, f32) {
+        let (a, b) = turn(x, y, self.angle);
+        (self.x + a, self.y + b)
+    }
+
+    /// What can be walked on.
+    pub fn decks(&self) -> [Deck; 2] {
+        let (ux, uy) = turn(0.0, 1.0, self.angle);
+        let deck = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let (x, y) = self.to_world((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+            Deck { x, y, ux, uy, half_len: (y1 - y0) * 0.5, half_w: (x1 - x0) * 0.5 }
+        };
+        let (h, e) = (self.w * 0.5, PIER_EDGE);
+        [deck(-h + e, -PIER_ROOT, h - e, self.len + self.depth - e), deck(self.x0 + e, self.len + e, self.x1 - e, self.len + self.depth - e)]
+    }
+
+    pub fn corners(&self) -> [(f32, f32); 4] {
+        let y = self.len + self.depth;
+        [self.to_world(self.x0, -PIER_ROOT), self.to_world(self.x1, -PIER_ROOT), self.to_world(self.x1, y), self.to_world(self.x0, y)]
+    }
+
+    fn on_quay(&self, x: f32, y: f32, margin: f32) -> bool {
+        self.quay.iter().any(|q| (q.0 - x).hypot(q.1 - y) < QUAY * 0.5 + margin)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ruins {
     pub pools: Vec<Pool>,
@@ -190,6 +251,9 @@ pub struct Ruins {
     /// Length of road between settlements as first laid, and as it survives.
     pub laid: f32,
     pub left: f32,
+    /// (saved after the rest, so that islands from before there were piers still load)
+    #[serde(skip)]
+    pub piers: Vec<Pier>,
 }
 
 pub fn turn(x: f32, y: f32, a: f32) -> (f32, f32) {
@@ -623,6 +687,50 @@ fn design(rng: &mut Rng, kind: Kind) -> Building {
             p.exit(rng, shed, DOOR_XL, false, false);
             p.exit(rng, shops[0], DOOR_M, false, false);
         }
+        // (the harbour's own buildings all face the sea)
+        Kind::HarbourOffice => {
+            w = rng.range(170.0, 220.0);
+            h = rng.range(110.0, 140.0);
+            // a counter hall along the front, offices behind
+            let y = h / 2.0 - rng.range(48.0, 58.0);
+            let hall = p.room(-w / 2.0, y, w / 2.0, h / 2.0, Use::Hall);
+            let n = 2 + rng.below(2);
+            let back = p.row(rng, (-w / 2.0, -h / 2.0, w / 2.0, y), true, n, &[Use::Office, Use::Store, Use::Office], hall);
+            p.exit(rng, hall, DOOR_M, true, false);
+            p.exit(rng, back[0], DOOR_S, false, false);
+        }
+        Kind::BoatShed => {
+            main_door = DOOR_L;
+            w = rng.range(190.0, 240.0);
+            h = rng.range(220.0, 280.0);
+            // one long hall open to the slip, a workshop down the side
+            let sx = w / 2.0 - rng.range(58.0, 70.0);
+            let hall = p.room(-w / 2.0, -h / 2.0, sx, h / 2.0, Use::Hall);
+            p.openings.push(Opening { x: (sx - w / 2.0) * 0.5, y: h / 2.0, vertical: false, width: (sx + w / 2.0) * 0.7, breach: true, open: true, a: hall, b: None });
+            let shops = p.row(rng, (sx, -h / 2.0, w / 2.0, h / 2.0), false, 2, &[Use::Store], hall);
+            p.exit(rng, shops[0], DOOR_S, false, false);
+        }
+        Kind::FishMarket => {
+            main_door = DOOR_L;
+            w = rng.range(280.0, 340.0);
+            h = rng.range(170.0, 210.0);
+            let y = -h / 2.0 + rng.range(54.0, 66.0);
+            let floor = p.room(-w / 2.0, y, w / 2.0, h / 2.0, Use::Hall);
+            for _ in 0..3 {
+                p.exit(rng, floor, DOOR_L, true, false);
+            }
+            // cold stores along the back
+            let n = 3 + rng.below(2);
+            let cold = p.row(rng, (-w / 2.0, -h / 2.0, w / 2.0, y), true, n, &[Use::Store, Use::Store, Use::Office], floor);
+            p.exit(rng, cold[n - 1], DOOR_M, false, false);
+        }
+        Kind::NetStore => {
+            w = rng.range(70.0, 92.0);
+            h = rng.range(84.0, 110.0);
+            let all = p.room(-w / 2.0, -h / 2.0, w / 2.0, h / 2.0, Use::Store);
+            p.exit(rng, all, DOOR_M, true, false);
+            p.exit(rng, all, DOOR_S, false, false);
+        }
     }
     // Weather and time: holes in the walls, more of them in bigger buildings.
     let tries = 1 + (w * h / 45000.0) as usize;
@@ -792,6 +900,9 @@ impl Maker<'_> {
         b.x = x;
         b.y = y;
         b.angle = angle;
+        if self.out.piers.iter().any(|p| p.quay.iter().any(|q| b.covers(q.0, q.1, QUAY * 0.5 + 4.0))) {
+            return false;
+        }
         if !buildable(self.t, &b) || self.out.buildings.iter().any(|o| o.overlaps(&b, gap * 0.5)) {
             return false;
         }
@@ -932,6 +1043,7 @@ impl Maker<'_> {
         let before = self.out.buildings.len();
         if port {
             self.dock(x, y, hw, hh);
+            self.harbour(x, y, hw);
         }
         // The big buildings: a different set in every town
         let mut big: Vec<Kind> = if port { vec![Kind::Warehouse, Kind::Warehouse, Kind::Hotel] } else { vec![Kind::Factory, Kind::Warehouse, Kind::School] };
@@ -1068,8 +1180,116 @@ impl Maker<'_> {
         }
     }
 
+    /// The harbour: a pier from the nearest shore with room for it, a paved front along the water, and the buildings
+    /// that go with them behind it.
+    fn harbour(&mut self, x: f32, y: f32, hw: f32) {
+        let t = self.t;
+        // (its own dice, so that the rest of the island is laid out as it was)
+        let mut rng = Rng::new(t.seed as u64 * 131 + x as u64);
+        let w = rng.range(84.0, 100.0);
+        let depth = rng.range(92.0, 116.0);
+        let arm = rng.range(190.0, 260.0);
+        // the head reaches further to one side than the other
+        let (x0, x1) = if rng.chance(0.5) { (-w * 0.5, arm) } else { (-arm, w * 0.5) };
+        let sea = |p: (f32, f32)| p.0 > 60.0 && p.1 > 60.0 && p.0 < WORLD_W - 60.0 && p.1 < WORLD_H - 60.0 && !t.is_land(p.0, p.1);
+        let mut best: Option<(f32, Pier)> = None;
+        for reach in [hw + 500.0, hw + 1400.0, hw + 3000.0] {
+            for _ in 0..5000 {
+                let (px, py, _) = spot_near(&mut rng, x, y, reach, reach);
+                if !dry(t, px, py) {
+                    continue;
+                }
+                let gx = t.elev_at(px + 150.0, py) - t.elev_at(px - 150.0, py);
+                let gy = t.elev_at(px, py + 150.0) - t.elev_at(px, py - 150.0);
+                let angle = (-gy).atan2(-gx) - FRAC_PI_2;
+                // down to the water's edge
+                let (dx, dy) = turn(0.0, 1.0, angle);
+                let Some(k) = (1..40).map(|k| k as f32 * 6.0).find(|k| !t.is_land(px + dx * k, py + dy * k)) else { continue };
+                let mut p = Pier { x: px + dx * k, y: py + dy * k, angle, len: 0.0, w, x0, x1, depth, quay: Vec::new() };
+                // solid ground behind, and nothing but sea in front, out to where a boat would lie
+                if ![-1.0, 0.0, 1.0].iter().all(|u| [-70.0, -130.0, -200.0].iter().all(|&v| { let q = p.to_world(u * 70.0, v); dry(t, q.0, q.1) })) {
+                    continue;
+                }
+                let fits = |p: &Pier, len: f32| {
+                    let far = len + depth + BERTH;
+                    (1..).map(|i| i as f32 * 30.0).take_while(|v| *v < far).all(|v| {
+                        let (a, b) = if v < 45.0 { (0.0, 0.0) } else if v < len - 90.0 { (-w, w) } else { (x0 - 50.0, x1 + 50.0) };
+                        (0..=6).all(|i| sea(p.to_world(a + (b - a) * i as f32 / 6.0, v)))
+                    })
+                };
+                let Some(len) = [640.0, 560.0, 480.0, 400.0, 330.0].into_iter().find(|&l| fits(&p, l)) else { continue };
+                p.len = len;
+                if self.out.buildings.iter().any(|b| (-2..=(len / 40.0) as i32).any(|i| { let q = p.to_world(0.0, i as f32 * 40.0); b.covers(q.0, q.1, w * 0.5 + 60.0) })) {
+                    continue;
+                }
+                // (near the town, with level dry ground along the front to build on, and long)
+                let mut good = 0;
+                for i in -6..=6 {
+                    for j in 0..4 {
+                        let q = p.to_world(i as f32 * 80.0, -70.0 - j as f32 * 80.0);
+                        good += dry(t, q.0, q.1) as u32;
+                    }
+                }
+                let score = good as f32 / 52.0 * 1.6 - (p.x - x).hypot(p.y - y) / 1800.0 + len / 1600.0;
+                if best.as_ref().map_or(true, |b| score > b.0) {
+                    best = Some((score, p));
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        let Some((_, mut pier)) = best else { return };
+        // the front follows the shore, a little back from it
+        let mut run: Vec<(f32, f32)> = Vec::new();
+        const N: i32 = 17;
+        let clear = |q: (f32, f32)| dry(t, q.0, q.1) && (0..8).all(|k| { let a = k as f32 * PI / 4.0; t.is_land(q.0 + a.cos() * QUAY * 0.5, q.1 + a.sin() * QUAY * 0.5) })
+            && !self.out.buildings.iter().any(|b| b.covers(q.0, q.1, QUAY * 0.5 + 6.0));
+        let line: Vec<Option<f32>> = (-N..=N).map(|i| {
+            let u = i as f32 * 30.0;
+            let shore = (-14..=10).rev().map(|k| k as f32 * 12.0).find(|&v| { let q = pier.to_world(u, v); t.is_land(q.0, q.1) })?;
+            (0..10).map(|k| shore - QUAY * 0.5 - 14.0 - k as f32 * 12.0).find(|&v| clear(pier.to_world(u, v)))
+        }).collect();
+        for i in 0..line.len() {
+            let near: Vec<f32> = line[i.saturating_sub(3)..(i + 4).min(line.len())].iter().flatten().copied().collect();
+            let at = |v: f32| pier.to_world((i as i32 - N) as f32 * 30.0, v);
+            let even = at(near.iter().sum::<f32>() / near.len().max(1) as f32);
+            match line[i] {
+                Some(v) => run.push(if clear(even) { even } else { at(v) }),
+                // (one stretch, the one the pier is on)
+                None if i < N as usize => run.clear(),
+                None => break,
+            }
+        }
+        // (whatever the lie of the shore, there is paving from the front onto the deck)
+        let root = [pier.to_world(0.0, -150.0), pier.to_world(0.0, -20.0)];
+        pier.quay = run.clone();
+        pier.quay.extend(root);
+        self.out.piers.push(pier.clone());
+        self.piece(&mut run, QUAY, false, true);
+        self.piece(&mut root.to_vec(), w, false, true);
+        let mut kinds = vec![Kind::HarbourOffice, Kind::FishMarket, Kind::BoatShed, Kind::NetStore, Kind::NetStore, Kind::Warehouse];
+        if rng.chance(0.5) {
+            kinds.push(Kind::NetStore);
+        }
+        for (n, k) in kinds.into_iter().enumerate() {
+            'tries: for i in 0..60 {
+                let b = design(&mut rng, k);
+                // (the first of them close by the pier, on alternate sides)
+                let side = if (n + i) % 2 == 0 { 1.0 } else { -1.0 };
+                let u = side * (w * 0.5 + 30.0 + b.w * 0.5 + rng.range(0.0, 60.0 + i as f32 * 8.0));
+                for j in 0..14 {
+                    let q = pier.to_world(u, -90.0 - b.h * 0.5 - j as f32 * 14.0);
+                    if self.put(b.clone(), q.0, q.1, pier.angle, 26.0) {
+                        break 'tries;
+                    }
+                }
+            }
+        }
+    }
+
     fn pool(&mut self, x: f32, y: f32, r: f32, kind: Drink) -> bool {
-        let clear = (0..8).all(|i| { let a = i as f32 * PI / 4.0; dry(self.t, x + a.cos() * r, y + a.sin() * r) }) && !self.out.buildings.iter().any(|b| b.covers(x, y, r + 14.0));
+        let clear = !self.out.piers.iter().any(|p| p.on_quay(x, y, r + 10.0)) && (0..8).all(|i| { let a = i as f32 * PI / 4.0; dry(self.t, x + a.cos() * r, y + a.sin() * r) }) && !self.out.buildings.iter().any(|b| b.covers(x, y, r + 14.0));
         if clear {
             self.out.pools.push(Pool { x, y, r, kind });
         }
@@ -1405,6 +1625,15 @@ impl Maker<'_> {
                 self.out.settlements[k].connected = true;
             }
         }
+        // the harbour front to the nearest of the town's streets
+        for p in &self.out.piers {
+            let streets: Vec<usize> = self.out.roads.iter().filter(|r| r.street).flat_map(|r| &r.pts).filter(|q| !p.on_quay(q.0, q.1, 30.0)).map(|q| self.t.cell(q.0, q.1)).collect();
+            if let Some(way) = self.route(&p.quay, &|i| streets.contains(&i), &cost) {
+                if way.len() > 1 {
+                    lay(way, 44.0, &mut cost, &mut network, &mut routes, self.t);
+                }
+            }
+        }
         // Rounded off, then broken by time.
         for (k, (path, width)) in routes.into_iter().enumerate() {
             // (every fourth cell, so the curves are the road's and not the grid's)
@@ -1481,7 +1710,7 @@ fn spot_near(rng: &mut Rng, x: f32, y: f32, hw: f32, hh: f32) -> (f32, f32, f32)
 }
 
 pub fn generate(t: &Terrain) -> Ruins {
-    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0 };
+    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0, piers: Vec::new() };
     let mut m = Maker { t, rng: Rng::new(t.seed as u64 * 31 + 4099), out: empty };
     m.town(true);
     m.town(false);
@@ -1510,6 +1739,7 @@ impl Ruins {
     pub fn built_on(&self, x: f32, y: f32, margin: f32) -> bool {
         self.buildings.iter().any(|b| (b.x - x).abs() < 600.0 && (b.y - y).abs() < 600.0 && b.covers(x, y, margin))
             || self.pools.iter().any(|p| (p.x - x).hypot(p.y - y) < p.r + margin)
+            || self.piers.iter().any(|p| p.on_quay(x, y, margin))
             || self.roads.iter().any(|r| r.pts.iter().any(|p| (p.0 - x).abs() < 80.0 && (p.1 - y).abs() < 80.0) && r.pts.windows(2).any(|w| near_line(w[0], w[1], x, y) < r.width * 0.5 + margin))
     }
 }
@@ -1546,17 +1776,29 @@ pub fn stats(n: u32) {
         let land = t.elev.iter().filter(|e| **e >= SEA_LEVEL).count() as f32 * CELL_SIZE * CELL_SIZE;
         let used: f32 = r.settlements.iter().map(|s| s.hw * s.hh * 4.0).sum();
         let smallest = r.settlements.iter().filter(|s| matches!(s.site, Site::Town | Site::Port)).map(|s| r.buildings.iter().filter(|b| (b.x - s.x).hypot(b.y - s.y) < 2000.0).count()).min().unwrap_or(0);
-        let mut big: Vec<Kind> = r.buildings.iter().map(|b| b.kind).filter(|k| *k >= Kind::Market).collect();
+        let mut big: Vec<Kind> = r.buildings.iter().map(|b| b.kind).filter(|k| (Kind::Market..=Kind::DryDock).contains(k)).collect();
         big.sort();
+        let mut t = t;
+        t.decks = r.piers.iter().flat_map(|p| p.decks()).collect();
+        // a pier can be walked from the town's side of the front to the end of its head, and has sea for a boat beyond it
+        let pier = r.piers.first().map_or("NO PIER".to_string(), |p| {
+            let end = p.len + p.depth - 20.0;
+            let line = (-15..=(end / 10.0) as i32).all(|i| { let q = p.to_world(0.0, i as f32 * 10.0); t.is_land(q.0, q.1) });
+            let across = ((p.x0 / 10.0) as i32 + 1..(p.x1 / 10.0) as i32).all(|i| { let q = p.to_world(i as f32 * 10.0, end); t.on_deck(q.0, q.1) });
+            let berth = (0..=8).all(|i| (1..8).all(|j| { let q = p.to_world(p.x0 + (p.x1 - p.x0) * i as f32 / 8.0, p.len + p.depth + j as f32 * 25.0); !t.is_land(q.0, q.1) }));
+            let town = r.settlements.iter().find(|s| s.site == Site::Port).map_or(-1.0, |s| (s.x - p.x).hypot(s.y - p.y));
+            let has: Vec<Kind> = r.buildings.iter().filter(|b| b.kind > Kind::DryDock).map(|b| b.kind).collect();
+            format!("pier {:.0} long, {:.0} from the middle of town, front {} walk {} head {} berth {} {:?}", p.len + p.depth, town, p.quay.len() - 2, line, across, berth, has)
+        });
         let docks = r.buildings.iter().filter(|b| b.kind == Kind::DryDock).count();
         // (a town or village with nowhere to drink within its bounds, or a river or lake just beyond)
         let thirsty = r.settlements.iter().filter(|s| s.site != Site::Outpost && !r.pools.iter().any(|p| (p.x - s.x).hypot(p.y - s.y) < s.hw.max(420.0))).count();
         println!(
-            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}",
+            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}  {}",
             seed, count(&|s| matches!(s.site, Site::Town | Site::Port)), count(&|s| s.site == Site::Village), count(&|s| s.site == Site::Outpost), count(&|s| s.connected),
             r.buildings.len(), rooms, doors.len(), 100.0 * doors.iter().filter(|o| o.open).count() as f32 / doors.len() as f32,
             100.0 * enter as f32 / r.buildings.len() as f32, 100.0 * reach(7.0) as f32 / rooms as f32, 100.0 * reach(13.5) as f32 / rooms as f32, rex,
-            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big
+            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big, pier
         );
     }
 }
