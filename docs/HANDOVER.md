@@ -47,7 +47,9 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 ## Open items
 1. **Licences (most urgent: the repo and the game are public).** Jon to decide:
    - The Riria / Ririsaurus voices ("do not redistribute") were replaced by Jon's own sounds on 24 Dec 2026 and are no longer in
-     the game, but stay in the repo's git history until that is cleaned.
+     the game. The same day the history of every branch was rewritten without them, so commit ids from before then no longer match.
+     Use only clones made after that: pushing or merging from an older one would bring the recordings back. GitHub's own copies of
+     pull requests 1 to 52 still hold them until GitHub Support clears those.
    - The "Jurassic World Pixel Art Megapack" map sprites: no licence check is recorded.
    - README's first line still says the build "must not be shared or published".
 2. **Balance.** PRs #24 to #27 have not been run together for long (only two 40-day runs). To watch, from the last 1,000-day
