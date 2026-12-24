@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|pier`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -364,6 +364,88 @@ impl World {
                         }
                     }
                     println!("vermin den after {} catches: went there {} of {}", uses, back, all);
+                }
+            }
+            // every window: seen through straight on from both sides, not at a slant along the wall, and nothing seen
+            // through the blank wall beside it; and how many rooms have one
+            "windows" => {
+                let (mut n, mut street, mut wrong, mut lit, mut rooms) = (0, 0, 0, 0, 0);
+                for (b, h) in houses.iter().enumerate() {
+                    let look = |a: (f32, f32), b: (f32, f32)| {
+                        let (p, q) = (h.to_world(a.0, a.1), h.to_world(b.0, b.1));
+                        (nav.view_share(p.0, p.1, q.0, q.1), nav.wall_between(p.0, p.1, q.0, q.1))
+                    };
+                    for o in &nav.windows[b] {
+                        n += 1;
+                        street += (o.out != 0) as u32;
+                        let at = |along: f32, off: f32| if o.vertical { (o.x + off, o.y + along) } else { (o.x + along, o.y + off) };
+                        let k = if o.out < 0 { -10.0 } else { 10.0 };
+                        let (inwards, out) = if o.out == 0 { (LOOK_ACROSS, LOOK_ACROSS) } else { (LOOK_IN, LOOK_OUT) };
+                        let beside = o.width * 0.5 + 3.0;
+                        let taken = |u: f32| h.openings.iter().any(|q| { let (l, p, w) = if q.vertical { (q.x, q.y, q.width) } else { (q.y, q.x, q.width) }; let (ol, op) = if o.vertical { (o.x, o.y) } else { (o.y, o.x) }; q.vertical == o.vertical && (l - ol).abs() < 1.0 && (p - op - u).abs() < w * 0.5 + 4.0 });
+                        let ok = look(at(0.0, k), at(0.0, -k)) == (inwards, true) && look(at(0.0, -k), at(0.0, k)) == (out, true)
+                            && look(at(-60.0, 1.5), at(60.0, -1.5)).0 == 0.0
+                            && (taken(beside) || look(at(beside, k), at(beside, -k)) == (0.0, true));
+                        wrong += !ok as u32;
+                    }
+                    for r in &h.rooms {
+                        rooms += 1;
+                        lit += nav.windows[b].iter().any(|o| o.x > r.x0 - 1.0 && o.x < r.x1 + 1.0 && o.y > r.y0 - 1.0 && o.y < r.y1 + 1.0) as u32;
+                    }
+                }
+                println!("windows {} ({} to the street) in {} buildings, {} of {} rooms have one, {} wrong", n, street, houses.len(), lit, rooms, wrong);
+            }
+            // an Ankylosaurus outside a building with a neighbour just inside the wall, or the same two as far apart in
+            // the open: how long it is worked up, and how many blows it lands
+            "temper" => {
+                for (o, calm) in [(PACH, true), (STRU, true), (CARN, true), (CARN, false), (TREX, true)] {
+                    for near in ["wall", "window", "open"] {
+                        let (mut all, mut irate, mut stood, mut secs, mut wary, mut hits, mut hurt) = (0, 0, 0, 0.0, 0.0, 0, 0);
+                        for k in 0..80 {
+                            if all >= 24 { break; }
+                            w.wipe(0.3, Weather::Mild);
+                            let b = (k * 13) % houses.len();
+                            let sh = SPECIES[ANKY].base_radius * SHOULDER * 1.05;
+                            let Some((mut x, mut y)) = w.outside(b, k as f32 * 1.7, sh + 8.0, sh) else { continue };
+                            let spot = (0..240).map(|j| (j as f32 * 2.4, 20.0 + j as f32 * 0.3)).map(|(a, d)| (x + a.cos() * d, y + a.sin() * d)).find(|p| nav.room_at(p.0, p.1).is_some() && nav.room_to_stand(p.0, p.1) >= 9.0 && w.wall_between(x, y, p.0, p.1) && (near == "open" || (w.view_share(x, y, p.0, p.1) > 0.0) == (near == "window")));
+                            let Some((mut u, mut v)) = spot else { continue };
+                            if near == "open" {
+                                let Some((nx, ny)) = (0..400).map(|j| (j as f32 * 2.4, 900.0 + j as f32 * 6.0)).map(|(a, d)| (x + a.cos() * d, y + a.sin() * d)).find(|p| nav.far_from_all(p.0, p.1) && w.terrain.is_land(p.0, p.1) && w.terrain.biome_at(p.0, p.1) == Biome::Plains && w.terrain.water_at(p.0, p.1) == Water::None) else { continue };
+                                (u, v) = (nx + u - x, ny + v - y);
+                                (x, y) = (nx, ny);
+                            }
+                            let id = w.put(ANKY, x, y);
+                            let other = w.put(o, u, v);
+                            for c in w.creatures.iter_mut() {
+                                prime(c);
+                                if c.id == other && !calm { c.hunger = 30.0; }
+                            }
+                            let shoves = w.stats.shoves;
+                            let full = w.get(other).unwrap().health;
+                            all += 1;
+                            let (mut i, mut s, mut t) = (false, false, 0.0);
+                            while t < 40.0 {
+                                // (both held to their places, so that only what they make of each other counts)
+                                for c in w.creatures.iter_mut() {
+                                    (c.x, c.y) = if c.id == id { (x, y) } else { (u, v) };
+                                    if c.id == other { c.state = State::Wandering; c.target_id = None; c.flee_t = 0.0; c.hunt_rest = 9.0; }
+                                }
+                                w.rebuild_index();
+                                w.step(dt.max(0.05));
+                                t += dt.max(0.05);
+                                let Some(c) = w.get(id) else { break };
+                                i |= c.state == State::Irate;
+                                s |= matches!(c.state, State::Defending | State::Mobbing | State::Vendetta);
+                                if matches!(c.state, State::Irate | State::Defending | State::Mobbing | State::Vendetta) { secs += dt.max(0.05); }
+                                if c.state == State::Wary { wary += dt.max(0.05); }
+                            }
+                            irate += i as u32;
+                            stood += s as u32;
+                            hits += w.stats.shoves - shoves;
+                            hurt += w.get(other).map_or(true, |c| c.health < full * 0.98) as u32;
+                        }
+                        println!("temper Ankylosaurus and {:<18}{:<8} {:<6} of {:2}: irate {:2}, stood its ground {:2}, worked up {:4.1}s, wary {:4.1}s of 40, shoves {}, neighbour hurt {}", SPECIES[o].name, if calm { "" } else { "hungry" }, near, all, irate, stood, secs / all.max(1) as f32, wary / all.max(1) as f32, hits, hurt);
+                    }
                 }
             }
             // the pull of a favourite bed: moved 900 away after 0 or 4 good nights in a room, does it go back?

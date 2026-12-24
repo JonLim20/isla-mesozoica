@@ -43,6 +43,29 @@ const DEN_REACH: f32 = 1500.0;
 /// Rain chills a small wet animal: it burns this much more food in the open.
 const CHILL: f32 = 0.12;
 
+/// How far an animal sees through a window, as a share of its sight: out from a dim room into the light, in from
+/// outdoors, and from one room into the next. Through two windows it is the two shares multiplied; through more, nothing.
+pub const LOOK_OUT: f32 = 0.7;
+pub const LOOK_IN: f32 = 0.4;
+pub const LOOK_ACROSS: f32 = 0.5;
+const PANES_MAX: usize = 2;
+/// An animal of less than this radius that is lying down is below the sill, and can't be seen through a window.
+const SILL: f32 = 14.0;
+
+/// A window in a wall: from and to, as shares of the wall's length, and which side of the wall is outdoors (the sign
+/// of `side_of_line` there; 0: neither).
+#[derive(Clone, Copy)]
+struct Pane {
+    from: f32,
+    to: f32,
+    out: f32,
+}
+
+/// Which side of the line through p and q the point is on: the sign tells.
+fn side_of_line(px: f32, py: f32, qx: f32, qy: f32, x: f32, y: f32) -> f32 {
+    (qx - px) * (y - py) - (qy - py) * (x - px)
+}
+
 struct Site {
     ox: f32,
     oy: f32,
@@ -55,6 +78,8 @@ struct Site {
     /// The same measure of the tightest squeeze on the best way to each cell from the open country.
     reach: Vec<u8>,
     walls: Vec<(f32, f32, f32, f32)>,
+    /// The windows in each of them.
+    panes: Vec<Vec<Pane>>,
     /// Walls, and buildings, by square.
     wall_at: Vec<Vec<u16>>,
     house_at: Vec<Vec<u16>>,
@@ -64,6 +89,8 @@ pub struct Nav {
     pub ruins: Ruins,
     /// Each building's walls in its own frame, closed doors left out (for drawing).
     pub walls: Vec<Vec<(f32, f32, f32, f32)>>,
+    /// Each building's windows, in its own frame.
+    pub windows: Vec<Vec<ruins::Window>>,
     /// The widest shoulder that can get from outdoors to each room of each building (0: shut off).
     pub fits: Vec<Vec<f32>>,
     /// Each building's ways in from the street: the ground just outside, and the widest shoulder that can get from
@@ -222,8 +249,8 @@ impl Site {
         }
         self.clear_at(bx, by) >= sh
     }
-    fn wall_across(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
-        let side = |px: f32, py: f32, qx: f32, qy: f32, x: f32, y: f32| (qx - px) * (y - py) - (qy - py) * (x - px);
+    /// Goes through the walls standing between two points, each once or more, until `f` says to stop (true).
+    fn walls_across(&self, ax: f32, ay: f32, bx: f32, by: f32, mut f: impl FnMut(usize) -> bool) -> bool {
         let n = (dist(ax, ay, bx, by) / (BUCKET * 0.25)).ceil().max(1.0) as usize;
         let mut last = usize::MAX;
         for k in 0..=n {
@@ -239,18 +266,39 @@ impl Site {
             last = b;
             for &i in &self.wall_at[b] {
                 let w = self.walls[i as usize];
-                if side(w.0, w.1, w.2, w.3, ax, ay) * side(w.0, w.1, w.2, w.3, bx, by) < 0.0 && side(ax, ay, bx, by, w.0, w.1) * side(ax, ay, bx, by, w.2, w.3) < 0.0 {
+                if side_of_line(w.0, w.1, w.2, w.3, ax, ay) * side_of_line(w.0, w.1, w.2, w.3, bx, by) < 0.0 && side_of_line(ax, ay, bx, by, w.0, w.1) * side_of_line(ax, ay, bx, by, w.2, w.3) < 0.0 && f(i as usize) {
                     return true;
                 }
             }
         }
         false
     }
+    fn wall_across(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+        self.walls_across(ax, ay, bx, by, |_| true)
+    }
+    /// How far (a share of its sight) an eye at a sees through wall `i` towards b: 0 where there is no window in the way.
+    fn through(&self, i: usize, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        if self.panes[i].is_empty() {
+            return 0.0;
+        }
+        let w = self.walls[i];
+        let (p, q) = (side_of_line(ax, ay, bx, by, w.0, w.1), side_of_line(ax, ay, bx, by, w.2, w.3));
+        let at = p / (p - q);
+        // the wall's own thickness narrows the view of anything not straight ahead
+        let (lx, ly, dx, dy) = (w.2 - w.0, w.3 - w.1, bx - ax, by - ay);
+        let slant = (lx * dx + ly * dy).abs() / (lx * dy - ly * dx).abs().max(0.001);
+        let jamb = WALL * slant / (lx * lx + ly * ly).sqrt().max(0.01);
+        let from = side_of_line(w.0, w.1, w.2, w.3, ax, ay);
+        self.panes[i].iter().find(|o| at > o.from + jamb && at < o.to - jamb).map_or(0.0, |o| if o.out == 0.0 { LOOK_ACROSS } else if o.out * from > 0.0 { LOOK_IN } else { LOOK_OUT })
+    }
 }
 
 impl Nav {
     pub fn new(ruins: Ruins, terrain: &Terrain, rocks: &[Rock]) -> Nav {
         let walls: Vec<_> = ruins.buildings.iter().map(|b| b.walls()).collect();
+        // ISLA_WINDOWS=off leaves the walls blank (for comparisons)
+        let blank = matches!(std::env::var("ISLA_WINDOWS").ok().as_deref(), Some("off" | "0" | "no"));
+        let windows: Vec<Vec<ruins::Window>> = ruins.buildings.iter().zip(&walls).map(|(b, w)| if blank { Vec::new() } else { b.windows(w) }).collect();
         // built-up areas: buildings whose surroundings overlap are taken together
         let mut boxes: Vec<([f32; 4], Vec<usize>)> = Vec::new();
         // (a pier is one too, with no walls: the way back from it has to be found round the water)
@@ -272,13 +320,19 @@ impl Nav {
             members.sort_unstable();
             let (w, h) = ((bx[2] - bx[0]) as usize / CELL as usize, (bx[3] - bx[1]) as usize / CELL as usize);
             let (bw, bh) = ((w as f32 * CELL / BUCKET).ceil() as usize, (h as f32 * CELL / BUCKET).ceil() as usize);
-            let mut s = Site { ox: bx[0], oy: bx[1], w, h, bw, bh, clear: vec![(FAR * 4.0) as u8; w * h], reach: Vec::new(), walls: Vec::new(), wall_at: vec![Vec::new(); bw * bh], house_at: vec![Vec::new(); bw * bh] };
+            let mut s = Site { ox: bx[0], oy: bx[1], w, h, bw, bh, clear: vec![(FAR * 4.0) as u8; w * h], reach: Vec::new(), walls: Vec::new(), panes: Vec::new(), wall_at: vec![Vec::new(); bw * bh], house_at: vec![Vec::new(); bw * bh] };
             for &i in &members {
                 let b = &ruins.buildings[i];
                 let shut = b.openings.iter().filter(|o| !o.open && !o.breach).map(|o| if o.vertical { (o.x, o.y - o.width * 0.5 - WALL, o.x, o.y + o.width * 0.5 + WALL) } else { (o.x - o.width * 0.5 - WALL, o.y, o.x + o.width * 0.5 + WALL, o.y) });
-                for q in walls[i].iter().copied().chain(shut) {
+                for (k, q) in walls[i].iter().copied().chain(shut).enumerate() {
                     let (p, r) = (b.to_world(q.0, q.1), b.to_world(q.2, q.3));
                     s.walls.push((p.0, p.1, r.0, r.1));
+                    let len = (q.2 - q.0) + (q.3 - q.1);
+                    s.panes.push(windows[i].iter().filter(|o| o.wall == k).map(|o| {
+                        let at = if o.vertical { o.y - q.1 } else { o.x - q.0 };
+                        let (u, v) = if o.vertical { (o.x + o.out as f32, o.y) } else { (o.x, o.y + o.out as f32) };
+                        Pane { from: (at - o.width * 0.5) / len, to: (at + o.width * 0.5) / len, out: if o.out == 0 { 0.0 } else { side_of_line(q.0, q.1, q.2, q.3, u, v).signum() } }
+                    }).collect());
                 }
                 let c = b.corners(8.0);
                 let edge = |k: fn(&(f32, f32)) -> f32| (c.iter().map(k).fold(f32::MAX, f32::min), c.iter().map(k).fold(f32::MIN, f32::max));
@@ -373,7 +427,7 @@ impl Nav {
             }
         }
         let decks = terrain.decks.clone();
-        let mut nav = Nav { decks, ruins, walls, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
+        let mut nav = Nav { decks, ruins, walls, windows, fits: Vec::new(), doors: Vec::new(), sites, patch, paved };
         nav.fits = nav.ruins.buildings.iter().map(|b| widest(b, &nav, None)).collect();
         // (more exactly, going by the ground plan that ways are planned on)
         for (b, fits) in nav.ruins.buildings.iter().zip(&mut nav.fits) {
@@ -455,8 +509,8 @@ impl Nav {
         self.room_at(x, y).map_or(f32::MAX, |(b, r)| self.fits[b][r])
     }
 
-    /// Whether a wall or a shut door stands between two points.
-    pub fn wall_between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    /// Goes through the built-up areas between two points until `f` says to stop (true).
+    fn sites_across(&self, ax: f32, ay: f32, bx: f32, by: f32, mut f: impl FnMut(&Site) -> bool) -> bool {
         let n = (dist(ax, ay, bx, by) / (PATCH * 0.5)).ceil().max(1.0) as usize;
         let mut last = 0;
         for k in 0..=n {
@@ -466,12 +520,42 @@ impl Nav {
             let s = self.patch[j.min(PATCH_H - 1) * PATCH_W + i.min(PATCH_W - 1)];
             if s != 0 && s != last {
                 last = s;
-                if self.sites[s as usize - 1].wall_across(ax, ay, bx, by) {
+                if f(&self.sites[s as usize - 1]) {
                     return true;
                 }
             }
         }
         false
+    }
+
+    /// Whether a wall or a shut door stands between two points (a window is no way through).
+    pub fn wall_between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+        self.sites_across(ax, ay, bx, by, |s| s.wall_across(ax, ay, bx, by))
+    }
+
+    /// How far an eye at a sees towards b past the buildings, as a share of its sight: 1 with no wall in the way (or
+    /// through an open door), less through a window, 0 when a wall or a shut door hides it.
+    pub fn view_share(&self, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        let (mut share, mut n) = (1.0, 0);
+        // (a wall is listed in every square it passes: each window counts once)
+        let mut been = [(usize::MAX, usize::MAX); PANES_MAX];
+        let hidden = self.sites_across(ax, ay, bx, by, |s| {
+            let site = s as *const Site as usize;
+            s.walls_across(ax, ay, bx, by, |i| {
+                if been.contains(&(site, i)) {
+                    return false;
+                }
+                let k = s.through(i, ax, ay, bx, by);
+                if k <= 0.0 || n == PANES_MAX {
+                    return true;
+                }
+                been[n] = (site, i);
+                n += 1;
+                share *= k;
+                false
+            })
+        });
+        if hidden { 0.0 } else { share }
     }
 
     /// The shoulder `c` makes its way with: one that has grown up in a room squeezes out by the way it came in.
@@ -1012,6 +1096,17 @@ impl World {
     pub fn wall_between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
         self.nav.as_ref().map_or(false, |n| n.wall_between(ax, ay, bx, by))
     }
+    /// How far one can see from a to b past the buildings, as a share of one's sight (see `Nav::view_share`). It
+    /// asks nothing about who is looking, so it serves the animals and a player alike.
+    pub fn view_share(&self, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        self.nav.as_ref().map_or(1.0, |n| n.view_share(ax, ay, bx, by))
+    }
+    /// The same for `c` looking at `o`: a small animal lying down is hidden below a window's sill.
+    pub(super) fn view_of(&self, c: &Creature, o: &Creature) -> f32 {
+        let k = self.view_share(c.x, c.y, o.x, o.y);
+        let low = o.radius() < SILL && matches!(o.state, State::Sleeping | State::Resting | State::Freezing | State::LyingInWait);
+        if k < 1.0 && low { 0.0 } else { k }
+    }
     /// Whether doors let `c` walk to (x, y).
     pub fn can_get_to(&self, c: &Creature, x: f32, y: f32) -> bool {
         self.nav.as_ref().map_or(true, |n| n.can_get_to(c, x, y))
@@ -1390,7 +1485,9 @@ impl World {
         for (s, k) in [(side, 1.0), (-side, 1.0), (side, 2.2), (-side, 2.2)] {
             let (along, off) = (s * (r * 1.4 * k + 24.0), shoulder(c) + 8.0);
             let (x, y) = (door.0 + out.cos() * off - out.sin() * along, door.1 + out.sin() * off + out.cos() * along);
-            if self.standing_room(c, nav, x, y) {
+            // (not under a window)
+            let (ix, iy) = (door.0 - out.cos() * 40.0 - out.sin() * along, door.1 - out.sin() * 40.0 + out.cos() * along);
+            if self.standing_room(c, nav, x, y) && nav.view_share(ix, iy, x, y) == 0.0 {
                 return (x, y);
             }
         }
