@@ -26,6 +26,11 @@ use cries::{Cry, Heed};
 pub mod stories;
 #[path = "indoors_test.rs"]
 mod indoors_test;
+#[path = "spy.rs"]
+pub mod spy;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "spy_test.rs"]
+mod spy_test;
 
 pub const DT: f32 = 0.25; // original fast-forward step
 /// A day of the island's clock (Jon, 22 Dec 2026): 20 minutes of daylight and 10 of night (it was 45 s).
@@ -2007,6 +2012,9 @@ pub struct World {
     /// (Jon, 24 Dec 2026) The animals' life stories (see stories.rs; saved after the buildings). They only watch.
     #[serde(skip)]
     pub stories: stories::Stories,
+    /// The player, in The Spy's Tale (see spy.rs). None on The Living Island.
+    #[serde(skip)]
+    pub spy: Option<Box<spy::Spy>>,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -2118,6 +2126,7 @@ impl World {
             nav: None,
             routes: Default::default(),
             stories: Default::default(),
+            spy: None,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -2917,6 +2926,9 @@ impl World {
         for (i, c) in self.creatures.iter().enumerate() {
             self.index.insert(c.id, i);
             self.creature_grid.insert(i as u32, c.x, c.y);
+            if self.spy.as_ref().map_or(false, |s| s.id == c.id) {
+                continue; // (the player is nobody's kind)
+            }
             if c.alive {
                 self.counts[c.sp] += 1;
                 self.of_kind[c.sp].push(i as u32);
@@ -3136,7 +3148,7 @@ impl World {
         if share <= 0.0 || (close && share >= 1.0) {
             return share > 0.0;
         }
-        let vision = vision * share;
+        let vision = vision * share * self.spy.as_ref().filter(|s| s.id == o.id).map_or(1.0, |s| s.seen());
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };
@@ -4754,7 +4766,12 @@ impl World {
 
     fn update_creature(&mut self, i: usize, dt: f32) {
         let mut c = self.creatures[i];
-        if !c.alive {
+        if !c.alive || self.is_spy(c.id) {
+            return;
+        }
+        if self.is_dazed(c.id) {
+            (c.vx, c.vy, c.speed_now) = (0.0, 0.0, 0.0);
+            self.creatures[i] = c;
             return;
         }
         let def = c.def();
@@ -6244,7 +6261,7 @@ impl World {
                 }
             }
         }
-        (danger, wary)
+        (danger, wary.or_else(|| self.shies_from_spy(c)))
     }
 
     /// Work out every animal's view of the hunters around it for this step: the danger scan (for those
@@ -6808,7 +6825,7 @@ impl World {
         c.heading = (o.y - c.y).atan2(o.x - c.x);
         *frac = 1.0;
         let reach = c.radius() + o.radius() + if c.is_carn() { 18.0 } else { 16.0 };
-        if d > reach || c.attack_cd > 0.0 || self.wall_between(c.x, c.y, o.x, o.y) {
+        if d > reach || c.attack_cd > 0.0 || self.wall_between(c.x, c.y, o.x, o.y) || self.winds_up(c.id, o.id) {
             return true;
         }
         // a blow: its full bite, butt or club
@@ -6827,6 +6844,7 @@ impl World {
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
         self.hear(heard::HURT, o.x, o.y, o.sp);
         let Some(&oi) = self.index.get(&o.id) else { return true };
+        let dmg = self.on_spy(o.id, c.sp, dmg);
         let p = &mut self.creatures[oi];
         p.health -= dmg;
         p.hurt_t = 0.45;
@@ -7088,6 +7106,7 @@ impl World {
             // a full-strength blow (it was a quarter-strength shove); a contest, though, not a fight to
             // the death: it won't take the other below 15% of its health
             let dmg = c.damage() * blow_share(c.mass(), o.mass());
+            let dmg = self.on_spy(o.id, c.sp, dmg);
             let ang = (o.y - c.y).atan2(o.x - c.x);
             self.fx(Fx::Shove, o.x, o.y, c.sp, ang, o.radius());
             self.hear(heard::SHOVE, o.x, o.y, c.sp);
@@ -7866,6 +7885,9 @@ impl World {
 
     /// Whether prey is going about its business unaware of danger.
     fn prey_unaware(&self, o: &Creature) -> bool {
+        if self.is_spy(o.id) {
+            return self.spy_unaware();
+        }
         if matches!(o.state, State::Fleeing | State::Wary | State::Defending | State::Mobbing | State::Vendetta) || o.flee_t > 0.0 {
             return false;
         }
@@ -8565,7 +8587,7 @@ impl World {
             c.tx = prey.x + prey.vx * lead;
             c.ty = prey.y + prey.vy * lead;
             *frac = 0.85;
-            if c.attack_cd <= 0.0 {
+            if c.attack_cd <= 0.0 && !self.winds_up(c.id, tid) {
                 c.attack_cd = if c.sp == TREX { 1.25 } else { 0.92 }; // original cooldowns
                 c.lunge_t = 0.35;
                 c.heading = (prey.y - c.y).atan2(prey.x - c.x);
@@ -8662,6 +8684,7 @@ impl World {
                     }
                 }
                 let attacker_r = radius;
+                let dmg = self.on_spy(tid, c.sp, dmg);
                 let p = &mut self.creatures[ti];
                 p.health -= dmg;
                 p.hurt_t = 0.45;
@@ -9251,6 +9274,7 @@ impl World {
     }
 
     fn handle_deaths(&mut self) {
+        self.bury_spy();
         let dead: Vec<Creature> = self.creatures.iter().filter(|c| !c.alive).copied().collect();
         if dead.is_empty() {
             return;
