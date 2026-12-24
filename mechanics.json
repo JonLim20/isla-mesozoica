@@ -388,7 +388,7 @@
 {"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day (more at Jon's word), health goes after 24 h dry or 30 h unfed, 5 h sleep (Jon); river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
-{"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, sight x1.6; binoculars x2.2", "estimated": true},
+{"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, costing 0.15 food and 0.25 water (half a drink); sight x1.6; binoculars x2.2", "estimated": true},
 {"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
 {"name": "twigs come back", "group": "spy", "value": "about half of a picked place in 12 h, most in a day; 2,600 on the island", "estimated": true},
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},

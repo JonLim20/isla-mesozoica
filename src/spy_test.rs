@@ -572,13 +572,17 @@ impl World {
         w.set_down(t.x + 6.0, t.y);
         w.me().kit.loot.clear();
         let low = w.spy_sight();
+        let before = (w.me().kit.food, w.me().kit.wet);
         w.tick(tap);
         w.ticks(4.5, none);
         let up = w.me().kit.aloft();
+        let top = (w.me().kit.food, w.me().kit.wet);
         let high = w.spy_sight();
         w.tick(Orders { go: (1.0, 0.0), ..none });
         w.ticks(4.5, none);
         check("climbing a tree", up && high > low * 1.4 && w.me().kit.up.is_none(), format!("sight {low:.0}, up there {high:.0}"));
+        let (took, down) = ((before.0 - top.0, before.1 - top.1), (top.0 - w.me().kit.food, top.1 - w.me().kit.wet));
+        check("a climb tires", (0.14..0.17).contains(&took.0) && (0.24..0.27).contains(&took.1) && down.0 < 0.01 && down.1 < 0.01, format!("food {:.3}, water {:.3}; coming down {:.3}, {:.3}", took.0, took.1, down.0, down.1));
         // a river: the flask, and the scent washed off
         let mut w = World::alone(seed);
         let deep = w.terrain.water_points.iter().filter(|p| p.permanent && w.terrain.is_land(p.x, p.y)).map(|p| (p.x, p.y)).find(|p| w.drinkable_at(p.0, p.1));
