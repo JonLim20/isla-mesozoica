@@ -152,6 +152,25 @@ fn boat(p: &Pier, cam: &Cam, x: f32, y: f32, along: f32, len: f32, beam: f32, co
     }
 }
 
+/// The boat that comes for the player, off the head of the pier: `off` is how far out it still is.
+pub fn pickup_boat(p: &Pier, cam: &Cam, off: f32) {
+    let (x, y) = ((p.x0 + p.x1) * 0.5 + off * 0.4, p.len + p.depth + 30.0 + off);
+    let z = cam.zoom;
+    if off > 1.0 {
+        // (its wake)
+        for k in 1..6 {
+            let w = p.to_world(x + k as f32 * 24.0, y + k as f32 * 26.0);
+            let s = cam.to_screen(w.0, w.1);
+            draw_circle(s.x, s.y, (8.0 + k as f32 * 4.0) * z, Color::new(1.0, 1.0, 1.0, 0.16 - 0.025 * k as f32));
+        }
+    }
+    boat(p, cam, x + 5.0, y + 7.0, std::f32::consts::PI, 128.0, 40.0, [Color::new(0.0, 0.05, 0.1, 0.25); 3]);
+    boat(p, cam, x, y, std::f32::consts::PI, 128.0, 40.0, [c(38, 48, 58), c(150, 158, 160), c(104, 112, 116)]);
+    plank(p, cam, x - 6.0, y - 11.0, x + 30.0, y + 11.0, c(58, 70, 82));
+    plank(p, cam, x - 2.0, y - 8.0, x + 26.0, y + 8.0, c(214, 218, 212));
+    plank(p, cam, x - 10.0, y - 9.0, x - 6.0, y + 9.0, c(90, 170, 190));
+}
+
 /// The deck, on its piles, with the sea showing through where planks have gone.
 fn pier(p: &Pier, cam: &Cam) {
     let z = cam.zoom;
