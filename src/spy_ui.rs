@@ -9,6 +9,7 @@ use super::*;
 use crate::ruins::Site;
 use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
 use crate::sim::spy::*;
+use crate::spy_tips::{Point, Tips};
 use std::collections::HashMap;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -44,7 +45,7 @@ const GOES_ON: f32 = 12.0;
 
 /// What a place on the toolbar holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-enum Slot {
+pub enum Slot {
     Hold(Tool),
     Bandage,
     Food,
@@ -256,6 +257,8 @@ pub struct Front {
     ask: Option<Ask>,
     /// How saving to a file, or loading, went, and when it was said.
     word: (&'static str, f32),
+    /// Lessons that come up when they are needed (src/spy_tips.rs).
+    pub tips: Tips,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -274,7 +277,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0) }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true) }
     }
 
     fn go(&mut self, to: Stage) {
@@ -293,7 +296,8 @@ impl Front {
         self.map = false;
         self.marks.clear();
         self.settle(game);
-        self.keys = true;
+        // (the first lesson comes instead of the list)
+        self.keys = !self.tips.greets();
         self.keys_t = 0.0;
         self.go(Stage::Play);
         // (kept from the first moment)
@@ -308,6 +312,7 @@ impl Front {
         self.sextant = None;
         self.lifted = None;
         self.kept = 0.0;
+        self.tips.begin();
         self.seen.clear();
         game.view.selected = None;
         game.view.follow = false;
@@ -778,6 +783,12 @@ impl Front {
             self.step(game, &orders, dt);
         }
         self.look(game, dt);
+        if !self.paused {
+            if self.key(KeyCode::Enter) && self.tips.skip() {
+                game.cues.push("ui_click");
+            }
+            game.cues.extend(self.tips.watch(&game.world, &self.bar, self.map, self.sextant.is_some(), self.map || self.craft, dt));
+        }
         let over_now = game.world.spy.as_ref().map_or(true, |s| s.end.is_some());
         self.draw_island(game);
         if self.map {
@@ -788,6 +799,9 @@ impl Front {
                 self.craft_menu(game);
             }
             self.sight_stars(game);
+            if !self.paused && !over_now {
+                self.draw_tip(game);
+            }
         }
         self.kept += dt;
         if (self.kept > KEEP_EVERY && !self.paused || page_leaving()) && !over_now {
@@ -1098,7 +1112,7 @@ impl Front {
         if self.keys {
             let help = [
                 "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
-                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "K  hide this list X  sound",
+                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
             for (k, l) in help.iter().enumerate() {
@@ -1121,6 +1135,75 @@ impl Front {
                 draw_line(mx + dx * gap, my + dy * gap, mx + dx * (gap + 9.0), my + dy * (gap + 9.0), 2.0, col);
             }
         }
+    }
+
+    /// The lesson of the moment, top right, and a pulse round what it is about.
+    fn draw_tip(&self, game: &Game) {
+        let Some(c) = self.tips.card(&game.world, &self.bar, self.sextant.is_some()).filter(|_| game.world.spy.as_ref().map_or(false, |s| !s.kit.asleep)) else { return };
+        self.point_out(game, c.point);
+        let (sw, w, size) = (screen_width(), 350.0f32.min(screen_width() * 0.42), 19.0);
+        let rows = key_rows(&c.words, w - 36.0, size);
+        let h = 76.0 + rows.len() as f32 * 25.0;
+        // (it slides in, and is lit up for a moment)
+        let come = 1.0 - (1.0 - (c.age / 0.25).min(1.0)).powi(2);
+        // (in a narrow window, clear of the short lines along the top)
+        let (x, y) = (sw - 14.0 - w * come, if sw < 1300.0 { 92.0 } else { 12.0 });
+        let edge = if c.done { Color::new(0.45, 0.85, 0.50, 1.0) } else if c.urgent { RED } else { GOLD };
+        panel(x, y, w, h);
+        draw_rectangle(x, y, 5.0, h, edge);
+        let glow = (1.0 - c.age / 1.6).clamp(0.0, 1.0);
+        draw_rectangle_lines(x, y, w, h, 2.0 + 4.0 * glow, Color::new(edge.r, edge.g, edge.b, 0.35 + 0.65 * glow));
+        text(c.title, x + 18.0, y + 28.0, 24.0, edge);
+        for (j, row) in rows.iter().enumerate() {
+            let ry = y + 56.0 + j as f32 * 25.0;
+            for q in row {
+                if q.key {
+                    draw_rectangle(x + 18.0 + q.x, ry - 16.0, q.w, 22.0, Color::new(0.90, 0.87, 0.77, 1.0));
+                    draw_rectangle(x + 18.0 + q.x, ry + 4.0, q.w, 2.0, Color::new(0.55, 0.50, 0.40, 1.0));
+                    text(&q.s, x + 18.0 + q.x + 6.0, ry, size, Color::new(0.07, 0.10, 0.09, 1.0));
+                } else {
+                    text(&q.s, x + 18.0 + q.x, ry, size, if c.done { DIM } else { CREAM });
+                }
+            }
+        }
+        let foot = y + h - 12.0;
+        if c.done {
+            text("Done", x + 18.0, foot, 18.0, edge);
+        } else {
+            text("Enter: skip", x + 18.0, foot, 16.0, DIM);
+        }
+        // how far through it he is
+        for k in (0..c.steps).filter(|_| c.steps > 1) {
+            let on = k < c.step || (k == c.step && c.done);
+            let px = x + w - 18.0 - (c.steps - 1 - k) as f32 * 15.0;
+            draw_circle(px, foot - 5.0, 4.5, if on { Color::new(0.45, 0.85, 0.50, 1.0) } else if k == c.step { edge } else { Color::new(1.0, 1.0, 1.0, 0.18) });
+        }
+    }
+
+    /// A pulsing frame round the part of the screen a lesson is about, or rings round things on the ground.
+    fn point_out(&self, game: &Game, p: Point) {
+        let beat = 0.5 + 0.5 * (game.t * 5.0).sin();
+        let col = Color::new(GOLD.r, GOLD.g, GOLD.b, 0.45 + 0.55 * beat);
+        let (sw, sh) = (screen_width(), screen_height());
+        let r = match p {
+            Point::Nothing => return,
+            Point::Bar(what) => match self.bar.iter().position(|b| *b == what) {
+                Some(k) => self.slots()[k],
+                None => return,
+            },
+            Point::Gauge(k) => Rect::new(14.0 + 8.0 + k as f32 * 91.0, sh - 146.0 + 94.0, 90.0, 32.0),
+            Point::Scanner => Rect::new(sw - 250.0, sh - 146.0, 236.0, 132.0),
+            Point::Loot => {
+                let Some(s) = &game.world.spy else { return };
+                for l in s.kit.loot.iter().filter(|l| dist(l.x, l.y, s.x, s.y) < 300.0 && game.world.spy_sees(l.x, l.y, 4.0)) {
+                    let q = game.cam.to_screen(l.x, l.y);
+                    draw_circle_lines(q.x, q.y, (9.0 + 4.0 * beat) * game.cam.zoom, 2.0, col);
+                }
+                return;
+            }
+        };
+        let g = 3.0 + 4.0 * beat;
+        draw_rectangle_lines(r.x - g, r.y - g, r.w + g * 2.0, r.h + g * 2.0, 4.0, col);
     }
 
     /// Where the toolbar's places are.
@@ -1400,8 +1483,8 @@ impl Front {
         self.hear_file(game);
         self.say_word(game, sh * 0.26 + 30.0);
         let files = cfg!(target_arch = "wasm32") || !self.live;
-        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission"], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10]);
-        let shown: Vec<usize> = (0..4).filter(|&k| k != 2 || files).collect();
+        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission", if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
+        let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| k != 2 || files).collect();
         let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
         match picked.map(|k| shown[k]) {
             Some(0) => {
@@ -1426,6 +1509,12 @@ impl Front {
                 if let Some(run) = self.pack(game) {
                     file_out(&run, game.world.day() as u32);
                 }
+                Next::Stay
+            }
+            Some(4) => {
+                self.tips.switch();
+                self.word = (if self.tips.on() { "Tips are on, and start again from the beginning." } else { "Tips are off." }, game.t);
+                game.cues.push("ui_click");
                 Next::Stay
             }
             Some(_) => {
@@ -1490,10 +1579,12 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, map,
-    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep.
+    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.live = false;
+        f.tips = Tips::new(false);
+        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
         match what {
             "menu" | "menu-phone" => return f,
             "talk" | "choice" => {
@@ -1519,12 +1610,57 @@ impl Front {
         if what == "sextant" {
             f.sextant = Some(Sextant { off: [0.4, -0.5], at: 0, miss: [0.0; 2], dial: 0.0 });
         }
+        if tip.is_empty() {
+            f.tips.switch(); // (only the pictures of tips have them)
+        } else {
+            f.tips.stage(tip, &mut game.world);
+        }
         f.paused = what == "pause";
         if what == "map" {
             f.marks.push((WORLD_W * 0.4, WORLD_H * 0.55));
         }
         f
     }
+}
+
+/// A run of words of a lesson, or a key, `x` along its row.
+struct Run {
+    s: String,
+    x: f32,
+    w: f32,
+    key: bool,
+}
+
+/// Words set in rows no wider than `w`, with what is in [square brackets] as keys.
+fn key_rows(words: &str, w: f32, size: f32) -> Vec<Vec<Run>> {
+    let wide = |s: &str| measure_text(s, None, size as u16, 1.0).width;
+    let gap = wide("a a") - wide("aa");
+    let mut rows: Vec<Vec<Run>> = vec![Vec::new()];
+    let mut x = 0.0;
+    let mut put = |s: &str, key: bool, close: bool| {
+        let long = wide(s) + if key { 12.0 } else { 0.0 };
+        let lead = if x == 0.0 || close { 0.0 } else { gap };
+        if x > 0.0 && x + lead + long > w && !close {
+            rows.push(Vec::new());
+            x = 0.0;
+        } else {
+            x += lead;
+        }
+        rows.last_mut().unwrap().push(Run { s: s.into(), x, w: long, key });
+        x += long;
+    };
+    for (k, part) in words.split(['[', ']']).enumerate() {
+        if k % 2 == 1 {
+            put(part, true, false);
+        } else {
+            // (a full stop or a bracket right after a key stays with it)
+            let touching = k > 0 && !part.starts_with(' ');
+            for (j, q) in part.split_whitespace().enumerate() {
+                put(q, false, touching && j == 0);
+            }
+        }
+    }
+    rows
 }
 
 fn label(s: &str, x: f32, y: f32, size: f32, col: Color) {

@@ -236,9 +236,9 @@ miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (
 }});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
-  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar)
-  const KEYS = ['island', 'spy', 'spy-toolbar'];
-  const cached = [null, null, null, null];
+  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar, 4 the tips already learned; 3 is never stored, see put)
+  const KEYS = ['island', 'spy', 'spy-toolbar', null, 'spy-tips'];
+  const cached = [null, null, null, null, null];
   let db = null;
   function open() {
     return new Promise(res => {
@@ -253,7 +253,7 @@ const SaveStore = (() => {
   async function init() {
     db = await open();
     if (!db) return;
-    await Promise.all(KEYS.map((key, k) => new Promise(res => {
+    await Promise.all(KEYS.map((key, k) => key && new Promise(res => {
       try {
         const q = db.transaction('saves').objectStore('saves').get(key);
         q.onsuccess = () => { cached[k] = q.result ? new Uint8Array(q.result) : null; res(); };
