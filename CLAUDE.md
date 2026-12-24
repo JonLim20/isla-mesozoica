@@ -51,7 +51,8 @@ all three of its waves are built, so don't build them again.
 - New dinosaurs use **Jon's own sprite sheet** (`assets/sprites/source/new_species_parts.png`). Never use
   Claude-drawn dinosaur parts. Keep to the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
-- The dinosaur sounds (Riria / Ririsaurus) are development placeholders; see CREDITS.md for their terms.
+- Sounds are Jon's own generated recordings, named as in his sound list. Ones without a use yet are in `assets/sounds/unused`: move a file
+  up a folder and play it with `Audio::cue` when its feature is built, and add it to `wanted()` in `src/audio.rs`.
 
 ## Cloud-workspace quirks seen so far
 - `gh pr create` has failed; use `gh api repos/JonLim20/isla-mesozoica/pulls -f title=... -f head=<branch>
