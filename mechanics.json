@@ -61,7 +61,7 @@
 {"name": "overgrazing vigour loss", "group": "vegetation", "value": 0.006, "unit": "/s", "estimated": true},
 {"name": "deep water slowdown", "group": "movement", "value": 0.75, "estimated": true},
 {"name": "pan", "group": "controls", "value": "WASD / arrows / drag", "estimated": true},
-{"name": "time skips", "group": "controls", "value": "N to daytime, M 1 day, comma 6 hours, full stop 1 hour", "estimated": true, "source": "Jon, 22 Dec 2026"},
+{"name": "time skips", "group": "controls", "value": "N to nighttime by day and to daytime at night, M 1 day, comma 6 hours, full stop 1 hour", "estimated": true, "source": "Jon, 22 Dec 2026"},
 {"name": "sound on/off", "group": "controls", "value": "X", "estimated": true},
 {"name": "night light", "group": "controls", "value": 55, "unit": "% of daylight left in full night (Q panel: 0-100, picture only)", "source": "original look; slider requested by Jon"},
 {"name": "interface at the start", "group": "controls", "value": "island events (messages) and minimap hidden (O shows them); phone view species list folded", "estimated": false},
