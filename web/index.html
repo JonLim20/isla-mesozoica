@@ -238,7 +238,7 @@ miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (
 const SaveStore = (() => {
   // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar)
   const KEYS = ['island', 'spy', 'spy-toolbar'];
-  const cached = [null, null, null];
+  const cached = [null, null, null, null];
   let db = null;
   function open() {
     return new Promise(res => {
@@ -262,16 +262,67 @@ const SaveStore = (() => {
     })));
   }
   function put(bytes, k = 0) {
+    if (k === 3) { cached[3] = bytes.length ? bytes : null; return true; }   // (a run read from a file: never stored)
     if (!db) return false;
     try {
-      const store = db.transaction('saves', 'readwrite').objectStore('saves');
+      const tx = db.transaction('saves', 'readwrite'), store = tx.objectStore('saves');
       if (bytes.length) store.put(bytes.buffer, KEYS[k]); else store.delete(KEYS[k]);
+      if (tx.commit) tx.commit();   // (at once: the page may be closing)
       cached[k] = bytes.length ? bytes : null;
       return true;
     } catch (e) { return false; }
   }
   return { init, put, get: (k = 0) => cached[k] };
 })();
+// A run of The Spy's Tale as a file. It is written as JSON, one of the kinds of file claude.ai lets a page save.
+const RunFile = (() => {
+  let said = 0, saver;
+  if (window.claude && claude.use) { saver = null; claude.use('downloads').then(d => { saver = d; }, () => {}); }
+  const through = (data, stream) => new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer();
+  const text = (buf) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(new Blob([buf])); });
+  async function out(run, day) {
+    try {
+      const packed = await through(run, new CompressionStream('gzip'));
+      const data = new Blob([JSON.stringify({ game: "The Spy's Tale", day, saved: new Date().toISOString(), run: await text(packed) })], { type: 'application/json' });
+      const d = new Date(), two = (n) => String(n).padStart(2, '0');
+      const filename = `spys-tale-day-${day}-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.json`;
+      if (saver) await saver.save({ filename, data });
+      else if (saver === null) throw new Error('no downloads here');
+      else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(data); a.download = filename;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      }
+      said = 1;
+    } catch (e) { said = 2; }
+    document.getElementById('glcanvas').focus();
+  }
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json,application/json'; input.style.display = 'none';
+  document.body.append(input);
+  input.onchange = async () => {
+    const f = input.files[0];
+    input.value = '';
+    if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      const packed = Uint8Array.from(atob(j.run), c => c.charCodeAt(0));
+      SaveStore.put(new Uint8Array(await through(packed, new DecompressionStream('gzip'))), 3);
+      said = 4;
+    } catch (e) { said = 3; }
+    document.getElementById('glcanvas').focus();
+  };
+  return { out, pick: () => input.click(), said: () => { const s = said; said = 0; return s; } };
+})();
+let leaving = false;
+miniquad_add_plugin({ name: 'isla_run', version: 1, register_plugin: function (o) {
+  // (a moment later, so that the game hears the mouse button come up first)
+  o.env.isla_run_out = (ptr, len, day) => { const run = new Uint8Array(wasm_memory.buffer, ptr, len).slice(); setTimeout(() => RunFile.out(run, day), 250); };
+  o.env.isla_run_in = () => { setTimeout(RunFile.pick, 250); };
+  o.env.isla_run_said = () => RunFile.said();
+  o.env.isla_leaving = () => leaving ? 1 : 0;
+}});
 // a phone or tablet without a mouse: The Spy's Tale needs a keyboard and mouse
 miniquad_add_plugin({ name: 'isla_touch', version: 1, register_plugin: function (o) {
   o.env.isla_touch_only = () => matchMedia('(any-pointer: fine)').matches ? 0 : 1;
@@ -370,6 +421,11 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     // F5 inside the game asks before making a new island; a real page reload (F5 when the game
     // doesn't have the keyboard, Ctrl+R, pull-to-refresh, closing the tab) would lose the island too,
     // so the browser asks first
+    // (first, one more frame, in which The Spy's Tale writes the run down; the same when the tab is hidden)
+    const last = () => { if (!wasm_exports) return; leaving = true; try { wasm_exports.frame(); } catch (e) {} leaving = false; };
+    window.addEventListener('beforeunload', last);
+    window.addEventListener('pagehide', last);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) last(); });
     window.addEventListener('beforeunload', function (e) { e.preventDefault(); e.returnValue = ''; });
   };
 })();

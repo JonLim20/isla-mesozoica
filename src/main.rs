@@ -283,7 +283,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, and its toolbar, 2). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -327,6 +327,42 @@ extern "C" {
     fn isla_slot_put(slot: u32, ptr: *const u8, len: u32) -> i32;
     fn isla_slot_len(slot: u32) -> i32;
     fn isla_slot_get(slot: u32, ptr: *mut u8, len: u32);
+    fn isla_run_out(ptr: *const u8, len: u32, day: u32);
+    fn isla_run_in();
+    fn isla_run_said() -> i32;
+    fn isla_leaving() -> i32;
+}
+
+// A run as a file on the person's own computer. Only the browser needs it: elsewhere the run is a file already.
+#[cfg(target_arch = "wasm32")]
+fn file_out(run: &[u8], day: u32) {
+    unsafe { isla_run_out(run.as_ptr(), run.len() as u32, day) }
+}
+#[cfg(target_arch = "wasm32")]
+fn file_in() {
+    unsafe { isla_run_in() }
+}
+/// What came of it: 1 written, 2 not written, 3 not one of ours, 4 one read (it is in slot 3). Told once.
+#[cfg(target_arch = "wasm32")]
+fn file_said() -> i32 {
+    unsafe { isla_run_said() }
+}
+/// Whether the page is being closed or hidden, and this may be the last frame.
+#[cfg(target_arch = "wasm32")]
+fn page_leaving() -> bool {
+    unsafe { isla_leaving() != 0 }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn file_out(_: &[u8], _: u32) {}
+#[cfg(not(target_arch = "wasm32"))]
+fn file_in() {}
+#[cfg(not(target_arch = "wasm32"))]
+fn file_said() -> i32 {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn page_leaving() -> bool {
+    false
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -860,6 +896,18 @@ impl Game {
         self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
         self.world.push_log(format!("Island loaded: day {}, {} animals", day, self.world.creatures.len()), (200, 230, 255));
         true
+    }
+
+    /// The Living Island takes over the island the spy died on, just as he left it.
+    fn outlive_spy(&mut self) {
+        self.world.spy = None;
+        self.speed = 0;
+        self.acc = 0.0;
+        self.cam.target_zoom = self.cam.zoom.clamp(self.cam.min_zoom, self.cam.max_zoom);
+        self.view.ui_hint_at = get_time();
+        self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
+        let kept = read_save_bytes().is_some();
+        self.world.push_log(format!("The island goes on without the spy. F6 saves it{}", if kept { ", in place of the island you saved before" } else { "" }), (200, 230, 255));
     }
 
     fn update(&mut self, inp: &Input, dt: f32) {

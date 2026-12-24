@@ -2624,8 +2624,11 @@ to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eat
 `src/spy_doors.rs`. A run has one data shard for now, with everything else in place. Nothing in it says who or what "no one is
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
-  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*. A run is saved only on leaving
-  it* (P, Save and leave, or closing the window; in the browser also once a minute, as a tab gives no warning), and the save is gone once it is taken up again or he dies.
+  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
+  after 12 s on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
+- **Saving**: one run is kept, written down on landing, every 20 s, on leaving (P, Save and leave) and as the window or tab closes or is hidden. Carry on, on the start screen, takes it up; it is gone when he dies
+  or gives up, and starting another mission asks first. In the browser the run can also be saved to a file (P) and loaded from the start screen* (a stopgap until there is an app; a file can bring back
+  a run lost to death). A run doesn't survive a change to what is saved: bump `SPY_MAGIC` in `src/spy_ui.rs` when `Spy` or `Kit` changes. The game then says so and leaves the old run alone until a new one starts.
 - **Moving** (WASD*): walk 45, with speed / how far seen / how far heard at sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%. A sprint lasts 10 s; getting up
   takes 1 s. Hungry hunters may come to see about footsteps within about 190 at a walk.
 - **Sight**: 214 degrees* wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only very
@@ -2666,7 +2669,7 @@ home" means: that is left open on purpose.
 - **Stones and smoke**: a stone flies up to 280, startles small animals within 150 and is heard by hunters within 420, who come to look*. He has 2 smoke bombs*: a cloud 80 across each way for 14 s that nothing sees
   through, giants included, stunning all in it for 2 s*. It doesn't hide his smell: a hunter downwind still follows him*.
 - **Smell**: raw meat, blood and cooking leave a trail hunters follow for 150 s, from up to 420 downwind. Swimming for 10 s washes it off*.
-- **Making things**: twigs, stones and river herbs lie about where they would be and are picked up with E; he carries 12 twigs, 8 stones, 10 arrows, 9 herbs. Tab lists fire (3 twigs, 3 stones*), bow, arrow and
+- **Making things**: twigs, stones and river herbs lie about where they would be and are picked up with E. Twigs come back*: they go on falling under trees while old ones rot, out of his sight, so a wood picked clean has about half back in 12 hours and most in a day (2,600 on the island at most, `TWIGS_LAST`; stones and herbs don't). He carries 12 twigs, 8 stones, 10 arrows, 9 herbs. Tab lists fire (3 twigs, 3 stones*), bow, arrow and
   bandage (3 herbs). A **fire** burns 6 hours, a twig adds 2, rain puts one in the open out, F puts it out and leaves the stones. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
   from 350 by day and 900 at night*. Cooking and boiling happen only beside a burning fire*: E, 10 s.
 - **Food, water, sleep**: a meal and two drinks a day keep him fit*. Going short cuts his sprint and shakes his aim, and costs health only after a day and a half to two days. Water from a river may make him ill
