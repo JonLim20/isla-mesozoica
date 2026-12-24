@@ -1803,7 +1803,7 @@ fn main() {
             }
             #[cfg(not(target_arch = "wasm32"))]
             "--spatial-demo" if i + 1 < args.len() => {
-                audio::spatial_demo(&args[i + 1]);
+                audio::spatial_demo(&args[i + 1], args.get(i + 2).map_or(false, |a| a == "round"));
                 return;
             }
             "--sound-load" => {
