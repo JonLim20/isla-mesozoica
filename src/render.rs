@@ -1273,6 +1273,21 @@ fn draw_effect(e: &Effect, cam: &Cam) {
             draw_text("!", s.x - 3.0, y, 26.0, Color::new(1.0, 0.85, 0.2, fade));
             draw_circle_lines(s.x, s.y, r * (0.5 + k), 1.5, Color::new(1.0, 0.9, 0.3, 0.6 * fade));
         }
+        Fx::Dodge => {
+            // two swept arcs on the side the blow came from, and the word drifting up
+            let deg = e.angle.to_degrees() + 180.0;
+            for i in 0..2 {
+                draw_arc(s.x, s.y, 20, r * (1.2 + 0.35 * i as f32 + 0.5 * k), deg - 45.0, 3.0, 90.0, Color::new(0.72, 0.96, 1.0, (2.0 * fade).min(0.9)));
+            }
+            // (full strength for most of its time, with a dark edge, so it reads over bodies and plants)
+            let show = (2.5 * fade).min(1.0);
+            let m = measure_text("dodged", None, 24, 1.0);
+            let (x, y) = (s.x - m.width * 0.5, s.y - (r * 1.6).max(22.0) - 18.0 * k);
+            for (dx, dy) in [(-1.5, 0.0), (1.5, 0.0), (0.0, -1.5), (0.0, 1.5)] {
+                draw_text("dodged", x + dx, y + dy, 24.0, Color::new(0.03, 0.08, 0.12, 0.85 * show));
+            }
+            draw_text("dodged", x, y, 24.0, Color::new(0.72, 0.96, 1.0, show));
+        }
         Fx::Cry => {
             // short arcs, so it doesn't read as a mating or pack call
             for i in 0..3 {
