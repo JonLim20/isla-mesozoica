@@ -2530,7 +2530,30 @@ About 60% of Deinonychus died fighting prey, and an island lost about 5 of them 
 | Carnotaurus | | 290 -> 320 | |
 | Stegosaurus | | 470 -> 510 | |
 
-@@RESULTS@@
+Test: 12.5 days, recolonisation off. "Before" is the game up to PR 44 on islands 701-748. "After" is a second mix on 701-724 and, with the last
+boosts to the four weakest (Oviraptor, Stegosaurus, Protoceratops, Pachycephalosaurus), these final values on 725-748.
+
+| | Survived before (of 48) | after (of 48) | Final values only (of 24; before) | Late mean before | after |
+|---|---|---|---|---|---|
+| Deinonychus | 34 | 43 | 21 (18) | 17 | 27 |
+| Pachycephalosaurus | 37 | 42 | 22 (19) | 29 | 39 |
+| Protoceratops | 48 | 43 | 22 (24) | 68 | 61 |
+| Oviraptor | 40 | 40 | 21 (20) | 42 | 57 |
+| Troodon | 43 | 42 | 19 (19) | 33 | 35 |
+| Stegosaurus | 43 | 44 | 24 (22) | 22 | 29 |
+| Utahraptor | 44 | 44 | 21 (21) | 24 | 29 |
+| Carnotaurus | 44 | 46 | 22 (23) | 27 | 24 |
+| T. rex | 46 | 44 | 20 (22) | 16 | 14 |
+| Dryosaurus | 47 | 46 | 23 (24) | 77 | 63 |
+| Species lost per island | 1.19 | 1.04 | 1.17 (1.25) | | |
+
+- The Deinonychus gain is unlikely to be chance (survival p 0.04, late mean 4 standard errors). Species lost per island is within chance.
+- The price: fewer Dryosaurus, and probably Protoceratops lost more often (p 0.06). Watch both, and T. rex.
+- Alone, on 701-724 (Deinonychus survived 16 before): choosing giants with care 22; a raptors-only dodge 19, with Protoceratops down from 24 to
+  19 and Pachycephalosaurus from 18 to 14.
+- A first mix with a stronger dodge (from twice the weight) and smaller boosts: Deinonychus 24, but Protoceratops 18 and 1.62 species lost per
+  island (1.12 before).
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
 ### Jon's own sounds (24 Dec 2026; volumes estimated)
 All sound is now Jon's generated recordings (`assets/sounds`, 488 clips built in). They replace the 16 re-pitched recordings and the
