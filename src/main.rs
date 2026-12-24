@@ -44,6 +44,8 @@ enum Edit {
     Bookmark(u32),
     Name(u32, String),
     Log(String, (u8, u8, u8)),
+    /// Story nudges off (true) or on.
+    Hush(bool),
 }
 
 fn apply_edit(w: &mut World, e: &Edit) {
@@ -57,6 +59,7 @@ fn apply_edit(w: &mut World, e: &Edit) {
             }
         }
         Edit::Log(t, c) => w.push_log(t.clone(), *c),
+        Edit::Hush(on) => w.stories.hush = *on,
     }
 }
 
@@ -115,6 +118,9 @@ struct Input {
     /// 0 resources, 1 scent, 2 herds, 3 territories
     overlay: Option<u8>,
     mute: bool,
+    /// R: the life story of the animal selected; C: the island's stories.
+    life: bool,
+    stories: bool,
     save_game: bool,
     load_game: bool,
 }
@@ -222,6 +228,8 @@ fn read_input(drag: &mut DragState) -> Input {
         inp.overlay = Some(3);
     }
     inp.mute = is_key_pressed(KeyCode::X);
+    inp.life = is_key_pressed(KeyCode::R);
+    inp.stories = is_key_pressed(KeyCode::C);
     inp.hide_ui = is_key_pressed(KeyCode::I);
     inp.ui_menu = is_key_pressed(KeyCode::O);
     inp.night = is_key_pressed(KeyCode::Q);
@@ -324,6 +332,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.tempers_out()))?;
     // and the buildings and favourite sleeping places after those
     put(&mut out, bincode::serialize(&(world.nav.as_ref().map(|n| &n.ruins), world.dens_out())))?;
+    // and the animals' life stories after those
+    put(&mut out, bincode::serialize(&world.stories))?;
     Ok(out)
 }
 
@@ -358,9 +368,15 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                     tempers = t;
                     // then its buildings, and the animals' favourite sleeping places (an island from before there
                     // were any stays without)
-                    if let Ok((Some(r), dens)) = bincode::deserialize_from::<_, (Option<ruins::Ruins>, sim::indoors::Dens)>(&mut tail) {
-                        world.build(r);
-                        world.dens_in(dens);
+                    if let Ok((ruins, dens)) = bincode::deserialize_from::<_, (Option<ruins::Ruins>, sim::indoors::Dens)>(&mut tail) {
+                        if let Some(r) = ruins {
+                            world.build(r);
+                            world.dens_in(dens);
+                        }
+                        // then the life stories (an island from before there were any begins them where it is)
+                        if let Ok(s) = bincode::deserialize_from(&mut tail) {
+                            world.stories = s;
+                        }
                     }
                 }
             }
@@ -397,6 +413,21 @@ struct Game {
     run_days: u32,
     #[cfg(not(target_arch = "wasm32"))]
     skip: Option<Skip>,
+    teller: Teller,
+}
+
+/// What the storyteller has already told the person watching.
+#[derive(Default)]
+struct Teller {
+    /// Tales up to this time have been told or passed over, and the last dawn told of.
+    told: f32,
+    dawn: u32,
+    /// When the last nudge and the last crossing were shown (seconds of play), and the animals told of in
+    /// crossings, with when.
+    nudged: f32,
+    crossed: f32,
+    looked: f32,
+    met: Vec<(u32, f32)>,
 }
 
 impl Game {
@@ -410,7 +441,7 @@ impl Game {
             world,
             art,
             cam,
-            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false, night_panel: false, night_light: NIGHT_LIGHT, night_hold: false, night_slider: None, night_drag: false },
+            view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false, night_panel: false, night_light: NIGHT_LIGHT, night_hold: false, night_slider: None, night_drag: false, life: None, page: 0.0, page_max: 0.0, notice: None },
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -423,6 +454,120 @@ impl Game {
             run_days: 0,
             #[cfg(not(target_arch = "wasm32"))]
             skip: None,
+            teller: Teller::default(),
+        }
+    }
+
+    /// Opens an animal's life story, living or dead.
+    fn open_life(&mut self, id: u32) {
+        self.view.life = Some(id);
+        self.view.page = 0.0;
+        self.view.window = Window::Life;
+    }
+
+    /// Sets out one of the storyteller's pages or notices for a picture (ISLA_STORY).
+    fn stage_story(&mut self, what: &str) {
+        self.view.page = std::env::var("ISLA_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        self.view.page_max = self.view.page;
+        let w = &self.world;
+        let rich = |dead: bool| {
+            let lives = w.stories.lives.values().filter(|l| l.end.is_some() == dead && (!dead || !w.heirs(l.id).is_empty()));
+            lives.max_by_key(|l| (l.moments.len(), l.id)).map(|l| l.id)
+        };
+        let notice = |head: &str, text: String, go: Go| Some(Notice { head: head.into(), text, go, at: 0.0, stay: 1.0e6 });
+        match what {
+            "stories" => self.view.window = Window::Stories,
+            "life" | "death" => {
+                self.view.life = rich(what == "death");
+                self.view.window = Window::Life;
+            }
+            "nudge" => {
+                if let Some(t) = w.stories.tales.iter().max_by(|a, b| a.score.total_cmp(&b.score)) {
+                    self.view.notice = notice("Elsewhere on the island", w.tale_text(t).unwrap_or_default(), Go::Animal(t.id, t.what.x, t.what.y));
+                }
+            }
+            "crossing" => {
+                let met = w.creatures.iter().find_map(|c| w.crossing(c.id, |_| false).map(|x| (c.id, x)));
+                if let Some((id, (o, text))) = met {
+                    self.view.notice = notice("Crossing paths", text, Go::Life(o));
+                    self.select(id);
+                }
+            }
+            _ => {}
+        }
+        if what != "dawn" {
+            self.teller.dawn = self.world.stories.dawns.front().map_or(0, |d| d.day);
+        }
+    }
+
+    /// The storyteller: a quiet notice when something that matters happens out of sight, when the animal being
+    /// followed meets one with a past, and at dawn. One notice at a time, never while skipping ahead.
+    fn tell(&mut self) {
+        let now = self.t;
+        if self.view.notice.as_ref().map_or(false, |n| now - n.at > n.stay) {
+            self.view.notice = None;
+        }
+        if self.ff_left > 0 || self.paused {
+            return;
+        }
+        let w = &self.world;
+        let st = &w.stories;
+        let show = |head: String, text: String, go: Go, stay: f32| Some(Notice { head, text, go, at: now, stay });
+        // dawn: what happened in the night (after a skip, of the last night only)
+        if let Some(d) = st.dawns.front().filter(|d| d.day != self.teller.dawn) {
+            let first = self.teller.dawn == 0 && d.day != w.day();
+            self.teller.dawn = d.day;
+            self.teller.told = w.time;
+            if !first {
+                let n = d.told.len();
+                let titles = d.told.iter().take(2).map(|t| t.title.clone()).collect::<Vec<_>>().join("; ");
+                self.view.notice = show(
+                    "While you were watching".into(),
+                    format!("Dawn of day {}: {} from the night. {}{}", d.day, if n == 1 { "a story".into() } else { format!("{} stories", n) }, titles, if n > 2 { "..." } else { "." }),
+                    Go::Stories,
+                    25.0,
+                );
+                self.teller.nudged = now;
+                return;
+            }
+        }
+        if self.view.notice.is_some() || self.view.window != Window::None {
+            return;
+        }
+        if st.hush {
+            self.teller.told = w.time;
+            return;
+        }
+        // elsewhere on the island: the strongest tale since the last look, at most one in a minute and a half
+        let gap = now - self.teller.nudged;
+        if gap > 90.0 {
+            // (a tale more than three minutes old waits for dawn)
+            let from = self.teller.told.max(w.time - 180.0);
+            let best = st
+                .tales
+                .iter()
+                .rev()
+                .take_while(|t| t.what.t > from)
+                .filter(|t| t.score >= sim::stories::NUDGE && Some(t.id) != self.view.selected && (t.what.who == 0 || Some(t.what.who) != self.view.selected))
+                .max_by(|a, b| a.score.total_cmp(&b.score));
+            if let Some((t, text)) = best.and_then(|t| w.tale_text(t).map(|x| (*t, x))) {
+                self.view.notice = show("Elsewhere on the island".into(), text, Go::Animal(t.id, t.what.x, t.what.y), 16.0);
+                self.teller.nudged = now;
+                self.teller.told = w.time;
+                return;
+            }
+            self.teller.told = w.time;
+        }
+        // crossing paths, looked for twice a second
+        if self.view.follow && now - self.teller.looked > 0.5 && now - self.teller.crossed > 40.0 {
+            self.teller.looked = now;
+            self.teller.met.retain(|m| now - m.1 < 900.0);
+            let met = &self.teller.met;
+            if let Some((id, text)) = self.view.selected.and_then(|id| w.crossing(id, |o| met.iter().any(|m| m.0 == o))) {
+                self.view.notice = show("Crossing paths".into(), text, Go::Life(id), 14.0);
+                self.teller.met.push((id, now));
+                self.teller.crossed = now;
+            }
         }
     }
 
@@ -654,6 +799,9 @@ impl Game {
         self.ff_left = 0;
         self.job = None;
         self.runs.clear();
+        self.view.notice = None;
+        self.view.life = None;
+        self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
         self.world.push_log(format!("Island loaded: day {}, {} animals", day, self.world.creatures.len()), (200, 230, 255));
         true
     }
@@ -668,6 +816,10 @@ impl Game {
         }
         self.poll_forecast();
         let window_open = self.view.window != Window::None;
+        if window_open && matches!(self.view.window, Window::Life | Window::Stories) {
+            // a page of stories moves with a finger or the wheel
+            self.view.page = (self.view.page - inp.drag.y - inp.wheel * 60.0).clamp(0.0, self.view.page_max);
+        }
         let cam = &mut self.cam;
         let pan_speed = 900.0 / cam.zoom;
         let want = inp.pan * pan_speed;
@@ -676,7 +828,7 @@ impl Game {
         cam.vy += (want.y - cam.vy) * k;
         cam.x += cam.vx * dt;
         cam.y += cam.vy * dt;
-        if inp.pan.length() > 0.0 || inp.drag.length() > 0.0 {
+        if inp.pan.length() > 0.0 || (inp.drag.length() > 0.0 && !window_open) {
             self.view.follow = false;
         }
         if !window_open {
@@ -726,6 +878,17 @@ impl Game {
         if let Some(w) = inp.window {
             self.view.window = if self.view.window == w { Window::None } else { w };
             self.view.scroll = 0;
+        }
+        if inp.stories {
+            self.view.window = if self.view.window == Window::Stories { Window::None } else { Window::Stories };
+            self.view.page = 0.0;
+        }
+        if inp.life {
+            if self.view.window == Window::Life {
+                self.view.window = Window::None;
+            } else if let Some(id) = self.view.selected {
+                self.open_life(id);
+            }
         }
         if inp.follow && self.view.selected.is_some() {
             self.view.follow = !self.view.follow;
@@ -793,10 +956,16 @@ impl Game {
         }
         if let Some(id) = self.view.selected {
             if self.world.get(id).is_none() {
+                // it has died: its whole story, if it was being followed
+                let followed = self.view.follow && self.world.stories.lives.get(&id).map_or(false, |l| l.end.is_some());
                 self.view.selected = None;
                 self.view.follow = false;
+                if followed && self.view.window == Window::None && !self.view.ui_all_hidden {
+                    self.open_life(id);
+                }
             }
         }
+        self.tell();
     }
 
     fn draw_hud_only(&mut self) -> HudOut {
@@ -863,6 +1032,37 @@ impl Game {
         }
         if h.close {
             self.view.window = Window::None;
+        }
+        if let Some(on) = h.hush {
+            self.edit(Edit::Hush(on));
+        }
+        if let Some(id) = h.life {
+            self.open_life(id);
+        }
+        if h.stories {
+            self.view.window = Window::Stories;
+            self.view.page = 0.0;
+        }
+        match h.go {
+            Some(Go::Animal(id, x, y)) => {
+                self.view.window = Window::None;
+                if self.world.get(id).is_some() {
+                    self.select(id);
+                } else {
+                    // (it has gone since: the place, and its story)
+                    self.cam.x = x;
+                    self.cam.y = y;
+                    self.view.selected = None;
+                    self.view.follow = false;
+                    self.open_life(id);
+                }
+            }
+            Some(Go::Life(id)) => self.open_life(id),
+            Some(Go::Stories) => {
+                self.view.window = Window::Stories;
+                self.view.page = 0.0;
+            }
+            None => {}
         }
         if let Some(w) = h.open {
             self.view.window = if self.view.window == w { Window::None } else { w };
@@ -1467,6 +1667,9 @@ fn soak_inner(days: f32) {
             cs.iter().map(|c| c.fatigue).sum::<f32>() / n
         );
     }
+    if std::env::var("ISLA_STORIES").is_ok() {
+        w.stories_report();
+    }
 }
 
 fn main() {
@@ -1894,6 +2097,11 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.view.night_light = (v / 100.0).clamp(0.0, 1.0);
             game.view.night_hold = true;
         }
+        // ISLA_STORY=stories|life|death|nudge|crossing|dawn shows the storyteller's page or notice (for checking the
+        // art); ISLA_PAGE=<n> scrolls the page down that far
+        if let Ok(v) = std::env::var("ISLA_STORY") {
+            game.stage_story(&v);
+        }
         // ISLA_WINDOW=elders|bookmarks|forecast|history (ISLA_TAB=0-3) shows that window in the picture (for checking the art)
         match std::env::var("ISLA_WINDOW").as_deref() {
             Ok("elders") => game.view.window = Window::Elders,
@@ -2000,8 +2208,10 @@ async fn run(mode: Mode, out: String, prev: isize) {
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
             // the interface stays as the person has set it
             let (phone, phone_list, ui_hidden) = (game.view.phone, game.view.phone_list, game.view.ui_hidden);
+            let hush = game.world.stories.hush;
             let (night_panel, night_light, night_hold) = (game.view.night_panel, game.view.night_light, game.view.night_hold);
             game = Game::new(seed);
+            game.world.stories.hush = hush;
             game.view.night_panel = night_panel;
             game.view.night_light = night_light;
             game.view.night_hold = night_hold;
@@ -2572,12 +2782,35 @@ mod save_tests {
         let mut w = World::new(5);
         w.nav = None;
         let whole = island_bytes(&meta(), &w).unwrap();
-        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len();
+        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         assert!(back.nav.is_none());
         assert_eq!(back.creatures.len(), w.creatures.len());
         for _ in 0..40 {
             back.step(0.25);
         }
+    }
+
+    #[test]
+    fn life_stories_survive_a_save_and_older_saves_begin_them_afresh() {
+        let mut w = World::new(5);
+        for _ in 0..2400 {
+            w.step(0.25);
+        }
+        w.stories.hush = true;
+        let whole = island_bytes(&meta(), &w).unwrap();
+        let (_, back) = island_from(&whole).unwrap();
+        assert!(back.stories.hush && back.stories.lives.len() == w.stories.lives.len());
+        for (id, l) in &w.stories.lives {
+            let m = &back.stories.lives[id];
+            assert_eq!((l.moments.len(), l.mother, l.young.len()), (m.moments.len(), m.mother, m.young.len()));
+        }
+        let tail = bincode::serialize(&w.stories).unwrap().len();
+        let (_, mut old) = island_from(&whole[..whole.len() - tail]).unwrap();
+        assert!(old.stories.lives.is_empty());
+        for _ in 0..40 {
+            old.step(0.25);
+        }
+        assert!(old.creatures.iter().all(|c| old.stories.lives.contains_key(&c.id)));
     }
 }
