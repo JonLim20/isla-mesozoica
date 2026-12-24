@@ -2522,6 +2522,24 @@ affects the animals.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
   footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 255 more wait in `assets/sounds/unused`.
 
+### Judging distance by ear (24 Dec 2026; values estimated)
+Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
+It is only what the player hears: the animals' own hearing is untouched.
+- **The ears** hang above the middle of the view, 300 / zoom up (240 at least, 1100 at most): zooming out moves everything further off. A player on
+  foot can later have them at their own place: only the `Listener` changes.
+- **Loudness** halves (-6 dB) with every doubling of the distance, from 1 at 300, and fades out over the last quarter of a sound's reach. Distances are
+  on the island, not the screen, so a phone and a large screen sound alike.
+- **Side**: up to 85% to the left or right ear (the other is never silent). Up and down the screen sound alike.
+- **Muffling**: high pitches go first, 18 kHz up to 300, 9 kHz at 600, 4.5 kHz at 1200, 900 Hz at the least.
+- **Echo** (0.9 s) fades half as fast as the sound, so near sounds are dry and far ones mostly echo.
+- **Walls**, in views closer than zoom 0.6: a wall in between leaves 55% of the loudness and nothing above 1.1 kHz.
+- **Reach**: voices 1600 + 2400 x loudness (about 2560-4000), giants 5000; footfalls 900 / 1200 / 2000 / 3200 by body class; eating 900; blows 1500 or 2600.
+  Animals out of view are now heard. The nearest of a kind is heard first, a near voice (twice as loud) no longer waits for a far one of its species, and
+  voices below 0.2 start at most every 0.6 s.
+- Volume and side follow the view while a sound plays (in the browser muffling does too; on the desktop it stays as it was at the start).
+- Surf and running water come from the side of the view they are on. Controls, news and the other ambience have no place.
+- `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels.
+
 ### Pier and harbour (24 Dec 2026; values estimated)
 The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.
 - **Pier**: 84-100 wide, about 740 long with its head, which reaches 190-260 to one side. It stands where the shore is near the town, has dry ground
