@@ -12,6 +12,7 @@ grapple_throw_1
 grapple_throw_2
 nest_dismantle_1
 nest_dismantle_2
+rifle_ready_1
 rock_land_1
 rock_land_2
 rock_land_3

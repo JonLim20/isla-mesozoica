@@ -251,6 +251,10 @@ pub struct Front {
     /// How long E and G have been down (None: up, or already done with).
     e_t: Option<f32>,
     g_t: Option<f32>,
+    /// The gun was lowered with the right button down: it has to be pressed again.
+    lowered: bool,
+    /// Why an aimed shot came to nothing, and for how long that has been shown.
+    gave_up: (&'static str, f32),
     /// A run waiting to be carried on, and when this one was last written.
     waiting: bool,
     kept: f32,
@@ -278,7 +282,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -789,9 +793,16 @@ impl Front {
             self.keys = false;
         }
         show_mouse(self.paused || self.map || self.craft || !self.live);
-        let orders = if self.live && !self.paused { self.orders(game, dt) } else { Orders::default() };
+        let mut orders = if self.live && !self.paused { self.orders(game, dt) } else { Orders::default() };
+        self.lower(game, &mut orders);
+        let was = game.world.spy.as_ref().map_or((0.0, 0), |s| (s.aimed, s.shots));
         if !self.paused {
             self.step(game, &orders, dt);
+        }
+        self.gave_up.1 += dt;
+        if let Some(s) = game.world.spy.as_ref().filter(|s| s.aimed == 0.0 && was.0 > 0.25 && s.shots == was.1) {
+            let why = if orders.lower || orders.bandage { "Shot cancelled" } else if s.hurt < 0.2 { "Hit: aim lost" } else if s.dodge_t > 0.0 || orders.sprint || s.swimming || s.reload_t > 0.0 { "Aim lost" } else { "Too soon: not fired" };
+            self.gave_up = (why, 0.0);
         }
         self.look(game, dt);
         if !self.paused {
@@ -832,6 +843,22 @@ impl Front {
             self.go(Stage::Over);
         }
         Next::Stay
+    }
+
+    /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
+    /// weapon doesn't start winding up until the button is pressed again.
+    fn lower(&mut self, game: &Game, o: &mut Orders) {
+        let Some(s) = &game.world.spy else { return };
+        let busy = self.paused || self.map || self.craft || self.sextant.is_some();
+        let held = self.live && is_mouse_button_down(MouseButton::Right);
+        if busy || ((s.aiming || s.fan_t > 0.0) && o.tool.map_or(false, |t| t != s.tool)) {
+            self.lowered = true;
+        }
+        if self.lowered {
+            o.aim = false;
+            o.lower = true;
+            self.lowered = busy || held;
+        }
     }
 
     fn orders(&mut self, game: &Game, dt: f32) -> Orders {
@@ -1146,6 +1173,45 @@ impl Front {
                 draw_line(mx + dx * gap, my + dy * gap, mx + dx * (gap + 9.0), my + dy * (gap + 9.0), 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
                 draw_line(mx + dx * gap, my + dy * gap, mx + dx * (gap + 9.0), my + dy * (gap + 9.0), 2.0, col);
             }
+            self.steadiness(s, mx, my);
+        }
+    }
+
+    /// Round the sights: how near the aimed rifle shot is, that it is ready, or that it was given up.
+    fn steadiness(&self, s: &Spy, mx: f32, my: f32) {
+        const R: f32 = 30.0;
+        let black = |a: f32| Color::new(0.0, 0.0, 0.0, a);
+        // (on a dark strip, to be read over leaves and sand alike)
+        let line = |words: &str, y: f32, size: f32, col: Color| {
+            let w = measure_text(words, None, size as u16, 1.0).width;
+            draw_rectangle(mx - w * 0.5 - 8.0, y - size * 0.75, w + 16.0, size * 1.05, black(0.72 * col.a));
+            text(words, mx - w * 0.5, y, size, col);
+        };
+        // (below the sights, or above them near the bottom of the window)
+        let y = if my + R + 60.0 < screen_height() { my + R + 28.0 } else { my - R - 34.0 };
+        if s.aiming && s.loaded[1] == 0 {
+            line("Empty: R to reload", y, 20.0, Color::new(1.0, 0.62, 0.45, 1.0));
+        } else if s.aimed >= STEADY {
+            let since = s.aimed - STEADY;
+            let lit = Color::new(0.45, 1.0, 0.50, 1.0);
+            // (a ring runs outward at the moment it is ready, and then the sights beat slowly)
+            let burst = (since / 0.45).min(1.0);
+            if burst < 1.0 {
+                draw_circle_lines(mx, my, R + 45.0 * burst, 5.0 * (1.0 - burst) + 1.0, Color::new(lit.r, lit.g, lit.b, 1.0 - burst));
+            }
+            let beat = 0.5 + 0.5 * (since * 6.0).cos();
+            draw_circle_lines(mx, my, R + 2.0, 9.0, black(0.6));
+            draw_circle_lines(mx, my, R, 5.0, Color::new(lit.r, lit.g, lit.b, 0.75 + 0.25 * beat));
+            draw_circle(mx, my, 4.5, black(0.6));
+            draw_circle(mx, my, 3.0, lit);
+            line("READY", y, 28.0, lit);
+            line("Let go to fire. Change weapon to cancel.", y + 23.0, 18.0, CREAM);
+        } else if s.aimed > 0.0 {
+            draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
+            draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * s.aimed / STEADY, GOLD);
+        } else if self.gave_up.1 < 1.2 {
+            let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
+            line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
         }
     }
 

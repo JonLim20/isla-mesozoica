@@ -171,6 +171,13 @@ def rock_land(rng):
     return mix(0.8, *parts)
 
 
+
+def rifle_ready(rng):
+    # two small clicks and a clear ring: heard with the world gone quiet
+    ring = tone(1760, int(0.45 * RATE), [(1, 0.5, 9), (1.5, 0.3, 11), (2.01, 0.12, 20)])
+    return mix(0.6, (0.0, 0.8, metal(rng, 2100, 0.06, 90)), (0.07, 1.0, metal(rng, 2700, 0.08, 70)), (0.08, 0.8, ring))
+
+
 TAKES = {
     arrow_land_ground: 3,
     arrow_land_wall: 3,
@@ -183,6 +190,7 @@ TAKES = {
     nest_dismantle: 2,
     rock_throw: 2,
     rock_land: 3,
+    rifle_ready: 1,
 }
 
 

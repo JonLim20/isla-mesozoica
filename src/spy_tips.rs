@@ -358,7 +358,7 @@ const LESSONS: &[Lesson] = &[
         holds: |v| v.s.gun().map_or(false, |g| v.s.loaded[g] > 0),
         knows: AIM,
         steps: &[step(
-            |v| if v.s.gun() == Some(0) { "Hold [Right click] for a second and the revolver fires every round at once: wild, but it dazes what is near. Let go sooner and nothing is fired." } else { "Hold [Right click] to aim. After 2 steady seconds, letting go fires a shot that is critical if it hits. Let go sooner and nothing is fired." }.into(),
+            |v| if v.s.gun() == Some(0) { "Hold [Right click] for a second and the revolver fires every round at once: wild, but it dazes what is near. Let go sooner and nothing is fired." } else { "Hold [Right click] to aim. When the ring turns green the shot is ready: letting go fires it, and it is critical if it hits. Let go sooner, or change weapon, and nothing is fired." }.into(),
             |v| v.did & AIM != 0,
             Point::Nothing,
         )],

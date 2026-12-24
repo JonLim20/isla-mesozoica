@@ -373,7 +373,7 @@
 {"name": "spy dodge", "group": "spy", "value": "blows take 0.42 s to land; roll 0.38 s, every 1.4 s; a deadly bite caught in the roll costs 35", "estimated": true},
 {"name": "gunshot turns a hunter", "group": "spy", "value": "below 45% health, unless Aggression 8 or more", "source": "Jon, 24 Dec 2026"},
 {"name": "critical hits", "group": "spy", "value": "5% of hits, 3x damage, always an injury: 75% minor and bleeding, 15% serious, 6% broken leg, 4% lost eye", "source": "Jon, 24 Dec 2026"},
-{"name": "rifle aimed shot", "group": "spy", "value": "hold 2 s, then let go: critical if it hits", "source": "Jon, 24 Dec 2026"},
+{"name": "rifle aimed shot", "group": "spy", "value": "hold 2 s (the ring turns green), then let go: critical if it hits; changing weapon cancels it", "source": "Jon, 24 Dec 2026"},
 {"name": "revolver fan fire", "group": "spy", "value": "1 s wind-up, then every round at 0.11 s a shot; 2 in 5 true, 30% critical; 3 shots or more daze all within 260 for 0.8 s", "source": "Jon, 24 Dec 2026"},
 {"name": "gunshot heard", "group": "spy", "value": "scares small animals within 950 / 1150, draws bigger hunters from 2300 / 2800, angers big plant-eaters within 420", "unit": "units", "estimated": true},
 {"name": "rounds in a find", "group": "spy", "value": "1 revolver or 2 rifle", "estimated": true},

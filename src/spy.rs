@@ -199,6 +199,8 @@ pub struct Orders {
     pub sprint: bool,
     /// The gun's second way of firing, for as long as it is held: the rifle's aimed shot, or fanning the revolver.
     pub aim: bool,
+    /// Lowers the gun: a shot he was building up to is not fired.
+    pub lower: bool,
     pub dodge: bool,
     pub crouch: bool,
     pub prone: bool,
@@ -1157,6 +1159,12 @@ impl World {
     /// Hands: drawing, firing, reloading, bandaging, picking things up.
     fn spy_hands(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
         s.shot_cd = (s.shot_cd - dt).max(0.0);
+        // (an aimed shot goes off when the button is let go, so whatever takes his hands or his eyes off the rifle has to
+        // give it up, or it would go off afterwards)
+        if o.lower || o.bandage || o.tool.map_or(false, |t| t != s.tool) || s.kit.asleep || (s.kit.up.is_some() && !s.kit.aloft()) {
+            s.aimed = 0.0;
+            s.fan_t = 0.0;
+        }
         if let Some(t) = o.tool.filter(|&t| t != s.tool) {
             if t == Tool::Bow && !s.kit.bow {
                 s.note("No bow. Make one: 6 twigs and 2 river herbs.");
@@ -1257,7 +1265,11 @@ impl World {
         if s.gun() != Some(0) {
             s.fanning = false;
         }
-        s.aimed = if s.aiming && s.hurt > 0.1 && s.shot_cd <= 0.0 { s.aimed + dt } else { 0.0 };
+        let was = s.aimed;
+        s.aimed = if s.aiming && !o.lower && s.tool == Tool::Rifle && s.hurt > 0.1 && s.shot_cd <= 0.0 && s.loaded[1] > 0 { s.aimed + dt } else { 0.0 };
+        if was < STEADY && s.aimed >= STEADY {
+            s.cue("rifle_ready", 0.9);
+        }
     }
 
     /// Going through a room's cupboards. It stops if he does anything else.
