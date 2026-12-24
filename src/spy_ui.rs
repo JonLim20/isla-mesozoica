@@ -42,6 +42,24 @@ const KEEP_EVERY: f32 = 20.0;
 const FILE_SLOT: u32 = 3;
 /// How long the words of a recording stay up.
 const RECORDING_SHOWS: f32 = 10.0;
+/// Holds something once the marks for sounds are switched off.
+const HEARD_SLOT: u32 = 6;
+/// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
+const HEARD_LASTS: f32 = 1.7;
+const HEARD_AGAIN: f32 = 3.0;
+const HEARD_STRONG: f32 = 0.55;
+/// Only the top and the bottom are marked, for the ears tell the sides: a sound must lie this far above or below him
+/// (the sine of its angle; 0.4 is 24 degrees). A mark is up to so many radians off from where the sound was.
+const HEARD_UP: f32 = 0.4;
+const HEARD_VAGUE: f32 = 0.16;
+/// Nearer than this the ripples beside him tell of it.
+const HEARD_NEAR: f32 = 120.0;
+/// Which way a sound lies, if it is to be marked: far enough above or below him, with no mark on that edge yet.
+fn heard_from(marks: &[(f32, f32)], dx: f32, dy: f32) -> Option<f32> {
+    let a = dy.atan2(dx);
+    (a.sin().abs() > HEARD_UP && marks.iter().all(|m| m.0.sin() * a.sin() < 0.0)).then_some(a)
+}
+
 /// Seconds on the death screen before the island goes on by itself.
 const GOES_ON: f32 = 12.0;
 
@@ -259,7 +277,7 @@ pub struct Front {
     gave_up: (&'static str, f32),
     /// The words on the shards; which of them he heard last (from 1), and how long ago.
     recordings: Vec<String>,
-    heard: (usize, f32),
+    played: (usize, f32),
     /// A run waiting to be carried on, and when this one was last written.
     waiting: bool,
     kept: f32,
@@ -269,6 +287,9 @@ pub struct Front {
     /// Lessons that come up when they are needed (src/spy_tips.rs).
     pub tips: Tips,
     pub track: crate::track::Tracker, // TRACKER
+    /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
+    heard: Vec<(f32, f32)>,
+    heard_on: bool,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -287,7 +308,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), heard: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -323,6 +344,7 @@ impl Front {
         self.lifted = None;
         self.kept = 0.0;
         self.tips.begin();
+        self.heard.clear();
         self.seen.clear();
         game.view.selected = None;
         game.view.follow = false;
@@ -332,7 +354,7 @@ impl Front {
         game.cam.target_zoom = ZOOM;
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
-            self.heard = (s.secured.len(), 1e9);
+            self.played = (s.secured.len(), 1e9);
         }
     }
 
@@ -477,6 +499,7 @@ impl Front {
                     (w.x, w.y)
                 },
             );
+            self.hear_out(game, &au.noted, if running { dt } else { 0.0 });
             let loops = if running { game.world.spy_loops() } else { Vec::new() };
             au.keep_on(&game.world, &loops);
             for q in cues {
@@ -494,6 +517,57 @@ impl Front {
             show_mouse(true);
         }
         next
+    }
+
+    /// Marks the sides on which he hears animals he can't see.
+    fn hear_out(&mut self, game: &Game, noted: &[(f32, f32)], dt: f32) {
+        self.heard.iter_mut().for_each(|h| h.1 += dt);
+        self.heard.retain(|h| h.1 < HEARD_AGAIN);
+        let w = &game.world;
+        let Some(s) = w.spy.as_ref().filter(|s| self.heard_on && dt > 0.0 && s.end.is_none() && !s.kit.asleep) else { return };
+        for &(x, y) in noted {
+            let p = game.cam.to_screen(x, y);
+            let on_screen = p.x > 0.0 && p.y > 0.0 && p.x < screen_width() && p.y < screen_height();
+            if dist(x, y, s.x, s.y) < HEARD_NEAR || (on_screen && w.spy_sees(x, y, 10.0)) {
+                continue;
+            }
+            let off = HEARD_VAGUE * (x * 0.37 + y * 0.73 + self.t * 9.1).sin();
+            if let Some(a) = heard_from(&self.heard, x - s.x, y - s.y) {
+                self.heard.push((a + off, 0.0));
+            }
+        }
+    }
+
+    /// Two short curves, like sound arriving, near the top or bottom of the screen. All are alike: they tell neither how far off it
+    /// was nor what.
+    fn draw_heard(&self, game: &Game) {
+        let Some(s) = &game.world.spy else { return };
+        let (sw, sh) = (screen_width(), screen_height());
+        let at = game.cam.to_screen(s.x, s.y);
+        for &(a, t) in self.heard.iter().filter(|h| h.1 < HEARD_LASTS) {
+            // (at the bottom, clear of the toolbar and the panels in the corners)
+            let up = a.sin() < 0.0;
+            let (y, x0, x1) = if up { (34.0, 60.0, sw - 60.0) } else { (sh - 122.0, 360.0, sw - 300.0) };
+            let x = at.x + (y - at.y) * a.cos() / a.sin();
+            let x = if x0 < x1 { x.clamp(x0, x1) } else { sw * 0.5 };
+            let n = if up { -1.0 } else { 1.0 };
+            let strong = HEARD_STRONG * (t / 0.15).min(1.0) * (1.0 - t / HEARD_LASTS).powf(0.8);
+            for (back, half, k) in [(0.0, 46.0, 1.0f32), (13.0, 28.0, 0.7)] {
+                // (each thins out to its ends)
+                let bend = 110.0;
+                let mid = vec2(x, y - n * (back + bend));
+                let point = |i: i32| {
+                    let b = half / bend * i as f32 / 8.0;
+                    vec2(mid.x + b.sin() * bend, mid.y + n * b.cos() * bend)
+                };
+                for i in -8..8 {
+                    let (p, q) = (point(i), point(i + 1));
+                    let thin = 1.0 - ((i as f32 + 0.5) / 8.0).powi(2);
+                    draw_line(p.x, p.y, q.x, q.y, 7.0 * thin + 3.0, Color::new(0.03, 0.05, 0.06, strong * k * thin * 0.75));
+                    draw_line(p.x, p.y, q.x, q.y, 3.6 * thin + 0.6, Color::new(0.93, 0.95, 0.86, strong * k * thin));
+                }
+            }
+        }
     }
 
     fn click(&self) -> bool {
@@ -806,9 +880,9 @@ impl Front {
             self.step(game, &orders, dt);
         }
         self.gave_up.1 += dt;
-        self.heard.1 += if self.paused { 0.0 } else { dt };
-        if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.heard.0) {
-            self.heard = (n, 0.0);
+        self.played.1 += if self.paused { 0.0 } else { dt };
+        if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.played.0) {
+            self.played = (n, 0.0);
         }
         if let Some(s) = game.world.spy.as_ref().filter(|s| s.aimed == 0.0 && was.0 > 0.25 && s.shots == was.1) {
             let why = if orders.lower || orders.bandage { "Shot cancelled" } else if s.hurt < 0.2 { "Hit: aim lost" } else if s.dodge_t > 0.0 || orders.sprint || s.swimming || s.reload_t > 0.0 { "Aim lost" } else { "Too soon: not fired" };
@@ -827,6 +901,7 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            self.draw_heard(game);
             if self.craft && !self.paused {
                 self.craft_menu(game);
             }
@@ -1243,7 +1318,7 @@ impl Front {
 
     /// What was on the shard he has just picked up.
     fn recording(&self) {
-        let (n, t) = self.heard;
+        let (n, t) = self.played;
         let Some(words) = self.recordings.get(n.wrapping_sub(1)).filter(|_| t < RECORDING_SHOWS) else { return };
         let w = 460.0f32.min(screen_width() - 40.0);
         let rows = wrap_px(words, w - 36.0, 19);
@@ -1605,6 +1680,16 @@ impl Front {
         let files = cfg!(target_arch = "wasm32") || !self.live;
         let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission", if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
         let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| k != 2 || files).collect();
+        // (beside the tips)
+        let r = Rect::new(sw * 0.5 + 160.0, sh * 0.32 + 54.0, 200.0, 44.0);
+        self.button(r, if self.heard_on { "Sound marks: on" } else { "Sound marks: off" }, GOLD);
+        if (over(r) && self.click()) || self.key(KeyCode::F2) {
+            self.heard_on = !self.heard_on;
+            self.heard.clear();
+            write_slot(HEARD_SLOT, if self.heard_on { b"" } else { b"off" });
+            self.word = (if self.heard_on { "Faint marks show unseen animals heard above or below you." } else { "Sounds are not marked: by ear alone." }, game.t);
+            game.cues.push("ui_click");
+        }
         let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
         match picked.map(|k| shown[k]) {
             Some(0) => {
@@ -1702,6 +1787,7 @@ impl Front {
     /// dock, shards, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
+        f.heard_on = true;
         f.live = false;
         f.tips = Tips::new(false);
         let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
@@ -1724,7 +1810,7 @@ impl Front {
         game.world.stage_spy(what);
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
-            f.heard = (s.secured.len(), 1.0);
+            f.played = (s.secured.len(), 1.0);
         }
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
@@ -1735,6 +1821,9 @@ impl Front {
             f.tips.switch(); // (only the pictures of tips have them)
         } else {
             f.tips.stage(tip, &mut game.world);
+        }
+        if what == "heard" {
+            f.heard = vec![(-0.75, 0.2), (1.3, 0.2)];
         }
         f.paused = what == "pause";
         if what == "map" {
@@ -2371,6 +2460,18 @@ mod tests {
     use super::*;
 
     /// A run left off comes back as it was: him, his pack, the doors and his marks.
+    #[test]
+    fn only_sounds_above_or_below_are_marked() {
+        // (y grows down the screen)
+        assert!(heard_from(&[], 0.0, -500.0).unwrap() < 0.0);
+        assert!(heard_from(&[], 300.0, 400.0).unwrap() > 0.0);
+        assert!(heard_from(&[], 500.0, 100.0).is_none() && heard_from(&[], -500.0, -100.0).is_none());
+        // one at a time on each edge, however vague the mark
+        let top = [(heard_from(&[], 500.0, -230.0).unwrap() + HEARD_VAGUE, 0.0)];
+        assert!(heard_from(&top, 0.0, -500.0).is_none());
+        assert!(heard_from(&top, 0.0, 500.0).is_some());
+    }
+
     #[test]
     fn a_run_comes_back_as_it_was() {
         let mut w = World::new(3);
