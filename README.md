@@ -97,6 +97,8 @@ All three use Jon's sheet (rows 13, 14 and 16 of `dino_parts_new.png`); Stegosau
 the spikes keep their shape. With a creature selected the census shows two columns of short names.
 `ISLA_SPECIES` now runs 0-18, and `ISLA_CARCASS=1` shows Triceratops, Stegosaurus, Carnotaurus and
 Pachycephalosaurus carcasses. Saves from before wave 3 no longer load.
+Hurt animals show it: claw rakes, blood and a lurching limp on the body, and drops of blood over them (one hurt, two badly
+hurt, three close to death; a snapped bone for a broken leg). `ISLA_HURT=1` lays them out for a screenshot.
 Animals standing their ground now and then back away slowly, still facing the threat, and lunge when it comes
 in reach. Each kind has its own natural fearsomeness (T. rex 9, Psittacosaurus 1.8) and body weight, and every
 animal sizes others up by the two together: who it hunts, faces, keeps clear of or gives a carcass up to.
