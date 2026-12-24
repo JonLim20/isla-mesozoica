@@ -148,8 +148,8 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
         mating_call_range: 4600.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains],
-        // (a clutch is 2 eggs plus up to 3 more when food is plentiful: see clutch_extra)
-        solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 2, body: Body::Dryosaurus,
+        // (a clutch is 3 eggs plus up to 3 more when food is plentiful: see clutch_extra)
+        solitary: false, territorial_radius: 42.0, temperament: 0.14, clutch_size: 3, body: Body::Dryosaurus,
     },
     SpeciesDef {
         id: "parasaurolophus", name: "Parasaurolophus", role: "Migratory Herd Herbivore", diet: Diet::Herb,
@@ -158,8 +158,8 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.34, vision: 250.0, initial_count: 48,
         growth_time: 120.0, breed_min_age: 120.0, breed_max_age: 1050.0, lifespan: 1300.0,
         mating_call_range: 4800.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[River, Coast, Plains],
-        // (a clutch is 2 eggs plus up to 2 more when food is plentiful: see clutch_extra)
-        solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 2, body: Body::Parasaurolophus,
+        // (a clutch is 3 eggs plus up to 2 more when food is plentiful: see clutch_extra)
+        solitary: false, territorial_radius: 56.0, temperament: 0.18, clutch_size: 3, body: Body::Parasaurolophus,
     },
     SpeciesDef {
         id: "ankylosaurus", name: "Ankylosaurus", role: "Solitary Armored Browser", diet: Diet::Herb,
@@ -188,7 +188,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
         mating_call_range: 10500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
-        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 3, body: Body::Oviraptor,
+        solitary: true, territorial_radius: 95.0, temperament: 0.42, clutch_size: 4, body: Body::Oviraptor,
     },
     SpeciesDef {
         id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
@@ -257,7 +257,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.3, vision: 235.0, initial_count: 42,
         growth_time: 50.0, breed_min_age: 50.0, breed_max_age: 620.0, lifespan: 760.0,
         mating_call_range: 4200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle],
-        solitary: false, territorial_radius: 34.0, temperament: 0.1, clutch_size: 4, body: Body::Psittacosaurus,
+        solitary: false, territorial_radius: 34.0, temperament: 0.1, clutch_size: 5, body: Body::Psittacosaurus,
     },
     // ---- wave 2 of the next update (docs/NEXT_UPDATE_PLAN.md; all values estimated)
     // the horned grazer of the open plains: fern prairie and cycads, in herds; a grown one stands and
@@ -281,7 +281,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
         mating_call_range: 5000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Coast, Plains, Highlands],
-        solitary: false, territorial_radius: 40.0, temperament: 0.45, clutch_size: 3, body: Body::Protoceratops,
+        solitary: false, territorial_radius: 40.0, temperament: 0.45, clutch_size: 4, body: Body::Protoceratops,
     },
     // the ostrich-mimic: the fastest runner on the island, in loose flocks on the open plains; fruit,
     // seeds, shoots, eggs and small game (estimated)
@@ -316,7 +316,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         growth_time: 175.0, breed_min_age: 175.0, breed_max_age: 1400.0, lifespan: 1700.0,
         // (one breeding season, as Triceratops: a slow-living giant)
         mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet], preferred: &[Jungle, Plains],
-        solitary: false, territorial_radius: 85.0, temperament: 0.5, clutch_size: 2, body: Body::Stegosaurus,
+        solitary: false, territorial_radius: 85.0, temperament: 0.5, clutch_size: 3, body: Body::Stegosaurus,
     },
     // the dome-headed forager of the uplands: tough highland plants, seeds and fruit, and the insects and
     // lizards it snaps up on the way; keen-eyed and quick, in small bands, and it butts what corners it
@@ -327,7 +327,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         move_cost_mult: 0.28, vision: 290.0, initial_count: 16,
         growth_time: 95.0, breed_min_age: 95.0, breed_max_age: 900.0, lifespan: 1100.0,
         mating_call_range: 6000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Highlands, Plains],
-        solitary: false, territorial_radius: 60.0, temperament: 0.4, clutch_size: 2, body: Body::Pachycephalosaurus,
+        solitary: false, territorial_radius: 60.0, temperament: 0.4, clutch_size: 3, body: Body::Pachycephalosaurus,
     },
     // the horned abelisaur: a long-legged sprinter that runs down mid-sized prey on open ground, alone;
     // its stiff tail makes it a poor turner, and it is slow going in thick forest (estimated)
@@ -364,7 +364,7 @@ pub const CARN: usize = 18;
 
 /// The pack-hunting raptors.
 /// Extra eggs a clutch may hold on top of `clutch_size`, each more likely the more plant food the
-/// island has (see the egg laying in sim.rs): Dryosaurus lay 2-5 and Parasaurolophus 2-4; every other
+/// island has (see the egg laying in sim.rs): Dryosaurus lay 3-6 and Parasaurolophus 3-5; every other
 /// kind lays exactly its clutch size.
 pub fn clutch_extra(sp: usize) -> usize {
     match sp {

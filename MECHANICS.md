@@ -420,7 +420,7 @@ sleep count briefly exceeded its size.
   - Breeds when fed (hunger > 62) and with 2 prey per raptor within 2000. Other hunters there count as
     0.2 of a rival each, because they share its small game.
 - **Psittacosaurus** (radius 6.5, speed 63 (60 until 24 Dec 2026), health 50).
-  - Lives: hunger 0.26/s, lifespan 760, grows up in 50. Clutches of 4 in Bloom, High Wet and Early Rains.
+  - Lives: hunger 0.26/s, lifespan 760, grows up in 50. Clutches of 5 (4 before 24 Dec 2026) in Bloom, High Wet and Early Rains.
     Seven troops of 6 at the start, in jungle and river country; troops split above 8.
   - Foraging: it prefers the low plants of jungle and river margins (+18 to their score, -15 on plains,
     +10 under cover).
@@ -1097,7 +1097,7 @@ Results, `--soak 1000` (baseline: 4 islands; final: 8 other islands, seeds 9-16)
     Int 3, half way at 6, all the way at 9).
   - Result (1000-day tests): with a hunter in sight, plant-eaters of Int 7-10 came within 120 of it
     10-10.5% of the time, Int 1-3 13.4-14.8%; catch risk x1.11-1.14 for Int <= 3, x0.92-0.99 for Int >= 7.
-- Clutches: Dryosaurus 2 eggs + up to 3, Parasaurolophus 2 + up to 2. Each extra egg comes with chance
+- Clutches: Dryosaurus 3 eggs + up to 3, Parasaurolophus 3 + up to 2 (both 2 + before 24 Dec 2026). Each extra egg comes with chance
   (food per grazing mouth - 600) / 600, 0 to 1 (always when the species is below its minimum). Fixed
   bigger clutches let Parasaurolophus overgraze the island and starve Psittacosaurus down to 4-6. Tests:
   Dryosaurus hatchlings +35%.
@@ -1542,7 +1542,7 @@ meant to make it on its own merits. Booms, busts and extinctions are results.
 | hunger, thirst burn | 0.15, 0.13 | 0.24, 0.14 | 0.32, 0.16 | 0.05, 0.04 |
 | sight | 240 | 250 | 400 | 340 |
 | grown and breeding at, lifespan | 190, 1800 | 70, 940 | 75, 860 | 170, 2100 |
-| breeding seasons, clutch | Bloom only, 2 (rests 1.8x between clutches) | Bloom and Early Rains, 3 | Bloom and Early Rains, 2 (rests 2.5x) | High Wet and Early Rains, 3 |
+| breeding seasons, clutch | Bloom only, 2 (rests 1.8x between clutches) | Bloom and Early Rains, 4 (was 3) | Bloom and Early Rains, 2 (rests 2.5x) | High Wet and Early Rains, 3 |
 | bite | horns 78 x (0.65 + 0.35 growth) | beak 22 x ... | 1.6 x radius (as other plant-eaters) | 105 x ..., x1.25 from the water |
 | starting stats | | Hardiness +1, Aggression +2 | Agility +2, Alertness +2 | Hardiness, Strength, Intelligence +1 |
 
@@ -1697,7 +1697,7 @@ outside help, as before.
 | hunger, thirst burn | 0.14, 0.13 | 0.22, 0.15 | 0.10, 0.12 |
 | sight | 230 | 290 | 440 |
 | grown and breeding at, lifespan | 175, 1700 | 95, 1100 | 135, 1600 |
-| breeding seasons, clutch | Bloom only, 2 (rests 2x between clutches) | Bloom and Early Rains, 2 | High Wet and Early Rains, 2 |
+| breeding seasons, clutch | Bloom only, 3 (was 2; rests 2x between clutches) | Bloom and Early Rains, 3 (was 2) | High Wet and Early Rains, 2 |
 | bite | tail 60 x (0.65 + 0.35 growth) | dome 34 x ... | 64 x ... |
 | starting stats | Hardiness, Strength +1 | Hardiness, Agility, Alertness +1 | Strength +1, Agility +2 |
 
@@ -2680,6 +2680,24 @@ Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=
 from the landing to the shard and out worked on 9 of 9 islands, in 10 to 12 minutes. With them, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)
 in 10 to 24 minutes, 7 by boat and 5 by helicopter; before panic from gunfire it was 9 of 12. It eats, sleeps and makes nothing, so those are checked one by one in `kit` only. How dangerous it is for a person hasn't been judged. Standing still by a hunting T. rex he was killed 11 times in 12; dodging its first blow, 5. Fanned at a Brachiosaurus
 from 90, 48% of 300 shots hit and 33% of the hits were critical.
+
+### One more egg for the smaller prey (Jon, 24 Dec 2026)
+Seven kinds of prey smaller than Triceratops lay one more egg in every clutch. Triceratops, Brachiosaurus, the hunters and,
+by Jon's choice, Ankylosaurus and Struthiomimus are unchanged.
+
+| Species | Eggs before | Eggs now |
+|---|---|---|
+| Dryosaurus | 2, up to 5 when food is plentiful | 3, up to 6 |
+| Parasaurolophus | 2, up to 4 when food is plentiful | 3, up to 5 |
+| Psittacosaurus | 4 | 5 |
+| Protoceratops | 3 | 4 |
+| Pachycephalosaurus | 2 | 3 |
+| Stegosaurus | 2 | 3 |
+| Oviraptor | 3 | 4 |
+
+Nothing else was changed to make up for it, and at Jon's wish no balance test was run. To watch: an earlier trial of fixed bigger
+clutches let Parasaurolophus overgraze the island and starve Psittacosaurus (see "Clutches" above), before breeding was
+judged on food in the home range.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
