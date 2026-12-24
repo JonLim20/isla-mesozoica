@@ -43,6 +43,9 @@ pub fn draw_ground(world: &World, cam: &Cam) {
     let Some(nav) = &world.nav else { return };
     let r = &nav.ruins;
     let z = cam.zoom;
+    for p in &r.piers {
+        pier(p, cam);
+    }
     let wide = |w: f32| (w * z).max(if w > 40.0 { 2.6 } else { 1.8 });
     for (edge, only_bridges) in [(true, false), (false, false), (true, true), (false, true)] {
         for road in r.roads.iter().filter(|q| q.bridge == only_bridges) {
@@ -108,6 +111,9 @@ pub fn draw_ground(world: &World, cam: &Cam) {
             }
         }
     }
+    for p in &r.piers {
+        waterfront(p, r, cam);
+    }
     let up = roofs(cam);
     for (i, b) in r.buildings.iter().enumerate().filter(|(_, b)| seen(cam, b.x, b.y, (b.w + b.h) * 0.6)) {
         for q in &b.rooms {
@@ -117,6 +123,184 @@ pub fn draw_ground(world: &World, cam: &Cam) {
         }
         if !up {
             floors(nav, i, cam);
+        }
+    }
+}
+
+/// A rectangle in a pier's frame (y out to sea).
+fn plank(p: &Pier, cam: &Cam, x0: f32, y0: f32, x1: f32, y1: f32, col: Color) {
+    let q = |x: f32, y: f32| {
+        let w = p.to_world(x, y);
+        cam.to_screen(w.0, w.1)
+    };
+    quad([q(x0, y0), q(x1, y0), q(x1, y1), q(x0, y1)], col);
+}
+
+/// A boat seen from above, in a pier's frame: pointed at one end, `along` its heading from the pier's x axis.
+fn boat(p: &Pier, cam: &Cam, x: f32, y: f32, along: f32, len: f32, beam: f32, cols: [Color; 3]) {
+    let at = |u: f32, v: f32| {
+        let (a, b) = turn(u, v, along);
+        let w = p.to_world(x + a, y + b);
+        cam.to_screen(w.0, w.1)
+    };
+    for (k, col) in [(1.0, cols[0]), (0.86, cols[1]), (0.62, cols[2])] {
+        let (l, b) = (len * 0.5 * k, beam * 0.5 * k);
+        let rim = [(-l, -b * 0.72), (l * 0.35, -b), (l * 0.78, -b * 0.55), (l, 0.0), (l * 0.78, b * 0.55), (l * 0.35, b), (-l, b * 0.72)];
+        for i in 1..rim.len() - 1 {
+            draw_triangle(at(rim[0].0, rim[0].1), at(rim[i].0, rim[i].1), at(rim[i + 1].0, rim[i + 1].1), col);
+        }
+    }
+}
+
+/// The deck, on its piles, with the sea showing through where planks have gone.
+fn pier(p: &Pier, cam: &Cam) {
+    let z = cam.zoom;
+    let end = p.len + p.depth;
+    let mid = p.to_world(0.0, end * 0.5);
+    if !seen(cam, mid.0, mid.1, end) {
+        return;
+    }
+    let h = p.w * 0.5;
+    let mut rng = Rng::new((p.x as u64) * 977 + p.y as u64);
+    let parts = [(-h, -8.0, h, p.len), (p.x0, p.len, p.x1, end)];
+    let (sx, sy) = turn(16.0, 20.0, -p.angle);
+    for q in parts {
+        plank(p, cam, q.0 + sx, q.1 + sy, q.2 + sx, q.3 + sy, Color::new(0.0, 0.05, 0.1, 0.28));
+    }
+    // a trawler went down beside the trunk, and lies on the bottom
+    let side = if p.x1 > -p.x0 { -1.0 } else { 1.0 };
+    let wreck = |k: f32, a: f32| Color::new(0.10 * k, 0.20 * k, 0.24 * k, a);
+    boat(p, cam, side * (h + 62.0), p.len * 0.62, 1.32 * side, 150.0, 46.0, [wreck(1.0, 0.45), wreck(1.5, 0.4), wreck(0.7, 0.45)]);
+    if z > 0.12 {
+        for q in parts {
+            let mut y = q.1 + 20.0;
+            while y < q.3 {
+                for x in [q.0, q.2] {
+                    let w = p.to_world(x, y);
+                    let s = cam.to_screen(w.0, w.1);
+                    draw_circle(s.x, s.y, 6.5 * z, c(66, 54, 42));
+                }
+                y += 48.0;
+            }
+        }
+    }
+    for q in parts {
+        plank(p, cam, q.0, q.1, q.2, q.3, c(92, 76, 58));
+        plank(p, cam, q.0 + 3.0, q.1, q.2 - 3.0, q.3 - 3.0, c(146, 124, 96));
+    }
+    if z < 0.2 {
+        return;
+    }
+    // planks lie across the trunk, and along the head
+    for (n, q) in parts.into_iter().enumerate() {
+        let mut y = q.1;
+        while y + 9.0 < q.3 - 3.0 {
+            let shade = rng.range(0.86, 1.1);
+            let col = Color::new(0.57 * shade, 0.49 * shade, 0.38 * shade, 1.0);
+            plank(p, cam, q.0 + 3.0, y, q.2 - 3.0, y + 8.0, col);
+            if rng.chance(0.2) && y > 20.0 {
+                // a length of it rotted through (small enough to step over)
+                let l = rng.range(8.0, 26.0);
+                let x = rng.range(q.0 + 8.0, q.2 - 8.0 - l);
+                plank(p, cam, x, y, x + l, y + 8.0, c(36, 72, 92));
+            } else if rng.chance(0.16) {
+                let l = rng.range(8.0, 20.0);
+                let x = rng.range(q.0 + 8.0, q.2 - 8.0 - l);
+                plank(p, cam, x, y, x + l, y + 8.0, Color::new(0.36, 0.44, 0.22, 0.5));
+            }
+            y += 9.0;
+        }
+        // what is left of the railings: along both sides of the trunk, and round the back of the head
+        let post = c(206, 198, 182);
+        if n == 0 {
+            for x in [q.0 + 2.0, q.2 - 4.0] {
+                let mut y = 14.0;
+                while y < q.3 - 30.0 {
+                    if rng.chance(0.72) {
+                        plank(p, cam, x, y, x + 2.0, y + 30.0, post);
+                    }
+                    plank(p, cam, x - 1.5, y - 2.0, x + 3.5, y + 2.0, c(120, 106, 88));
+                    y += 30.0;
+                }
+            }
+        }
+    }
+    // bollards along the berth, and tyres hung over the edge for a boat to lie against
+    let mut x = p.x0 + 24.0;
+    while x < p.x1 - 12.0 {
+        let w = p.to_world(x, end - 12.0);
+        let s = cam.to_screen(w.0, w.1);
+        draw_circle(s.x + 1.5 * z, s.y + 2.0 * z, 5.5 * z, Color::new(0.0, 0.0, 0.0, 0.3));
+        draw_circle(s.x, s.y, 5.0 * z, c(60, 64, 68));
+        draw_circle(s.x, s.y, 2.6 * z, c(118, 122, 124));
+        let w = p.to_world(x + 24.0, end + 2.0);
+        let s = cam.to_screen(w.0, w.1);
+        draw_circle(s.x, s.y, 5.0 * z, c(34, 34, 36));
+        draw_circle(s.x, s.y, 2.2 * z, c(58, 84, 98));
+        x += 52.0;
+    }
+    // crates and a derrick on the wide arm of the head
+    let (far, back) = (if side < 0.0 { p.x1 } else { p.x0 }, p.len);
+    for _ in 0..5 {
+        let k = rng.range(12.0, 18.0);
+        let x = far + side * rng.range(26.0, 100.0);
+        let y = back + rng.range(10.0, 30.0);
+        plank(p, cam, x + 2.0, y + 3.0, x + k + 2.0, y + k + 3.0, Color::new(0.0, 0.0, 0.0, 0.25));
+        plank(p, cam, x, y, x + k, y + k, c(156, 114, 68));
+        plank(p, cam, x + 2.5, y + 2.5, x + k - 2.5, y + k - 2.5, c(128, 92, 56));
+    }
+    let foot = (far + side * 134.0, back + p.depth * 0.42);
+    let tip = (foot.0 - side * 64.0, end + 16.0);
+    let s = |q: (f32, f32)| { let w = p.to_world(q.0, q.1); cam.to_screen(w.0, w.1) };
+    plank(p, cam, foot.0 - 12.0, foot.1 - 12.0, foot.0 + 12.0, foot.1 + 12.0, c(110, 112, 108));
+    let (a, b) = (s(foot), s(tip));
+    draw_line(a.x + 6.0 * z, a.y + 8.0 * z, b.x + 6.0 * z, b.y + 8.0 * z, 6.0 * z, Color::new(0.0, 0.0, 0.0, 0.22));
+    draw_line(a.x, a.y, b.x, b.y, 7.0 * z, c(150, 84, 44));
+    draw_line(a.x, a.y, b.x, b.y, 2.6 * z, c(196, 128, 66));
+    draw_circle(a.x, a.y, 7.0 * z, c(84, 60, 44));
+}
+
+/// Odds and ends along the harbour front: boats drawn up, pots, nets and cable drums.
+fn waterfront(p: &Pier, r: &Ruins, cam: &Cam) {
+    let z = cam.zoom;
+    if z < 0.12 || !seen(cam, p.x, p.y, 900.0) {
+        return;
+    }
+    let mut rng = Rng::new((p.x as u64) * 331 + p.y as u64 * 7);
+    // (the last two points are the way onto the deck)
+    for (i, q) in p.quay[..p.quay.len() - 2].iter().enumerate() {
+        let (u, v) = turn(q.0 - p.x, q.1 - p.y, -p.angle);
+        let what = rng.below(9);
+        let (du, dv) = (rng.range(-8.0, 8.0), rng.range(26.0, 36.0));
+        if u.abs() < p.w * 0.5 + 40.0 || i % 2 == 1 || !seen(cam, q.0, q.1, 80.0) || r.buildings.iter().any(|b| b.covers(q.0, q.1, 60.0) && b.kind == Kind::DryDock) {
+            continue;
+        }
+        let (x, y) = (u + du, v + dv);
+        match what {
+            0 | 1 => boat(p, cam, x, y - 8.0, rng.range(-0.5, 0.5), 54.0, 20.0, [c(70, 60, 52), [c(64, 118, 134), c(168, 82, 60), c(206, 200, 184)][rng.below(3)], c(120, 98, 72)]),
+            2 | 3 => {
+                for k in 0..4 {
+                    let (a, b) = (x + (k % 2) as f32 * 13.0, y - (k / 2) as f32 * 12.0);
+                    plank(p, cam, a, b, a + 11.0, b + 9.0, c(96, 84, 62));
+                    plank(p, cam, a + 2.0, b + 2.0, a + 9.0, b + 7.0, c(58, 54, 46));
+                }
+            }
+            4 | 5 => {
+                // a heap of net
+                let w = p.to_world(x, y - 6.0);
+                let s = cam.to_screen(w.0, w.1);
+                for k in 0..5 {
+                    draw_circle(s.x + rng.range(-9.0, 9.0) * z, s.y + rng.range(-6.0, 6.0) * z, (12.0 - k as f32 * 1.6) * z, Color::new(0.18 + 0.03 * k as f32, 0.38 + 0.03 * k as f32, 0.36, 0.75));
+                }
+            }
+            6 => {
+                let w = p.to_world(x, y - 4.0);
+                let s = cam.to_screen(w.0, w.1);
+                draw_circle(s.x, s.y, 12.0 * z, c(118, 90, 60));
+                draw_circle(s.x, s.y, 9.0 * z, c(150, 118, 80));
+                draw_circle(s.x, s.y, 3.0 * z, c(60, 50, 42));
+            }
+            _ => {}
         }
     }
 }
@@ -208,6 +392,36 @@ fn floors(nav: &Nav, house: usize, cam: &Cam) {
                     x += 104.0;
                 }
             }
+            Use::Hall if b.kind == Kind::FishMarket => {
+                // rows of slabs
+                let mut x = q.x0 + 22.0;
+                while x < q.x1 - 50.0 {
+                    for f in [0.16, 0.42] {
+                        if rng.chance(0.75) {
+                            thing(x, q.y0 + q.h() * f, 34.0, 13.0, c(188, 200, 202));
+                        }
+                    }
+                    x += 54.0;
+                }
+            }
+            Use::Hall if b.kind == Kind::BoatShed => {
+                // rails down to the slip, and a boat left on them half built
+                let m = (q.x0 + q.x1) * 0.5;
+                for k in [-16.0, 16.0] {
+                    block(b, cam, m + k - 2.0, q.y0 + 20.0, m + k + 2.0, q.y1, c(92, 74, 62));
+                }
+                let (l, w) = (q.h() * 0.26, 21.0);
+                let y = q.y0 + q.h() * 0.38;
+                for (k, col) in [(1.0, c(98, 72, 48)), (0.84, c(176, 138, 92)), (0.6, c(120, 90, 60))] {
+                    block(b, cam, m - w * k, y - l * k, m + w * k, y + l * 0.45 * k, col);
+                    let p = |x: f32, y: f32| { let w = b.to_world(x, y); cam.to_screen(w.0, w.1) };
+                    draw_triangle(p(m - w * k, y + l * 0.45 * k), p(m + w * k, y + l * 0.45 * k), p(m, y + l * k), col);
+                }
+            }
+            Use::Hall if b.kind == Kind::HarbourOffice => {
+                thing(q.x0 + 16.0, q.y0 + 14.0, q.w() * 0.4, 9.0, c(110, 82, 54));
+                thing(q.x1 - 40.0, q.y0 + 12.0, 24.0, 12.0, c(92, 98, 100));
+            }
             Use::Hall if b.kind == Kind::Chapel => {
                 let mut y = q.y0 + 40.0;
                 while y < q.y1 - 30.0 {
@@ -290,7 +504,9 @@ pub fn draw_roofs(world: &World, cam: &Cam) {
             Kind::Chapel => c(98, 92, 104),
             Kind::Clinic | Kind::Hospital => c(196, 200, 194),
             Kind::School | Kind::Hotel => c(176, 148, 112),
-            Kind::Warehouse | Kind::Factory | Kind::DryDock => c(128, 142, 150),
+            Kind::Warehouse | Kind::Factory | Kind::DryDock | Kind::FishMarket => c(128, 142, 150),
+            Kind::HarbourOffice => c(186, 190, 182),
+            Kind::BoatShed | Kind::NetStore => c(94, 112, 116),
         };
         let dark = Color::new(col.r * 0.72, col.g * 0.72, col.b * 0.72, 1.0);
         for q in &b.rooms {
@@ -347,7 +563,7 @@ pub fn draw_labels(world: &World, cam: &Cam) {
     }
 }
 
-/// ISLA_RUINS=<view>: points the camera of a screenshot at a settlement. Views: island, port, town, village:<n>,
+/// ISLA_RUINS=<view>: points the camera of a screenshot at a settlement. Views: island, harbour, pier, port, town, village:<n>,
 /// outpost:<n>, or a kind of building, such as factory:<n>, with a few animals set down inside it.
 pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
     let Some(nav) = world.nav.clone() else { return };
@@ -370,7 +586,20 @@ pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
         "outpost" => site(Site::Outpost),
         _ => None,
     };
-    if what == "island" {
+    let pier = ruins.piers.first();
+    if what == "harbour" || what == "pier" {
+        let Some(p) = pier else { return println!("no pier on this island") };
+        let (w, m) = if what == "pier" { (p.len + 420.0, p.to_world(0.0, p.len * 0.5)) } else { (1500.0, p.to_world(0.0, 60.0)) };
+        fit(m.0, m.1, w * 1.3, w);
+        // a few animals out for a walk on it
+        for (k, sp) in [TREX, PARA, DRYO, DRYO, VELO].into_iter().enumerate() {
+            let at = [(0.0, 150.0), ((p.x0 + p.x1) * 0.5, p.len + p.depth * 0.5), (18.0, 60.0), (-14.0, 84.0), (10.0, p.len - 40.0)][k];
+            let at = p.to_world(at.0, at.1);
+            let Some(q) = world.creatures.iter_mut().filter(|q| q.sp == sp && q.is_adult() && !ruins.piers[0].decks().iter().any(|d| d.holds(q.x, q.y))).next() else { continue };
+            (q.x, q.y) = at;
+            q.heading = p.angle + std::f32::consts::FRAC_PI_2 * if k % 2 == 0 { 1.0 } else { -1.0 };
+        }
+    } else if what == "island" {
         fit(crate::terrain::WORLD_W * 0.5, crate::terrain::WORLD_H * 0.5, crate::terrain::WORLD_W, crate::terrain::WORLD_H);
     } else if let Some(s) = at {
         // the box round a settlement as it is turned
