@@ -10,6 +10,7 @@ mod sim;
 mod smallgame;
 mod spatial;
 mod species;
+mod spy_ui;
 mod audio;
 mod clock;
 mod sprites;
@@ -1759,6 +1760,12 @@ fn main() {
                 World::indoor_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
                 return;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--spy-test" if i + 1 < args.len() => {
+                // The Spy's Tale without a window: walk, run, guns, or rules (see spy_test.rs)
+                World::spy_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
+                return;
+            }
             "--self-test" if i + 1 < args.len() => {
                 mode = Mode::SelfTest;
                 out = args[i + 1].clone();
@@ -2212,8 +2219,45 @@ async fn run(mode: Mode, out: String, prev: isize) {
     // set when the new-island warning is confirmed; the island is replaced at the top of the loop
     let mut new_island = false;
     let mut splash_up = true;
+    // the choice of modes, and The Spy's Tale while it is played; None on The Living Island
+    // (ISLA_SPY=<scene> for a picture of it, see `Front::stage`)
+    let mut front = match mode {
+        Mode::Play => Some(spy_ui::Front::new(game.view.phone)),
+        Mode::Screenshot => std::env::var("ISLA_SPY").ok().map(|v| spy_ui::Front::stage(&v, &mut game)),
+        _ => None,
+    };
     loop {
         let dt = get_frame_time().min(0.1);
+        if let Some(f) = front.as_mut() {
+            match f.frame(&mut game, &mut sound, dt) {
+                spy_ui::Next::Stay => {}
+                spy_ui::Next::Leave => front = None,
+                spy_ui::Next::NewIsland { land } => {
+                    show_mouse(true);
+                    loading_frame().await;
+                    let phone = game.view.phone;
+                    game = Game::new((game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761));
+                    game.view.phone = phone;
+                    splash_up = true;
+                    if land {
+                        f.land(&mut game);
+                    } else {
+                        f.menu();
+                    }
+                }
+            }
+            frame += 1;
+            if mode == Mode::Screenshot && frame >= 40 {
+                save_screenshot(&out);
+                break;
+            }
+            next_frame().await;
+            if splash_up {
+                splash(SPLASH_OFF);
+                splash_up = false;
+            }
+            continue;
+        }
         #[cfg(windows)]
         if background && frame == 3 {
             winwin::send_to_back(TITLE, prev as _);
