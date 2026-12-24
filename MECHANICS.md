@@ -2704,6 +2704,10 @@ home" means: that is left open on purpose.
   stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
   Openings wider than 32 can't be blocked. One too big for the doorway it has broken stands over it, roaring, for 25 + 2 x Aggression s. Cunning hunters may lie in wait outside instead.
 - **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
+- **Sound marks** (values estimated): when he hears an animal he can't see (out of the view, behind him, in the dark, behind a wall), two faint curves show for
+  1.7 s near that edge of the screen, because top and bottom couldn't be told apart by ear. They are kept vague: all alike whatever made the sound and however far, up to 9 degrees
+  out, one for each 30 degrees or so, and the same side not again for 3 s. Nothing within 120 (the ripples tell of that), nor while he sleeps. The pause menu switches them off
+  (F2), which is remembered. They also show with the sound off (X). They only watch.
 - **Tips** (`src/spy_tips.rs`): 22 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, smoke with a hunter within 170,
   ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
   bandages, the noise of a shot, aimed fire, the solar charger, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.

@@ -40,6 +40,18 @@ const SPY_MAGIC: &[u8; 8] = b"SPYTALE1";
 const KEEP_EVERY: f32 = 20.0;
 /// Where the page leaves a run read from a file.
 const FILE_SLOT: u32 = 3;
+/// Holds something once the marks for sounds are switched off.
+const HEARD_SLOT: u32 = 6;
+/// How long such a mark lasts, how long before the same side is marked again, and how strong it is at most.
+const HEARD_LASTS: f32 = 1.7;
+const HEARD_AGAIN: f32 = 3.0;
+const HEARD_STRONG: f32 = 0.72;
+/// Marks are at least this far apart (radians), and this far off at most from where the sound was: about an eighth
+/// of the way round, no better than a good ear.
+const HEARD_APART: f32 = 0.55;
+const HEARD_VAGUE: f32 = 0.16;
+/// Nearer than this the ripples beside him tell of it.
+const HEARD_NEAR: f32 = 120.0;
 /// Seconds on the death screen before the island goes on by itself.
 const GOES_ON: f32 = 12.0;
 
@@ -264,6 +276,9 @@ pub struct Front {
     /// Lessons that come up when they are needed (src/spy_tips.rs).
     pub tips: Tips,
     pub track: crate::track::Tracker, // TRACKER
+    /// Marks at the edge of the screen for animals heard but not seen: which way, and for how long.
+    heard: Vec<(f32, f32)>,
+    heard_on: bool,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -282,7 +297,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -318,6 +333,7 @@ impl Front {
         self.lifted = None;
         self.kept = 0.0;
         self.tips.begin();
+        self.heard.clear();
         self.seen.clear();
         game.view.selected = None;
         game.view.follow = false;
@@ -471,6 +487,7 @@ impl Front {
                     (w.x, w.y)
                 },
             );
+            self.hear_out(game, &au.noted, if running { dt } else { 0.0 });
             let loops = if running { game.world.spy_loops() } else { Vec::new() };
             au.keep_on(&game.world, &loops);
             for q in cues {
@@ -488,6 +505,57 @@ impl Front {
             show_mouse(true);
         }
         next
+    }
+
+    /// Marks the sides on which he hears animals he can't see.
+    fn hear_out(&mut self, game: &Game, noted: &[(f32, f32)], dt: f32) {
+        self.heard.iter_mut().for_each(|h| h.1 += dt);
+        self.heard.retain(|h| h.1 < HEARD_AGAIN);
+        let w = &game.world;
+        let Some(s) = w.spy.as_ref().filter(|s| self.heard_on && dt > 0.0 && s.end.is_none() && !s.kit.asleep) else { return };
+        for &(x, y) in noted {
+            let p = game.cam.to_screen(x, y);
+            let on_screen = p.x > 0.0 && p.y > 0.0 && p.x < screen_width() && p.y < screen_height();
+            if dist(x, y, s.x, s.y) < HEARD_NEAR || (on_screen && w.spy_sees(x, y, 10.0)) {
+                continue;
+            }
+            let a = (y - s.y).atan2(x - s.x);
+            if self.heard.iter().all(|h| (h.0 - a).cos() < HEARD_APART.cos()) {
+                self.heard.push((a + HEARD_VAGUE * (x * 0.37 + y * 0.73 + self.t * 9.1).sin(), 0.0));
+            }
+        }
+    }
+
+    /// Two short curves, like sound arriving, near the edge of the screen. All are alike: they tell neither how far off it
+    /// was nor what.
+    fn draw_heard(&self, game: &Game) {
+        let Some(s) = &game.world.spy else { return };
+        let (sw, sh) = (screen_width(), screen_height());
+        let at = game.cam.to_screen(s.x, s.y);
+        // (clear of the toolbar along the bottom)
+        let (x0, y0, x1, y1) = (34.0, 34.0, sw - 34.0, sh - 122.0);
+        for &(a, t) in self.heard.iter().filter(|h| h.1 < HEARD_LASTS) {
+            let (c, n) = (a.cos(), a.sin());
+            let rx = if c > 0.001 { (x1 - at.x) / c } else if c < -0.001 { (x0 - at.x) / c } else { f32::MAX };
+            let ry = if n > 0.001 { (y1 - at.y) / n } else if n < -0.001 { (y0 - at.y) / n } else { f32::MAX };
+            let r = rx.min(ry).max(60.0);
+            let strong = HEARD_STRONG * (t / 0.15).min(1.0) * (1.0 - t / HEARD_LASTS).powf(0.8);
+            for (back, half, k) in [(0.0, 46.0, 1.0f32), (13.0, 28.0, 0.7)] {
+                // (each bends round him, and thins out to its ends)
+                let (r, bend) = (r - back, 110.0);
+                let mid = vec2(at.x + c * (r - bend), at.y + n * (r - bend));
+                let point = |i: i32| {
+                    let b = a + half / bend * i as f32 / 8.0;
+                    vec2(mid.x + b.cos() * bend, mid.y + b.sin() * bend)
+                };
+                for i in -8..8 {
+                    let (p, q) = (point(i), point(i + 1));
+                    let thin = 1.0 - ((i as f32 + 0.5) / 8.0).powi(2);
+                    draw_line(p.x, p.y, q.x, q.y, 7.0 * thin + 3.0, Color::new(0.03, 0.05, 0.06, strong * k * thin * 0.75));
+                    draw_line(p.x, p.y, q.x, q.y, 3.6 * thin + 0.6, Color::new(0.93, 0.95, 0.86, strong * k * thin));
+                }
+            }
+        }
     }
 
     fn click(&self) -> bool {
@@ -817,6 +885,7 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            self.draw_heard(game);
             if self.craft && !self.paused {
                 self.craft_menu(game);
             }
@@ -1563,6 +1632,16 @@ impl Front {
         let files = cfg!(target_arch = "wasm32") || !self.live;
         let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission", if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
         let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| k != 2 || files).collect();
+        // (beside the tips)
+        let r = Rect::new(sw * 0.5 + 160.0, sh * 0.32 + 54.0, 200.0, 44.0);
+        self.button(r, if self.heard_on { "Sound marks: on" } else { "Sound marks: off" }, GOLD);
+        if (over(r) && self.click()) || self.key(KeyCode::F2) {
+            self.heard_on = !self.heard_on;
+            self.heard.clear();
+            write_slot(HEARD_SLOT, if self.heard_on { b"" } else { b"off" });
+            self.word = (if self.heard_on { "Faint marks show which way unseen animals were heard." } else { "Sounds are not marked: by ear alone." }, game.t);
+            game.cues.push("ui_click");
+        }
         let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
         match picked.map(|k| shown[k]) {
             Some(0) => {
@@ -1660,6 +1739,7 @@ impl Front {
     /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
+        f.heard_on = true;
         f.live = false;
         f.tips = Tips::new(false);
         let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
@@ -1692,6 +1772,9 @@ impl Front {
             f.tips.switch(); // (only the pictures of tips have them)
         } else {
             f.tips.stage(tip, &mut game.world);
+        }
+        if what == "heard" {
+            f.heard = vec![(-1.6, 0.2), (-0.75, 0.5), (3.1, 0.2), (1.5, 0.2)];
         }
         f.paused = what == "pause";
         if what == "map" {

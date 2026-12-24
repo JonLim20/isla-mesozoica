@@ -183,6 +183,8 @@ pub struct Audio {
     pub muted: bool,
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
     pub spot: Option<(u32, f32, f32)>,
+    /// Where the animals he heard this frame were (`spy_ui` marks those he can't see).
+    pub noted: Vec<(f32, f32)>,
     /// How far the world has gone quiet for him (0-1), as he takes aim.
     pub hush: f32,
     /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
@@ -240,6 +242,7 @@ impl Audio {
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
             spot: None,
+            noted: Vec::new(),
             hush: 0.0,
             going_on: HashMap::new(),
             busy: [[(0.0, 0.0); heard::VOICES]; NSP],
@@ -298,6 +301,13 @@ impl Audio {
         let playing = engine::play(s, &h, volume, false, true);
         let end = self.t + playing.lasts + TAIL;
         self.under_way.push(Voice { playing, x, y, reach, walled, volume, end });
+    }
+
+    /// Writes down that an animal at (x, y) could be heard by a player on foot (with the sound off as well).
+    fn note(&mut self, x: f32, y: f32, reach: f32, volume: f32) {
+        if self.spot.is_some() && self.noted.len() < 64 && self.loudness(x, y, reach) * volume > 0.03 {
+            self.noted.push((x, y));
+        }
     }
 
     /// A sound at a place in the world, by its name in the sound list.
@@ -366,6 +376,7 @@ impl Audio {
         }
         let pick = (self.roll() * n as f32) as usize % n;
         let s = self.voices[sp][kind][pick].clone();
+        self.note(x, y, reach, vol * VOICE_LOUDNESS[sp]);
         self.play_at(&s, world, x, y, reach, vol * VOICE_LOUDNESS[sp]);
         // (calls last 1 to 4 seconds, longer for bigger animals; alarms and cries of pain are short)
         let size = SPECIES[sp].base_radius;
@@ -382,6 +393,7 @@ impl Audio {
     /// then a voice from an animal in view, eating and drinking, footfalls for animals in view, and the ambience.
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
+        self.noted.clear();
         let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
         self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener::on_foot(x, y)));
         let me = self.spot.map(|s| s.0);
@@ -433,6 +445,7 @@ impl Audio {
                         heard::HATCHING => "egg_hatch",
                         _ => continue,
                     };
+                    self.note(x, y, reach, if big { 0.8 } else { 0.5 });
                     self.cue_at(name, world, x, y, reach, if big { 0.8 } else { 0.5 });
                 }
                 _ => {}
@@ -503,6 +516,7 @@ impl Audio {
             let n = (self.eat_budget.floor() as usize).min(eaters.len());
             self.eat_budget -= n as f32;
             for (_, vol, c, name) in eaters.into_iter().take(n) {
+                self.note(c.x, c.y, EAT_REACH, vol);
                 self.cue_at(name, world, c.x, c.y, EAT_REACH, vol);
             }
         }
@@ -559,6 +573,9 @@ impl Audio {
             if n > 0 {
                 let pick = (self.roll() * n as f32) as usize % n;
                 let s = self.steps[w][ground][pick].clone();
+                if Some(c.id) != me {
+                    self.note(c.x, c.y, STEP_REACH[w], vol);
+                }
                 self.play_at(&s, world, c.x, c.y, STEP_REACH[w], vol);
             }
         }

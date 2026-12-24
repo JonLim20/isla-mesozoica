@@ -397,5 +397,6 @@
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
+{"name": "spy sound marks", "group": "spy", "value": "1.7 s, again after 3 s, at least 0.55 rad apart, up to 0.16 rad out, for sounds of unseen animals further than 120", "estimated": true},
 {"name": "spy tips", "group": "spy", "value": "22 lessons, shown when needed; urgent ones at once, others in quiet moments; gone after 90 s if ignored, back after 150 s, at most 3 times a run", "estimated": true}
 ]}
