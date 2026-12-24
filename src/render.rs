@@ -1273,6 +1273,16 @@ fn draw_effect(e: &Effect, cam: &Cam) {
             draw_text("!", s.x - 3.0, y, 26.0, Color::new(1.0, 0.85, 0.2, fade));
             draw_circle_lines(s.x, s.y, r * (0.5 + k), 1.5, Color::new(1.0, 0.9, 0.3, 0.6 * fade));
         }
+        Fx::Cry => {
+            // short arcs, so it doesn't read as a mating or pack call
+            for i in 0..3 {
+                let kk = (k + i as f32 * 0.3) % 1.0;
+                let rr = (e.r * z * kk).max(5.0);
+                for j in 0..5 {
+                    draw_arc(s.x, s.y, 12, rr, j as f32 * 72.0 + i as f32 * 24.0, 4.0, 38.0, Color::new(1.0, 0.5, 0.35, (1.3 * (1.0 - kk) * fade).clamp(0.0, 0.95)));
+                }
+            }
+        }
         Fx::Hearts => {
             for i in 0..3 {
                 let x = s.x + (i as f32 - 1.0) * 10.0 + (k * 8.0 + i as f32).sin() * 4.0;
@@ -2339,7 +2349,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
 
     if z > 0.9 {
         let badge = match c.state {
-            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching | State::Besieging => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
+            State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching | State::Besieging | State::Investigating => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
             State::Drinking | State::SeekingWater => Some(Color::new(0.3, 0.6, 1.0, 0.9)),
             State::Sleeping => Some(Color::new(0.6, 0.75, 1.0, 0.9)),

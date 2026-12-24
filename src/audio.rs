@@ -16,7 +16,7 @@ use std::collections::HashMap;
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
 /// The end of each voice's file names, in the order of `heard`.
-const VOICES: [&str; heard::VOICES] = ["call", "alarm", "threat", "pack", "shutout", "hurt", "death", "courtship", "young_call"];
+const VOICES: [&str; heard::VOICES] = ["call", "alarm", "threat", "pack", "shutout", "hurt", "death", "courtship", "young_call", "distress", "young_lost"];
 
 /// How loud each species' voice is.
 const VOICE_LOUDNESS: [f32; NSP] = [
@@ -330,11 +330,12 @@ impl Audio {
         if !live {
             return;
         }
-        // at most three voices and three blows a frame: deaths first, then wounds, then the rest as they came
+        // at most three voices and three blows a frame: deaths first, then wounds, then cries for help, then the rest as they came
         events.sort_by_key(|e| match e.0 {
             heard::DEATH => 0,
             heard::HURT => 1,
-            _ => 2,
+            heard::DISTRESS | heard::YOUNG_LOST => 2,
+            _ => 3,
         });
         let (mut voices, mut blows) = (0, 0);
         for (what, x, y, sp) in events {
@@ -348,7 +349,7 @@ impl Audio {
                 heard::EXTINCT => self.cue("event_extinct", 0.7),
                 _ if vol < 0.05 => {}
                 _ if what < heard::VOICES => {
-                    let vol = vol * if what == heard::CALL || what == heard::DEATH { 1.0 } else { 0.8 };
+                    let vol = vol * if matches!(what, heard::CALL | heard::DEATH | heard::DISTRESS) { 1.0 } else { 0.8 };
                     if voices < 3 && self.voice(sp, what, vol) {
                         voices += 1;
                     }

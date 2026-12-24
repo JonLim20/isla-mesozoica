@@ -294,6 +294,13 @@ impl World {
                 return Some((h.x, h.y));
             }
         }
+        if matches!(c.state, State::Investigating | State::Answering) {
+            return Some(c.heed_at);
+        }
+        // a cry it has just heard
+        if c.unease > cries::LOOKS_UP && (!busy || glance(3.0, 1.6)) {
+            return Some(c.unease_at);
+        }
         if c.lure != Lure::None {
             return Some(c.curio);
         }
@@ -437,6 +444,11 @@ impl World {
                 None => "Hidden, waiting for its prey to come out".into(),
             },
             State::LyingInWait | State::Ambushing => "Waiting for something to come close".into(),
+            State::Investigating => "Heard something crying out: there may be a meal in it".into(),
+            State::Answering => match named(c.heed_id) {
+                Some(n) => format!("{}, its young, is crying out", n),
+                None => "Its young is crying out".into(),
+            },
             State::Searching => "Lost sight of its prey: checking where it last saw it".into(),
             State::TrackingBlood => "Following fresh blood".into(),
             State::TrackingHerd => "Following the scent of a herd".into(),
@@ -480,6 +492,9 @@ impl World {
                 let moving = c.state == State::Migrating;
                 if let Some(m) = mum {
                     return if m.2 < 250.0 { "Keeping close to its mother".into() } else { "Trying to catch up with its mother".into() };
+                }
+                if c.unease > cries::LOOKS_UP {
+                    return "Nervous: it heard something cry out".into();
                 }
                 if c.straggling {
                     return "Fallen behind, and making its way back to the others".into();

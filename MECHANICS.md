@@ -2472,13 +2472,43 @@ Each has its own sound from Jon's set: `story_nudge` (`story_danger` for deaths,
 
 Saved after the buildings, where older versions ignore them. An island saved before there were stories starts them when it is loaded.
 
+### Distress cries (Jon, 24 Dec 2026; values estimated)
+`src/cries.rs`. An animal in trouble cries out, and whoever hears it makes what it will of it. Nobody knows more than it could hear.
+
+**Who cries**
+- **Wounded:** bitten or bleeding with its hunter within 260, and below 70% health (a youngster, at any wound). Also one left bleeding below 40% health.
+- **Trapped:** its hunter close by and held down, lamed, bogged in deep water, or in the same building with it.
+- **Lost:** under 72% grown, over 400 from its living mother, with no grown one of its kind within 300. It keeps quiet with a hunter in sight.
+- Every 3.5-6 s under attack, every 14-24 s when lost or left bleeding. One hiding, or fighting back above 35% health, keeps quiet.
+
+**How far it carries:** 250 + 45 x body radius (a hatchling about 430, Parasaurolophus 860, Brachiosaurus 1330), x0.7 + 0.06 x the listener's
+Alertness; x0.4 for a sleeper, x1.6 for its own mother. A wall in between leaves half of it, a window three quarters.
+
+**What it does to those that hear**
+- **Plant- and egg-eaters grow nervous,** by degrees (0-1): the nearer the more, other kinds' cries x0.6, a lost youngster's x0.5, and nerve counts. Each herd
+  passes on 60% of its most nervous member's fright. It wears off in up to 40 s. A nervous animal notices hunters up to 25% further off and panics up to
+  30% faster; past 0.25 herd members take turns looking up and close in, past 0.5 a loner moves off and a sleeper may wake. Unlike an alarm, it doesn't
+  send the herd running.
+- **A mother** goes to her young: always when it is lost, with a chance of 0.25 + 0.06 x Aggression a cry when it is under attack. She is as brave as beside her
+  nest, and if she would stand her ground she attacks the hunter that is after it. She may still judge the hunter too mighty and run.
+- **A hungry hunter** (below 75) that isn't chasing, eating or asleep may go and look: chance (0.2 + 0.04 x Intelligence) x (1.4 - hunger / 75), more when near.
+  It leaves a mightier hunter to its catch unless it is starving (below 20). A mightier newcomer takes the carcass by the usual rule for giving way.
+  Raptors go as a pack. Deinosuchus goes only to cries from the water. A lost youngster draws only hunters that could take it.
+
+`World::cry_out` gives a cry from anywhere, with no animal needed, so a later player could use one as bait.
+
+**Test** (8 islands x 2 days, seeds 1-8, cries on against `ISLA_CRIES=off`): kills 5587 against 5728, births 9884 against 10249, no species clearly
+up or down. On each island in two days about 850 cries from hunted or wounded animals and 3300 from lost young; about 80% of the mothers that set out reached
+their young, 0-5 drove a hunter off; 9-23 lone hunters and 10-21 packs came to look, and 0-2 lone hunters took a kill from another (packs aren't
+counted). Too short to show extinctions: that needs the 24-island run.
+
 ### Jon's own sounds (24 Dec 2026; volumes estimated)
-All sound is now Jon's generated recordings (`assets/sounds`, 402 clips built in). They replace the 16 re-pitched recordings and the
+All sound is now Jon's generated recordings (`assets/sounds`, 488 clips built in). They replace the 16 re-pitched recordings and the
 footfalls, eating and ambience the program used to make, so the older sound notes above describe what came before. None of it
 affects the animals.
 - **Voices**: each of the 19 species has its own call (3 takes), alarm, threat, cry when hurt, death cry, courtship call and hatchling
   call. Deinonychus, Utahraptor and Velociraptor also call the pack in; six hunters roar at a building they can't get into. Each
-  voice waits for itself to finish (0.6 s for alarms and hurts, 1-3 s by size for the rest); at most 3 voices and 3 blows a frame, deaths first.
+  voice (distress cries and lost young included since the cries were added) waits for itself to finish (0.6 s for alarms and hurts, 1-3 s by size for the rest); at most 3 voices and 3 blows a frame, deaths first.
 - **Every few seconds** (1.8-4.3) an animal in view speaks: hatchling calls under 60% grown, threats from meat-eaters, calls from the
   rest. Hunters that are sneaking, stalking, lying in wait or following blood keep quiet.
 - **Blows** by weapon: tail club, tail spikes, horns, domed head, stomp, claws, small and large bites, a lunge from the water for Deinosuchus.
@@ -2489,7 +2519,7 @@ affects the animals.
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 331 more wait in `assets/sounds/unused`.
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 255 more wait in `assets/sounds/unused`.
 
 ### Pier and harbour (24 Dec 2026; values estimated)
 The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.
