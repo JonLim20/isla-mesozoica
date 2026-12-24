@@ -342,5 +342,9 @@
 {"name": "favourite bed", "group": "behaviour", "value": "+0.6 a good night, up to 6, from up to 1500 away; a fright halves it", "estimated": true},
 {"name": "small-game spot", "group": "behaviour", "value": "+40 a catch there, up to 8 (an animal at home counts 25), from up to 2000 away (700 in a pack)", "estimated": true},
 {"name": "indoor dens", "group": "small game", "value": "in about 35% of enterable buildings, 8-12 animals at most", "estimated": true},
-{"name": "shut out of a room", "group": "behaviour", "value": "hunter roars every 4.5-8 s and circles for 12 + 1.5 x Aggression s; or hides near the door for 8 + 6.5 x Intelligence s (chance 0.16 x (Intelligence - 3), at most 0.95); below hunger 30 it leaves", "estimated": true}
+{"name": "shut out of a room", "group": "behaviour", "value": "hunter roars every 4.5-8 s and circles for 12 + 1.5 x Aggression s; or hides near the door for 8 + 6.5 x Intelligence s (chance 0.16 x (Intelligence - 3), at most 0.95); below hunger 30 it leaves", "estimated": true},
+{"name": "life stories", "group": "stories", "value": "observe only, no effect on the simulation; 40 moments a life, 300 of the dead kept", "estimated": true},
+{"name": "story nudge", "group": "stories", "value": "events scoring 52+, at most one in 90 s of play, none while skipping", "estimated": true},
+{"name": "dawn stories", "group": "stories", "value": "up to 4 from 22:00-06:00, topped up from the day before if fewer than 3; 7 dawns kept", "estimated": true},
+{"name": "crossing paths", "group": "stories", "value": "within 230 of the followed animal and in view, a shared past or a past scoring 60+; at most one in 40 s", "estimated": true}
 ]}

@@ -589,7 +589,7 @@ fn wanted() -> Vec<String> {
     }
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| format!("step_{b}_{g}"))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
-    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night";
+    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end";
     v.extend(rest.split(' ').map(String::from));
     v.sort();
     v.dedup();
