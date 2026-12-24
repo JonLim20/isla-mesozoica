@@ -335,6 +335,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&(world.nav.as_ref().map(|n| &n.ruins), world.dens_out())))?;
     // and the animals' life stories after those
     put(&mut out, bincode::serialize(&world.stories))?;
+    // and the piers after those
+    put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.piers.clone())))?;
     Ok(out)
 }
 
@@ -370,13 +372,15 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                     // then its buildings, and the animals' favourite sleeping places (an island from before there
                     // were any stays without)
                     if let Ok((ruins, dens)) = bincode::deserialize_from::<_, (Option<ruins::Ruins>, sim::indoors::Dens)>(&mut tail) {
-                        if let Some(r) = ruins {
-                            world.build(r);
-                            world.dens_in(dens);
-                        }
                         // then the life stories (an island from before there were any begins them where it is)
                         if let Ok(s) = bincode::deserialize_from(&mut tail) {
                             world.stories = s;
+                        }
+                        if let Some(mut r) = ruins {
+                            // (and the piers: none on an island from before those)
+                            r.piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                            world.build(r);
+                            world.dens_in(dens);
                         }
                     }
                 }
@@ -2720,7 +2724,7 @@ fn audit(days: u32) {
                 *stuck.entry((sp, format!("{:?}", c.state))).or_insert(0.0) += DT;
             }
             // in the sea
-            if w.terrain.biome_at(c.x, c.y) == Biome::Ocean {
+            if !w.terrain.is_land(c.x, c.y) {
                 ocean[sp] += DT;
             }
             // endless chase of one target
@@ -2822,8 +2826,26 @@ mod save_tests {
         assert_eq!(n.ruins.buildings.len(), m.ruins.buildings.len());
         assert_eq!(n.fits, m.fits);
         assert_eq!(n.walls, m.walls);
+        assert!(!n.ruins.piers.is_empty());
+        assert_eq!(n.ruins.piers, m.ruins.piers);
+        assert_eq!(w.terrain.decks, back.terrain.decks);
         let c = back.creatures.iter().find(|c| c.id == id).unwrap();
         assert_eq!((c.den, c.den_n), ((b.x, b.y), 3));
+        for _ in 0..40 {
+            back.step(0.25);
+        }
+    }
+
+    #[test]
+    fn an_island_from_before_piers_loads_without_one() {
+        let w = World::new(5);
+        let whole = island_bytes(&meta(), &w).unwrap();
+        let n = w.nav.as_ref().unwrap();
+        let tail = bincode::serialize(&n.ruins.piers).unwrap().len();
+        let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
+        let m = back.nav.clone().unwrap();
+        assert!(m.ruins.piers.is_empty() && back.terrain.decks.is_empty());
+        assert_eq!(n.ruins.buildings.len(), m.ruins.buildings.len());
         for _ in 0..40 {
             back.step(0.25);
         }
@@ -2834,7 +2856,7 @@ mod save_tests {
         let mut w = World::new(5);
         w.nav = None;
         let whole = island_bytes(&meta(), &w).unwrap();
-        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len();
+        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len() + bincode::serialize(&Vec::<ruins::Pier>::new()).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         assert!(back.nav.is_none());
         assert_eq!(back.creatures.len(), w.creatures.len());

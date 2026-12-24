@@ -1042,6 +1042,9 @@ impl World {
     }
 
     fn place(&self, x: f32, y: f32) -> String {
+        if self.terrain.on_deck(x, y) {
+            return "on the pier".into();
+        }
         if let Some(p) = self.nav.as_ref().and_then(|n| n.place_name(x, y)) {
             return format!("in {}", a_an(&p.to_lowercase()));
         }

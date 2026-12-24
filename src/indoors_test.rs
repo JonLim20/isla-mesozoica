@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -96,6 +96,59 @@ impl World {
                     }
                     println!("move {:<18} tried {:3} in {:3} out {:3} mean {:.0}s", SPECIES[sp].name, tries, ins, outs, secs / ins.max(1) as f32);
                 }
+            }
+            // every kind along the pier to the end of its head and back to the town, one at a time; then animals of every kind left
+            // out there with their needs running low, to see that they come ashore for food and water by themselves
+            "pier" => {
+                let Some(p) = nav.ruins.piers.first() else { return println!("no pier on this island") };
+                let far = p.x0 + p.x1;
+                let end = p.to_world(far * 0.5 + far.signum() * 40.0, p.len + p.depth * 0.5);
+                for sp in 0..NSP {
+                    let (mut tries, mut outs, mut backs, mut secs) = (0, 0, 0, 0.0);
+                    for k in 0..6 {
+                        w.wipe(0.3, Weather::Mild);
+                        let sh = SPECIES[sp].base_radius * SHOULDER * 1.05;
+                        let start = (0..200).map(|i| { let a = (k * 37 + i) as f32 * 2.4; let q = p.to_world(0.0, -260.0); (q.0 + a.cos() * i as f32 * 3.0, q.1 + a.sin() * i as f32 * 3.0) }).find(|q| {
+                            w.terrain.is_land(q.0, q.1) && !w.terrain.on_deck(q.0, q.1) && nav.room_at(q.0, q.1).is_none() && nav.way_in(q.0, q.1) >= sh && nav.room_to_stand(q.0, q.1) >= sh && w.terrain.water_at(q.0, q.1) == Water::None
+                        });
+                        let Some((x, y)) = start else { continue };
+                        w.put(sp, x, y);
+                        tries += 1;
+                        let limit = 4000.0 / SPECIES[sp].max_speed + 30.0;
+                        if let Some(t) = w.walk(end.0, end.1, 16.0, limit, dt) {
+                            outs += 1;
+                            secs += t;
+                            // (to well inland, so that the straight line back is over the sea)
+                            let ok = w.walk(x, y, 25.0, limit, dt).is_some();
+                            backs += ok as u32;
+                            if !ok { println!("stuck-out {} at {:.0},{:.0} for {:.0},{:.0}", SPECIES[sp].name, w.creatures[0].x, w.creatures[0].y, x, y); }
+                        } else {
+                            println!("stuck-in {} from {:.0},{:.0} at {:.0},{:.0}", SPECIES[sp].name, x, y, w.creatures[0].x, w.creatures[0].y);
+                        }
+                    }
+                    println!("pier {:<18} tried {:3} to the end {:3} back {:3} mean {:.0}s", SPECIES[sp].name, tries, outs, backs, secs / outs.max(1) as f32);
+                }
+                let (mut all, mut ashore, mut fed, mut secs, mut fell) = (0, 0, 0, 0.0, 0);
+                for sp in 0..NSP {
+                    for k in 0..4 {
+                        w.wipe(0.35, Weather::Mild);
+                        let id = w.put(sp, end.0, end.1);
+                        let c = w.creatures.last_mut().unwrap();
+                        (c.thirst, c.hunger) = if k % 2 == 0 { (28.0, 80.0) } else { (80.0, 28.0) };
+                        all += 1;
+                        let (mut t, mut off) = (0.0, None);
+                        while t < 240.0 {
+                            w.step(dt.max(0.05));
+                            t += dt.max(0.05);
+                            let Some(c) = w.get(id) else { break };
+                            fell += !w.terrain.is_land(c.x, c.y) as u32;
+                            if off.is_none() && !w.terrain.on_deck(c.x, c.y) { off = Some(t); }
+                            if (if k % 2 == 0 { c.thirst } else { c.hunger }) > 60.0 { fed += 1; break; }
+                        }
+                        if let Some(t) = off { ashore += 1; secs += t; } else { println!("stayed out {} {} {:?}", SPECIES[sp].name, if k % 2 == 0 { "thirsty" } else { "hungry" }, w.get(id).map(|c| c.state)); }
+                    }
+                }
+                println!("left at the end of the pier, thirsty or hungry: {} of {} ashore (mean {:.0}s), {} had drunk or eaten within 240s, steps in the sea {}", ashore, all, secs / ashore.max(1) as f32, fed, fell);
             }
             // a herd sent through a building's rooms, all at once: how many are in by the time limit, and out again
             "herd" => {

@@ -85,7 +85,31 @@ pub struct Terrain {
     pub water_points: Vec<WaterPoint>,
     pub ponds: Vec<Pond>,
     pub seed: u32,
+    /// Piers standing in the sea: ground to walk on (set from the settlements; not saved here).
+    #[serde(skip)]
+    pub decks: Vec<Deck>,
 }
+
+/// A rectangle of planking over the sea, `ux, uy` pointing along its length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Deck {
+    pub x: f32,
+    pub y: f32,
+    pub ux: f32,
+    pub uy: f32,
+    pub half_len: f32,
+    pub half_w: f32,
+}
+
+impl Deck {
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        let (dx, dy) = (x - self.x, y - self.y);
+        (dx * self.ux + dy * self.uy).abs() < self.half_len && (dy * self.ux - dx * self.uy).abs() < self.half_w
+    }
+}
+
+/// Height of a pier's deck, as an elevation.
+pub const DECK_ELEV: f32 = SEA_LEVEL + 0.012;
 
 #[derive(PartialEq, Serialize, Deserialize)]
 struct Item(f32, usize);
@@ -852,7 +876,7 @@ impl Terrain {
             }
         }
 
-        Terrain { elev, moisture, biome, water, flow, depth, water_points, ponds, seed }
+        Terrain { elev, moisture, biome, water, flow, depth, water_points, ponds, seed, decks: Vec::new() }
     }
 
     #[inline]
@@ -889,11 +913,18 @@ impl Terrain {
 
     /// Ground height in world units.
     pub fn height_at(&self, x: f32, y: f32) -> f32 {
-        self.elev_at(x, y) * HEIGHT_SCALE
+        let e = self.elev_at(x, y);
+        (if e < DECK_ELEV && self.on_deck(x, y) { DECK_ELEV } else { e }) * HEIGHT_SCALE
     }
 
+    /// Somewhere to stand: land, or a pier.
     pub fn is_land(&self, x: f32, y: f32) -> bool {
-        self.biome_at(x, y) != Biome::Ocean
+        self.biome_at(x, y) != Biome::Ocean || self.on_deck(x, y)
+    }
+
+    /// Whether a place is on a pier.
+    pub fn on_deck(&self, x: f32, y: f32) -> bool {
+        self.decks.iter().any(|d| d.holds(x, y))
     }
 
     /// Bilinear sample of any per-cell field.
