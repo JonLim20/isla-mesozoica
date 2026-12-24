@@ -360,6 +360,10 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     const canvas = document.getElementById('glcanvas');
     canvas.focus();
     canvas.addEventListener('mousedown', () => canvas.focus());
+    // (the right button aims and the middle one swings the machete: no menu, no scrolling, no pasting)
+    window.addEventListener('contextmenu', (e) => e.preventDefault(), true);
+    window.addEventListener('mousedown', (e) => { if (e.button !== 0) e.preventDefault(); }, true);
+    window.addEventListener('auxclick', (e) => e.preventDefault(), true);
     Splash.show(RAISING);
     // two frames first, so the splash is up and moving before the game takes over the page
     requestAnimationFrame(() => requestAnimationFrame(() => load(URL.createObjectURL(bytes))));
