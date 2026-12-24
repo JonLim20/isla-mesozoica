@@ -700,6 +700,46 @@ impl World {
                 check("battering", worst > 0, format!("{worst} blows seen before it gave"));
             }
         }
+        // a T. rex breaks it down, can't fit through, and stands over the doorway, even a hungry one
+        for hunger in [45.0, 20.0] {
+            let mut w2 = World::alone(seed);
+            w2.set_down(mid.0, mid.1);
+            w2.me().kit.doors = vec![doors::Door { b, k, hits: 0, strong: false, barricade: true }];
+            w2.set_doors(&[(b, k)], false, false);
+            let id = w2.spawn(TREX, outside.0 + (outside.0 - mid.0) / l * 60.0, outside.1 + (outside.1 - mid.1) / l * 60.0, 1.0, true, None);
+            let me = w2.me().id;
+            let c = w2.creatures.last_mut().unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            c.health = c.max_health();
+            (c.hunger, c.target_id, c.committed_to, c.state) = (45.0, Some(me), Some(me), State::Hunting);
+            c.stats[INT] = 2.0;
+            w2.rebuild_index();
+            let (mut t, mut broke, mut stayed, mut far, mut roars, mut cd) = (0.0, None, 0.0, 0.0f32, 0, 0.0f32);
+            while t < 120.0 && w2.me().end.is_none() {
+                w2.tick(none);
+                t += STEP;
+                let down = w2.nav.as_ref().unwrap().ruins.buildings[b].openings[k].breach;
+                if down && broke.is_none() {
+                    broke = Some(t);
+                    let j = w2.index[&id];
+                    w2.creatures[j].hunger = hunger;
+                }
+                let Some(c) = w2.get(id) else { break };
+                if broke.is_some() {
+                    if c.state != State::Besieging {
+                        if t - broke.unwrap() > 1.0 {
+                            break;
+                        }
+                        continue;
+                    }
+                    stayed += STEP;
+                    far = far.max(dist(c.x, c.y, gate.0, gate.1));
+                    roars += (c.vocal_cd > cd + 1.0) as u32;
+                    cd = c.vocal_cd;
+                }
+            }
+            check("standing over a broken door", broke.is_some() && stayed > 30.0 && stayed < 60.0 && far < 160.0 && roars >= 3 && w2.me().end.is_none(), format!("broken after {broke:.0?} s; at hunger {hunger:.0} it stayed {stayed:.0} s, within {far:.0} of the door, and roared {roars} times"));
+        }
         // opening and shutting
         let nav = w.nav.clone().unwrap();
         let far = nav.ruins.buildings.iter().enumerate().find_map(|(b, h)| h.openings.iter().position(|o| o.open && o.b.is_none() && o.width <= 32.0).map(|k| (b, k)));
@@ -969,7 +1009,7 @@ impl World {
         }
         let again = w.spy.as_ref().unwrap().boat.map(|b| b.comes - w.time);
         check("missed boat", gone && again > first, format!("first in {first:?} s, then {again:?} s"));
-        // rooms searched: a sixth or so give a few rounds, a twentieth a bandage, and each only once
+        // rooms searched: a quarter or so give a few rounds, a twelfth a bandage, and each only once
         let mut w = World::alone(seed);
         let nav = w.nav.clone().unwrap();
         let (mut rooms, mut rounds, mut wraps) = (0, 0, 0);
@@ -991,7 +1031,7 @@ impl World {
             wraps += s.bandages as i32;
         }
         let once = w.spy.as_ref().unwrap().searched.len() as i32 == rooms;
-        check("searching rooms", once && rooms > 60 && (rooms / 12..rooms / 3).contains(&rounds) && (1..rooms / 7).contains(&wraps), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}"));
+        check("searching rooms", once && rooms > 60 && (rooms / 8..rooms * 2 / 5).contains(&rounds) && (1..rooms / 5).contains(&wraps), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}"));
         // indoors: he slides along walls without catching on them, and goes through a door he doesn't meet square
         let mut w = World::alone(seed);
         // (at a fast screen's pace, as short steps catch where long ones don't)

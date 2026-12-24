@@ -2405,6 +2405,8 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 - *Roars and circles*: otherwise. A roar every 4.5 to 8 s, and round the building (inside a big building: to and fro before the door) for
   12 + 1.5 x Aggression s, then it gives up. Other animals don't react to the roar itself.
 - A pack does what the first of it does. It leaves early if its hunger falls below 27.
+- *Stands over a broken door* (The Spy's Tale): a hunter whose door gives way, but which is too big to follow him in, paces before the doorway and roars for
+  25 + 2 x Aggression s, however hungry it is (`VIGIL`). If he comes out in its sight, the hunt goes on.
 
 **Favourite places.**
 - *Beds*: each good sleep in the same place adds 0.6 to its pull, up to 6 of them, from up to 1,500 away. Being frightened awake halves it. A
@@ -2672,7 +2674,7 @@ home" means: that is left open on purpose.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
-- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
+- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 4 gives rounds, 1 in 12 a bandage) and lying about in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
   mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
@@ -2695,18 +2697,18 @@ home" means: that is left open on purpose.
   from 350 by day and 900 at night*. Cooking and boiling happen only beside a burning fire*: E, 10 s.
 - **Food, water, sleep**: two meals and four drinks a day keep him fit (doubled at Jon's word*, `LASTS`). Going short cuts his sprint and shakes his aim, and costs health after 24 hours without water or 30 without food. Water from a river may make him ill
   (1 in 2) unless boiled*. He needs 5 hours' sleep a day*; owing it narrows his sight and slows him*. Asleep in the bag, time runs at 12x until something comes near* or he is rested.
-- **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone.
+- **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone, 1.5 times up a tree (`GLASSES_ALOFT`).
 - **Trees**: E climbs a big one by the grappling hook* in 4 s, which costs 0.15 of his food and 0.25 of his water, half a drink (coming down is free; that it costs more is Jon's*, the amounts are not); he strains audibly on the way up*; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
 - **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*; a pale one shows where it would go*, red if something is in the way) and makes a door or barricade
   stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
-  Openings wider than 32 can't be blocked. Cunning hunters may lie in wait outside instead.
+  Openings wider than 32 can't be blocked. One too big for the doorway it has broken stands over it, roaring, for 25 + 2 x Aggression s. Cunning hunters may lie in wait outside instead.
 - **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
 - **Tips** (`src/spy_tips.rs`): 22 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, smoke with a hunter within 170,
   ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
   bandages, the noise of a shot, aimed fire, the solar charger, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
   Urgent ones (hunter, wound, empty gun, smoke) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
-  One nobody takes up goes after 90 s and comes back at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
+  One nobody takes up goes after 90 s, or when he walks away from what it is about, and comes back after 150 s or more, at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
 - **Play tracker** (temporary, asked for by Jon; off until F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
   It only watches and changes nothing. F8 during play marks a moment. `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.

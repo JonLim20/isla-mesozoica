@@ -56,6 +56,8 @@ pub const NEAR: f32 = 34.0;
 const SENSED: f32 = 170.0;
 /// How much further he sees through his binoculars, and from a treetop.
 const GLASSES: f32 = 2.2;
+/// The same up a tree, where he sees far already.
+const GLASSES_ALOFT: f32 = 1.5;
 const TREETOP: f32 = 1.6;
 /// An open wound, until bandaged.
 const BLEED_SECS: f32 = 60.0;
@@ -66,8 +68,8 @@ const BANDAGE_HEALS: f32 = 25.0;
 /// rounds or a bandage. Each room can be searched once.
 pub const SEARCH_SECS: f32 = 5.0;
 const SEARCH_HEARD: f32 = 150.0;
-const FINDS_AMMO: f32 = 1.0 / 6.0;
-const FINDS_BANDAGE: f32 = 1.0 / 20.0;
+const FINDS_AMMO: f32 = 1.0 / 4.0;
+const FINDS_BANDAGE: f32 = 1.0 / 12.0;
 /// How many rounds a find gives: for the revolver, or for the rifle (one or the other, as likely).
 const FOUND_ROUNDS: [u32; 2] = [1, 2];
 /// Rounds lying about: finds in and around a town, and how often there is one at an outpost or a lone shack (a village has
@@ -729,7 +731,7 @@ impl World {
     /// How far he sees ahead from where he is.
     pub fn spy_sight(&self) -> f32 {
         let Some(s) = &self.spy else { return 0.0 };
-        let own = s.kit.eyes() * if s.glassing() { GLASSES } else { 1.0 };
+        let own = s.kit.eyes() * if !s.glassing() { 1.0 } else if s.kit.aloft() { GLASSES_ALOFT } else { GLASSES };
         if self.indoors(s.x, s.y) {
             return if s.kit.lamp_on { SIGHT_ROOM * 1.5 } else { SIGHT_ROOM } * own;
         }

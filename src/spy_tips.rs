@@ -587,8 +587,11 @@ impl Tips {
             let done = (l.steps[n.step].done)(&v);
             n.moot = if done || (l.holds)(&v) { 0.0 } else { n.moot + dt };
             self.now = Some(n);
-            if n.moot > if l.urgent { LINGERS } else { 1.0 } || (!l.urgent && v.hunter.is_some()) {
+            if !l.urgent && v.hunter.is_some() {
                 self.set_aside(false);
+            } else if n.moot > if l.urgent { LINGERS } else { 1.0 } {
+                // (he has had time to read it and walked away from it: it doesn't come up again at the next door)
+                self.set_aside(!l.urgent && n.t > LEAST + 1.0);
             } else if n.t > PATIENCE {
                 self.set_aside(true);
             }
@@ -753,6 +756,12 @@ mod tests {
             self.w.spy.as_mut().unwrap()
         }
 
+        fn stand(&mut self, at: (f32, f32)) {
+            (self.spy().x, self.spy().y) = at;
+            (self.w.creatures[0].x, self.w.creatures[0].y) = at;
+            self.w.rebuild_index();
+        }
+
         /// One order, then `secs` of nothing.
         fn act(&mut self, o: Orders, secs: f32) {
             for k in 0..(secs * 60.0) as i32 {
@@ -882,6 +891,26 @@ mod tests {
             was = p.up().is_some();
         }
         assert_eq!((came, p.tips.knows("thirst")), (TIMES, false));
+    }
+
+    #[test]
+    fn walking_out_of_a_room_puts_its_lesson_off() {
+        let mut p = Play::new(&["room"]);
+        let out = (p.spy().x, p.spy().y);
+        let nav = p.w.nav.clone().unwrap();
+        let (b, h) = nav.ruins.buildings.iter().enumerate().find(|(b, _)| nav.fits[*b][0] >= 9.0).unwrap();
+        let mid = h.to_world(h.rooms[0].mid().0, h.rooms[0].mid().1);
+        assert_eq!(nav.room_at(mid.0, mid.1), Some((b, 0)));
+        let mut shown = 0;
+        for _ in 0..12 {
+            p.stand(mid);
+            p.wait(8.0);
+            shown += p.up().is_some() as i32;
+            p.stand(out);
+            p.wait(8.0);
+            assert_eq!(p.up(), None);
+        }
+        assert_eq!(shown, 2, "in 192 seconds");
     }
 
     #[test]
