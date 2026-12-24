@@ -1520,6 +1520,7 @@ fn soak_inner(days: f32) {
         "places of danger learned by plant-eaters: {} attacked there, {} saw an attack, {} heard their herd's alarm; herds that moved off feared ground {}; bites on Dryosaurus/Psittacosaurus inside a place they feared {} of {}",
         w.probe.danger_attacked, w.probe.danger_seen, w.probe.danger_heard, w.probe.fear_moves, w.probe.bites_feared, w.probe.bites_small
     );
+    println!("{}", w.probe.cries.report());
     println!(
         "Psittacosaurus escapes: {:.0} s cutting aside from a hunter at their heels, {} dashes for the undergrowth, {} went to ground out of a pursuer's sight",
         w.probe.psit_jinks, w.probe.psit_dashes, w.probe.psit_hid
@@ -2012,6 +2013,32 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.cam.target_zoom = 2.0;
                     game.paused = true;
                     println!("sneaking: {} #{} at day {}", SPECIES[c.sp].name, c.id, game.world.day());
+                    break;
+                }
+            }
+        }
+        // ISLA_CRY=1 runs the island on until something hunted cries out, then looks at it a moment later (ISLA_CRY=mother
+        // or hunter: until a mother or a hunter is on its way to a cry)
+        if let Ok(v) = std::env::var("ISLA_CRY") {
+            let going = match v.as_str() {
+                "mother" => Some(State::Answering),
+                "hunter" => Some(State::Investigating),
+                _ => None,
+            };
+            for _ in 0..200_000 {
+                game.world.step(0.05);
+                let w = &game.world;
+                let found = match going {
+                    Some(st) => w.creatures.iter().find(|c| c.alive && c.state == st && c.speed_now > 5.0).copied(),
+                    None => w.effects.iter().find(|e| e.kind == Fx::Cry && e.age > 0.5).and_then(|e| w.creatures.iter().find(|c| c.alive && c.sp == e.sp && c.hurt_t > 0.0 && dist(c.x, c.y, e.x, e.y) < 60.0)).copied(),
+                };
+                if let Some(c) = found {
+                    game.view.selected = Some(c.id);
+                    (game.cam.x, game.cam.y) = (c.x, c.y);
+                    game.cam.zoom = 1.4;
+                    game.cam.target_zoom = 1.4;
+                    game.paused = true;
+                    println!("{}: {} #{} at day {}", c.state.name(), SPECIES[c.sp].name, c.id, w.day());
                     break;
                 }
             }

@@ -397,7 +397,7 @@ impl World {
             if !self.on_watch(c, group) {
                 // the more it needs its sleep, the less wakes it
                 let deep = 1.0 - 0.6 * c.sleep_need / 100.0;
-                let disturbed = (c.id as u64 + self.step_count) % 4 == 0 && self.noise_near(c) && self.rng.chance((0.1 + 0.05 * c.stat(ALE)) * deep * 4.0 * dt);
+                let disturbed = (c.id as u64 + self.step_count) % 4 == 0 && (c.unease > cries::WAKES || self.noise_near(c)) && self.rng.chance((0.1 + 0.05 * c.stat(ALE)) * deep * 4.0 * dt);
                 c.sleep_t -= dt;
                 let mut own = false;
                 if c.sleep_t <= 0.0 && !disturbed {
