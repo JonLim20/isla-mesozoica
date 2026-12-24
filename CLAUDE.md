@@ -30,7 +30,7 @@ all three of its waves are built, so don't build them again.
 - Balance soak: `ISLA_SEED=<n> ./target/release/isla_mesozoica --soak <days>` (per-species SUMMARY at the
   end). Use several seeds; a day is now 30 minutes, so
   `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
-- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin`; `ISLA_BUILDINGS=off` leaves them out.
+- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows`; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
 - Terrain: `--terrain-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`.

@@ -99,6 +99,9 @@ impl Room {
     }
 }
 
+/// Narrowest and widest a window is.
+const WINDOW: (f32, f32) = (16.0, 28.0);
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Opening {
     /// Middle of the gap, in the building's frame.
@@ -113,6 +116,19 @@ pub struct Opening {
     pub a: usize,
     /// The room on the other side; None is outdoors.
     pub b: Option<usize>,
+}
+
+/// A window: glass long gone or too dirty to matter. It can be seen through, but nothing gets through it.
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    /// Which of the building's `walls()` it is in, and its middle, in the building's frame.
+    pub wall: usize,
+    pub x: f32,
+    pub y: f32,
+    pub vertical: bool,
+    pub width: f32,
+    /// Which side is outdoors: +1 towards larger x (or y), -1 towards smaller, 0 when there is a room on both sides.
+    pub out: i8,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -701,6 +717,61 @@ impl Building {
             }
             let l = l as f32 / 10.0;
             out.extend(spans.into_iter().map(|(f, t)| if v { (l, f, l, t) } else { (f, l, t, l) }));
+        }
+        out
+    }
+
+    /// The windows in these `walls()`. They follow from the building and where it stands, so they need no place in a
+    /// save, and an island saved before there were windows has them too.
+    pub fn windows(&self, walls: &[(f32, f32, f32, f32)]) -> Vec<Window> {
+        let mut rng = Rng::new((self.x.to_bits() as u64) << 32 ^ self.y.to_bits() as u64 ^ 0x57ab);
+        let room = |x: f32, y: f32| self.rooms.iter().find(|r| x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1).map(|r| r.kind);
+        let mut out = Vec::new();
+        for (wall, &(x0, y0, x1, y1)) in walls.iter().enumerate() {
+            let vertical = x0 == x1;
+            let (line, from, to) = if vertical { (x0, y0, y1) } else { (y0, x0, x1) };
+            // one piece of wall at a time, between the corners of the rooms along it
+            let mut cuts = vec![from, to];
+            for r in &self.rooms {
+                let (l, e) = if vertical { ([r.x0, r.x1], [r.y0, r.y1]) } else { ([r.y0, r.y1], [r.x0, r.x1]) };
+                if l.iter().any(|l| (l - line).abs() < 0.2) {
+                    cuts.extend(e.into_iter().filter(|&e| e > from && e < to));
+                }
+            }
+            cuts.sort_by(f32::total_cmp);
+            for c in cuts.windows(2) {
+                let (len, mid) = (c[1] - c[0], (c[0] + c[1]) * 0.5);
+                if len < WINDOW.0 + 16.0 {
+                    continue;
+                }
+                let side = |k: f32| if vertical { room(line + k, mid) } else { room(mid, line + k) };
+                let (lo, hi) = (side(-2.0), side(2.0));
+                let chance = match (lo, hi) {
+                    (None, None) | (Some(Use::Basin), _) | (_, Some(Use::Basin)) => 0.0,
+                    (Some(k), None) | (None, Some(k)) => match k {
+                        Use::Store => 0.25,
+                        _ if self.kind == Kind::Shack || self.kind == Kind::Barn => 0.4,
+                        _ if self.kind == Kind::Warehouse => 0.25,
+                        _ => 0.7,
+                    },
+                    // (indoors: onto corridors, mostly)
+                    (Some(a), Some(b)) => match (a == Use::Corridor, b == Use::Corridor) {
+                        _ if a == Use::Store || b == Use::Store => 0.1,
+                        (true, false) | (false, true) => 0.45,
+                        _ => 0.2,
+                    },
+                };
+                let n = ((len / 75.0) as usize).max(1);
+                for k in 0..n {
+                    if !rng.chance(chance) {
+                        continue;
+                    }
+                    let width = rng.range(WINDOW.0, WINDOW.1).min(len / n as f32 - 16.0);
+                    let p = c[0] + len * (k as f32 + 0.5) / n as f32;
+                    let (x, y) = if vertical { (line, p) } else { (p, line) };
+                    out.push(Window { wall, x, y, vertical, width, out: if hi.is_none() { 1 } else if lo.is_none() { -1 } else { 0 } });
+                }
+            }
         }
         out
     }

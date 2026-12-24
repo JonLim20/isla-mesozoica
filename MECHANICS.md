@@ -973,14 +973,14 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
 ### Senses and wind
 - Wind veers slowly: base + 0.9 sin(t/600) + 0.4 sin(t/170).
 - Notice range = sight x (1 + 0.3 x downwind). Hills that block the line of sight cut it to
-  x (0.3 + 0.4 downwind): scent only. A stalker in cover cuts it x0.65.
+  x (0.3 + 0.4 downwind): scent only; walls do the same, and a window shortens it (see Windows). A stalker in cover cuts it x0.65.
 - Prey flee hunters that target them or come close. They keep away (walking) from any visible predator
   within sight x (0.3 + 0.03 F) x (1.2 - 0.04 Ag), halved for well-fed predators.
 
 ### Personal space and temper
 - Radius = territorialRadius (original) x (0.35 + 0.05 Ag) + 2 body radii; T. rex x2.5.
 - Temper rises (0.08 + 0.05 Ag) x (0.6 + temperament) per second while an intruder is inside without a
-  reason. It's faster for other species (x1.4), if the intruder is approaching (x1.3) and rex-on-rex (x2);
+  reason (one behind a wall or a window doesn't count). It's faster for other species (x1.4), if the intruder is approaching (x1.3) and rex-on-rex (x2);
   shared water or carcass x0.3. It falls 0.5/s otherwise. Hungry or thirsty animals ignore it.
 - At temper 5: roar and charge, unless the intruder's side is mightier than its own x (0.93 + 0.067 Ag) (then back off). A
   shove deals 25% of a bite but never takes the victim below 25% health. The victim flees, or retaliates
@@ -2361,6 +2361,18 @@ small game on the run.
 - **Paving**: x1.1 speed for every animal.
 - **Town water**: ponds and basins laid out with a settlement can be drunk from. Water that the broadest animals can't reach, or that is inside a room, is not used.
 
+**Windows and seeing past walls** (Jon, 24 Dec 2026; values estimated). A wall or a shut door hides what is behind it, however near. An open door doesn't.
+- *Windows*: 16 to 28 wide, in about 7 outside walls in 10 (4 in 10 for shacks and barns, 1 in 4 for storerooms and warehouses), and in some walls
+  indoors, mostly onto corridors. Long walls have several. Where they are follows from the building, so islands with buildings saved before this have them too.
+  Nothing gets through a window: no animal, no bite.
+- *Limited view*: through a window an animal sees 0.7 as far looking out, 0.4 looking in from outdoors, and 0.5 from room to room. Through two windows the
+  shares multiply; through three it sees nothing. It has to be lined up with the window, more so the more it looks along the wall. An animal of
+  radius under 14 that is asleep, resting, frozen or lying in wait is below the sill and can't be seen.
+- *Temper*: an animal behind a wall, a shut door or a window is not an intruder in another's space. Before, only distance counted: an
+  Ankylosaurus grew irate at neighbours on the far side of a wall and its blows landed through it.
+- *Hunters behind a wall* are still heard and smelled (see Senses). One that would run, runs. One that would stand and fight has nothing to face, and goes about its business.
+- `World::view_share(from, to)` gives the share between any two points, for a player as well.
+
 **Young** hatch side by side, but never through the wall of the room their nest is in.
 
 **Shelter.** A roof adds to a place's score as a bed (thick undergrowth is worth 1.4 to a small animal): +0.6, up to +0.8 more the fewer kinds
@@ -2403,6 +2415,14 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 
 - Prey caught by a building had mostly not thought of a room, or had the hunter too close already. Struthiomimus gains most.
 - Deinonychus after Dryosaurus could not be tried: both fit the same doors.
+- With windows and walls that hide (24 Dec 2026), seeds 3 and 8 again: `night`, `rain`, `herd` and `den` exactly as without; `siege` alike; `chase` by a
+  building 265 -> 289 caught of 420, held out indoors 59 -> 46 (p about 0.08 for the catches, so it may be chance), in the open 336 -> 338.
+- `temper`: an Ankylosaurus with a neighbour just inside the wall, 40 s, five neighbours, 240 tries, seeds 3 and 8. Before: irate 99 times, stood its ground
+  against a hunter 15 times, 204 shoves through the wall. Now: none of any. Through a window (240 tries) it is never irate, and faces a hungry Carnotaurus 18 times of 48.
+- `windows`: about 630 to 700 an island; 84% of rooms have one. Every one lets the right share through from either side, and the wall beside it nothing.
+- 2 days on 8 islands (seeds 705-712): kills, deaths and speed unchanged, shoves 12% fewer, blind bolts in panic 16% more (paired t 1.9; may be chance).
+  On the 4 islands before those the bolts had looked nearly twice as many. The 12.5-day balance has not been run with windows.
+  With `ISLA_BUILDINGS=off` an island plays out exactly as before.
 - Kinds active at night were not tried in `night`.
 - Speed: a run of 0.3 days takes 1.3 to 1.6 times as long as before, the island's making included (one core).
 
