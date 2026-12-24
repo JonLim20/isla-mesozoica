@@ -8,6 +8,9 @@ use crate::sprites::*;
 use crate::terrain::*;
 use macroquad::prelude::*;
 
+#[path = "hurt.rs"]
+pub mod hurt;
+
 #[path = "stories_ui.rs"]
 mod stories_ui;
 
@@ -880,12 +883,16 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
         let s = cam.to_screen(d.x, d.y);
         let k = (d.age / BLOOD_LIFE).clamp(0.0, 1.0);
-        let r = (d.size * z).max(1.2);
-        let col = Color::new(0.55 - 0.25 * k, 0.04, 0.04, 0.8 * (1.0 - k));
+        let r = (d.size * z * 1.3).max(1.6);
+        let col = Color::new(0.62 - 0.32 * k, 0.03, 0.03, 0.95 * (1.0 - k * k));
         draw_circle(s.x, s.y, r, col);
         if r > 2.5 {
+            // (no two splashes alike)
             let a = d.x * 0.37 + d.y * 0.11;
-            draw_circle(s.x + a.cos() * r * 1.2, s.y + a.sin() * r * 1.2, r * 0.4, col);
+            for (i, f) in [0.5, 0.35, 0.25].into_iter().enumerate() {
+                let a = a + i as f32 * 2.2;
+                draw_circle(s.x + a.cos() * r * (1.2 + 0.25 * i as f32), s.y + a.sin() * r * (1.2 + 0.25 * i as f32), r * f, col);
+            }
         }
     }
 
@@ -1755,7 +1762,8 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         let lit = (0.84 + 0.14 * (look.light - 0.78) / 0.44).clamp(0.8, 1.0);
         let grey = if c.is_elder() { 0.9 } else { 1.0 };
         let alpha_k = if swimming { 0.6 } else { 1.0 };
-        let tint = Color::new(lit * grey, lit * grey, lit, alpha_k);
+        let pale = hurt::pallor(c);
+        let tint = Color::new(lit * grey * pale.r, lit * grey * pale.g, lit * pale.b, alpha_k);
         let up_fwd = h + std::f32::consts::FRAC_PI_2; // sheet "up" turned to point forward
         let torso_w = torso.src.w * k;
         // the skin colour for the painted legs and neck: the torso's average, lifted (the average takes in
@@ -1926,7 +1934,9 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
     }
     if r < 2.2 {
         let rr = (r * 1.4).max(2.6);
-        draw_circle(s.x, s.y, rr + 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
+        // (a red rim for the badly hurt)
+        let rim = if hurt::level(c) > 1 { Color::new(0.9, 0.08, 0.06, 0.95) } else { Color::new(0.0, 0.0, 0.0, 0.5) };
+        draw_circle(s.x, s.y, rr + if rim.r > 0.0 { 1.4 } else { 0.8 }, rim);
         draw_circle(s.x, s.y, rr, body);
         if selected {
             draw_circle_lines(s.x, s.y, rr + 5.0, 2.0, WHITE);
@@ -1942,13 +1952,19 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
         draw_line(s.x, s.y, tail.x, tail.y, (r * 0.45).max(1.0), shade(body, 0.9));
         draw_ellipse(s.x, s.y, r * 1.05, r * 0.65, deg, body);
         draw_circle(head.x, head.y, r * 0.42, shade(body, 1.05));
+        if hurt::level(c) > 1 {
+            hurt::draw_mark(c, s.x, s.y - r * 1.6 - 5.0, z, t);
+        }
         if selected {
             draw_circle_lines(s.x, s.y, r * 1.9 + 6.0, 2.0, WHITE);
         }
         return;
     }
-    let h = c.heading;
+    // a limp or a stagger throws the body about
+    let (lurch, reel) = hurt::gait(c, t);
+    let h = c.heading + reel;
     let fwd = vec2(h.cos(), h.sin());
+    s += rot(vec2(0.0, lurch * r), h);
     // lunge forward when biting or shoving
     if c.lunge_t > 0.0 {
         let k = (c.lunge_t / 0.35 * std::f32::consts::PI).sin();
@@ -1963,11 +1979,6 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
             let q = s + vec2(a.cos(), a.sin()) * r * (1.2 + 0.2 * i as f32);
             draw_circle(q.x, q.y, (r * 0.22).max(1.5), Color::new(0.72, 0.64, 0.5, 0.45));
         }
-    }
-    // a limp: broken, lame or missing legs make the body dip every other step
-    if (c.broken_leg > 0.0 || c.lame || c.lost_limb) && c.speed_now > 3.0 {
-        let dip = (c.walk_phase * 2.0).sin().max(0.0);
-        s += rot(vec2(0.0, 1.0), h) * r * 0.12 * dip;
     }
     let p = |fx: f32, sx: f32| -> Vec2 { s + rot(vec2(fx, sx), h) * r };
     let deg = h.to_degrees();
@@ -2420,25 +2431,10 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
             draw_circle(q.x, q.y, r * 0.1, Color::new(1.0, 1.0, 0.9, 0.5));
         }
     }
-    // wounds: fresh gashes for serious wounds, a scratch for minor ones, drips while bleeding
-    if r > 4.0 {
-        let gash = Color::new(0.62, 0.06, 0.06, 0.95);
-        if c.wound_serious > 0.0 {
-            for (fx, sx) in [(0.1f32, -0.25f32), (-0.25, 0.2)] {
-                let a = p(fx - 0.15, sx - 0.12);
-                let b = p(fx + 0.15, sx + 0.12);
-                draw_line(a.x, a.y, b.x, b.y, (r * 0.07).max(1.0), gash);
-            }
-        } else if c.wound_minor > 0.0 {
-            let a = p(-0.1, 0.2);
-            let b = p(0.1, 0.32);
-            draw_line(a.x, a.y, b.x, b.y, (r * 0.05).max(1.0), alpha(gash, 0.7));
-        }
-        if c.bleed_t > 0.0 {
-            let ph = (t * 2.5 + c.x * 0.01).fract();
-            let q = p(-0.3, 0.45 + ph * 0.3);
-            draw_circle(q.x, q.y, (r * 0.07).max(1.0), Color::new(0.7, 0.05, 0.05, 1.0 - ph));
-        }
+    // wounds (src/hurt.rs)
+    hurt::draw_wounds(c, s, h, bl * r, bw * r, t);
+    if drawn.is_some() && c.eyes_lost > 0 {
+        hurt::draw_lost_eyes(c, head_pos, h + turn, hs);
     }
     // hurt flash
     if c.hurt_t > 0.0 {
@@ -2462,6 +2458,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
             draw_circle(s.x, s.y - r * 1.6 - 4.0, 3.5, col);
         }
     }
+    hurt::draw_mark(c, s.x, s.y - r * 1.6 - 14.0, z, t);
     if selected {
         let pulse = 1.0 + (t * 4.0).sin() * 0.08;
         draw_circle_lines(s.x, s.y, (r * 1.9 + 6.0) * pulse, 2.0, Color::new(1.0, 1.0, 1.0, 0.9));

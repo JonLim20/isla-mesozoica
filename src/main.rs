@@ -2042,6 +2042,18 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.cam.target_zoom = 2.6;
             game.view.selected = None;
         }
+        // ISLA_HURT=1 lays out five species in seven states of hurt (for checking how injuries look); ISLA_HURT=all hurts
+        // every animal where it is instead, for any other picture, and all1 to all6 all in the same way
+        if let Ok(v) = std::env::var("ISLA_HURT") {
+            render::hurt::stage(&mut game.world, &v);
+            if !v.starts_with("all") {
+                game.cam.x = game.world.stage_x;
+                game.cam.y = game.world.stage_y;
+                let zoom = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(1.8);
+                (game.cam.zoom, game.cam.target_zoom) = (zoom, zoom);
+                (game.view.selected, game.view.follow, game.paused) = (None, false, true);
+            }
+        }
         // ISLA_SMALLGAME=1 looks at a busy small-game colony and its neighbours, with a few residents just
         // burst out (for checking the small-game art)
         if std::env::var("ISLA_SMALLGAME").is_ok() {
