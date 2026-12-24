@@ -19,6 +19,9 @@ use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
 pub mod sleep;
 #[path = "indoors.rs"]
 pub mod indoors;
+#[path = "cries.rs"]
+pub mod cries;
+use cries::{Cry, Heed};
 #[path = "stories.rs"]
 pub mod stories;
 #[path = "indoors_test.rs"]
@@ -380,6 +383,10 @@ pub enum State {
     Sheltering,
     /// Its quarry is in a room it can't get into: it roars and circles the place (indoors.rs).
     Besieging,
+    /// A hungry hunter going to see what is crying out (cries.rs).
+    Investigating,
+    /// A mother running to her young one's cry.
+    Answering,
 }
 
 impl State {
@@ -424,6 +431,8 @@ impl State {
             State::HoldingOut => "Safe where its hunter can't follow",
             State::Sheltering => "Sheltering from the rain",
             State::Besieging => "Roaring at prey it can't reach",
+            State::Investigating => "Following a cry",
+            State::Answering => "Answering its young",
         }
     }
 }
@@ -612,6 +621,24 @@ pub struct Creature {
     pub dry: (f32, f32),
     #[serde(skip)]
     pub dry_t: f32,
+    // ---- (Jon, 24 Dec 2026) distress cries: see cries.rs
+    /// How long before it can cry out again.
+    #[serde(skip)]
+    pub cry_cd: f32,
+    /// How nervous a cry has left it (0-1, fading), and where the cry came from.
+    #[serde(skip)]
+    pub unease: f32,
+    #[serde(skip)]
+    pub unease_at: (f32, f32),
+    /// The cry it is going to: why, whose it was, where, and for how much longer it will keep at it.
+    #[serde(skip)]
+    pub heed: Heed,
+    #[serde(skip)]
+    pub heed_id: u32,
+    #[serde(skip)]
+    pub heed_at: (f32, f32),
+    #[serde(skip)]
+    pub heed_t: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -1489,7 +1516,7 @@ pub struct Carcass {
     pub scale: f32,
 }
 
-/// What can be heard in `World::sound_events`. The first nine are voices.
+/// What can be heard in `World::sound_events`. The first eleven are voices.
 pub mod heard {
     pub const CALL: usize = 0;
     pub const ALARM: usize = 1;
@@ -1502,7 +1529,10 @@ pub mod heard {
     pub const DEATH: usize = 6;
     pub const COURTING: usize = 7;
     pub const YOUNG: usize = 8;
-    pub const VOICES: usize = 9;
+    /// A wounded or trapped animal's cry, and a lost young one's (cries.rs).
+    pub const DISTRESS: usize = 9;
+    pub const YOUNG_LOST: usize = 10;
+    pub const VOICES: usize = 11;
     /// A bite, or the blow of a kind that fights with horns, tail or head (the striker's species).
     pub const BLOW: usize = 20;
     pub const SHOVE: usize = 21;
@@ -1529,6 +1559,8 @@ pub enum Fx {
     Leaves,
     /// Torn leaves lying on the ground where something has been eating, fading over ~20 s.
     LeafLitter,
+    /// A cry for help: broken rings spreading a long way.
+    Cry,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1852,6 +1884,7 @@ pub struct Probe {
     /// Runners each small-game hunter went after, and those of them that reached cover.
     pub sg_chased: [u32; NSP],
     pub sg_escaped: [u32; NSP],
+    pub cries: cries::CryTally,
     pub sg_flushes: u32,
     pub sg_spread: u32,
 }
@@ -1905,6 +1938,9 @@ pub struct World {
     /// Hunters' blows landed this step (where, and on whom), for plant-eaters that see them (not saved).
     #[serde(skip)]
     attacks_seen: Vec<(f32, f32, u32, u32)>,
+    /// Cries given this step, answered at its end (cries.rs).
+    #[serde(skip)]
+    cries: Vec<Cry>,
     pub causes: HashMap<String, u32>,
     /// The recorded past for the History window (saved separately, after the world: see history.rs).
     #[serde(skip)]
@@ -2056,6 +2092,7 @@ impl World {
             last_hour: 0,
             alerts: Vec::new(),
             attacks_seen: Vec::new(),
+            cries: Vec::new(),
             causes: HashMap::new(),
             history: History::default(),
             prof: [0.0; 8],
@@ -2212,6 +2249,7 @@ impl World {
             Fx::BloodSpray => 0.7,
             Fx::Leaves => 1.4,
             Fx::LeafLitter => 22.0,
+            Fx::Cry => 1.8,
         };
         self.effects.push(Effect { kind, x, y, age: 0.0, dur, sp, angle, r });
         if let Some(v) = voice {
@@ -2603,6 +2641,13 @@ impl World {
             side_t: 0.0,
             siege: Default::default(),
             hide_t: 0.0,
+            cry_cd: 0.0,
+            unease: 0.0,
+            unease_at: (0.0, 0.0),
+            heed: Heed::None,
+            heed_id: 0,
+            heed_at: (0.0, 0.0),
+            heed_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
             fatigue,
@@ -3112,7 +3157,7 @@ impl World {
         let dd = d.max(1.0);
         // +1 when the wind carries the predator's scent straight to the prey
         let downwind = ((prey.x - pred.x) / dd) * wx + ((prey.y - pred.y) / dd) * wy;
-        let mut r = prey.vision() * self.vision_mult() * (1.0 + 0.3 * downwind);
+        let mut r = prey.vision() * self.vision_mult() * (1.0 + 0.3 * downwind) * (1.0 + cries::UNEASY_EYES * prey.unease);
         if pred.state == State::Stalking {
             r *= 1.0 - 0.045 * pred.stat(INT);
             if self.in_cover(pred.x, pred.y) {
@@ -3368,6 +3413,7 @@ impl World {
         self.prof[0] += (t1 - t0).as_secs_f64();
         self.prof[1] += (t2 - t1).as_secs_f64();
         self.prof[2] += (t3 - t2).as_secs_f64();
+        self.answer_cries();
         let alerts = std::mem::take(&mut self.alerts);
         let mut taught: Vec<(u32, f32, f32)> = Vec::new();
         for (gid, x, y, pid) in alerts {
@@ -4509,7 +4555,8 @@ impl World {
     pub fn fight_or_flight(&self, c: &Creature, pid: Option<u32>, group: Option<usize>) -> Nerve {
         let defender = c.sp == ANKY || armoured(&c);
         // (wave 2) a Protoceratops stands its ground: it faces a hunter as a defender does
-        let brave = defender || c.sp == PROTO || (c.nest.is_some() && c.stat(AGG) >= 6.0);
+        // (a mother whose young is crying out stands by it as she would by her nest)
+        let brave = defender || c.sp == PROTO || (c.nest.is_some() && c.stat(AGG) >= 6.0) || c.heed == Heed::Young;
         let (pm, pack) = match pid.and_then(|id| self.get(id)) {
             Some(p) => (p.might(), p.group.and_then(|g| self.group_idx(g)).map_or(1, |gi| self.groups[gi].count)),
             None => (50.0, 1), // unseen: about a middling hunter
@@ -4726,6 +4773,9 @@ impl World {
         c.curio_t = (c.curio_t - dt).max(0.0);
         c.curio_cd = (c.curio_cd - dt).max(0.0);
         c.hole_t = (c.hole_t - dt).max(0.0);
+        c.cry_cd = (c.cry_cd - dt).max(0.0);
+        c.unease = (c.unease - dt / cries::UNEASE_SECS).max(0.0);
+        c.heed_t = (c.heed_t - dt).max(0.0);
         if c.lure != Lure::None && dist(c.x, c.y, c.curio.0, c.curio.1) <= 70.0 + c.radius() {
             c.curio_look = (c.curio_look - dt).max(0.0);
         }
@@ -4749,7 +4799,7 @@ impl World {
         // panicking runner stumbles (everything stops for a moment) and may bolt somewhere foolish (see
         // flee_point).
         // (a steady animal panics up to 40% more slowly, a nervous one as much faster)
-        let timid = (1.5 - 0.11 * c.stat(AGG)).max(0.3) * (1.0 - 0.4 * c.lean(NRV));
+        let timid = (1.5 - 0.11 * c.stat(AGG)).max(0.3) * (1.0 - 0.4 * c.lean(NRV)) * (1.0 + 0.3 * c.unease);
         // (wounds and bleeding only - wasting from hunger or thirst doesn't count)
         let lost = if c.hurt_t > 0.0 || c.bleed_t > 0.0 { (c.last_health - c.health).max(0.0) } else { 0.0 };
         c.last_health = c.health;
@@ -4925,6 +4975,10 @@ impl World {
                     }
                 }
                 let pred = pid.and_then(|id| self.get(id)).copied();
+                // (a mother who would stand her ground goes for the hunter that is after her young)
+                if nerve == Nerve::Stand && c.heed == Heed::Young && pred.map_or(false, |p| p.target_id == Some(c.heed_id)) {
+                    nerve = Nerve::Mob;
+                }
                 let mut saved = None;
                 match (nerve, pred) {
                     // bold animals charge a predator that is coming for them (or right on top of
@@ -4967,6 +5021,9 @@ impl World {
                                     if q.state != State::Fleeing {
                                         c.drove_off = c.drove_off.saturating_add(1);
                                         saved = q.target_id;
+                                        if c.heed == Heed::Young && saved == Some(c.heed_id) {
+                                            self.probe.cries.rescued += 1;
+                                        }
                                         self.stories.drove(&c, q, saved);
                                     }
                                     q.flee_t = 6.0;
@@ -5156,7 +5213,7 @@ impl World {
             } else if let Some((wx, wy, _)) = wary.filter(|_| !frozen) {
                 // (an animal already squaring up to an intruder sees that through rather than flicking
                 // between confronting it and backing away)
-                if !defender && !(c.state == State::Irate && c.irate >= 5.0) {
+                if !defender && c.heed != Heed::Young && !(c.state == State::Irate && c.irate >= 5.0) {
                     c.state = State::Wary;
                     c.fx = wx;
                     c.fy = wy;
@@ -5182,6 +5239,11 @@ impl World {
             if !decided {
                 c.hide_t = 0.0;
             }
+        }
+
+        // ---------------- her young one is crying out (cries.rs)
+        if !decided && c.heed == Heed::Young {
+            decided = self.go_to_young(&mut c, &mut frac);
         }
 
         // ---------------- phobias: keep well away from a kind of dinosaur it has learned to fear
@@ -5369,7 +5431,7 @@ impl World {
                         c.hunt_rest = c.hunt_rest.max(1.0);
                         c.target_id = None;
                     }
-                    if !decided && !worn_out && !gives_up && (pack_call || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -5792,7 +5854,10 @@ impl World {
                     }
                     GroupState::CalmGrazing => {
                         // while the herd is on alert, some members stand sentry (original L2348-2350)
-                        let alert = self.groups[gi].alarm_t > 0.0;
+                        // (or some of it has heard a cry: only the nervous ones look up, and they close in on the rest)
+                        let uneasy = c.unease > cries::LOOKS_UP;
+                        let alert = self.groups[gi].alarm_t > 0.0 || uneasy;
+                        let tight = tight || uneasy;
                         // (a quarter of the herd stands sentry at a time, taking turns every 5 s - the
                         // sentries were picked by a fresh roll every step, which had each member flick
                         // between watching and grazing many times a second)
@@ -5918,7 +5983,7 @@ impl World {
         let (start_x, start_y, goal_x, goal_y) = (c.x, c.y, c.tx, c.ty);
         // (hunters too, round the giants, unless they are after something: see `giant_to_avoid`)
         let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
-        if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut) {
+        if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut | State::Answering) {
             self.detour_round_predators(&mut c);
         }
         self.move_creature(&mut c, frac, dt);
@@ -6087,6 +6152,7 @@ impl World {
             }
         }
         if c.alive {
+            self.cry_for_help(&mut c);
             self.take_stock(&mut c, dt);
         }
         // (others only change this creature during their own updates, which our copy already holds)
@@ -7869,6 +7935,9 @@ impl World {
             });
             if !rival {
                 c.target_id = None;
+                if c.heed == Heed::Meal {
+                    self.found_meal(c, k.x, k.y);
+                }
                 c.state = State::Feeding;
                 if d < radius + 18.0 {
                     let rate = 4.0 + def.base_radius * 0.3;
@@ -8100,6 +8169,10 @@ impl World {
         let Some(tid) = target else {
             c.target_id = None;
             c.committed_to = None;
+            // something crying out, not too far off
+            if c.heed == Heed::Meal && self.follow_cry(c, dt, frac) {
+                return true;
+            }
             // a fresh blood trail: follow it toward the freshest drop (smell scales with alertness)
             let smell = vision * (1.0 + 0.08 * c.stat(ALE));
             if c.hunger < 75.0 && (c.state == State::TrackingBlood || self.rng.chance(0.2)) {
@@ -8254,6 +8327,11 @@ impl World {
         };
         let ti = self.index[&tid];
         let prey = self.creatures[ti];
+        // (prey in sight ends its interest in a cry)
+        if c.heed == Heed::Meal {
+            c.heed = Heed::None;
+            self.probe.cries.joined += (dist(prey.x, prey.y, c.heed_at.0, c.heed_at.1) < 400.0) as u32;
+        }
         let int = c.stat(INT);
         // how long it will keep looking for this prey once it loses sight of it: aggression, temper and
         // intelligence all add (a clever hunter knows prey hides in the undergrowth and behind rocks)
