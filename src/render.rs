@@ -72,6 +72,14 @@ fn draw_arc(x: f32, y: f32, sides: u8, radius: f32, rotation: f32, thickness: f3
 fn draw_texture_ex(texture: &Texture2D, x: f32, y: f32, color: Color, params: DrawTextureParams) {
     macroquad::texture::draw_texture_ex(texture, x, y, faded(color), params)
 }
+/// (Meshes carry their colour in each corner: the bending tails and Stegosaurus' torso.)
+fn draw_mesh(mesh: &Mesh) {
+    if FADE.with(|f| f.get()) >= 1.0 {
+        return macroquad::models::draw_mesh(mesh);
+    }
+    let vertices = mesh.vertices.iter().map(|v| Vertex { color: faded(Color::from(v.color)).into(), ..*v }).collect();
+    macroquad::models::draw_mesh(&Mesh { vertices, indices: mesh.indices.clone(), texture: mesh.texture.clone() })
+}
 
 pub struct Cam {
     pub x: f32,
@@ -1157,7 +1165,7 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
         let alpha = 0.5 + 0.5 * frac;
         let tint = Color::new(g * 0.92, g * 0.86, g * 0.84, alpha);
         // the tail lies limp: no swing, a slight bend to one side
-        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), tint);
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), def.body == Body::Stegosaurus, tint);
         if def.body == Body::Stegosaurus {
             draw_torso_rounded(tex(&torso), &torso, s, k_, h, tint);
         } else {
@@ -1400,6 +1408,12 @@ fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot:
     );
 }
 
+/// How much `draw_torso_rounded` narrows the torso at `f` (0 shoulders .. 1 hips).
+fn torso_rounding(f: f32) -> f32 {
+    let end = if f < 0.5 { 0.74 } else { 0.8 };
+    1.0 - (1.0 - end) * (2.0 * f - 1.0).abs().powf(1.8)
+}
+
 /// (Jon, 21 Dec 2026) Draw a torso with a rounded outline instead of its cell's straight sides: the
 /// picture is cut into slices from front to back and each slice is narrowed toward the shoulders (to 74%) and
 /// the hips (to 80%), easing to full width over the middle of the back. Used for Stegosaurus, whose torso on
@@ -1417,8 +1431,7 @@ fn draw_torso_rounded(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: 
     let mut idx = Vec::with_capacity(N * 6);
     for i in 0..=N {
         let f = i as f32 / N as f32;
-        let end = if f < 0.5 { 0.74 } else { 0.8 };
-        let g = 1.0 - (1.0 - end) * (2.0 * f - 1.0).abs().powf(1.8);
+        let g = torso_rounding(f);
         let c = centre + fwd * (0.5 - f) * len;
         let v = (p.src.y + 0.5 + (p.src.h - 1.0) * f) / th;
         let (a, b) = (c - side * half_w * g, c + side * half_w * g);
@@ -1443,9 +1456,10 @@ const TAIL_TAPER: f32 = 1.45;
 /// where it is narrower than a smooth taper that starts at the torso's width where the tail leaves it (a
 /// wide feather fan or tail club keeps its own width) and, for plain tapering tails, slimmed where it is
 /// wider than that taper, so straight cone sides become a curve. The spine swings in a wave that grows toward
-/// the tip as the animal walks.
+/// the tip as the animal walks. On a see-through animal the part of the tail under the torso is left out, or
+/// it would show through the back (`rounded`: the torso is drawn by `draw_torso_rounded`).
 #[allow(clippy::too_many_arguments)]
-fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::Part, s: Vec2, h: f32, body_len: f32, k: f32, tk: f32, phase: f32, moving: bool, narrow: bool, tint: Color) {
+fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::Part, s: Vec2, h: f32, body_len: f32, k: f32, tk: f32, phase: f32, moving: bool, narrow: bool, rounded: bool, tint: Color) {
     const N: usize = 18;
     // the tip ends where the old stiff tail's did; the extra length is the root hidden under the torso
     let len = tail.src.h * tk + (0.42 - TAIL_ROOT) * body_len;
@@ -1472,10 +1486,8 @@ fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::P
     }
     // the picture's width just below its rounded top edge
     let root_own = tail.width_at(0.1).max(tail.width_at(0.15)) * cell_w;
-    let mut verts = Vec::with_capacity((N + 1) * 2);
-    let mut idx = Vec::with_capacity(N * 6);
-    for i in 0..=N {
-        let f = i as f32 / N as f32;
+    // half the tail's drawn width at `f`
+    let half_at = |f: f32| {
         // the picture's own width here and the smooth taper's
         let own = tail.width_at(f) * cell_w;
         let want = root_w * (1.0 - f).max(0.0).powf(TAIL_TAPER);
@@ -1483,15 +1495,60 @@ fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::P
         // never a feather fan or club that spreads wider than the root
         let lo = if narrow && own <= root_own { 0.72 } else { 1.0 };
         let g = if own > 0.6 { (want / own).clamp(lo, 3.0) } else { 1.0 };
-        let half = 0.5 * cell_w * g;
-        let side = vec2(-ang[i].sin(), ang[i].cos());
-        let v = (tail.src.y + 0.5 + (tail.src.h - 1.0) * f) / th;
-        let (a, b) = (pts[i] - side * half, pts[i] + side * half);
-        verts.push(Vertex::new(a.x, a.y, 0.0, u0, v, tint));
-        verts.push(Vertex::new(b.x, b.y, 0.0, u1, v, tint));
-        if i < N {
-            let j = (i * 2) as u16;
-            idx.extend_from_slice(&[j, j + 1, j + 2, j + 1, j + 3, j + 2]);
+        0.5 * cell_w * g
+    };
+    let v_at = |f: f32| (tail.src.y + 0.5 + (tail.src.h - 1.0) * f) / th;
+    let mut verts: Vec<Vertex> = Vec::with_capacity((N + 1) * 2);
+    let mut idx: Vec<u16> = Vec::with_capacity(N * 6);
+    // join the last two pairs of corners into a slice
+    let join = |idx: &mut Vec<u16>, j: u16| idx.extend_from_slice(&[j, j + 1, j + 2, j + 1, j + 3, j + 2]);
+    // the share of the tail that lies under the torso, left out when the animal is see-through
+    // (all but a sliver: the measured outline runs a little wide of the painted one)
+    const TUCK: f32 = 0.035;
+    let hidden = ((0.5 - TUCK - TAIL_ROOT) * body_len / len).clamp(0.0, 1.0);
+    let see_through = faded(tint).a < 0.999;
+    // the spine's point and angle at any `f`
+    let spine = |f: f32| {
+        let x = f * N as f32;
+        let i = (x as usize).min(N - 1);
+        let t = x - i as f32;
+        (pts[i].lerp(pts[i + 1], t), ang[i] + (ang[i + 1] - ang[i]) * t)
+    };
+    if see_through {
+        // beside the torso, only the slivers of tail that stick out past its outline
+        const M: usize = 24;
+        let across = vec2(-h.sin(), h.cos());
+        for sgn in [-1.0f32, 1.0] {
+            for i in 0..=M {
+                let f = hidden * i as f32 / M as f32;
+                let (p, a) = spine(f);
+                let side = vec2(-a.sin(), a.cos());
+                let half = half_at(f);
+                let tf = 0.5 + TAIL_ROOT + f * len / body_len;
+                let cover = 0.5 * torso.width_at(tf + TUCK) * torso.src.w * k * if rounded { torso_rounding(tf) } else { 1.0 };
+                // the torso's edge, measured out from the spine
+                let from = (cover - sgn * (p - s).dot(across)).clamp(0.0, half);
+                for d in [from, half] {
+                    let q = p + side * sgn * d;
+                    verts.push(Vertex::new(q.x, q.y, 0.0, u0 + (u1 - u0) * (0.5 + 0.5 * sgn * d / half), v_at(f), tint));
+                }
+                if i < M {
+                    join(&mut idx, verts.len() as u16 - 2);
+                }
+            }
+        }
+    }
+    let first = if see_through { hidden } else { 0.0 };
+    let rows = std::iter::once(first).chain((1..=N).map(|i| i as f32 / N as f32).filter(|&f| f > first));
+    for f in rows {
+        let (p, a) = spine(f);
+        let half = half_at(f);
+        let side = vec2(-a.sin(), a.cos());
+        let (a, b) = (p - side * half, p + side * half);
+        verts.push(Vertex::new(a.x, a.y, 0.0, u0, v_at(f), tint));
+        verts.push(Vertex::new(b.x, b.y, 0.0, u1, v_at(f), tint));
+        if f < 1.0 {
+            join(&mut idx, verts.len() as u16 - 2);
         }
     }
     draw_mesh(&Mesh { vertices: verts, indices: idx, texture: Some(tex.clone()) });
@@ -1682,7 +1739,7 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         let spiky = row >= 12 && look_tail_col(look.tail) == 3;
         // (wave 3) nor any Stegosaurus tail: every one carries the thagomizer spikes
         let narrow = !matches!(c.def().body, Body::Ankylosaurus | Body::Stegosaurus) && !spiky;
-        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, tint);
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, c.def().body == Body::Stegosaurus, tint);
         // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
         if SHOW_LIMBS && !swimming {
             let (biped, hl, hw, fl, fw, feathered, sickle) = leg_style(c.def().body);

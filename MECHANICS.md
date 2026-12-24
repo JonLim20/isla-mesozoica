@@ -307,7 +307,8 @@ sleep count briefly exceeded its size.
   was 68) and more prey about (3.2 per Baryonyx within 2400, was 2). None of this applies while Baryonyx
   are below their minimum population.
 - **Translucent sneakers.** A sneaking hunter is drawn at half opacity (`SNEAK_OPACITY` in render.rs),
-  solid again the moment it charges.
+  solid again the moment it charges. The whole animal fades, tail included; the root of the tail under the torso is
+  left out while it is see-through, so it doesn't show through the back.
 - **Leaf litter.** Eating animals throw up leaf flurries more often (browsing a tree 2.6/s, was 1.2;
   grazing 2/s, was 0.9; herd members nibbling 0.5/s, was none) with chewed scraps among the leaves, and
   leave torn leaves lying on the ground round the plant (at 45% of that rate): green with a dark edge,
