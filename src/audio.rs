@@ -181,6 +181,10 @@ pub struct Audio {
     plain: Vec<(Playing, f32)>,
     ears: Listener,
     pub muted: bool,
+    /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
+    pub spot: Option<(u32, f32, f32)>,
+    /// How far the world has gone quiet for him (0-1), as he takes aim.
+    pub hush: f32,
     /// Until when each species' voices are busy, and how loud the one playing is.
     busy: [[(f32, f32); heard::VOICES]; NSP],
     /// Until when far-off voices wait for the last one.
@@ -233,6 +237,8 @@ impl Audio {
             plain: Vec::new(),
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
+            spot: None,
+            hush: 0.0,
             busy: [[(0.0, 0.0); heard::VOICES]; NSP],
             far_t: 0.0,
             chatter_t: 2.0,
@@ -291,7 +297,8 @@ impl Audio {
         self.under_way.push(Voice { playing, x, y, reach, walled, volume, end });
     }
 
-    fn cue_at(&mut self, name: &str, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
+    /// A sound at a place in the world, by its name in the sound list.
+    pub fn cue_at(&mut self, name: &str, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
         if let Some(s) = self.take(name) {
             self.play_at(&s, world, x, y, reach, volume);
         }
@@ -305,6 +312,7 @@ impl Audio {
         self.plain.retain(|p| p.1 > t);
         for v in &mut self.under_way {
             let h = ears.hears(v.x, v.y, v.reach, v.walled && ears.walls).unwrap_or(Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN });
+            let h = if self.hush > 0.0 { Heard { gain: h.gain * (1.0 - 0.65 * self.hush), cutoff: h.cutoff.min(18000.0 - 17000.0 * self.hush.sqrt()), ..h } } else { h };
             v.playing.update(&h, if muted { 0.0 } else { v.volume });
         }
         if muted {
@@ -349,7 +357,8 @@ impl Audio {
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
         let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
-        self.follow(Listener::above(ex, ey, zoom));
+        self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener { x, y, height: crate::spatial::LOW, walls: true }));
+        let me = self.spot.map(|s| s.0);
         self.ambience_update(world, sw, sh, zoom, dt, &to_world);
         let mut events = std::mem::take(&mut world.sound_events);
         if !live {
@@ -412,7 +421,7 @@ impl Audio {
             let visible: Vec<&Creature> = world
                 .creatures
                 .iter()
-                .filter(|c| !matches!(c.state, State::Sleeping | State::Sneaking | State::Stalking | State::LyingInWait | State::Ambushing | State::TrackingBlood) && {
+                .filter(|c| Some(c.id) != me && !matches!(c.state, State::Sleeping | State::Sneaking | State::Stalking | State::LyingInWait | State::Ambushing | State::TrackingBlood) && {
                     let (sx, sy) = to_screen(c.x, c.y);
                     sx > 0.0 && sy > 0.0 && sx < sw && sy < sh
                 })
@@ -478,7 +487,7 @@ impl Audio {
         }
         let mut cands: Vec<(f32, f32, &Creature, usize, usize)> = Vec::new();
         for c in &world.creatures {
-            if c.speed_now < 3.0 {
+            if c.speed_now < 3.0 || Some(c.id) == me {
                 continue;
             }
             let w = weight_class(c.radius());
@@ -616,7 +625,7 @@ impl Audio {
                 target[AMB_RAIN_ROOF] = 0.5;
             }
         }
-        let master = if self.muted { 0.0 } else { 0.55 };
+        let master = if self.muted { 0.0 } else { 0.55 * (1.0 - 0.75 * self.hush) };
         let k = (dt * 1.2).min(1.0);
         for i in 0..AMB_COUNT {
             self.amb_vol[i] += (target[i] * master - self.amb_vol[i]) * k;
@@ -648,6 +657,8 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
+    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed revolver_close revolver_fire revolver_open rifle_fire rifle_reload scan_empty scan_found scan_room shard_pickup spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired ui_click ui_close ui_error ui_open weapon_switch";
+    v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
     v.dedup();
