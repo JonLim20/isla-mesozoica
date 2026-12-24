@@ -416,6 +416,39 @@ impl World {
         w.creatures[i].health -= 5.0;
         w.ticks(0.2, none);
         check("sleep", slept && (4.8..5.2).contains(&hours) && !w.me().kit.asleep, format!("{hours:.1} h until rested; a wound wakes him"));
+        // the same in the game's own frames, where the press of B is there for the whole frame
+        let mut w = World::alone(seed);
+        w.me().kit.owed = 5.0;
+        w.spy_frame(&Orders { bag: true, ..none }, STEP, || true);
+        let (slept, t0) = (w.me().kit.asleep, w.time);
+        let mut frames = 1;
+        while w.me().kit.asleep && frames < 20000 {
+            w.spy_frame(&none, STEP, || true);
+            frames += 1;
+        }
+        check("sleep, frame by frame", slept && w.time - t0 > 350.0, format!("{:.1} h in {:.0} s of play", (w.time - t0) / 75.0, frames as f32 * STEP));
+        // how long he lasts on nothing
+        let mut w = World::alone(seed);
+        let (mut dry, mut hungry) = (0.0, 0.0);
+        for only_food in [false, true] {
+            w.me().kit.food = 1.0;
+            w.me().kit.wet = 1.0;
+            let id = w.me().id;
+            let i = w.index[&id];
+            w.creatures[i].health = 100.0;
+            let t0 = w.time;
+            while w.creatures[w.index[&id]].health > 99.0 && w.time - t0 < 9000.0 {
+                if only_food {
+                    w.me().kit.wet = 1.0;
+                } else {
+                    w.me().kit.food = 1.0;
+                }
+                w.me().kit.owed = 0.0;
+                w.tick(none);
+            }
+            *(if only_food { &mut hungry } else { &mut dry }) = (w.time - t0) / 75.0;
+        }
+        check("lasting on nothing", (22.0..27.0).contains(&dry) && (28.0..33.0).contains(&hungry), format!("health goes after {dry:.0} h without water, {hungry:.0} h without food"));
         // lamp and charger
         let mut w = World::alone(seed);
         w.tick(Orders { lamp: true, ..none });

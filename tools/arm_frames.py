@@ -182,3 +182,42 @@ if len(sys.argv) > 2:
             ground.alpha_composite(walk.crop((16 * 84, r * 68, 17 * 84, (r + 1) * 68)), (c * CW + 56 - (41, 32, 41)[r], r * CH + 64 - 40))
     ground.alpha_composite(out)
     ground.convert('RGB').resize((out.width * 3, out.height * 3), Image.Resampling.LANCZOS).save(sys.argv[2].rstrip('/') + '/spy-arms.png')
+
+# His sleeping bag, a placeholder: the bag is drawn here, the face is Dr. Lim's. One cell of 48 x 72, assets/sprites/spy_bed.png
+BW, BH, Z = 48, 72, 6
+bed = Image.new('RGBA', (BW * Z, BH * Z))
+d = ImageDraw.Draw(bed)
+INK, DARK, OLIVE, PALE, LINING = (22, 24, 20, 255), (62, 72, 44, 255), (88, 101, 60, 255), (116, 130, 80, 255), (150, 118, 78, 255)
+
+
+def sack(grow, col):
+    """Wide at the shoulders, narrow at the feet."""
+    left = [(24 - w - grow, y) for w, y in ((13, 24), (14, 32), (13.5, 42), (11.5, 54), (9.5, 63))]
+    feet = [(24 - 7, 68 + grow), (24 + 7, 68 + grow)]
+    right = [(48 - x, y) for x, y in reversed(left)]
+    d.polygon([(x * Z, y * Z) for x, y in left + feet + right], fill=col)
+
+
+d.rounded_rectangle([8 * Z, 3 * Z, 40 * Z, 30 * Z], 11 * Z, fill=INK)          # the hood
+d.rounded_rectangle([9.3 * Z, 4.3 * Z, 38.7 * Z, 30 * Z], 10 * Z, fill=DARK)
+d.rounded_rectangle([12 * Z, 7 * Z, 36 * Z, 30 * Z], 8 * Z, fill=LINING)
+sack(1.4, INK)
+sack(0, OLIVE)
+for y, w in ((36, 14), (44, 13), (52, 11.5), (60, 9.8)):                       # quilting
+    d.arc([(24 - w) * Z, (y - 4) * Z, (24 + w) * Z, (y + 2) * Z], 10, 170, fill=DARK, width=Z)
+    d.arc([(24 - w) * Z, (y - 2.6) * Z, (24 + w * 0.6) * Z, (y + 3.4) * Z], 60, 165, fill=PALE, width=Z // 2)
+d.line([(31 * Z, 27 * Z), (32 * Z, 42 * Z), (29.5 * Z, 64 * Z)], fill=INK, width=Z)   # the zip
+d.line([(31 * Z, 27 * Z), (32 * Z, 42 * Z), (29.5 * Z, 64 * Z)], fill=(190, 180, 140, 255), width=Z // 3)
+head = slash_front.cut([(134, 118), (142, 98), (206, 98), (214, 120), (210, 165), (196, 196), (176, 206), (152, 196), (136, 165)])
+head = head.crop(head.getbbox())
+k = 17 * Z / head.width
+head = head.resize((17 * Z, round(head.height * k)), Image.Resampling.LANCZOS)
+bed.alpha_composite(head, ((BW * Z - head.width) // 2, 8 * Z))
+d.rounded_rectangle([10 * Z, 26 * Z, 38 * Z, 32 * Z], 3 * Z, fill=INK)          # the edge turned down under his chin
+d.rounded_rectangle([11 * Z, 27 * Z, 37 * Z, 31 * Z], 2 * Z, fill=LINING)
+a = np.array(bed).astype(np.float32)
+a[..., :3] *= a[..., 3:] / 255
+small = np.array(Image.fromarray(a.round().astype(np.uint8)).resize((BW, BH), Image.Resampling.BOX)).astype(np.float32)
+small[..., :3] = np.where(small[..., 3:] > 0, small[..., :3] * 255 / np.maximum(small[..., 3:], 1), 0)
+bed = Image.fromarray(small.clip(0, 255).round().astype(np.uint8))
+bed.save('assets/sprites/spy_bed.png', optimize=True)

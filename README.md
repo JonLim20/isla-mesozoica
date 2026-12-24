@@ -13,7 +13,7 @@ a computer with a keyboard and mouse. You land on foot, find a data shard with t
 WASD moves, the mouse looks, Shift sprints, Space dodges, C crouches, Z lies down, left click fires or uses, holding right click is the second way (rifle: aim for 2 seconds and let go; revolver: fan every round;
 binoculars: look), middle click or V swings the machete, R reloads, 1 to 8 pick from the toolbar. E uses, holding E strengthens a door, H searches a room, F takes apart, G throws a stone and holding G smoke,
 Tab makes things, B sleeps, L is the headlamp, T finds you by the stars, M the map, P pauses, saves, and in the browser saves the run to a file (loaded from the start screen), K lists the keys. See "The Spy's Tale" in MECHANICS.md. Tests:
-`--spy-test rules|kit|walk|run|guns`, and `ISLA_SPY=menu|talk|choice|land|play|dodge|scan|map|dock|pause|dead|won|camp|craft|sextant|fixes|heli|tree|door|barricade` with `--screenshot`.
+`--spy-test rules|kit|walk|run|guns`, and `ISLA_SPY=menu|talk|choice|land|play|dodge|scan|map|dock|pause|dead|won|camp|craft|sextant|fixes|heli|tree|door|barricade|asleep` with `--screenshot`.
 
 The map uses the person's pixel-art sprite pack (assets/sprites) and all sound is the person's
 own generated recordings (assets/sounds); both are the person's own files, listed in CREDITS.md, and must not be

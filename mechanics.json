@@ -385,7 +385,7 @@
 {"name": "spy machete", "group": "spy", "value": "40 damage, 0.7 s; cuts meat in 3 s", "estimated": true},
 {"name": "spy stone and smoke", "group": "spy", "value": "stone 280, startles 150, heard 420; 2 smoke bombs, radius 80, 14 s, 2 s stun (Jon)", "estimated": true},
 {"name": "spy fire", "group": "spy", "value": "3 twigs and 3 stones (Jon); 6 h, a twig adds 2 h; cook or boil 10 s beside it; keeps small off 190, draws big hunters 350 / 900", "estimated": true},
-{"name": "spy food, water, sleep", "group": "spy", "value": "a meal and two drinks a day, 5 h sleep (Jon); river water makes ill 1 in 2; asleep 12x time", "estimated": true},
+{"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day (more at Jon's word), health goes after 24 h dry or 30 h unfed, 5 h sleep (Jon); river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
 {"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, sight x1.6; binoculars x2.2", "estimated": true},
