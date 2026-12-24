@@ -1,0 +1,28 @@
+Stand-ins made by tools/placeholder_sounds.py, waiting for real recordings of the same names.
+When a recording arrives, run it through tools/prepare_sounds.py, put it where the stand-in is, and take its name out of
+this list and out of tools/placeholder_sounds.py.
+
+arrow_land_ground_1
+arrow_land_ground_2
+arrow_land_ground_3
+arrow_land_wall_1
+arrow_land_wall_2
+arrow_land_wall_3
+grapple_throw_1
+grapple_throw_2
+nest_dismantle_1
+nest_dismantle_2
+rock_land_1
+rock_land_2
+rock_land_3
+rock_throw_1
+rock_throw_2
+smoke_burst_1
+smoke_burst_2
+smoke_cloud_loop
+smoke_throw_1
+smoke_throw_2
+stunned_large_1
+stunned_large_2
+stunned_small_1
+stunned_small_2

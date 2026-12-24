@@ -2520,7 +2520,8 @@ affects the animals.
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 151 more wait in `assets/sounds/unused`.
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 175 more wait in `assets/sounds/unused`, 24 of them
+  stand-ins made by `tools/placeholder_sounds.py` (listed in `assets/sounds/PLACEHOLDERS.txt`).
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
 Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
