@@ -24,6 +24,8 @@ const ZOOMS: (f32, f32) = (0.9, 2.2);
 const UNSEEN: f32 = 0.66;
 const UNSEEN_DAY: f32 = 0.08;
 const UNSEEN_ROOM: f32 = 0.42;
+/// At night with no lamp or fire, nothing about him is lit: where he looks is this near to being as dark as the rest.
+const UNLIT: f32 = 0.88;
 /// How strongly slopes are shaded.
 const SLOPE_INK: f32 = 0.7;
 /// How tall he is drawn, in the island's units.
@@ -144,7 +146,7 @@ struct Gait {
     shots: u32,
     shot_t: f32,
     /// How far and how wide he sees and how dark the rest is, eased.
-    sight: (f32, f32, f32),
+    sight: (f32, f32, f32, f32),
 }
 
 /// A set of pictures: from the sheet of frames or the sheet of stills, the row, and whether it is mirrored.
@@ -175,7 +177,7 @@ const KICK: f32 = 0.09;
 const FRAMES: usize = 16;
 
 thread_local! {
-    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0) }) };
+    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0, 0.0) }) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -1808,6 +1810,17 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
+        // (ISLA_HOUR=<0-24> sets the clock, and ISLA_LAMP=on lights his lamp)
+        if let Some(h) = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()) {
+            let w = &mut game.world;
+            // (a day begins at six)
+            let day = (w.time / DAY_SECONDS).floor() * DAY_SECONDS;
+            w.time = day + DAY_SECONDS * ((h - 6.0) / 24.0).rem_euclid(1.0);
+            w.weather = Weather::Mild;
+            if let Some(s) = w.spy.as_mut() {
+                s.kit.lamp_on = std::env::var("ISLA_LAMP").map_or(false, |v| v == "on");
+            }
+        }
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
             f.played = (s.secured.len(), 1.0);
@@ -1944,19 +1957,20 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
 fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let night = night_depth(world.time_of_day());
     let dark = if world.indoors(s.x, s.y) { UNSEEN_ROOM.max(UNSEEN * night) } else { UNSEEN_DAY + (UNSEEN - UNSEEN_DAY) * night };
-    let to = (world.spy_sight(), world.spy_angle(), dark);
+    let lit = s.kit.lamp_on || s.kit.by_fire(s.x, s.y, 130.0);
+    let to = (world.spy_sight(), world.spy_angle(), dark, if lit { 0.0 } else { night });
     // (going in at a door, or raising the rifle, his sight closes in rather than jumps)
     let mut g = GAIT.get();
     let k = if g.sight.0 <= 0.0 { 1.0 } else { ((t - g.t) * 7.0).clamp(0.0, 1.0) };
-    g.sight = (g.sight.0 + (to.0 - g.sight.0) * k, g.sight.1 + (to.1 - g.sight.1) * k, g.sight.2 + (to.2 - g.sight.2) * k);
+    g.sight = (g.sight.0 + (to.0 - g.sight.0) * k, g.sight.1 + (to.1 - g.sight.1) * k, g.sight.2 + (to.2 - g.sight.2) * k, g.sight.3 + (to.3 - g.sight.3) * k);
     g.t = t;
     GAIT.set(g);
-    let (sight, half, dark) = g.sight;
+    let (sight, half, dark, veil) = g.sight;
     let c = cam.to_screen(s.x, s.y);
     let z = cam.zoom;
     let far = screen_width().max(screen_height()) * 1.6 / z;
     const ROUND: usize = 192;
-    const RINGS: usize = 7;
+    const RINGS: usize = 8;
     const PART: usize = 32;
     // (the wider his view, the softer its sides)
     let blur = 0.40 + 0.9 * ((half - 0.62) / 1.25).clamp(0.0, 1.0);
@@ -1970,8 +1984,14 @@ fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
         let want = NEAR * 1.3 + (sight - NEAR * 1.3).max(0.0) * side;
         let r = world.spy_ray(a, want);
         let edge = if r < want - 1.0 { (r * 0.5).min(24.0 + 16.0 * (1.0 - night)) } else { r * (0.42 + 0.2 * (1.0 - night)) };
+        // (the dark that lies even on what he sees, by night without a light)
+        let least = dark * veil * (1.0 - (1.0 - UNLIT) * side);
         std::array::from_fn(|j| {
-            let (d, o) = if j == RINGS { (far, dark) } else { let u = j as f32 / (RINGS - 1) as f32; (r - edge * (1.0 - u), dark * soft(u)) };
+            let (d, o) = match j {
+                0 => (0.0, least),
+                RINGS => (far, dark),
+                _ => { let u = (j - 1) as f32 / (RINGS - 2) as f32; (r - edge * (1.0 - u), least + (dark - least) * soft(u)) }
+            };
             Vertex::new(c.x + a.cos() * d * z, c.y + a.sin() * d * z, 0.0, 0.0, 0.0, ink(o))
         })
     }).collect();
