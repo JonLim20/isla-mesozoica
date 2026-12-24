@@ -102,6 +102,7 @@ struct Pictures {
     small: Texture2D,
     large: Texture2D,
     walk: Texture2D,
+    arms: Texture2D,
 }
 
 /// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
@@ -117,6 +118,9 @@ struct Gait {
     now: Option<Pose>,
     was: Option<Pose>,
     fade: f32,
+    /// Shots fired so far, and when the last was seen.
+    shots: u32,
+    shot_t: f32,
     /// How far and how wide he sees and how dark the rest is, eased.
     sight: (f32, f32, f32),
 }
@@ -128,13 +132,28 @@ struct Pose {
     row: usize,
     col: usize,
     flip: bool,
+    holds: Holds,
 }
+
+/// What the upper body has in hand: the rifle (in spy_walk.png), or a column of assets/sprites/spy_arms.png (tools/arm_frames.py).
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    Rifle,
+    Revolver,
+    Radio,
+    Blade,
+}
+
+/// Seconds a swing of the machete is seen, and the last of it at rest; and the revolver's kick.
+const SWING: f32 = 0.30;
+const SWUNG: f32 = 0.42;
+const KICK: f32 = 0.09;
 
 /// Frames in two steps, in assets/sprites/spy_walk.png (tools/walk_frames.py); the one after them stands still.
 const FRAMES: usize = 16;
 
 thread_local! {
-    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, sight: (0.0, 0.0, 0.0) }) };
+    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0) }) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -146,15 +165,16 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
 }
 
-fn frames() -> Texture2D {
+/// His legs (and the body with the rifle), and his other bodies.
+fn frames() -> (Texture2D, Texture2D) {
     picture(false);
-    PICTURES.with(|p| p.get().unwrap().walk.weak_clone())
+    PICTURES.with(|p| p.get().map(|p| (p.walk.weak_clone(), p.arms.weak_clone())).unwrap())
 }
 
 // where things are in spy_ui.png
@@ -1691,8 +1711,8 @@ pub fn draw_slopes(world: &World, cam: &Cam) {
                         // (a dark line with a pale one on its upper side shows on sand and on jungle alike)
                         let l = g.0.hypot(g.1).max(0.001);
                         let (ox, oy) = (g.0 / l * 1.5 * cam.zoom, g.1 / l * 1.5 * cam.zoom);
-                        draw_line(p.x + ox, p.y + oy, q.x + ox, q.y + oy, 1.5 * cam.zoom, Color::new(1.0, 0.95, 0.75, 0.30 * steep));
-                        draw_line(p.x, p.y, q.x, q.y, 1.7 * cam.zoom, Color::new(0.14, 0.09, 0.04, 0.50 * steep));
+                        draw_line(p.x + ox, p.y + oy, q.x + ox, q.y + oy, 1.5 * cam.zoom, Color::new(1.0, 0.95, 0.75, 0.07 * steep));
+                        draw_line(p.x, p.y, q.x, q.y, 1.7 * cam.zoom, Color::new(0.14, 0.09, 0.04, 0.17 * steep));
                     }
                     l += RISE;
                 }
@@ -1799,7 +1819,13 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     let (col, flip) = [(1, false), (0, false), (1, true), (2, false)][g.faces];
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
-    let pose = if still == 0 { Pose { walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { walks: false, row: still, col, flip } };
+    let swings = s.kit.swung < SWUNG;
+    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, _ => Holds::Rifle } };
+    if s.shots != g.shots {
+        (g.shots, g.shot_t) = (s.shots, t);
+    }
+    let kicks = t - g.shot_t < KICK && t > KICK;
+    let pose = if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: Holds::Rifle, walks: false, row: still, col, flip } };
     if g.now != Some(pose) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
     }
@@ -1818,17 +1844,56 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         // his sleeping bag
         draw_ellipse(p.x, p.y + h * 0.12, h * 0.62, h * 0.26, 0.0, Color::from_rgba(70, 84, 60, 255));
     }
-    if s.kit.swung < 0.22 {
-        // the machete's sweep
-        let a = s.aim.to_degrees() - 60.0 + 110.0 * s.kit.swung / 0.22;
-        draw_arc(p.x, p.y, 16, h * 0.55, a, h * 0.22, 26.0, Color::new(0.92, 0.95, 0.98, 0.75));
+    if s.kit.swung < SWING {
+        // the blade's trail: down in front of him seen from the right, from his right to his left seen from the front or behind
+        let u = s.kit.swung / SWING;
+        let tail = 48.0 * (u * 3.0).min(1.0);
+        let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
+        draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
     }
     let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
         let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
-        let (sheet, x, y) = if q.walks { (frames(), frame, q.row * 3 + q.col) } else { (picture(false), q.col, q.row) };
-        let src = Rect::new(x as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0);
-        draw_texture_ex(&sheet, p.x - dw * 0.5, p.y - dh * 0.5, Color { a, ..tint }, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+        let tint = Color { a, ..tint };
+        let part = |sheet: &Texture2D, x: usize, y: usize| {
+            let src = Rect::new(x as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0);
+            draw_texture_ex(sheet, p.x - dw * 0.5, p.y - dh * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+        };
+        if !q.walks {
+            part(&picture(false), q.col, q.row);
+            return;
+        }
+        let (walk, arms) = frames();
+        let y = q.row * 3 + q.col;
+        part(&walk, frame, y);
+        // the body on the legs, swaying as tools/walk_frames.py has it
+        let ph = frame as f32 / FRAMES as f32 * std::f32::consts::TAU;
+        let (sway, up, lean) = if frame == FRAMES {
+            (0.0, 0.0, 0.0)
+        } else if q.col == 1 {
+            (0.0, [1.2, 2.0, 0.8][q.row] * (0.6 - ph.cos().abs()), (2.0 * ph).sin() * 0.0175)
+        } else {
+            ([0.7, 1.0, 0.6][q.row] * ph.sin(), [1.0, 1.7, 0.8][q.row] * (ph.sin().abs() - 0.4), ph.sin() * 0.0227)
+        };
+        let (src, hip) = match q.holds {
+            Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, 40.0)),
+            h => {
+                let k = match h {
+                    Holds::Radio => 2,
+                    Holds::Blade => 3 + ((s.kit.swung / SWING * 6.0) as usize).min(5),
+                    _ => kicks as usize,
+                };
+                (Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0), (56.0, 64.0))
+            }
+        };
+        // (running and crouching he leans forward; with the rifle it is in the picture)
+        let lean = lean + if q.holds != Holds::Rifle && q.col == 1 { [0.0, 0.14, 0.12][q.row] } else { 0.0 };
+        let (ux, uy, m) = (dw / 84.0, dh / 68.0, if q.flip { -1.0 } else { 1.0 });
+        // his hip, on the screen
+        let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (40.0 - up - 34.0) * uy);
+        let at = vec2(p.x + hx * roll.cos() - hy * roll.sin(), p.y + hx * roll.sin() + hy * roll.cos());
+        let left = if q.flip { src.w - hip.0 } else { hip.0 };
+        draw_texture_ex(if q.holds == Holds::Rifle { &walk } else { &arms }, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
     };
     // (one picture melts into the next)
     if let Some(q) = g.was.filter(|_| g.fade < 1.0) {
