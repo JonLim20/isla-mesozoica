@@ -532,6 +532,7 @@ impl World {
         match what {
             "aim" => s.aiming = true,
             "prone" => s.stance = Stance::Prone,
+            "asleep" => (s.kit.asleep, s.kit.owed) = (true, 5.0),
             "dodge" => {
                 (s.dodged, s.bleeding, s.health) = (0.2, 40.0, 38.0);
                 s.sensed.push((s.aim + 2.6, 0.9));
@@ -852,6 +853,20 @@ impl World {
     /// Whether he has seen that he is hunted.
     pub(super) fn spy_unaware(&self) -> bool {
         self.spy.as_ref().map_or(true, |s| !s.aware)
+    }
+
+    /// One frame of the game with him in it: a step, and while he sleeps as many more as there is `time` for.
+    pub fn spy_frame(&mut self, o: &Orders, dt: f32, time: impl Fn() -> bool) {
+        let still = Orders::default();
+        for k in 0..kit::SLEEP_SPEED {
+            if k > 0 && !(self.spy.as_ref().map_or(false, |s| s.kit.asleep) && time()) {
+                break;
+            }
+            // (a key counts once a frame: the B that puts him to sleep must not wake him in the next step)
+            self.move_spy(if k == 0 { o } else { &still }, dt);
+            self.step(dt);
+            self.after_spy_step();
+        }
     }
 
     /// The spy's own part of a step of `dt` seconds, before the island's.
@@ -1857,7 +1872,7 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < -1.0 { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
+        s.fate = if s.by.is_empty() { if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

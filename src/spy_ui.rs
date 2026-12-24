@@ -103,6 +103,7 @@ struct Pictures {
     large: Texture2D,
     walk: Texture2D,
     arms: Texture2D,
+    bed: Texture2D,
 }
 
 /// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
@@ -165,7 +166,7 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -873,18 +874,8 @@ impl Front {
         let world = &mut game.world;
         let dt = dt.min(DT);
         // (asleep, the hours fly, as fast as the computer can keep up with)
-        let began = get_time();
-        for k in 0..kit::SLEEP_SPEED {
-            let asleep = world.spy.as_ref().map_or(false, |s| s.kit.asleep);
-            if k > 0 && (!asleep || get_time() - began > 0.03) {
-                break;
-            }
-            with_cores(|| {
-                world.move_spy(orders, dt);
-                world.step(dt);
-                world.after_spy_step();
-            });
-        }
+        let began = crate::clock::Instant::now();
+        with_cores(|| world.spy_frame(orders, dt, || began.elapsed().as_secs_f32() < 0.03));
         game.art.update(&game.world, dt);
     }
 
@@ -954,8 +945,13 @@ impl Front {
         }
         if s.kit.asleep {
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.01, 0.03, 0.82));
-            mid_text("Asleep", screen_width() * 0.5, screen_height() * 0.44, 40.0, CREAM);
-            mid_text(&format!("{}   {:.1} hours to go. Move to wake.", clock_text(g.world.time_of_day()), s.kit.owed), screen_width() * 0.5, screen_height() * 0.44 + 34.0, 22.0, DIM);
+            // (all is dark but him, and the clock runs)
+            let p = g.cam.to_screen(s.x, s.y);
+            draw_bed(p.x, p.y, z, self.t);
+            let y = screen_height() * 0.24;
+            mid_text("Asleep", screen_width() * 0.5, y, 40.0, CREAM);
+            mid_text(&clock_text(g.world.time_of_day()), screen_width() * 0.5, y + 40.0, 36.0, GOLD);
+            mid_text(&format!("{:.1} hours to go. Move to wake.", s.kit.owed), screen_width() * 0.5, y + 68.0, 22.0, CREAM);
         }
         if s.hurt < 0.6 {
             let a = 0.4 * (1.0 - s.hurt / 0.6);
@@ -1494,7 +1490,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, map,
-    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree or door.
+    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep.
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.live = false;
@@ -1761,6 +1757,16 @@ pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
     }
 }
 
+/// Him in his sleeping bag (a placeholder, from tools/arm_frames.py), breathing slowly.
+fn draw_bed(x: f32, y: f32, z: f32, t: f32) {
+    let u = TALL * z * 1.28 / 68.0 * 0.92;
+    let (w, h) = (48.0 * u, 72.0 * u * (1.0 + (t * 1.3).sin() * 0.012));
+    draw_ellipse(x + 2.0 * z, y + 2.5 * z, w * 0.5, h * 0.5, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+    picture(false);
+    let bed = PICTURES.with(|p| p.get().unwrap().bed.weak_clone());
+    draw_texture_ex(&bed, x - w * 0.5, y - h * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
+}
+
 fn draw_man(world: &World, cam: &Cam, t: f32) {
     let Some(s) = &world.spy else { return };
     if s.end == Some(End::Extracted) {
@@ -1840,9 +1846,9 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     // (into the hill he leans forward, and steps shorter)
     let tilt = tilt + if still == 0 && going && g.faces % 2 == 0 { (g.climb * 0.9).clamp(-0.08, 0.26) * if flip { -1.0 } else { 1.0 } } else { 0.0 };
     let roll = tilt + if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
-    if s.kit.asleep {
-        // his sleeping bag
-        draw_ellipse(p.x, p.y + h * 0.12, h * 0.62, h * 0.26, 0.0, Color::from_rgba(70, 84, 60, 255));
+    if s.kit.asleep && s.end.is_none() {
+        draw_bed(p.x, p.y, z, t);
+        return;
     }
     if s.kit.swung < SWING {
         // the blade's trail: down in front of him seen from the right, from his right to his left seen from the front or behind

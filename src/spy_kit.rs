@@ -51,11 +51,12 @@ pub const FIRE_NEAR: f32 = 55.0;
 pub const COOK_SECS: f32 = 10.0;
 pub const FIRE_KEEPS_OFF: f32 = 190.0;
 const FIRE_DRAWS: [f32; 2] = [350.0, 900.0];
-/// Food and water, in days: he lands with a day of each in him; a meal is a day's worth and a drink half a day's.*
+/// Food and water, 1 being full, which is how he lands. A full one of either lasts half a day*; a meal fills him, a drink half.
+const LASTS: f32 = 0.5;
 const DRINK_GIVES: f32 = 0.5;
 /// How far below nothing he can go before it eats into his health, and how fast that is.
-const STARVES_AT: f32 = -2.0;
-const PARCHED_AT: f32 = -1.5;
+const STARVES_AT: f32 = -1.5;
+pub const PARCHED_AT: f32 = -1.0;
 const WASTES: f32 = 0.12;
 /// Dirty water: how often it makes him ill, and for how long.
 const DIRTY_ILL: f32 = 0.5;
@@ -570,7 +571,7 @@ impl World {
             } else if hunter {
                 s.note("Not with that about.");
             } else if s.kit.owed < 0.5 {
-                s.note("Not tired yet.");
+                s.note(format!("Not tired yet. Try again in {} min.", ((0.5 - s.kit.owed) * (24.0 - SLEEP_NEED) / SLEEP_NEED * HOUR / 60.0).ceil().max(1.0)));
             } else {
                 s.kit.asleep = true;
                 s.kit.alarm = false;
@@ -615,8 +616,8 @@ impl World {
         let day = dt / DAY_SECONDS;
         let hours = dt / HOUR;
         let was = (k.food, k.wet, k.owed);
-        k.food -= day * if k.asleep { 0.6 } else { 1.0 };
-        k.wet -= day * if k.asleep { 0.6 } else { 1.0 };
+        k.food -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
+        k.wet -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
         k.ill = (k.ill - dt).max(0.0);
         k.owed = if k.asleep { (k.owed - hours).max(0.0) } else { k.owed + hours * SLEEP_NEED / (24.0 - SLEEP_NEED) };
         k.alarm &= k.asleep;
@@ -633,6 +634,12 @@ impl World {
         }
         if k.owed >= OWES && was.2 < OWES {
             notes.push("You need sleep.");
+        }
+        if k.food < STARVES_AT && was.0 >= STARVES_AT {
+            notes.push("You are starving.");
+        }
+        if k.wet < PARCHED_AT && was.1 >= PARCHED_AT {
+            notes.push("You are dying of thirst.");
         }
         if k.food < STARVES_AT || k.wet < PARCHED_AT {
             c.health -= WASTES * dt;
