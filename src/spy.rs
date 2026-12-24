@@ -850,6 +850,13 @@ impl World {
         (d < far && self.view_of(c, self.get(s.id)?) > 0.0).then_some((s.x, s.y, d))
     }
 
+    /// How far off the nearest hunter is that is after him and that he has seen. (For the tips; it changes nothing.)
+    pub fn hunter_seen(&self) -> Option<f32> {
+        let s = self.spy.as_ref().filter(|s| s.aware && s.end.is_none())?;
+        let after = |q: &&Creature| q.alive && (q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id))) && s.recalls(q.id, self.time);
+        self.creatures.iter().filter(after).map(|q| dist(q.x, q.y, s.x, s.y) - q.radius()).min_by(f32::total_cmp)
+    }
+
     /// Whether he has seen that he is hunted.
     pub(super) fn spy_unaware(&self) -> bool {
         self.spy.as_ref().map_or(true, |s| !s.aware)

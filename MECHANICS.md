@@ -2682,6 +2682,12 @@ home" means: that is left open on purpose.
   stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
   Openings wider than 32 can't be blocked. Cunning hunters may lie in wait outside instead.
 - **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
+- **Tips** (`src/spy_tips.rs`): 22 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, smoke with a hunter within 170,
+  ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
+  bandages, the noise of a shot, aimed fire, the solar charger, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
+  Urgent ones (hunter, wound, empty gun, smoke) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
+  One nobody takes up goes after 90 s and comes back at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
+  They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
 - **To come** (designed, not built): the other four shards, the recordings on them, the voice on the radio.
 
 Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk

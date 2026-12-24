@@ -10,6 +10,7 @@ mod sim;
 mod smallgame;
 mod spatial;
 mod species;
+mod spy_tips;
 mod spy_ui;
 mod audio;
 mod clock;
@@ -280,10 +281,10 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
     std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())
 }
 
-/// The other things kept beside the island's save (The Spy's Tale's run, 1, and its toolbar, 2). An empty one is none.
+/// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
