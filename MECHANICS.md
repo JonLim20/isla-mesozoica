@@ -1628,6 +1628,18 @@ it is about half eaten, the whole body fading as the meat goes, and flies circli
 drawn shapes (R), the old drawing is used. `ISLA_CARCASS=1` with `--screenshot` lays out four species' carcasses
 at full, 60%, 25% and 5% meat.
 
+**Injuries you can see (Jon, 24 Dec 2026: "more obvious signs of dino injury").** Drawing only (`src/hurt.rs`): how
+injuries work is unchanged. A hurt animal has drops of blood over it: one for hurt, two for badly hurt (under 60%
+health, a serious wound or a broken leg), three, beating, for close to death (under 30%), and a snapped bone for a
+broken leg. They stay until its health is back over 85%; weakness from hunger alone doesn't count. On the body,
+claw rakes and stains (1, 3 or 5 sets) are red while it bleeds and darken as they close; blood drips from its flanks,
+and the drops it leaves on the ground are 30% bigger. A broken, lame, lost or strained leg gives a heavy lurch at each
+step, and an animal close to death is paler and reels. A lost eye is a dark, bleeding socket and a lost limb a stump
+(neither showed with the parts art before); these last for life and have no drops. Zoomed far out only the badly hurt
+are marked: drops on the silhouettes, a red rim on the dots. `ISLA_HURT=1` with `--screenshot` lays out five
+species in seven states (`ISLA_ZOOM=<n>`); `ISLA_HURT=all`, or `all1` to `all6` for one state, hurts every animal on
+the island for any other picture.
+
 **Small game checked (Jon asked whether small hunters struggle to catch it).** A new soak line counts the
 runners each hunter goes after, its pounces, its catches and the runners that reach cover. Over 60 days on two
 islands Velociraptor went after 900 and 1,075 runners, pounced 742 and 877 times and caught 376 and 485 (about
