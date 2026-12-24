@@ -2419,8 +2419,41 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 A new island starts with 48 Deinonychus (twelve packs of four, was 24) and 24 Utahraptor (eight bands of three, was 12). The balance has
 not been tested with these numbers; every balance result above was measured with the old ones.
 
+### The animals' life stories (Jon, 24 Dec 2026)
+`src/stories.rs` keeps them and `src/stories_ui.rs` shows them. **They only watch**: nothing in them changes an animal, uses the island's
+dice or is read by any animal's choices, so an island runs exactly the same with them as without. Forecasts keep none.
+
+**A life** starts when an animal hatches, washes ashore or is there as the island wakes. It holds the animal's parents, its young and up to 40 moments
+(when full, the least telling goes first): hatching, growing up, companions (closeness 18+, the first two), clutches and young, eggs and young lost, a mother,
+mate or companion lost and to whom, hunts it outran or was bitten in and lived through, sitting a hunter out indoors, hunters driven off, rescues, first kills,
+kills of prey 1.5+ times its weight, the 10th, 25th, 50th, 100th and 200th kill, fights with rivals, ground lost, broken legs, lost eyes and limbs, new fears,
+near starvation or thirst (below 8, then fed above 50 or watered above 60), old age, and its death.
+- A hunt counts from the hunter coming within 260 to 15 s after it last pressed. Unbitten, it is told only if the hunter came within 40 and
+  chased for 3 s.
+- The lives of the living are all kept. Of the dead, 300: always those named or bookmarked, the last 80 to die, and then the most remarkable.
+
+**Life story page** (Z, or the button on the creature panel or stats card): who it is, what stands out, family and companions (tap one to read its life), and its
+moments. When an animal being followed dies, its whole story opens, with up to six living relatives or companions to carry on with (its young first).
+
+**Nudges:** a quiet notice when something that matters happens elsewhere; one tap goes there. Each event has a score for its kind and circumstances
+(x1.6 for a named or bookmarked animal) and nudges from 52: the last of a kind, the last pair, the last group of a kind, a clutch when 6 or fewer are left, T. rex
+killed or killing a rival, a rex losing its ground, a very narrow escape, prey that kills a big hunter. At most one in 90 s; none while skipping. On four test islands
+about 2 to 13 events a day reached the mark. Turned off from the notice itself or the stories page.
+
+**While you were watching** (C): at 06:00 up to four stories of the night (22:00 to 06:00), different animals and different kinds of story where possible. If the night
+gave fewer than three, the day before fills in. The last seven dawns are kept. The dawn notice comes even with nudges off.
+
+**Crossing paths:** while following an animal, a notice when one within 230 and in view shares a past with it (the hunter that caught it or killed its
+mother, mate, companion or young; a rival; its rescuer; grown family it no longer lives with) or has a remarkable past of its own (score 60+). At most one in 40 s, the same
+animal once in 15 minutes. Turned off with the nudges.
+
+Each has its own sound from Jon's set: `story_nudge` (`story_danger` for deaths, kills and escapes, `story_birth` for new young of a scarce kind), `story_dawn`,
+`story_crossing`, and `story_life_end` when a followed animal's story closes.
+
+Saved after the buildings, where older versions ignore them. An island saved before there were stories starts them when it is loaded.
+
 ### Jon's own sounds (24 Dec 2026; volumes estimated)
-All sound is now Jon's generated recordings (`assets/sounds`, 396 clips built in). They replace the 16 re-pitched recordings and the
+All sound is now Jon's generated recordings (`assets/sounds`, 402 clips built in). They replace the 16 re-pitched recordings and the
 footfalls, eating and ambience the program used to make, so the older sound notes above describe what came before. None of it
 affects the animals.
 - **Voices**: each of the 19 species has its own call (3 takes), alarm, threat, cry when hurt, death cry, courtship call and hatchling
@@ -2436,7 +2469,7 @@ affects the animals.
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 337 more wait in `assets/sounds/unused`.
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 331 more wait in `assets/sounds/unused`.
 
 ### Pier and harbour (24 Dec 2026; values estimated)
 The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.
@@ -2466,7 +2499,7 @@ WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: rel
 1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
-bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
+bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history. Z: the selected animal's life story. C: stories of the island.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
 Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
