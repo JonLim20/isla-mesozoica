@@ -37,6 +37,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
   animals can use" in MECHANICS.md. Windows give a limited view (24 Dec 2026); `World::view_share` is the rule for animals and a later player. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.
 - Life stories, nudges, dawn stories and crossing paths (24 Dec 2026): `src/stories.rs` (observe only) and `src/stories_ui.rs`; "The animals' life
   stories" in MECHANICS.md. Read them from a test run with `ISLA_STORIES=1 --soak 2`.
+- Distress cries (24 Dec 2026): `src/cries.rs`; "Distress cries" in MECHANICS.md. Tested on 8 islands x 2 days only.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
 
@@ -62,8 +63,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
    (23 Dec 2026; "Raptor packs bite harder together"): no harm seen, Deinonychus lost on 4 of 24 (was 7, within chance). Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
-3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 347 clips wait in `assets/sounds/unused` for
-   distress cries, the pier and harbour, life stories, small game, music and the spy mode. 20 clips on the list are not made yet
+3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 265 clips wait in `assets/sounds/unused` for
+   the pier and harbour, life stories, small game, music and the spy mode. 20 clips on the list are not made yet
    (smoke bombs, stunned animals, arrow landings, shard recordings).
 4. **Phone performance check** before release, with 650-950 animals.
 5. **Suggested next, for Jon to decide:** play and other calm-time behaviour, and young learning from their mothers.

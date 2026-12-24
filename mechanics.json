@@ -346,5 +346,10 @@
 {"name": "life stories", "group": "stories", "value": "observe only, no effect on the simulation; 40 moments a life, 300 of the dead kept", "estimated": true},
 {"name": "story nudge", "group": "stories", "value": "events scoring 52+, at most one in 90 s of play, none while skipping", "estimated": true},
 {"name": "dawn stories", "group": "stories", "value": "up to 4 from 22:00-06:00, topped up from the day before if fewer than 3; 7 dawns kept", "estimated": true},
-{"name": "crossing paths", "group": "stories", "value": "within 230 of the followed animal and in view, a shared past or a past scoring 60+; at most one in 40 s", "estimated": true}
+{"name": "crossing paths", "group": "stories", "value": "within 230 of the followed animal and in view, a shared past or a past scoring 60+; at most one in 40 s", "estimated": true},
+{"name": "distress cry reach", "group": "senses", "value": "250 + 45 x body radius, x0.7 + 0.06 x listener's Alertness; x0.5 past a wall, x0.75 past a window, x0.4 for sleepers, x1.6 for its mother", "estimated": true},
+{"name": "distress cry causes", "group": "behaviour", "value": "wounded below 70% health with the hunter within 260 (young: any wound), trapped, or young lost over 400 from its mother; every 3.5-6 s, 14-24 s when lost", "estimated": true},
+{"name": "nervousness from cries", "group": "behaviour", "value": "0-1, fades in up to 40 s, 60% spreads through the herd; notices hunters up to 25% further off, panics up to 30% faster", "estimated": true},
+{"name": "mother answering a cry", "group": "behaviour", "value": "always for a lost young one; chance 0.25 + 0.06 x Aggression a cry when it is under attack; attacks the hunter if she would stand her ground", "estimated": true},
+{"name": "hunter following a cry", "group": "behaviour", "value": "below hunger 75: chance (0.2 + 0.04 x Intelligence) x (1.4 - hunger / 75), more when near; gives a mightier hunter its catch unless below 20", "estimated": true}
 ]}

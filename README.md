@@ -160,6 +160,8 @@ through an open door can go in: to sleep, to get out of the rain, to hunt small 
 in to see inside; from far off the roofs are drawn. Walls hide what is behind them; windows (blue) give a limited view. The building art is a placeholder. An island saved before there were buildings loads without them. See "Buildings
 animals can use" in MECHANICS.md. Options:
 
+- `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
+  shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
 - `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
   `island`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
