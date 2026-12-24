@@ -933,11 +933,13 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         });
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
+    let pointed = hurt::pointed(order.iter().map(|&i| &world.creatures[i]), cam);
     for &i in &order {
         let c = &world.creatures[i];
         let shown = c.radius() * c.draw_scale() * z >= 4.5;
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
-        draw_creature(c, cam, t, view.selected == Some(c.id), turn);
+        let selected = view.selected == Some(c.id);
+        draw_creature(c, cam, t, selected, selected || pointed == Some(c.id), turn);
     }
     if world.spy.is_some() {
         crate::spy_ui::draw_spy(world, cam, t);
@@ -1900,14 +1902,15 @@ fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
 /// The animals the player on foot saw a moment ago but doesn't see now, over the shade.
 pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
     let Some(s) = &world.spy else { return };
-    for c in s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)) {
-        if c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()) {
-            draw_creature(c, cam, t, false, head_turn(world, c, t));
-        }
+    let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
+    let pointed = hurt::pointed(gone.iter().copied(), cam);
+    for c in gone {
+        draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t));
     }
 }
 
-fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
+/// `marked`: with the drops over it that say how badly it is hurt (see src/hurt.rs).
+fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, turn: f32) {
     // a sneaking hunter is drawn a little see-through (solid again the moment it charges)
     let _fade = (c.state == State::Sneaking).then(|| FadeGuard::new(SNEAK_OPACITY));
     let def = c.def();
@@ -1934,10 +1937,11 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
     }
     if r < 2.2 {
         let rr = (r * 1.4).max(2.6);
-        // (a red rim for the badly hurt)
-        let rim = if hurt::level(c) > 1 { Color::new(0.9, 0.08, 0.06, 0.95) } else { Color::new(0.0, 0.0, 0.0, 0.5) };
-        draw_circle(s.x, s.y, rr + if rim.r > 0.0 { 1.4 } else { 0.8 }, rim);
+        draw_circle(s.x, s.y, rr + 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
         draw_circle(s.x, s.y, rr, body);
+        if marked {
+            hurt::draw_mark(c, s.x, s.y - rr - 9.0, z, t);
+        }
         if selected {
             draw_circle_lines(s.x, s.y, rr + 5.0, 2.0, WHITE);
         }
@@ -1952,7 +1956,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
         draw_line(s.x, s.y, tail.x, tail.y, (r * 0.45).max(1.0), shade(body, 0.9));
         draw_ellipse(s.x, s.y, r * 1.05, r * 0.65, deg, body);
         draw_circle(head.x, head.y, r * 0.42, shade(body, 1.05));
-        if hurt::level(c) > 1 {
+        if marked {
             hurt::draw_mark(c, s.x, s.y - r * 1.6 - 5.0, z, t);
         }
         if selected {
@@ -2458,7 +2462,9 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {
             draw_circle(s.x, s.y - r * 1.6 - 4.0, 3.5, col);
         }
     }
-    hurt::draw_mark(c, s.x, s.y - r * 1.6 - 14.0, z, t);
+    if marked {
+        hurt::draw_mark(c, s.x, s.y - r * 1.6 - 14.0, z, t);
+    }
     if selected {
         let pulse = 1.0 + (t * 4.0).sin() * 0.08;
         draw_circle_lines(s.x, s.y, (r * 1.9 + 6.0) * pulse, 2.0, Color::new(1.0, 1.0, 1.0, 0.9));

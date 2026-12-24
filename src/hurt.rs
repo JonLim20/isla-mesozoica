@@ -136,6 +136,15 @@ pub fn draw_lost_eyes(c: &Creature, hp: Vec2, ha: f32, hs: f32) {
     }
 }
 
+/// The one of these animals under the pointer (the nearest, if several are): only it has its drops shown, and the selected one
+/// (Jon, 24 Dec 2026). On a touch screen that is the one last tapped.
+pub fn pointed<'a>(some: impl Iterator<Item = &'a Creature>, cam: &Cam) -> Option<u32> {
+    let m = Vec2::from(mouse_position());
+    // (a little room around the small ones, which are hard to stay on)
+    let reach = |c: &Creature| (c.radius() * c.draw_scale() * cam.zoom * 1.7).max(16.0);
+    some.map(|c| (c.id, cam.to_screen(c.x, c.y).distance(m) / reach(c))).filter(|q| q.1 < 1.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|q| q.0)
+}
+
 fn drop(x: f32, y: f32, r: f32, col: Color) {
     draw_circle(x, y, r, col);
     draw_triangle(vec2(x - r * 0.88, y - r * 0.45), vec2(x + r * 0.88, y - r * 0.45), vec2(x, y - r * 2.1), col);
