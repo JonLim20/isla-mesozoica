@@ -41,6 +41,10 @@ F5 starts a new island, but first warns that the current one (and its history) w
 goes ahead, Esc or Cancel keeps the island. `ISLA_UI=confirm-new` (or `phone-confirm-new`) with `--screenshot`
 shows the warning.
 
+R opens the selected animal's life story and C the stories of the island: what happened in the night, told each dawn, and quiet nudges
+when something that matters happens elsewhere (they can be turned off there). When an animal you follow dies, its whole story opens,
+with its family to carry on with.
+
 J opens the island's history: each species' head count once an hour up to now (click a species to hide its
 line, hover the graph to read a day), with tabs for causes of death, who killed whom, births and deaths
 with each species' peak and low, and age at death. `src/history.rs` records it; saves keep it in bytes after

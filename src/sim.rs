@@ -19,6 +19,8 @@ use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
 pub mod sleep;
 #[path = "indoors.rs"]
 pub mod indoors;
+#[path = "stories.rs"]
+pub mod stories;
 #[path = "indoors_test.rs"]
 mod indoors_test;
 
@@ -1942,6 +1944,9 @@ pub struct World {
     pub nav: Option<std::sync::Arc<indoors::Nav>>,
     #[serde(skip)]
     pub routes: indoors::Routes,
+    /// (Jon, 24 Dec 2026) The animals' life stories (see stories.rs; saved after the buildings). They only watch.
+    #[serde(skip)]
+    pub stories: stories::Stories,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -2051,6 +2056,7 @@ impl World {
             runners: Vec::new(),
             nav: None,
             routes: Default::default(),
+            stories: Default::default(),
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -3403,6 +3409,7 @@ impl World {
                 }
             }
         }
+        self.tell_stories();
         self.handle_deaths();
     }
 
@@ -3426,6 +3433,8 @@ impl World {
             self.probe.danger_attacked += 1;
         }
         let v = &self.creatures[vi];
+        let by_sp = self.index.get(&by).and_then(|&i| self.creatures.get(i)).map_or(v.sp, |h| h.sp);
+        self.stories.blow(self.time, v, by, by_sp);
         self.attacks_seen.push((v.x, v.y, v.id, by));
     }
 
@@ -3786,6 +3795,7 @@ impl World {
             }
             c.home_x = hx;
             c.home_y = hy;
+            self.stories.ashore(self.time, &c);
             self.creatures.push(c);
             self.stats.migrants += 1;
             self.history.on_arrival(r.sp, 1);
@@ -3840,11 +3850,13 @@ impl World {
                 c.slot_y = self.rng.range(-50.0, 50.0);
                 c.hunger = 85.0;
                 c.thirst = 85.0;
+                self.stories.hatched(self.time, &n, &c);
                 self.creatures.push(c);
                 self.stats.births += 1;
                 self.stats.hatched[n.sp] += 1;
                 self.history.on_birth(n.sp);
             }
+            self.stories.clutch_out(&n, self.count(n.sp));
             let name = SPECIES[n.sp].name;
             self.push_log(format!("{} {} hatchling(s) emerge", n.eggs, name), (180, 230, 150));
             self.fx(Fx::Hearts, n.x, n.y, n.sp, 0.0, 20.0);
@@ -4900,6 +4912,7 @@ impl World {
                                     if q.state != State::Fleeing {
                                         c.drove_off = c.drove_off.saturating_add(1);
                                         saved = q.target_id;
+                                        self.stories.drove(&c, q, saved);
                                     }
                                     q.flee_t = 6.0;
                                     q.state = State::Fleeing;
@@ -5022,6 +5035,7 @@ impl World {
                                             if q.state != State::Fleeing {
                                                 c.drove_off = c.drove_off.saturating_add(1);
                                                 saved = q.target_id;
+                                                self.stories.drove(&c, q, saved);
                                             }
                                             q.flee_t = 6.0;
                                             q.state = State::Fleeing;
@@ -5057,6 +5071,7 @@ impl World {
                                             // (it goes on its kill record like any hunter's kill)
                                             c.kills_by[qsp] = c.kills_by[qsp].saturating_add(1);
                                             self.history.on_kill(c.sp, qsp);
+                                            self.stories.kill(&c, &self.creatures[pi]);
                                             let msg = format!("{} killed the {} that came for it", self.name_of(c.id, c.sp), SPECIES[qsp].name);
                                             self.push_log(msg, (235, 200, 120));
                                         }
@@ -5449,6 +5464,7 @@ impl World {
                             generation: gen,
                         });
                         self.creatures[j].nest = Some(nid);
+                        self.stories.clutch(nid, &c, &f, eggs, self.count(c.sp));
                         learn(&mut c, f.id, f.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         learn(&mut self.creatures[j], c.id, c.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         // (Baryonyx rest longer between clutches, at the person's request)
@@ -6449,6 +6465,7 @@ impl World {
         if c.state != State::Fleeing || c.flee_t < 5.0 {
             let msg = format!("{} flees far from {}", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
             self.push_log(msg, (200, 200, 200));
+            self.stories.ground_lost(c, o);
         }
         c.state = State::Fleeing;
         c.flee_t = 35.0;
@@ -6529,6 +6546,7 @@ impl World {
                 self.stats.kills += 1;
                 self.history.on_kill(TREX, TREX);
                 c.kills_by[TREX] = c.kills_by[TREX].saturating_add(1);
+                self.stories.kill(c, &o);
                 c.state = State::Wandering;
                 c.irate_at = None;
                 self.fx(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 4.0);
@@ -6596,6 +6614,7 @@ impl World {
     /// Record (and announce) an animal turning on the one that hurt it.
     fn note_vendetta(&mut self, id: u32, sp: usize, foe_id: u32, foe_sp: usize) {
         self.probe.vendettas[sp] += 1;
+        self.stories.turned(id, foe_id, foe_sp);
         let msg = format!("{} turns on {} and fights to the death", self.name_of(id, sp), self.name_of(foe_id, foe_sp));
         self.push_log(msg, (240, 110, 90));
     }
@@ -6703,6 +6722,7 @@ impl World {
             self.stats.kills += 1;
             self.history.on_kill(c.sp, o.sp);
             c.kills_by[o.sp] = c.kills_by[o.sp].saturating_add(1);
+            self.stories.kill(c, &o);
             self.probe.vendetta_won[c.sp] += 1;
             if c.is_carn() {
                 self.note_attack(oi, c.id);
@@ -7359,6 +7379,7 @@ impl World {
                         let name = SPECIES[n.sp].name;
                         let msg = format!("{} stole an egg from a {} nest", self.name_of(c.id, c.sp), name);
                         self.push_log(msg, (245, 196, 81));
+                        self.stories.egg_stolen(n.mother, c);
                         if let Some(gid) = guard_id {
                             if let Some(&gi) = self.index.get(&gid) {
                                 let g = &mut self.creatures[gi];
@@ -8542,6 +8563,7 @@ impl World {
                         self.probe.kills_night[prey.sp] += 1;
                     }
                     c.kills_by[prey.sp] = c.kills_by[prey.sp].saturating_add(1);
+                    self.stories.kill(c, &prey);
                     if c.state == State::Vendetta && c.irate_at == Some(prey.id) {
                         // (struck back by this very blow's counter, and it finished the fight there and then)
                         c.state = State::Hunting;
@@ -9154,6 +9176,7 @@ impl World {
 /// Run a copy of the island forward and record each hour of its clock (for the forecast window).
 pub fn forecast(mut w: World, hours: u32, seed: u64, progress: std::sync::Arc<std::sync::atomic::AtomicU32>) -> Vec<DaySample> {
     w.quiet = true;
+    w.stories = Default::default();
     w.rng = Rng::new(seed);
     w.effects.clear();
     let mut out = vec![w.sample()];
@@ -9180,6 +9203,7 @@ pub struct ForecastRun {
 impl ForecastRun {
     pub fn new(mut w: World, hours: u32, seed: u64) -> ForecastRun {
         w.quiet = true;
+        w.stories = Default::default();
         w.rng = Rng::new(seed);
         w.effects.clear();
         let out = vec![w.sample()];
