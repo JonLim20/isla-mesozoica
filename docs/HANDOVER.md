@@ -65,7 +65,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
    (23 Dec 2026; "Raptor packs bite harder together"): no harm seen, Deinonychus lost on 4 of 24 (was 7, within chance). Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
-3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 153 clips wait in `assets/sounds/unused` for
+3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 151 clips wait in `assets/sounds/unused` for
    life stories, small game, music and the spy mode. 20 clips on the list are not made yet
    (smoke bombs, stunned animals, arrow landings, shard recordings).
 4. **Phone performance check** before release, with 650-950 animals.
