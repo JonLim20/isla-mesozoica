@@ -156,6 +156,84 @@ const RAISING = 'Raising Isla Mesozoica from the sea';
 miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function (o) {
   o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING); };
 }});
+// every sound of the game (src/spatial.rs): each playing sound has its own volume for either ear, its high pitches
+// taken off with distance, and a share of a common echo; all of them can change while it plays
+const Ears = (() => {
+  const RAMP = 0.03;   // seconds: volumes glide, so they don't click
+  let ctx = null, echo = null, next = 1;
+  const clips = new Map(), playing = new Map();
+  function start() {   // from a click or a touch, or the browser keeps it silent
+    if (!ctx) {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      // echo off trees and hills: 0.9 s of noise dying away, duller as it goes
+      const n = Math.floor(ctx.sampleRate * 0.9), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = ir.getChannelData(c);
+        let low = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / n;
+          low += (Math.random() * 2 - 1 - low) * (0.5 - 0.4 * t);
+          d[i] = t < 0.03 ? 0 : low * Math.pow(1 - t, 3);
+        }
+      }
+      echo = ctx.createConvolver();
+      echo.buffer = ir;   // (the browser evens out its loudness)
+      const up = ctx.createGain();
+      up.gain.value = 2.65;
+      echo.connect(up); up.connect(ctx.destination);
+    }
+    if (ctx.state !== 'running') ctx.resume();
+  }
+  // a phone call or another app can stop the sound: any touch brings it back
+  for (const e of ['mousedown', 'touchend', 'keydown']) document.addEventListener(e, () => { if (ctx) start(); });
+  const glide = (param, v) => param.setTargetAtTime(v, ctx.currentTime, RAMP);
+  function add(bytes) {
+    start();
+    const id = next++;
+    clips.set(id, null);
+    ctx.decodeAudioData(bytes, b => clips.set(id, b), () => clips.set(id, false));
+    return id;
+  }
+  const ready = id => { const b = clips.get(id); return b ? b.duration : b === false ? -1 : 0; };
+  function play(clip, left, right, cutoff, wet, looped) {
+    const buffer = clips.get(clip);
+    if (!buffer) return 0;
+    const id = next++;
+    const source = ctx.createBufferSource(), dull = ctx.createBiquadFilter(), both = ctx.createChannelMerger(2);
+    const l = ctx.createGain(), r = ctx.createGain();
+    source.buffer = buffer; source.loop = looped;
+    dull.type = 'lowpass'; dull.Q.value = -3.01; dull.frequency.value = cutoff;
+    l.gain.value = left; r.gain.value = right;
+    source.connect(dull);
+    dull.connect(l); dull.connect(r);
+    l.connect(both, 0, 0); r.connect(both, 0, 1);
+    both.connect(ctx.destination);
+    const nodes = [source, dull, both, l, r];
+    let send = null;
+    if (wet > 0) {   // (what has no echo when it starts never gets one: controls and ambience)
+      send = ctx.createGain(); send.gain.value = wet;
+      dull.connect(send); send.connect(echo);
+      nodes.push(send);
+    }
+    source.onended = () => { nodes.forEach(n => n.disconnect()); playing.delete(id); };
+    source.start();
+    playing.set(id, { dull, l, r, send });
+    return id;
+  }
+  function set(id, left, right, cutoff, wet) {
+    const p = playing.get(id);
+    if (!p) return;
+    glide(p.l.gain, left); glide(p.r.gain, right); glide(p.dull.frequency, cutoff);
+    if (p.send) glide(p.send.gain, wet);
+  }
+  return { start, add, ready, play, set };
+})();
+miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (o) {
+  o.env.isla_ears_add = (ptr, len) => Ears.add(wasm_memory.buffer.slice(ptr, ptr + len));
+  o.env.isla_ears_ready = Ears.ready;
+  o.env.isla_ears_play = (clip, l, r, cutoff, wet, looped) => Ears.play(clip, l, r, cutoff, wet, looped !== 0);
+  o.env.isla_ears_set = Ears.set;
+}});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
   let cached = null, db = null;
@@ -264,6 +342,7 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
   bar.style.display = 'none'; status.textContent = ''; play.style.display = 'inline-block';
   play.onclick = function () {
     veil.style.display = 'none';
+    Ears.start();
     const canvas = document.getElementById('glcanvas');
     canvas.focus();
     canvas.addEventListener('mousedown', () => canvas.focus());

@@ -225,7 +225,7 @@ sleep count briefly exceeded its size.
   - odds = own might / the attacker's, up to 2 (might = fearsomeness x the cube root of body mass; see
     "Fearsomeness by nature, and weight" below). The old x3 for armoured giants is gone: real mass covers it.
   - Aggression 5 against an equal: 35% a blow; Aggression 8: 70%; Aggression 2: 6%. Against a foe twice
-    as mighty a quarter of that; against one half as mighty, four times (up to 95%).
+    as mighty a quarter of that; against one half as mighty, four times (up to 85%).
   - It goes for its foe at full speed and strikes its full bite, butt or club (armour, the Velociraptor's
     edge on Psittacosaurus and the Psittacosaurus' poor beak against Velociraptor count as usual;
     Deinonychus and Utahraptor bites bleed). No floors: either can die. It ignores wounds, panic, hunger,
@@ -307,7 +307,8 @@ sleep count briefly exceeded its size.
   was 68) and more prey about (3.2 per Baryonyx within 2400, was 2). None of this applies while Baryonyx
   are below their minimum population.
 - **Translucent sneakers.** A sneaking hunter is drawn at half opacity (`SNEAK_OPACITY` in render.rs),
-  solid again the moment it charges.
+  solid again the moment it charges. The whole animal fades, tail included; the root of the tail under the torso is
+  left out while it is see-through, so it doesn't show through the back.
 - **Leaf litter.** Eating animals throw up leaf flurries more often (browsing a tree 2.6/s, was 1.2;
   grazing 2/s, was 0.9; herd members nibbling 0.5/s, was none) with chewed scraps among the leaves, and
   leave torn leaves lying on the ground round the plant (at 45% of that rate): green with a dark edge,
@@ -2549,6 +2550,25 @@ affects the animals.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
   footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 255 more wait in `assets/sounds/unused`.
+
+### Judging distance by ear (24 Dec 2026; values estimated)
+Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
+It is only what the player hears: the animals' own hearing is untouched.
+- **The ears** hang above the middle of the view, 220 / zoom up (160 at least, 800 at most): zooming out moves everything further off. A player on
+  foot can later have them at their own place: only the `Listener` changes.
+- **Loudness** falls 9 dB with every doubling of the distance, from 1 at 300 (1.15 at most, close by), and fades out over the last quarter of a sound's reach. Distances are
+  on the island, not the screen, so a phone and a large screen sound alike.
+- **Side**: up to 95% to the left or right ear (the other is never silent). Up and down the screen sound alike.
+- **Muffling**: high pitches go first, 18 kHz up to 300, 6.8 kHz at 600, 2.6 kHz at 1200, 500 Hz at the least.
+- **Echo** (0.9 s) fades half as fast as the sound, so near sounds are dry and far ones mostly echo.
+- **Walls**, in views closer than zoom 0.6: a wall in between leaves 55% of the loudness and little above 1.1 kHz.
+- **Reach**: voices 1600 + 2400 x loudness (about 2560-4000), giants 5000; footfalls 900 / 1200 / 2000 / 3200 by body class; eating 900; blows 1500 or 2600.
+  Animals out of view are now heard. The nearest of a kind is heard first, a near voice (twice as loud) no longer waits for a far one of its species, and
+  voices below 0.1 start at most every 0.6 s.
+- The first version (6 dB a doubling, 4.5 kHz at 1200) didn't have enough contrast between near and far for Jon; these are the stronger values.
+- Volume and side follow the view while a sound plays (in the browser muffling does too; on the desktop it stays as it was at the start).
+- Surf and running water come from the side of the view they are on. Controls, news and the other ambience have no place.
+- `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels.
 
 ### Pier and harbour (24 Dec 2026; values estimated)
 The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.
