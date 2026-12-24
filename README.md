@@ -15,7 +15,7 @@ The island events (messages) and the minimap are hidden at the start; turn them 
 
 **Phone view.** The Phone view button in the top bar swaps the interface for a species list with each
 species' population, folded behind a Population header (closed at the start; tap it to open or close the list). Tapping a
-species follows one of them; Full view brings the whole interface back. Along the bottom, To daytime,
+species follows one of them; Full view brings the whole interface back. Along the bottom, To nighttime (To daytime at night),
 +1 day, +6 h and +1 h skip ahead (Stop ends a skip early), and Stats opens a card with the selected dinosaur's condition, what it is doing and
 its six stats (x closes it). Reset island, under Full view, starts a new island after a warning. Drag to pan
 and pinch to zoom.
@@ -24,7 +24,7 @@ Screens under 700 pixels wide (phones) start in the phone view.
 
 **Day and night.** A day lasts 30 minutes at x1: 20 of daylight and 10 of night. Each kind is active by day, by night, at
 dawn and dusk, or round the clock, and needs its sleep: the Sleep need bar sits beside Fatigue. Herds move to sheltered roosts
-for the night. N skips to daytime, M a day, comma 6 hours and full stop 1 hour. See "Day, night and sleep" in MECHANICS.md.
+for the night. N skips to nighttime by day and to daytime at night, M a day, comma 6 hours and full stop 1 hour. See "Day, night and sleep" in MECHANICS.md.
 
 **Night light.** Q (or the Night light button) opens a slider for how bright the night is drawn, 0-100%
 (normally 55%), with the light on screen now. Hold night shows full night at any hour while you choose. It

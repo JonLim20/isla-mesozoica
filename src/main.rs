@@ -133,7 +133,8 @@ struct DragState {
     pinch: Option<f32>,
 }
 
-fn read_input(drag: &mut DragState) -> Input {
+/// `tod` is the island's time of day (N skips to nighttime by day, and to daytime at night).
+fn read_input(drag: &mut DragState, tod: f32) -> Input {
     let mut inp = Input::default();
     let mut pan = Vec2::ZERO;
     if is_key_down(KeyCode::A) || is_key_down(KeyCode::Left) {
@@ -212,7 +213,7 @@ fn read_input(drag: &mut DragState) -> Input {
     }
     for (k, key) in [KeyCode::N, KeyCode::M, KeyCode::Comma, KeyCode::Period].iter().enumerate() {
         if is_key_pressed(*key) {
-            inp.skip = Some(render::SKIPS[k]);
+            inp.skip = Some(render::skips(tod)[k]);
         }
     }
     inp.follow = is_key_pressed(KeyCode::F);
@@ -2149,7 +2150,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             if game.view.renaming.is_some() {
                 game.typing();
             } else {
-                inp = read_input(&mut drag);
+                inp = read_input(&mut drag, game.world.time_of_day());
             }
         }
         // A press on the Night light slider belongs to it until let go: it doesn't pan, zoom or click the map.

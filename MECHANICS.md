@@ -2227,7 +2227,7 @@ between waits, and seldom wait at night, when little comes to drink: hundreds of
 Utahraptor spent a sixth of its time at it. Oviraptor lays 3 eggs (was 2; its fossil nests hold many more).
 
 **Skipping time.** The +1 day and +5 days buttons are gone. To daytime, +1 day, +6 hours and +1 hour replace them, with a Stop button;
-pause and speed are unchanged. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own
+pause and speed are unchanged. By day (06:00 to 22:00) the first button reads To nighttime instead, and goes to 22:43, when dusk is over. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own
 search grid, plants growing in turns, one step in four).
 
 **Saves** from before (`SAVE_VERSION` 11 and below) don't load. The history graph is kept by the hour.
@@ -2451,7 +2451,7 @@ Saved after the buildings, where older versions ignore them. An island saved bef
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
-1-4: speed x1/x2/x4/x8. N: skip to daytime (06:43). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
+1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history. R: the selected animal's life story. C: stories of the island.

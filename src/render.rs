@@ -432,16 +432,23 @@ impl View {
 pub enum SkipTo {
     /// The next full daylight, soon after sunrise.
     Daytime,
+    /// The next full night, soon after sunset.
+    Nighttime,
     /// This many hours of the island's clock (24: the same time tomorrow).
     Hours(u32),
 }
 
-pub const SKIPS: [SkipTo; 4] = [SkipTo::Daytime, SkipTo::Hours(24), SkipTo::Hours(6), SkipTo::Hours(1)];
+/// The time buttons at `tod`: the first goes to nighttime by day, and to daytime from sunset to sunrise.
+pub fn skips(tod: f32) -> [SkipTo; 4] {
+    let other = if tod < crate::sim::sleep::SUNSET { SkipTo::Nighttime } else { SkipTo::Daytime };
+    [other, SkipTo::Hours(24), SkipTo::Hours(6), SkipTo::Hours(1)]
+}
 
 impl SkipTo {
     pub fn label(self) -> &'static str {
         match self {
             SkipTo::Daytime => "To daytime",
+            SkipTo::Nighttime => "To nighttime",
             SkipTo::Hours(24) => "+1 day",
             SkipTo::Hours(6) => "+6 hours",
             _ => "+1 hour",
@@ -457,6 +464,7 @@ impl SkipTo {
     fn doing(self) -> &'static str {
         match self {
             SkipTo::Daytime => "Skipping to daytime...",
+            SkipTo::Nighttime => "Skipping to nighttime...",
             SkipTo::Hours(24) => "Skipping 1 day...",
             SkipTo::Hours(6) => "Skipping 6 hours...",
             _ => "Skipping 1 hour...",
@@ -466,8 +474,10 @@ impl SkipTo {
     pub fn seconds(self, time: f32) -> f32 {
         match self {
             SkipTo::Hours(h) => h as f32 * crate::sim::sleep::HOUR,
-            SkipTo::Daytime => {
-                let left = (0.03 - (time / DAY_SECONDS).fract()).rem_euclid(1.0) * DAY_SECONDS;
+            SkipTo::Daytime | SkipTo::Nighttime => {
+                // (0.03 of a day past sunrise or sunset, when the twilight is over)
+                let goal = if self == SkipTo::Daytime { 0.03 } else { crate::sim::sleep::SUNSET + 0.03 };
+                let left = (goal - (time / DAY_SECONDS).fract()).rem_euclid(1.0) * DAY_SECONDS;
                 if left < 1.0 { left + DAY_SECONDS } else { left }
             }
         }
@@ -2619,7 +2629,7 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
         let gap = 5.0;
         let room = (sw - pad * 2.0 - 64.0 - gap * 4.0).min(380.0);
         let mut bx = pad;
-        for (k, share) in SKIPS.iter().zip([0.35, 0.25, 0.2, 0.2]) {
+        for (k, share) in skips(world.time_of_day()).iter().zip([0.35, 0.25, 0.2, 0.2]) {
             let bw = room * share;
             if button(Rect::new(bx, row_y, bw, 40.0), k.short(), click, out) {
                 out.skip = Some(*k);
@@ -3340,9 +3350,11 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     let ty = oy + 28.0;
     text("Time", bx, ty + 16.0, 16.0, dim);
     let mut tx = bx + 80.0;
-    for (k, key) in SKIPS.iter().zip(["N", "M", ",", "."]) {
+    for (k, key) in skips(world.time_of_day()).iter().zip(["N", "M", ",", "."]) {
         let label = format!("{} [{}]", k.label(), key);
-        let w = measure_text(&label, None, 16, 1.0).width + 14.0;
+        // (the first button is as wide for daytime as for nighttime, so the others stay put)
+        let widest = if key == "N" { "To nighttime [N]" } else { label.as_str() };
+        let w = measure_text(widest, None, 16, 1.0).width + 14.0;
         if button(Rect::new(tx, ty, w, 22.0), &label, click, &mut out) {
             out.skip = Some(*k);
         }
@@ -3403,7 +3415,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to daytime  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  R: life story  C: stories  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to day/night  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  R: life story  C: stories  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,
@@ -4231,4 +4243,25 @@ fn history_ages(hist: &History, x: f32, y: f32, w: f32, cream: Color, dim: Color
         right_text(&pct(hist.deaths[sp][OLD_AGE]), cx + cols[6].0 - 6.0, ry + 14.0, 15.0, cream);
     }
     text("Died young: before reaching adult size. Includes the island's first animals, which start at many ages.", x, y + 22.0 + NSP as f32 * 19.0 + 14.0, 14.0, dim);
+}
+
+#[cfg(test)]
+mod skip_tests {
+    use super::*;
+    use crate::sim::sleep::night_depth;
+
+    #[test]
+    fn the_first_time_button_swaps_day_and_night() {
+        for i in 0..1000 {
+            let time = (3.0 + i as f32 / 1000.0) * DAY_SECONDS;
+            let to = skips((time / DAY_SECONDS).fract())[0];
+            let left = to.seconds(time);
+            assert!(left > 0.0 && left < DAY_SECONDS * 0.7, "{i}: {left}");
+            let there = ((time + left) / DAY_SECONDS).fract();
+            // it lands in full day or full night, and then offers the other
+            let night = to == SkipTo::Nighttime;
+            assert!((night_depth(there) - f32::from(night)).abs() < 0.01, "{i}: {there}");
+            assert!((skips(there)[0] == SkipTo::Daytime) == night);
+        }
+    }
 }
