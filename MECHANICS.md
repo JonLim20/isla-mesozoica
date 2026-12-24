@@ -2641,7 +2641,7 @@ The port town of every new island has a pier and a harbour (`Maker::harbour` in 
 The game opens on a choice: **The Living Island** (the island as before, untouched: with the same seed a test run gives the same figures) or
 **The Spy's Tale**, on foot, on a computer only. The rules are in `src/spy.rs`, the screens in `src/spy_ui.rs`, the opening dialogue (Jon's own words, never
 to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eats and throws is in `src/spy_kit.rs` (every number is a constant at the top), doors in
-`src/spy_doors.rs`. A run has one data shard for now, with everything else in place. Nothing in it says who or what "no one is
+`src/spy_doors.rs`. A run is five data shards* and a way out. Nothing in it says who or what "no one is
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
   He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
@@ -2679,10 +2679,13 @@ home" means: that is left open on purpose.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
   mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
-  the shard shows*. He lands about 4500 to 12000 from it. The shard chirps every 9 s
-  once he carries it, heard by hunters within 150.
-- **Getting out**: with the shard, the scanner radios for a lift, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
-  square. It comes in 6 hours (7.5 minutes) and stays 3*; missed, another can be called
+  the shard shows*. He lands about 4500 to 12000 from the first.
+- **Five shards** come one after another*: taking one brings up the next, in a building he has had none from, 3000 to 11000 away where there is one. The buildings get harder*: 2 rooms, 3, 3 to 5, 5 to 8, then 6
+  or more (`HOUSES`; clinics, schools, the factory, the hotel); shacks, barns and net stores never hold one. Rooms scanned and the stars' bearings count for one shard only. Those he carries chirp every 9 s*, heard by hunters
+  within 150 for one and 25 more for each further one. Five marks beside the clock count them. Each has a recording* whose words show for 10 s: **placeholders** until Jon writes them
+  (`assets/shard_recordings.json`; `shard_recording_1` to `_5` play by themselves once they are in `assets/sounds`). Radioing before he has all five gets "Not yet".
+- **Getting out**: with all five*, the scanner radios for a lift, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
+  square. It comes 6 hours (7.5 minutes) after the call, but not before he has been on the island two full days* (an hour), wakes him if he is asleep, and stays 3 hours*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
@@ -2712,10 +2715,12 @@ home" means: that is left open on purpose.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
 - **Play tracker** (temporary, asked for by Jon; off until F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
   It only watches and changes nothing. F8 during play marks a moment. `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
-- **To come** (designed, not built): the other four shards, the recordings on them, the voice on the radio.
+- **To come**: the words and voices of the five recordings, which are Jon's to write.
 
 Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
-from the landing to the shard and out worked on 9 of 9 islands, in 10 to 12 minutes. With them, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)
+to all five shards and out worked on 9 of 10 islands (seeds 3 to 12): the five took 14 to 23 minutes of plain walking, and it was off the island at 60, when the two days were up. On the tenth it had all five and
+found no way onto the pier. With animals about, 3 of 6 got out (seeds 3 to 8); one was killed
+waiting for the lift, and two were caught on a corner or between Ankylosauruses with all or four of them. Before the other four shards were added, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)
 in 10 to 24 minutes, 7 by boat and 5 by helicopter; before panic from gunfire it was 9 of 12. It eats, sleeps and makes nothing, so those are checked one by one in `kit` only. How dangerous it is for a person hasn't been judged. Standing still by a hunting T. rex he was killed 11 times in 12; dodging its first blow, 5. Fanned at a Brachiosaurus
 from 90, 48% of 300 shots hit and 33% of the hits were critical.
 

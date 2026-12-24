@@ -38,7 +38,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - Life stories, nudges, dawn stories and crossing paths (24 Dec 2026): `src/stories.rs` (observe only) and `src/stories_ui.rs`; "The animals' life
   stories" in MECHANICS.md. Read them from a test run with `ISLA_STORIES=1 --soak 2`.
 - The Spy's Tale (24 Dec 2026): `src/spy.rs` (rules), `src/spy_kit.rs` (pack, crafting, fires, needs, throwing, trees, stars), `src/spy_doors.rs` (doors, barricades), `src/spy_ui.rs` (choice of modes, dialogue,
-  screens, saving a run), `src/spy_tips.rs` (timely tips), `src/spy_test.rs`; "The Spy's Tale" in MECHANICS.md, with what is still to come (the other four shards). Many numbers are first guesses for Jon to try. Only Jon writes the dialogue
+  screens, saving a run), `src/spy_tips.rs` (timely tips), `src/spy_test.rs`; "The Spy's Tale" in MECHANICS.md, with what is still to come (the words and voices of the five recordings). Many numbers are first guesses for Jon to try. Only Jon writes the dialogue
   (`assets/spys_tale_dialogue.json`). Not yet played through by a person.
 - Distress cries (24 Dec 2026): `src/cries.rs`; "Distress cries" in MECHANICS.md. Tested on 8 islands x 2 days only.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
@@ -71,7 +71,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 175 clips wait in `assets/sounds/unused` for
    life stories, small game, music and the spy mode. 24 of them are stand-ins made in code
    (`assets/sounds/PLACEHOLDERS.txt`: smoke bombs, stunned animals, arrow landings, grappling hook, nest, thrown rock) until Jon records them.
-   The five shard recordings need his script first.
+   The five shard recordings need his script first: the words go in `assets/shard_recordings.json`, the sounds in `assets/sounds` as `shard_recording_1.mp3` to `_5`.
 4. **Phone performance check** before release, with 650-950 animals.
 5. **Suggested next, for Jon to decide:** play and other calm-time behaviour, and young learning from their mothers.
 6. **Tidying:** the branches of merged PRs, and `population-history` and `smoother-tails` (both already in main), can be

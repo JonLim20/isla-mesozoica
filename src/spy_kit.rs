@@ -1281,6 +1281,9 @@ impl World {
     pub fn spy_loops(&self) -> Vec<(&'static str, Option<(f32, f32, f32)>, f32)> {
         let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return Vec::new() };
         let mut v = Vec::new();
+        if s.shard.found && !s.shard.taken {
+            v.push(("shard_hum_loop", Some((s.shard.x, s.shard.y, 300.0)), 0.5));
+        }
         for f in s.kit.fires.iter().filter(|f| f.left > 0.0).take(2) {
             v.push(("fire_loop", Some((f.x, f.y, 600.0)), 0.6));
             if f.cook > 0.0 {
