@@ -185,6 +185,8 @@ pub struct Audio {
     pub spot: Option<(u32, f32, f32)>,
     /// How far the world has gone quiet for him (0-1), as he takes aim.
     pub hush: f32,
+    /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
+    going_on: HashMap<&'static str, Playing>,
     /// Until when each species' voices are busy, and how loud the one playing is.
     busy: [[(f32, f32); heard::VOICES]; NSP],
     /// Until when far-off voices wait for the last one.
@@ -239,6 +241,7 @@ impl Audio {
             muted: false,
             spot: None,
             hush: 0.0,
+            going_on: HashMap::new(),
             busy: [[(0.0, 0.0); heard::VOICES]; NSP],
             far_t: 0.0,
             chatter_t: 2.0,
@@ -301,6 +304,29 @@ impl Audio {
     pub fn cue_at(&mut self, name: &str, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
         if let Some(s) = self.take(name) {
             self.play_at(&s, world, x, y, reach, volume);
+        }
+    }
+
+    /// Keep these going, and no others: each by name, its place and reach (None: in his ear), and loudness.
+    pub fn keep_on(&mut self, world: &World, want: &[(&'static str, Option<(f32, f32, f32)>, f32)]) {
+        for (name, p) in &mut self.going_on {
+            if !want.iter().any(|w| w.0 == *name) {
+                p.update(&Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN }, 0.0);
+            }
+        }
+        for &(name, at, volume) in want {
+            let h = match at {
+                None => Some(Heard::PLAIN),
+                Some((x, y, reach)) => self.ears.hears(x, y, reach, self.ears.walls && world.wall_between(self.ears.x, self.ears.y, x, y)),
+            };
+            let (h, v) = h.map_or((Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN }, 0.0), |h| (h, if self.muted { 0.0 } else { volume }));
+            if let Some(p) = self.going_on.get_mut(name) {
+                p.update(&h, v);
+            } else if v > 0.0 {
+                if let Some(s) = self.take(name) {
+                    self.going_on.insert(name, engine::play(&s, &h, v, true, at.is_some()));
+                }
+            }
         }
     }
 
@@ -657,7 +683,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed revolver_close revolver_fire revolver_open rifle_fire rifle_reload scan_empty scan_found scan_room shard_pickup spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed revolver_close revolver_fire revolver_open rifle_fire rifle_reload scan_empty scan_found scan_room shard_pickup spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire charger_done charger_place cook_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop smoke_throw sniff spy_climb spy_drink spy_eat spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();

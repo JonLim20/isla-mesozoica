@@ -2568,10 +2568,12 @@ The port town of every new island has a pier and a harbour (`Maker::harbour` in 
 ### The Spy's Tale: the first player mode (Jon, 24 Dec 2026; numbers marked * are Jon's, the rest estimated)
 The game opens on a choice: **The Living Island** (the island as before, untouched: with the same seed a test run gives the same figures) or
 **The Spy's Tale**, on foot, on a computer only. The rules are in `src/spy.rs`, the screens in `src/spy_ui.rs`, the opening dialogue (Jon's own words, never
-to be reworded) in `assets/spys_tale_dialogue.json`. This first version has one data shard and one way out. Nothing in it says who or what "no one is
+to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eats and throws is in `src/spy_kit.rs` (every number is a constant at the top), doors in
+`src/spy_doors.rs`. A run has one data shard for now, with everything else in place. Nothing in it says who or what "no one is
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
-  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*. There is no saving in this mode yet.
+  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*. A run is saved only on leaving
+  it* (P, Save and leave, or closing the window; in the browser also once a minute, as a tab gives no warning), and the save is gone once it is taken up again or he dies.
 - **Moving** (WASD*): walk 45, with speed / how far seen / how far heard at sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%. A sprint lasts 10 s; getting up
   takes 1 s. Hungry hunters may come to see about footsteps within about 190 at a walk.
 - **Sight**: a cone 71 degrees wide, 480 long by day, 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills. Animals outside it aren't drawn,
@@ -2590,20 +2592,41 @@ home" means: that is left open on purpose.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
-- **Rounds** are found by searching a room (E, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
+- **Rounds** are found by searching a room (hold E, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
-- **Tools**: 1 revolver*, 3 rifle*, 4 scanner, 5 bandage. 2 is kept for the bow* and the middle mouse button for the machete*, neither built yet.
+- **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
+  mouse button (or V) swings the machete*. E tap uses, E hold searches or makes a door stronger, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
-  the shard shows*. He lands about 4500 to 12000 from it.
-- **Getting out**: with the shard, the scanner radios for a boat to the port town's pier. It comes in 6 hours (7.5 minutes) and stays 3*; missed, another can be called
+  the shard shows*. He lands about 4500 to 12000 from it. The shard chirps every 9 s
+  once he carries it, heard by hunters within 150.
+- **Getting out**: with the shard, the scanner radios for a lift, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
+  square. It comes in 6 hours (7.5 minutes) and stays 3*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
-- **To come** (designed, not built): the other four shards, the helicopter, food, water, sleep, crafting, doors to shut and barricade, machete, bow, smoke, binoculars, headlamp, climbing.
+- **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
+  rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
+- **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 stone*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
+  draws attention where it falls*; 60% can be picked up again. **Machete***: 40 damage at arm's length, every 0.7 s; also cuts raw meat from a carcass (3 s).
+- **Stones and smoke**: a stone flies up to 280, startles small animals within 150 and is heard by hunters within 420, who come to look*. He has 2 smoke bombs*: a cloud 80 across each way for 14 s that nothing sees
+  through, giants included, stunning all in it for 2 s*. It doesn't hide his smell: a hunter downwind still follows him*.
+- **Smell**: raw meat, blood and cooking leave a trail hunters follow for 150 s, from up to 420 downwind. Swimming for 10 s washes it off*.
+- **Making things**: twigs, stones and river herbs lie about where they would be and are picked up with E; he carries 12 twigs, 8 stones, 10 arrows, 9 herbs. Tab lists fire (3 twigs, 3 stones*), bow, arrow and
+  bandage (3 herbs). A **fire** burns 6 hours, a twig adds 2, rain puts one in the open out, F puts it out and leaves the stones. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
+  from 350 by day and 900 at night*. Cooking and boiling happen only beside a burning fire*: E, 10 s.
+- **Food, water, sleep**: a meal and two drinks a day keep him fit*. Going short cuts his sprint and shakes his aim, and costs health only after a day and a half to two days. Water from a river may make him ill
+  (1 in 2) unless boiled*. He needs 5 hours' sleep a day*; owing it narrows his sight and slows him*. Asleep in the bag, time runs at 12x until something comes near* or he is rested.
+- **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone.
+- **Trees**: E climbs a big one by the grappling hook* in 4 s; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
+- **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
+- **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*) and makes a door or barricade
+  stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
+  Openings wider than 32 can't be blocked. Cunning hunters may lie in wait outside instead.
+- **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
+- **To come** (designed, not built): the other four shards, the recordings on them, the voice on the radio.
 
-Tests: `--spy-test rules|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
-from the landing to the shard and out by boat worked on 9 of 9 islands, in 10 to 12 minutes. With them, a simple-minded stand-in with a perfect aim got out on 9 of 12
-in 10 to 19 minutes; on the other 3 it lost its way in a building or by one, with nothing holding it there. In earlier runs of the same islands it was twice killed by Deinonychus after
-its rounds ran out. How dangerous it is for a person hasn't been judged. Standing still by a hunting T. rex he was killed 11 times in 12; dodging its first blow, 5. Fanned at a Brachiosaurus
+Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
+from the landing to the shard and out worked on 9 of 9 islands, in 10 to 12 minutes. With them, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)
+in 10 to 24 minutes, 7 by boat and 5 by helicopter; before panic from gunfire it was 9 of 12. It eats, sleeps and makes nothing, so those are checked one by one in `kit` only. How dangerous it is for a person hasn't been judged. Standing still by a hunting T. rex he was killed 11 times in 12; dodging its first blow, 5. Fanned at a Brachiosaurus
 from 90, 48% of 300 shots hit and 33% of the hits were critical.
 
 ## Controls (estimated)

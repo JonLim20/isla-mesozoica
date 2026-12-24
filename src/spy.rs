@@ -9,6 +9,14 @@
 use super::*;
 use crate::ruins::{Kind, Site, Use};
 
+/// What he carries, makes and lives on, and what he throws.
+#[path = "spy_kit.rs"]
+pub mod kit;
+/// Doors, barricades, and what batters them.
+#[path = "spy_doors.rs"]
+pub mod doors;
+use kit::{Craft, Kit};
+
 /// Health when unhurt.
 pub const HEALTH: f32 = 100.0;
 /// Walking speed, and what each way of moving makes of it, of how far off he is seen, and of how far he is heard.
@@ -38,6 +46,9 @@ const HALF_ANGLE: f32 = 0.62;
 pub const NEAR: f32 = 34.0;
 /// How far off he senses something moving outside his sight.
 const SENSED: f32 = 170.0;
+/// How much further he sees through his binoculars, and from a treetop.
+const GLASSES: f32 = 2.2;
+const TREETOP: f32 = 1.6;
 /// An open wound, until bandaged.
 const BLEED_SECS: f32 = 60.0;
 const BLEED_RATE: f32 = 0.5;
@@ -61,6 +72,9 @@ pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
+/// A shard he carries chirps this often, and is heard from this far.
+const CHIRPS: f32 = 9.0;
+const CHIRP_HEARD: f32 = 150.0;
 /// The boat: how long after the call it comes, how long after a second one, and how long it stays.
 pub(super) const BOAT_COMES: f32 = DAY_SECONDS * 0.25;
 pub(super) const BOAT_COMES_AGAIN: f32 = DAY_SECONDS * 0.5;
@@ -84,6 +98,12 @@ pub const STEADY: f32 = 2.0;
 pub const FAN_READY: f32 = 1.0;
 const FAN_GAP: f32 = 0.11;
 const FAN_TRUE: f32 = 0.4;
+/// Panic from guns: what a hit adds for each share of its health it costs (times its nerves), what the bang of a hit or of a
+/// near miss adds by itself, how near a miss that is, and how much makes a hunter break off.
+const PANIC_HIT: f32 = 2.0;
+const PANIC_BANG: f32 = 10.0;
+const NEAR_MISS: f32 = 45.0;
+const BREAKS_OFF: f32 = 70.0;
 /// A burst of at least this many shots leaves every animal within the revolver's range dazed, if no wall is in between.
 const DAZING_BURST: u32 = 3;
 const DAZED: f32 = 0.8;
@@ -91,6 +111,28 @@ const DAZED: f32 = 0.8;
 const SCARED_PREY: f32 = SPECIES[PARA].base_radius;
 const SCARED_HUNTER: f32 = SPECIES[VELO].base_radius;
 const ANGERS: f32 = 420.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Bullet,
+    Arrow,
+    Blade,
+}
+
+impl Hit {
+    fn cause(self) -> &'static str {
+        match self {
+            Hit::Bullet => "gunshot",
+            Hit::Arrow => "arrow",
+            Hit::Blade => "machete",
+        }
+    }
+}
+
+/// How easily an animal is shaken (as its panic goes in `update_creature`).
+fn nerves(q: &Creature) -> f32 {
+    (1.5 - 0.11 * q.stat(AGG)).max(0.3) * (1.0 - 0.4 * q.lean(NRV)) * (1.0 + 0.3 * q.unease)
+}
 
 #[derive(Clone, Copy)]
 struct Gait {
@@ -118,21 +160,23 @@ pub const GUNS: [Gun; 2] = [
     Gun { name: "Rifle", damage: 45.0, range: 620.0, holds: 30, most: 60, gap: 0.2, reload: 2.4, spread: 0.014, scares: 1150.0, draws: 2800.0, fire: "rifle_fire" },
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Tool {
     Revolver,
     Rifle,
     Scanner,
+    Bow,
+    Binoculars,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Stance {
     Standing,
     Crouched,
     Prone,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum End {
     Extracted,
     Dead,
@@ -154,10 +198,22 @@ pub struct Orders {
     pub reload: bool,
     pub tool: Option<Tool>,
     pub bandage: bool,
+    /// E tapped, and E held: held, he reinforces the door he faces, or goes through the room.
     pub interact: bool,
+    pub hold: bool,
+    /// Taking apart, or putting out.
+    pub take_apart: bool,
+    pub machete: bool,
+    pub rock: bool,
+    pub smoke: bool,
+    pub eat: bool,
+    pub drink: bool,
+    pub lamp: bool,
+    pub bag: bool,
+    pub craft: Option<Craft>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Shard {
     pub x: f32,
     pub y: f32,
@@ -167,15 +223,17 @@ pub struct Shard {
 }
 
 /// Rounds lying about, for one gun or the other.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Ammo {
     pub x: f32,
     pub y: f32,
     pub gun: usize,
 }
 
-#[derive(Clone, Copy)]
+/// What comes to fetch him: a boat to the dock, or a helicopter to a hilltop.
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Boat {
+    pub air: bool,
     pub comes: f32,
     pub leaves: f32,
     /// What has been said of it: 0 nothing, 1 that it is in, 2 that it is about to go.
@@ -193,7 +251,7 @@ pub struct Cue {
 /// A bullet's path, for drawing: from, to, age.
 pub type Tracer = (f32, f32, f32, f32, f32);
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Spy {
     pub id: u32,
     pub x: f32,
@@ -245,11 +303,13 @@ pub struct Spy {
     pub searched: Vec<(usize, usize)>,
     pub search_t: f32,
     pub ammo: Vec<Ammo>,
+    #[serde(skip)]
     pub tracers: Vec<Tracer>,
     /// Things moving outside his sight: which way, and how strongly he senses it (0-1).
     pub sensed: Vec<(f32, f32)>,
     /// Short lines for the player, with their age.
     pub notes: Vec<(String, f32)>,
+    #[serde(skip)]
     pub cues: Vec<Cue>,
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
@@ -266,12 +326,32 @@ pub struct Spy {
     pub end: Option<End>,
     /// What became of him.
     pub fate: String,
+    #[serde(skip)]
     by: &'static str,
     // (a blow leaves marks an animal carries for days; he has his own kind of wound instead)
     clean_bleed: f32,
+    pub kit: Kit,
+    /// Whether his next lift is by air, and the hilltop it would come to.
+    by_air: bool,
+    pub hilltop: (f32, f32),
+}
+
+impl Boat {
+    pub fn name(&self) -> &'static str {
+        if self.air { "helicopter" } else { "boat" }
+    }
+
+    pub fn place(&self) -> &'static str {
+        if self.air { "hilltop" } else { "dock" }
+    }
 }
 
 impl Spy {
+    /// Looking through the binoculars.
+    pub fn glassing(&self) -> bool {
+        self.kit.glasses && self.tool == Tool::Binoculars
+    }
+
     fn gait(&self) -> Gait {
         match self.stance {
             _ if self.sprinting => SPRINT,
@@ -283,7 +363,7 @@ impl Spy {
 
     /// How far off he is seen, against a man walking.
     pub fn seen(&self) -> f32 {
-        self.gait().seen
+        self.gait().seen * self.kit.shows()
     }
 
     pub fn note(&mut self, s: impl Into<String>) {
@@ -308,7 +388,7 @@ impl Spy {
         match self.tool {
             Tool::Revolver => Some(0),
             Tool::Rifle => Some(1),
-            Tool::Scanner => None,
+            _ => None,
         }
     }
 
@@ -340,6 +420,10 @@ impl Spy {
 pub fn square(x: f32, y: f32) -> String {
     let col = (x / GRID).max(0.0) as u8;
     format!("{}{}", (b'A' + col.min(25)) as char, (y / GRID).max(0.0) as u32 + 1)
+}
+
+fn o_at(h: &crate::ruins::Building, k: usize) -> (f32, f32) {
+    (h.openings[k].x, h.openings[k].y)
 }
 
 fn turn_between(a: f32, b: f32) -> f32 {
@@ -380,7 +464,50 @@ impl World {
                     s.aim = (b.1 .1 - at.1).atan2(b.1 .0 - at.0);
                 }
                 s.shard.taken = true;
-                s.boat = Some(Boat { comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
+                s.boat = Some(Boat { air: false, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
+            }
+            "camp" | "craft" => {
+                // an evening by the fire, with one of everything he can set down
+                self.time = (self.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.62;
+                self.weather = Weather::Mild;
+                let k = &mut s.kit;
+                k.fires.push(kit::Fire::lit(at.0 + 30.0, at.1 - 12.0));
+                k.charger = Some((at.0 + 40.0, at.1 + 40.0));
+                k.clouds.push(kit::Cloud { x: at.0 + 190.0, y: at.1 - 60.0, age: 2.0 });
+                for (i, w) in [kit::Find::Twig, kit::Find::Stone, kit::Find::Herb, kit::Find::Arrow].into_iter().enumerate() {
+                    k.loot.push(kit::Loot { x: at.0 + 70.0 + i as f32 * 22.0, y: at.1 + 12.0, what: w });
+                }
+                (k.twigs, k.stones, k.herbs, k.arrows, k.bow, k.raw, k.food, k.wet, k.dirty) = (5, 3, 2, 4, true, 1, 0.4, -0.1, true);
+                s.aim = 0.1;
+            }
+            "sextant" | "fixes" => {
+                self.time = (self.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.75;
+                s.kit.fixes = vec![kit::Fix { x: at.0 + 300.0, y: at.1 - 200.0, r: 600.0, bearing: Some(1.0) }, kit::Fix { x: at.0 - 3000.0, y: at.1 + 900.0, r: 250.0, bearing: Some(0.4) }];
+            }
+            "heli" => {
+                at = (s.hilltop.0 - 40.0, s.hilltop.1 + 30.0);
+                s.aim = 0.0;
+                s.shard.taken = true;
+                s.boat = Some(Boat { air: true, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
+            }
+            "tree" => {
+                let t = self.trees.iter().enumerate().min_by(|a, b| dist(a.1.x, a.1.y, at.0, at.1).total_cmp(&dist(b.1.x, b.1.y, at.0, at.1))).unwrap();
+                at = (t.1.x, t.1.y);
+                s.kit.up = Some(kit::Climb { tree: t.0, t: 1.0, down: false });
+            }
+            "door" => {
+                // before a barricade, reinforced and battered
+                let nav = self.nav.clone().unwrap();
+                let find = nav.ruins.buildings.iter().enumerate().find_map(|(b, h)| h.openings.iter().position(|o| o.breach && o.b.is_none() && o.width <= 32.0).map(|k| (b, k, h.to_world(o_at(h, k).0, o_at(h, k).1), h.to_world(h.rooms[h.openings[k].a].mid().0, h.rooms[h.openings[k].a].mid().1))));
+                drop(nav);
+                if let Some((b, k, g, m)) = find {
+                    let l = dist(g.0, g.1, m.0, m.1).max(1.0);
+                    at = (g.0 + (m.0 - g.0) / l * 26.0, g.1 + (m.1 - g.1) / l * 26.0);
+                    s.aim = (g.1 - at.1).atan2(g.0 - at.0);
+                    s.kit.twigs = 6;
+                    s.kit.doors.push(doors::Door { b, k, hits: 3, strong: true, barricade: true });
+                    self.set_door(b, k, false, false);
+                }
             }
             _ => {}
         }
@@ -459,6 +586,9 @@ impl World {
         }
         (c.x, c.y) = (best.1, best.2);
         let ammo = self.strew_ammo();
+        let kit = self.pack_kit();
+        self.unhinge_doors();
+        let (hilltop, by_air) = (self.pick_hilltop(sx, sy), self.rng.chance(0.5));
         let (id, x, y) = (c.id, c.x, c.y);
         self.creatures.push(c);
         self.names.insert(id, "The spy".into());
@@ -524,9 +654,12 @@ impl World {
             fate: String::new(),
             by: "",
             clean_bleed: 0.0,
+            kit,
+            by_air: by_air && hilltop.is_some(),
+            hilltop: hilltop.unwrap_or((0.0, 0.0)),
         };
         s.cue("parachute_land", 0.6);
-        s.note("Find the data shard. The scanner (3) shows the way.");
+        s.note("Find the data shard. The scanner shows the way.");
         self.spy = Some(Box::new(s));
         true
     }
@@ -574,17 +707,32 @@ impl World {
     /// How far he sees ahead from where he is.
     pub fn spy_sight(&self) -> f32 {
         let Some(s) = &self.spy else { return 0.0 };
+        let own = s.kit.eyes() * if s.glassing() { GLASSES } else { 1.0 };
         if self.indoors(s.x, s.y) {
-            return SIGHT_ROOM;
+            return if s.kit.lamp_on { SIGHT_ROOM * 1.5 } else { SIGHT_ROOM } * own;
         }
-        let dark = sleep::night_depth(self.time_of_day());
+        // (his headlamp, or a fire close by, holds off half the dark or so)
+        let lit = if s.kit.lamp_on { 0.4 } else if s.kit.by_fire(s.x, s.y, 130.0) { 0.6 } else { 1.0 };
+        let dark = sleep::night_depth(self.time_of_day()) * lit;
+        let own = own * if s.kit.aloft() { TREETOP } else { 1.0 };
         let rain = if self.weather == Weather::Monsoon { 0.85 } else { 1.0 };
-        (SIGHT + (SIGHT_NIGHT - SIGHT) * dark) * rain * if s.stance == Stance::Prone { 0.8 } else { 1.0 } * if s.aiming { 1.2 } else { 1.0 }
+        (SIGHT + (SIGHT_NIGHT - SIGHT) * dark) * rain * if s.stance == Stance::Prone { 0.8 } else { 1.0 } * if s.aiming { 1.2 } else { 1.0 } * own
     }
 
     /// Half the angle he sees ahead of him.
     pub fn spy_angle(&self) -> f32 {
-        HALF_ANGLE * self.spy.as_ref().filter(|s| s.aiming).map_or(1.0, |s| 0.7 - 0.35 * (s.aimed / STEADY).min(1.0))
+        HALF_ANGLE
+            * self.spy.as_ref().map_or(1.0, |s| {
+                if s.aiming {
+                    0.7 - 0.35 * (s.aimed / STEADY).min(1.0)
+                } else if s.glassing() {
+                    0.4
+                } else if s.kit.aloft() {
+                    1.5
+                } else {
+                    1.0
+                }
+            })
     }
 
     /// Whether he sees something of radius `r` at (x, y).
@@ -600,7 +748,11 @@ impl World {
         if d - r > sight || off > self.spy_angle() + (r / d).min(1.0).asin() * 0.7 {
             return false;
         }
-        d - r <= sight * self.view_share(s.x, s.y, x, y) && self.line_of_sight(s.x, s.y, x, y) && !self.view_blocked(s.x, s.y, x, y, r)
+        if self.smoke_between(s.x, s.y, x, y) {
+            return false;
+        }
+        // (from a treetop he sees over everything but walls)
+        d - r <= sight * self.view_share(s.x, s.y, x, y) && (s.kit.aloft() || self.line_of_sight(s.x, s.y, x, y) && !self.view_blocked(s.x, s.y, x, y, r))
     }
 
     /// How far he sees in one direction before a wall stops his eye.
@@ -625,7 +777,12 @@ impl World {
 
     /// Whether `by`'s blow at `id` is still on its way. Between animals blows land at once; the spy sees them coming.
     pub(super) fn winds_up(&mut self, by: u32, id: u32) -> bool {
+        // (only a big hunter reaches him up a tree)
+        let short = self.get(by).map_or(false, |c| c.def().base_radius < SPECIES[CARN].base_radius);
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return false };
+        if short && s.kit.up.map_or(false, |u| u.t > 0.4) {
+            return true;
+        }
         match s.strikes.iter().position(|k| k.0 == by) {
             Some(k) if s.strikes[k].1 < WIND_UP => true,
             Some(k) => {
@@ -661,6 +818,9 @@ impl World {
         let s = self.spy.as_ref()?;
         if c.id == s.id || c.is_carn() || c.def().base_radius > SCARED_PREY || s.end.is_some() {
             return None;
+        }
+        if let Some(f) = s.kit.fires.iter().find(|f| f.left > 0.0 && dist(f.x, f.y, c.x, c.y) < kit::FIRE_KEEPS_OFF && !self.wall_between(c.x, c.y, f.x, f.y)) {
+            return Some((f.x, f.y, dist(f.x, f.y, c.x, c.y)));
         }
         let calm = c.group.and_then(|g| s.used_to.get(&g)).copied().unwrap_or(0.0);
         let d = dist(c.x, c.y, s.x, s.y);
@@ -717,7 +877,7 @@ impl World {
             s.bandage_t = 0.0;
             s.cue("spy_hurt", 0.8);
             if s.bleeding <= 0.0 {
-                s.note("Bleeding. Bandage it (4).");
+                s.note("Bleeding. Bandage it.");
             }
             s.bleeding = BLEED_SECS;
         }
@@ -740,12 +900,19 @@ impl World {
         c.fracture_t = (c.fracture_t - dt).max(0.0);
         s.clean_bleed = c.fracture_t;
 
+        // (one press does one thing: what lies at his feet first, then the scanner's find and the way out, then the rest)
+        let mut o = *o;
+        if s.kit.asleep || s.kit.up.is_some() {
+            o = self.held_still(&mut s, &mut c, &o, dt);
+        }
+        let o = &mut o;
         self.spy_body(&mut s, &mut c, o, dt);
         self.spy_hands(&mut s, &mut c, o, dt);
-        self.spy_search(&mut s, &c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
         self.spy_boat(&mut s, &c, o);
-        self.spy_senses(&mut s, &c, dt);
+        self.spy_search(&mut s, &c, o, dt);
+        self.spy_doors(&mut s, &c, o, dt);
+        self.spy_kit(&mut s, &mut c, o, dt);
 
         s.health = c.health;
         (s.x, s.y) = (c.x, c.y);
@@ -762,6 +929,7 @@ impl World {
         }
         self.creatures[i] = c;
         self.spy = Some(s);
+        self.spy_senses(dt);
     }
 
     /// Legs: stance, sprint, dodge and getting about.
@@ -798,7 +966,7 @@ impl World {
         if o.sprint && s.moving && s.stance != Stance::Standing {
             set(s, Stance::Standing);
         }
-        s.sprinting = o.sprint && s.moving && !s.aiming && !s.winded && s.up_t <= 0.0 && s.stance == Stance::Standing && !s.swimming && c.fracture_t <= 0.0;
+        s.sprinting = o.sprint && s.moving && !s.aiming && !s.winded && s.up_t <= 0.0 && s.kit.job.is_none() && s.stance == Stance::Standing && !s.swimming && c.fracture_t <= 0.0;
         if s.sprinting {
             s.stamina = (s.stamina - dt).max(0.0);
             if s.stamina <= 0.0 {
@@ -806,7 +974,7 @@ impl World {
                 s.cue("spy_tired", 0.5);
             }
         } else {
-            s.stamina = (s.stamina + dt * if s.moving { 0.45 } else { 0.9 }).min(STAMINA);
+            s.stamina = (s.stamina + dt * if s.moving { 0.45 } else { 0.9 }).min(STAMINA * s.kit.wind());
             if s.stamina > 3.0 {
                 s.winded = false;
             }
@@ -822,7 +990,7 @@ impl World {
         let (h0, ahead) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + go.0 * 30.0, c.y + go.1 * 30.0));
         let grade = (ahead - h0) / 30.0;
         let slope = if grade > 0.0 { 1.0 / (1.0 + UPHILL_SLOW * grade) } else { 1.0 };
-        let mut v = WALK * s.gait().speed * slope * self.water_factor(c).max(0.35) * self.paving(c);
+        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * self.paving(c);
         if c.fracture_t > 0.0 {
             v *= 0.5; // held down
         }
@@ -832,7 +1000,7 @@ impl World {
         if s.aiming && s.stance == Stance::Standing {
             v *= CROUCHED.speed;
         }
-        if s.bandage_t > 0.0 || s.scan_t > 0.0 {
+        if s.bandage_t > 0.0 || s.scan_t > 0.0 || s.glassing() {
             v *= 0.4;
         }
         let (mut vx, mut vy) = (go.0 * v, go.1 * v);
@@ -877,7 +1045,9 @@ impl World {
             }
             // (and along the shore: he can wade a step or two)
             let ok = |x: f32, y: f32| self.footing(x, y) && !(self.nav.is_some() && self.wall_between(c.x, c.y, x, y));
-            if ok(nx, ny) {
+            if s.kit.up.is_some() || s.kit.asleep {
+                // (he stays where he is)
+            } else if ok(nx, ny) {
                 (c.x, c.y) = (nx, ny);
             } else {
                 let (dx, dy) = (nx - c.x, ny - c.y);
@@ -952,11 +1122,16 @@ impl World {
     fn spy_hands(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
         s.shot_cd = (s.shot_cd - dt).max(0.0);
         if let Some(t) = o.tool.filter(|&t| t != s.tool) {
+            if t == Tool::Bow && !s.kit.bow {
+                s.note("No bow. Make one: 6 twigs and 2 river herbs.");
+                s.cue("ui_error", 0.3);
+                return;
+            }
             s.tool = t;
             s.reload_t = 0.0;
             s.scan_t = 0.0;
             s.shot_cd = s.shot_cd.max(0.35);
-            s.cue(if t == Tool::Scanner { "locator_on" } else { "weapon_switch" }, 0.4);
+            s.cue(match t { Tool::Scanner => "locator_on", Tool::Binoculars => "binoculars", _ => "weapon_switch" }, 0.4);
         }
         if o.bandage && s.bandage_t <= 0.0 {
             if s.bandages == 0 {
@@ -1050,7 +1225,7 @@ impl World {
     }
 
     /// Going through a room's cupboards. It stops if he does anything else.
-    fn spy_search(&mut self, s: &mut Spy, c: &Creature, o: &Orders, dt: f32) {
+    fn spy_search(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
         let here = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
         if s.search_t > 0.0 {
             if s.moving || o.fire || o.dodge || s.bandage_t > 0.0 || s.hurt < 0.1 {
@@ -1081,18 +1256,18 @@ impl World {
             } else {
                 s.note("Nothing useful here.");
             }
-        } else if o.interact && s.scan_t <= 0.0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 {
-            if let Some(k) = s.ammo_at_hand(self) {
+        } else if (o.interact || o.hold) && s.scan_t <= 0.0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && s.kit.job.is_none() {
+            if let Some(k) = s.ammo_at_hand(self).filter(|_| o.interact) {
+                o.interact = false;
                 let g = s.ammo[k].gun;
                 if s.takes_rounds(g) {
                     s.ammo.remove(k);
                 }
                 return;
             }
-            let Some(at) = here else { return };
-            if s.shard.found && !s.shard.taken && dist(c.x, c.y, s.shard.x, s.shard.y) < REACH {
-                return;
-            }
+            // (holding E: a shut door he faces and could make stronger comes first)
+            let Some(at) = here.filter(|_| o.hold && !self.door_wants_twigs(s, c.x, c.y)) else { return };
+            o.hold = false;
             if s.searched.contains(&at) {
                 s.note("Already searched this room.");
             } else if !s.moving {
@@ -1102,19 +1277,12 @@ impl World {
         }
     }
 
-    /// A shot from gun `g`, `wide` radians off where he points it, with this chance of being critical if it hits.
-    fn spy_fires(&mut self, s: &mut Spy, c: &Creature, g: usize, wide: f32, crit: f32) {
-        let gun = &GUNS[g];
-        s.shots += 1;
-        let steady = match s.stance {
-            Stance::Standing => 1.0,
-            Stance::Crouched => 0.65,
-            Stance::Prone => 0.4,
-        } * if s.aiming { 0.5 } else { 1.0 } * if c.speed_now > 4.0 { 2.4 } else { 1.0 } * if s.sprinting { 2.0 } else { 1.0 };
-        let a = s.aim + wide + normal(&mut self.rng, 0.0, gun.spread * steady);
+    /// What something flying from `c` in direction `a` meets within `range`: how far off, whether that is a wall or a rock, and
+    /// which animal.
+    fn ray(&self, c: &Creature, a: f32, range: f32) -> (f32, bool, Option<usize>) {
         let (ux, uy) = (a.cos(), a.sin());
         // the first solid thing in the way
-        let mut end = gun.range;
+        let mut end = range;
         let mut hit_wall = false;
         if self.view_share(c.x, c.y, c.x + ux * end, c.y + uy * end) <= 0.0 {
             let (mut lo, mut hi) = (0.0, end);
@@ -1147,6 +1315,21 @@ impl World {
                 }
             }
         }
+        (end, hit_wall, struck)
+    }
+
+    /// A shot from gun `g`, `wide` radians off where he points it, with this chance of being critical if it hits.
+    fn spy_fires(&mut self, s: &mut Spy, c: &Creature, g: usize, wide: f32, crit: f32) {
+        let gun = &GUNS[g];
+        s.shots += 1;
+        let steady = match s.stance {
+            Stance::Standing => 1.0,
+            Stance::Crouched => 0.65,
+            Stance::Prone => 0.4,
+        } * if s.aiming { 0.5 } else { 1.0 } * if c.speed_now > 4.0 { 2.4 } else { 1.0 } * if s.sprinting { 2.0 } else { 1.0 } * s.kit.shake();
+        let a = s.aim + wide + normal(&mut self.rng, 0.0, gun.spread * steady);
+        let (ux, uy) = (a.cos(), a.sin());
+        let (end, hit_wall, struck) = self.ray(c, a, gun.range);
         let (hx, hy) = (c.x + ux * end, c.y + uy * end);
         s.tracers.push((c.x + ux * 14.0, c.y + uy * 14.0, hx, hy, 0.0));
         s.cue(gun.fire, 1.0);
@@ -1159,15 +1342,16 @@ impl World {
                 if crit {
                     s.crit = (hx, hy, 0.0);
                 }
-                self.shoot(s, c, j, gun.damage * if crit { CRIT_DAMAGE } else { 1.0 }, a, crit);
+                self.shoot(s, c, j, gun.damage * if crit { CRIT_DAMAGE } else { 1.0 }, a, crit, Hit::Bullet);
             }
             None => s.cue_at(if hit_wall { "bullet_hit_wall" } else { "bullet_hit_ground" }, 0.5, hx, hy, 1500.0),
         }
+        self.near_misses(c, a, end, struck);
         self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
     }
 
-    /// A bullet strikes animal `j`. No animal dodges one.
-    fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool) {
+    /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
+    fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
         self.startled(&mut q);
         q.stumble_t = 0.0;
@@ -1176,7 +1360,7 @@ impl World {
         self.fx_as(Fx::BloodSpray, q.x, q.y, q.sp, angle, q.radius(), None);
         if q.health <= 0.0 {
             q.alive = false;
-            q.cause = "gunshot";
+            q.cause = how.cause();
             s.kills += 1;
             self.creatures[j] = q;
             return;
@@ -1187,7 +1371,7 @@ impl World {
             s.cue_at("bone_break", 0.8, q.x, q.y, 1200.0);
         }
         if let Some(ev) = ev {
-            let msg = format!("{} {} from a gunshot", self.name_of(q.id, q.sp), ev);
+            let msg = format!("{} {} from a {}", self.name_of(q.id, q.sp), ev, how.cause());
             self.push_log(msg, (230, 170, 120));
         }
         if self.rng.chance(0.8) {
@@ -1197,8 +1381,15 @@ impl World {
         q.heed = Heed::None;
         q.lure = Lure::None;
         let low = q.health < q.max_health() * TURNS;
-        let runs = if q.is_carn() {
-            low && q.stat(AGG) < BRAVEST
+        // the bang and the pain together shake its nerve, the more the more timid it is
+        if how == Hit::Bullet {
+            q.panic = (q.panic + PANIC_HIT * 100.0 * dmg / q.max_health() * nerves(&q) + PANIC_BANG).min(100.0);
+        }
+        let runs = if q.is_carn() && how != Hit::Bullet {
+            // (arrows and blades only turn what is small, or badly hurt)
+            q.health < q.max_health() * if q.def().base_radius <= SCARED_HUNTER { 0.7 } else { 0.25 }
+        } else if q.is_carn() {
+            (low && q.stat(AGG) < BRAVEST) || q.panic >= BREAKS_OFF
         } else {
             // the great plant-eaters come for whoever hurt them, the bolder the likelier; the rest run
             !armoured(&q) || q.health < q.max_health() * 0.3 || !self.rng.chance(0.4 + 0.06 * q.stat(AGG))
@@ -1231,6 +1422,27 @@ impl World {
             self.enrage(&mut q, c);
         }
         self.creatures[j] = q;
+    }
+
+    /// A bullet that whistles past shakes an animal's nerve too, and may turn a hunter.
+    fn near_misses(&mut self, c: &Creature, a: f32, end: f32, struck: Option<usize>) {
+        let (ux, uy) = (a.cos(), a.sin());
+        for (j, q) in self.creatures.iter_mut().enumerate() {
+            let (dx, dy) = (q.x - c.x, q.y - c.y);
+            let along = dx * ux + dy * uy;
+            if q.id == c.id || !q.alive || Some(j) == struck || along < 0.0 || along > end || (dx * uy - dy * ux).abs() > NEAR_MISS + q.radius() {
+                continue;
+            }
+            q.panic = (q.panic + PANIC_BANG).min(100.0);
+            if q.is_carn() && q.panic >= BREAKS_OFF && q.flee_t <= 0.0 {
+                (q.fx, q.fy) = (c.x, c.y);
+                q.state = State::Fleeing;
+                q.flee_t = 16.0;
+                q.hunt_rest = 120.0;
+                q.target_id = None;
+                q.committed_to = None;
+            }
+        }
     }
 
     /// The roar of a whole burst leaves everything near by standing dazed, giants included.
@@ -1349,15 +1561,20 @@ impl World {
 
     /// Hungry hunters with nothing better to do go and see what is walking about.
     fn hunters_hear(&mut self, x: f32, y: f32, reach: f32) {
+        self.hunters_check(x, y, reach, 0.3, 70.0, false);
+    }
+
+    /// The same, with this chance each, if hungrier than `hungry`; or only those bigger than a Deinonychus.
+    fn hunters_check(&mut self, x: f32, y: f32, reach: f32, chance: f32, hungry: f32, big: bool) {
         let mut near = Vec::new();
         self.creature_grid.query(x, y, reach * 1.4, &mut near);
         for &j in &near {
             let q = self.creatures[j as usize];
-            let open = q.alive && q.is_carn() && q.hunger < 70.0 && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(&q);
+            let open = q.alive && q.is_carn() && q.hunger < hungry && (!big || q.def().base_radius > SPECIES[DEINO].base_radius) && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(&q);
             if !open || q.sp == DSUC || matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting) {
                 continue;
             }
-            if dist(q.x, q.y, x, y) > reach * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y) || !self.rng.chance(0.3) {
+            if dist(q.x, q.y, x, y) > reach * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y) || !self.rng.chance(chance) {
                 continue;
             }
             let q = &mut self.creatures[j as usize];
@@ -1370,7 +1587,7 @@ impl World {
     }
 
     /// The scanner: pings, room scans, the shard, and the radio.
-    fn spy_scanner(&mut self, s: &mut Spy, c: &Creature, o: &Orders, dt: f32) {
+    fn spy_scanner(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
         let here = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
         if s.tool == Tool::Scanner && !s.shard.taken && !s.shard.found {
             let d = dist(c.x, c.y, s.shard.x, s.shard.y);
@@ -1380,6 +1597,15 @@ impl World {
                 s.ping_t = 0.22 + 2.4 * (1.0 - near).powf(1.5);
                 s.pinged = 0.0;
                 s.cue("locator_ping", 0.12 + 0.6 * near);
+            }
+        }
+        if s.shard.taken {
+            // (it chirps now and then, for anything near to hear)
+            s.ping_t -= dt;
+            if s.ping_t <= 0.0 {
+                s.ping_t = CHIRPS;
+                s.cue("shard_chirp", 0.3);
+                self.hunters_hear(c.x, c.y, CHIRP_HEARD);
             }
         }
         if s.scan_t > 0.0 {
@@ -1415,22 +1641,24 @@ impl World {
             }
         }
         if o.interact && s.shard.found && !s.shard.taken && dist(c.x, c.y, s.shard.x, s.shard.y) < REACH {
+            o.interact = false;
             s.shard.taken = true;
             s.cue("shard_pickup", 0.8);
-            s.note("Data shard secured. Radio for extraction with the scanner (3, then click).");
+            s.note("Data shard secured. Radio for extraction: scanner in hand, then left click.");
         }
     }
 
     fn spy_radio(&mut self, s: &mut Spy) {
-        if s.boat.is_some() {
-            s.note(format!("The boat is already on its way to the dock, map square {}.", self.dock_square()));
+        if let Some(b) = s.boat {
+            s.note(format!("The {} is already on its way to the {}, map square {}.", b.name(), b.place(), self.pickup_square(s, b.air)));
             return;
         }
         let comes = self.time + if s.missed == 0 { BOAT_COMES } else { BOAT_COMES_AGAIN };
-        s.boat = Some(Boat { comes, leaves: comes + BOAT_STAYS, told: 0 });
+        let b = Boat { air: s.by_air, comes, leaves: comes + BOAT_STAYS, told: 0 };
+        s.boat = Some(b);
         s.cue("radio_call", 0.6);
-        s.cue("radio_confirm_dock", 0.7);
-        s.note(format!("Extraction confirmed: boat to the dock, map square {}.", self.dock_square()));
+        s.cue(if b.air { "radio_confirm_hill" } else { "radio_confirm_dock" }, 0.7);
+        s.note(format!("Extraction confirmed: {} to the {}, map square {}.", b.name(), b.place(), self.pickup_square(s, b.air)));
     }
 
     /// Where he boards, and where the boat lies.
@@ -1440,35 +1668,78 @@ impl World {
         Some((p.to_world(x, y - 16.0), p.to_world(x, y + 34.0), p.angle))
     }
 
+    /// Where he must stand to be fetched.
+    pub fn pickup_at(&self, s: &Spy, air: bool) -> Option<(f32, f32)> {
+        if air { Some(s.hilltop) } else { self.berth().map(|b| b.0) }
+    }
+
+    pub fn pickup_square(&self, s: &Spy, air: bool) -> String {
+        self.pickup_at(s, air).map_or("?".into(), |p| square(p.0, p.1))
+    }
+
     pub fn dock_square(&self) -> String {
         self.berth().map_or("?".into(), |b| square(b.0 .0, b.0 .1))
     }
 
-    fn spy_boat(&mut self, s: &mut Spy, c: &Creature, o: &Orders) {
-        let (Some(mut b), Some((step, lies, _))) = (s.boat, self.berth()) else { return };
+    /// A very high place with room to land a helicopter: one of the highest, that can be stood on, not at the shard's door.
+    fn pick_hilltop(&mut self, sx: f32, sy: f32) -> Option<(f32, f32)> {
+        let nav = self.nav.clone()?;
+        let mut tops: Vec<(f32, f32, f32)> = Vec::new();
+        for j in 1..(WORLD_H / 150.0) as i32 {
+            for i in 1..(WORLD_W / 150.0) as i32 {
+                let (x, y) = (i as f32 * 150.0, j as f32 * 150.0);
+                let level = |r: f32| (0..8).all(|k| {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                    self.terrain.is_land(x + a.cos() * r, y + a.sin() * r)
+                });
+                if self.terrain.is_land(x, y) && self.terrain.water_at(x, y) == Water::None && level(60.0) && level(140.0) && nav.far_from_all(x, y) && dist(x, y, sx, sy) > 1500.0 && !self.rock_grid.any(x, y, 120.0, |i| dist(x, y, self.rocks[i].x, self.rocks[i].y) < self.rocks[i].r + 60.0) {
+                    tops.push((self.terrain.height_at(x, y), x, y));
+                }
+            }
+        }
+        tops.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // (the best few that are not the same hill)
+        let mut best: Vec<(f32, f32)> = Vec::new();
+        for &(_, x, y) in tops.iter().take(80) {
+            if best.len() < 3 && best.iter().all(|b| dist(b.0, b.1, x, y) > 900.0) {
+                best.push((x, y));
+            }
+        }
+        if best.is_empty() { None } else { Some(best[self.rng.below(best.len())]) }
+    }
+
+    fn spy_boat(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders) {
+        let (Some(mut b), Some((_, lies, _))) = (s.boat, self.berth()) else { return };
+        let Some(step) = self.pickup_at(s, b.air) else { return };
+        let lies = if b.air { step } else { lies };
         let now = self.time;
         if now >= b.comes && b.told == 0 {
             b.told = 1;
             s.cue("radio_arrived", 0.7);
-            s.cue_at("boat_horn", 1.0, lies.0, lies.1, 9000.0);
-            s.note("The boat is at the dock.");
+            if !b.air {
+                s.cue_at("boat_horn", 1.0, lies.0, lies.1, 9000.0);
+            }
+            s.note(format!("The {} is at the {}.", b.name(), b.place()));
         }
         if now >= b.leaves - 60.0 && b.told == 1 {
             b.told = 2;
             s.cue("pickup_warning", 0.6);
             s.cue("radio_leaving", 0.7);
-            s.note("The boat leaves in one minute.");
+            s.note(format!("The {} leaves in one minute.", b.name()));
         }
         s.boat = Some(b);
         if now >= b.leaves {
             s.boat = None;
             s.missed += 1;
-            s.cue_at("boat_leave", 0.9, lies.0, lies.1, 6000.0);
+            s.cue_at(if b.air { "heli_leave" } else { "boat_leave" }, 0.9, lies.0, lies.1, 6000.0);
             s.cue("radio_missed", 0.7);
-            s.note("The boat has left. Radio for another.");
+            s.note(format!("The {} has left. Radio for another.", b.name()));
+            // (the next may come to the other place)
+            s.by_air = s.hilltop != (0.0, 0.0) && self.rng.chance(0.5);
         } else if o.interact && now >= b.comes && dist(c.x, c.y, step.0, step.1) < 60.0 {
+            o.interact = false;
             s.end = Some(End::Extracted);
-            s.fate = "Extracted by boat".into();
+            s.fate = format!("Extracted by {}", b.name());
         }
     }
 
@@ -1476,65 +1747,71 @@ impl World {
     pub fn spy_prompt(&self) -> Option<String> {
         let s = self.spy.as_ref().filter(|s| s.end.is_none())?;
         if s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < REACH {
-            return Some("Pick up the data shard".into());
+            return Some("[E] Pick up the data shard".into());
         }
-        if let (Some(b), Some((step, _, _))) = (s.boat, self.berth()) {
+        if let Some((b, step)) = s.boat.and_then(|b| Some((b, self.pickup_at(s, b.air)?))) {
             if self.time >= b.comes && dist(s.x, s.y, step.0, step.1) < 60.0 {
-                return Some("Board the boat".into());
+                return Some(format!("[E] Board the {}", b.name()));
             }
         }
         if let Some(k) = s.ammo_at_hand(self) {
-            return Some(format!("Take the {} rounds", GUNS[s.ammo[k].gun].name.to_lowercase()));
+            return Some(format!("[E] Take the {} rounds", GUNS[s.ammo[k].gun].name.to_lowercase()));
         }
-        let here = self.nav.as_ref()?.room_at(s.x, s.y)?;
-        (s.search_t <= 0.0 && !s.searched.contains(&here)).then(|| "Search the room".into())
+        let first = self.door_prompt(s).or_else(|| self.kit_prompt(s));
+        let here = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y));
+        let search = here.map_or(false, |h| s.search_t <= 0.0 && !s.searched.contains(&h)) && !self.door_wants_twigs(s, s.x, s.y) && s.kit.job.is_none();
+        match (first, search) {
+            (Some(p), true) => Some(format!("{p}    Hold [E] Search the room")),
+            (None, true) => Some("Hold [E] Search the room".into()),
+            (p, false) => p,
+        }
     }
 
     /// What he notices: hunters after him in sight, things moving behind him, herds growing used to him.
-    fn spy_senses(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+    fn spy_senses(&mut self, dt: f32) {
+        let Some(s) = self.spy.as_mut() else { return };
         s.look_t -= dt;
         if s.look_t > 0.0 {
             return;
         }
         let gone = 0.1 - s.look_t;
         s.look_t = 0.1;
-        (s.x, s.y) = (c.x, c.y);
-        s.sensed.clear();
-        s.aware = false;
-        // (`spy_sees` looks through the spy in the world)
-        let id = s.id;
-        self.spy = Some(Box::new(s.clone()));
+        let s = self.spy.as_ref().unwrap();
+        let (mut sensed, mut aware, mut met) = (Vec::new(), false, Vec::new());
         let mut near = Vec::new();
-        self.creature_grid.query(c.x, c.y, SIGHT, &mut near);
-        let keen = if s.sprinting { 0.4 } else if s.stance != Stance::Standing || !s.moving { 1.3 } else { 1.0 };
+        let reach = SIGHT.max(self.spy_sight());
+        self.creature_grid.query(s.x, s.y, reach, &mut near);
+        let keen = if s.sprinting { 0.4 } else if s.stance != Stance::Standing || !s.moving { 1.3 } else { 1.0 } * if s.kit.asleep { 0.0 } else { 1.0 };
         for &j in &near {
             let q = &self.creatures[j as usize];
-            if !q.alive || q.id == id {
+            if !q.alive || q.id == s.id {
                 continue;
             }
-            let d = dist(c.x, c.y, q.x, q.y);
-            let after = q.target_id == Some(id) || (q.state == State::Vendetta && q.irate_at == Some(id));
-            if d < SIGHT + 40.0 && (after || d < SENSED * 1.3 + q.radius()) && self.spy_sees(q.x, q.y, q.radius()) {
-                s.aware |= after;
+            let d = dist(s.x, s.y, q.x, q.y);
+            let after = q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id));
+            if d < reach + 40.0 && (after || d < SENSED * 1.3 + q.radius()) && !s.kit.asleep && self.spy_sees(q.x, q.y, q.radius()) {
+                aware |= after;
                 continue;
             }
             if d < 260.0 && !q.is_carn() {
-                if let Some(g) = q.group {
-                    if s.used_to.len() < 400 {
-                        *s.used_to.entry(g).or_insert(0.0) += gone / 3.0;
-                    }
-                }
+                met.extend(q.group);
             }
             // a stalker gives itself away only from close to, and barely; one lying still not at all
             let creeping = matches!(q.state, State::Sneaking | State::Stalking);
             let far = (SENSED + q.radius() * 2.0) * keen * if creeping { 0.34 } else { 1.0 };
-            if q.speed_now < 3.0 || d > far || self.wall_between(c.x, c.y, q.x, q.y) {
+            if q.speed_now < 3.0 || d > far || self.wall_between(s.x, s.y, q.x, q.y) {
                 continue;
             }
             let k = (1.0 - d / far) * (0.5 + q.radius() / 30.0).min(1.2) * if creeping { 0.35 } else { 1.0 };
-            s.sensed.push(((q.y - c.y).atan2(q.x - c.x), k.clamp(0.05, 1.0)));
+            sensed.push(((q.y - s.y).atan2(q.x - s.x), k.clamp(0.05, 1.0)));
         }
-        self.spy = None;
+        let s = self.spy.as_mut().unwrap();
+        (s.sensed, s.aware) = (sensed, aware);
+        for g in met {
+            if s.used_to.len() < 400 {
+                *s.used_to.entry(g).or_insert(0.0) += gone / 3.0;
+            }
+        }
     }
 
     /// After the island's step: tidies up after it, and sees whether he is still alive. (His stand-in's squeals are not his.)
@@ -1556,7 +1833,7 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { "Bled to death".into() } else { format!("Killed by a {}", s.by) };
+        s.fate = if s.by.is_empty() { if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < -1.0 { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

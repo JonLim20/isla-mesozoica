@@ -1,0 +1,1264 @@
+// What the spy carries, finds, makes and lives on: twigs, stones and herbs, the bow, the machete, rocks and smoke, fires,
+// food, water and sleep, the headlamp and its charger, the scent he leaves, treetops, and finding himself by the stars.
+//
+// The numbers at the top are starting values, there to be changed. Those marked * are Dr. Lim's own.
+
+use super::*;
+
+const HOUR: f32 = DAY_SECONDS / 24.0;
+/// The most of each he can carry.*
+pub const MOST_TWIGS: u32 = 12;
+pub const MOST_STONES: u32 = 8;
+pub const MOST_HERBS: u32 = 9;
+pub const MOST_ARROWS: u32 = 10;
+pub const MOST_FOOD: u32 = 5;
+pub const FLASK: u32 = 4;
+const MOST_BATTERIES: u32 = 2;
+/// What lies about the island for him to find.
+const TWIGS: usize = 2600;
+const STONES: usize = 1300;
+const HERBS: usize = 1000;
+/// The bow: how far, how hard, how long to draw, and how far off an arrow's landing is heard. On anything bigger than small
+/// game it only stings.
+pub const BOW_RANGE: f32 = 300.0;
+const ARROW_HURTS: f32 = 30.0;
+const ARROW_STINGS: f32 = 0.3;
+const BOW_GAP: f32 = 1.1;
+const SMALL_GAME: f32 = 10.0;
+const ARROW_KEPT: f32 = 0.6;
+/// The machete.
+const BLADE_REACH: f32 = 28.0;
+const BLADE_HURTS: f32 = 40.0;
+const BLADE_GAP: f32 = 0.7;
+/// Throwing a stone or a smoke bomb. How far a landing startles prey, and how far hunters hear it.
+const THROW: f32 = 280.0;
+const ROCK_STARTLES: f32 = 150.0;
+const ROCK_HEARD: f32 = 420.0;
+const ARROW_STARTLES: f32 = 70.0;
+const ARROW_HEARD: f32 = 220.0;
+/// Smoke: how wide, how long it hangs, how long it stuns*, and how far downwind his scent gives him away all the same.
+pub const SMOKE_R: f32 = 80.0;
+pub const SMOKE_SECS: f32 = 14.0;
+const SMOKE_STUNS: f32 = 2.0;
+const SCENT_THROUGH_SMOKE: f32 = 260.0;
+/// Fires: how long one lasts*, what a twig adds, how near he must be to cook, how long that takes, how far a fire keeps the
+/// smaller plant- and egg-eaters off, and how far it draws the bigger hunters by day and by night.
+pub const FIRE_LASTS: f32 = 6.0 * HOUR;
+const TWIG_ADDS: f32 = 2.0 * HOUR;
+pub const FIRE_NEAR: f32 = 55.0;
+pub const COOK_SECS: f32 = 10.0;
+pub const FIRE_KEEPS_OFF: f32 = 190.0;
+const FIRE_DRAWS: [f32; 2] = [350.0, 900.0];
+/// Food and water, in days: he lands with a day of each in him; a meal is a day's worth and a drink half a day's.*
+const DRINK_GIVES: f32 = 0.5;
+/// How far below nothing he can go before it eats into his health, and how fast that is.
+const STARVES_AT: f32 = -2.0;
+const PARCHED_AT: f32 = -1.5;
+const WASTES: f32 = 0.12;
+/// Dirty water: how often it makes him ill, and for how long.
+const DIRTY_ILL: f32 = 0.5;
+const ILL_SECS: f32 = 150.0;
+/// Hours of sleep he needs a day*; how many he can owe before it shows, and when it is at its worst.
+const SLEEP_NEED: f32 = 5.0;
+const OWES: f32 = 5.0;
+const WORN_OUT: f32 = 11.0;
+/// How much faster time goes while he sleeps.
+pub const SLEEP_SPEED: usize = 12;
+/// The headlamp's battery, and the hours of sun the charger needs for one.*
+const LAMP_LASTS: f32 = 6.0 * HOUR;
+const CHARGE_TIME: f32 = 12.0 * HOUR;
+/// How much further off animals see him with the lamp on in the dark, and up a tree.
+const LAMP_SHOWS: f32 = 1.1;
+const ALOFT_SHOWS: f32 = 0.45;
+/// Climbing up or down.
+const CLIMB_SECS: f32 = 4.0;
+/// The scent he leaves: how long it lasts, how near a hunter must come to it, and how far it carries down the wind.
+const TRAIL_LASTS: f32 = 150.0;
+const TRAIL_NEAR: f32 = 90.0;
+const REEK_REACH: f32 = 420.0;
+/// Swimming this long washes it all off.*
+const WASH_SECS: f32 = 10.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Craft {
+    Fire,
+    Bow,
+    Arrow,
+    Bandage,
+    /// Not made, only set down.
+    Charger,
+}
+
+pub const CRAFTS: [Craft; 5] = [Craft::Fire, Craft::Bow, Craft::Arrow, Craft::Bandage, Craft::Charger];
+
+impl Craft {
+    /// Its name, and the twigs, stones and herbs it takes.
+    pub fn what(self) -> (&'static str, [u32; 3]) {
+        match self {
+            Craft::Fire => ("Fire", [3, 3, 0]),
+            Craft::Bow => ("Bow", [6, 0, 2]),
+            Craft::Arrow => ("Arrow", [1, 1, 0]),
+            Craft::Bandage => ("Bandage", [0, 0, 3]),
+            Craft::Charger => ("Set down the solar charger", [0, 0, 0]),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Find {
+    Twig,
+    Stone,
+    Herb,
+    Arrow,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Loot {
+    pub x: f32,
+    pub y: f32,
+    pub what: Find,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Fire {
+    pub x: f32,
+    pub y: f32,
+    /// Seconds it has left to burn (0: cold stones), and seconds of cooking and boiling still to do.
+    pub left: f32,
+    pub cook: f32,
+    draws_t: f32,
+}
+
+impl Fire {
+    pub fn lit(x: f32, y: f32) -> Fire {
+        Fire { x, y, left: FIRE_LASTS, cook: 0.0, draws_t: 2.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Cloud {
+    pub x: f32,
+    pub y: f32,
+    pub age: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Thrown {
+    Rock,
+    Smoke,
+    /// An arrow, and the animal in its way.
+    Arrow(Option<u32>, bool),
+}
+
+/// Something in the air: from, to, how long it has been going and how long it takes.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Flight {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub t: f32,
+    pub secs: f32,
+    pub what: Thrown,
+}
+
+/// Up a tree: which, how far (0-1), and whether he is on his way down.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Climb {
+    pub tree: usize,
+    pub t: f32,
+    pub down: bool,
+}
+
+/// Something that takes a while and stops if he moves.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Work {
+    Make(Craft),
+    Barricade(usize, usize),
+    Reinforce(usize, usize),
+    Dismantle(usize, usize),
+    Den(usize),
+    Butcher,
+    Eat,
+    Drink,
+    Fill,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Job {
+    pub work: Work,
+    pub left: f32,
+    pub total: f32,
+    noise_t: f32,
+}
+
+impl Job {
+    pub fn name(&self) -> &'static str {
+        match self.work {
+            Work::Make(Craft::Fire) => "Laying a fire",
+            Work::Make(Craft::Charger) => "Setting it down",
+            Work::Make(_) => "Making it",
+            Work::Barricade(..) => "Building a barricade",
+            Work::Reinforce(..) => "Reinforcing",
+            Work::Dismantle(..) => "Taking it down",
+            Work::Den(_) => "Taking the nest apart",
+            Work::Butcher => "Butchering",
+            Work::Eat => "Eating",
+            Work::Drink => "Drinking",
+            Work::Fill => "Filling the flask",
+        }
+    }
+}
+
+/// Where he worked out he was, from the stars: how sure of it (a radius), and the bearing to the shard from there.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Fix {
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    pub bearing: Option<f32>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Kit {
+    pub twigs: u32,
+    pub stones: u32,
+    pub herbs: u32,
+    pub arrows: u32,
+    pub bow: bool,
+    pub smoke: u32,
+    pub rations: u32,
+    pub raw: u32,
+    /// Drinks in the flask, and whether they need boiling.
+    pub flask: u32,
+    pub dirty: bool,
+    /// Food and water in him, in days (below 0 he goes without).
+    pub food: f32,
+    pub wet: f32,
+    pub ill: f32,
+    /// Hours of sleep he owes.
+    pub owed: f32,
+    pub asleep: bool,
+    /// Something happened that would wake anyone.
+    pub alarm: bool,
+    pub lamp_on: bool,
+    pub lamp: f32,
+    pub spare: u32,
+    pub flat: u32,
+    /// The lamp in the dark, as animals see it (0-1).
+    glare: f32,
+    pub charger: Option<(f32, f32)>,
+    pub charge: f32,
+    pub up: Option<Climb>,
+    pub job: Option<Job>,
+    pub glasses: bool,
+    pub loot: Vec<Loot>,
+    pub fires: Vec<Fire>,
+    pub clouds: Vec<Cloud>,
+    pub flights: Vec<Flight>,
+    pub doors: Vec<doors::Door>,
+    pub(super) batters: Vec<doors::Batter>,
+    /// His scent on the ground: where, and how old.
+    trail: Vec<(f32, f32, f32)>,
+    /// Seconds he goes on smelling of blood or cooking.
+    pub reek: f32,
+    smell_t: f32,
+    pub washed: f32,
+    pub fixes: Vec<Fix>,
+    blade_cd: f32,
+    /// Seconds since he last swung the machete.
+    pub swung: f32,
+    bow_cd: f32,
+}
+
+impl Kit {
+    fn new(loot: Vec<Loot>) -> Kit {
+        Kit {
+            twigs: 0,
+            stones: 0,
+            herbs: 0,
+            arrows: 0,
+            bow: false,
+            smoke: 2,
+            rations: 3,
+            raw: 0,
+            flask: FLASK,
+            dirty: false,
+            food: 1.0,
+            wet: 1.0,
+            ill: 0.0,
+            owed: 0.0,
+            asleep: false,
+            alarm: false,
+            lamp_on: false,
+            lamp: 1.0,
+            spare: 1,
+            flat: 0,
+            glare: 0.0,
+            charger: None,
+            charge: 0.0,
+            up: None,
+            job: None,
+            glasses: false,
+            loot,
+            fires: Vec::new(),
+            clouds: Vec::new(),
+            flights: Vec::new(),
+            doors: Vec::new(),
+            batters: Vec::new(),
+            trail: Vec::new(),
+            reek: 0.0,
+            smell_t: 0.0,
+            washed: 0.0,
+            fixes: Vec::new(),
+            blade_cd: 0.0,
+            swung: 100.0,
+            bow_cd: 0.0,
+        }
+    }
+
+    pub fn aloft(&self) -> bool {
+        self.up.map_or(false, |u| u.t >= 1.0)
+    }
+
+    pub fn by_fire(&self, x: f32, y: f32, r: f32) -> bool {
+        self.fires.iter().any(|f| f.left > 0.0 && dist(f.x, f.y, x, y) < r)
+    }
+
+    /// How hungry, thirsty and short of sleep he is, 0 to 1 each.
+    pub fn wants(&self) -> [f32; 3] {
+        [(-self.food).clamp(0.0, 1.0), (-self.wet * 1.3).clamp(0.0, 1.0), ((self.owed - OWES) / (WORN_OUT - OWES)).clamp(0.0, 1.0)]
+    }
+
+    /// What is left of his sprint, his walk, his sight, and how much more his hands shake.
+    pub fn wind(&self) -> f32 {
+        let [food, wet, _] = self.wants();
+        (1.0 - 0.3 * food - 0.4 * wet) * if self.ill > 0.0 { 0.6 } else { 1.0 }
+    }
+
+    pub fn legs(&self) -> f32 {
+        1.0 - 0.25 * self.wants()[2]
+    }
+
+    pub fn eyes(&self) -> f32 {
+        1.0 - 0.35 * self.wants()[2]
+    }
+
+    pub fn shake(&self) -> f32 {
+        let [food, wet, _] = self.wants();
+        1.0 + food + wet + if self.ill > 0.0 { 0.5 } else { 0.0 }
+    }
+
+    /// What the lamp and a treetop make of how far off he is seen. (Asleep he lies flat.)
+    pub(super) fn shows(&self) -> f32 {
+        (1.0 + LAMP_SHOWS * self.glare) * if self.aloft() { ALOFT_SHOWS } else { 1.0 } * if self.asleep { 0.3 } else { 1.0 }
+    }
+
+    fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {
+        match what {
+            Find::Twig => (&mut self.twigs, MOST_TWIGS, "twig", "pickup_twig"),
+            Find::Stone => (&mut self.stones, MOST_STONES, "stone", "pickup_stone"),
+            Find::Herb => (&mut self.herbs, MOST_HERBS, "river herb", "pickup_herb"),
+            Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
+        }
+    }
+
+    fn can_pay(&self, c: [u32; 3]) -> bool {
+        self.twigs >= c[0] && self.stones >= c[1] && self.herbs >= c[2]
+    }
+
+    /// Whether he could make this now, and if not, why.
+    pub fn can_make(&self, c: Craft, bandages: u32) -> Result<(), &'static str> {
+        match c {
+            Craft::Bow if self.bow => Err("You have a bow."),
+            Craft::Arrow if self.arrows >= MOST_ARROWS => Err("You can't carry more arrows."),
+            Craft::Bandage if bandages >= MOST_BANDAGES => Err("You can't carry more bandages."),
+            Craft::Charger if self.charger.is_some() => Err("The charger is already set down."),
+            _ if !self.can_pay(c.what().1) => Err("Not enough to make that."),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn start(&mut self, work: Work, secs: f32) {
+        self.job = Some(Job { work, left: secs, total: secs, noise_t: 0.0 });
+    }
+}
+
+/// What E would do for him here.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hand {
+    Pick(usize),
+    Cook(usize),
+    Feed(usize),
+    Relight(usize),
+    Swap,
+    TakeCharger,
+    Fill,
+    Climb(usize),
+}
+
+/// And F.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Undo {
+    Douse(usize),
+    Stones(usize),
+    Den(usize),
+}
+
+impl World {
+    /// Everything he lands with, and what lies about for him.
+    pub(super) fn pack_kit(&mut self) -> Kit {
+        let mut loot = Vec::with_capacity(TWIGS + STONES + HERBS);
+        let open = |w: &World, x: f32, y: f32| w.terrain.is_land(x, y) && w.terrain.depth_at(x, y) < 0.05 && !w.indoors(x, y) && !w.rock_grid.any(x, y, 60.0, |i| dist(x, y, w.rocks[i].x, w.rocks[i].y) < w.rocks[i].r + 5.0);
+        // twigs under trees, stones round boulders and along the hills, herbs by the rivers
+        for (what, n, base) in [(Find::Twig, TWIGS, self.trees.len()), (Find::Stone, STONES, self.rocks.len())] {
+            for _ in 0..if base == 0 { 0 } else { n * 2 } {
+                if loot.iter().filter(|l: &&Loot| l.what == what).count() >= n {
+                    break;
+                }
+                let k = self.rng.below(base);
+                let (x, y, r) = if what == Find::Twig { (self.trees[k].x, self.trees[k].y, self.trees[k].r) } else { (self.rocks[k].x, self.rocks[k].y, self.rocks[k].r + 6.0) };
+                let (a, d) = (self.rng.range(0.0, std::f32::consts::TAU), r + self.rng.range(0.0, 45.0));
+                let (x, y) = (x + a.cos() * d, y + a.sin() * d);
+                if open(self, x, y) {
+                    loot.push(Loot { x, y, what });
+                }
+            }
+        }
+        let banks = self.terrain.water_points.len();
+        for _ in 0..if banks == 0 { 0 } else { HERBS * 8 } {
+            if loot.iter().filter(|l| l.what == Find::Herb).count() >= HERBS {
+                break;
+            }
+            let p = self.terrain.water_points[self.rng.below(banks)];
+            let (a, d) = (self.rng.range(0.0, std::f32::consts::TAU), self.rng.range(5.0, 60.0));
+            let (x, y) = (p.x + a.cos() * d, p.y + a.sin() * d);
+            if p.permanent && open(self, x, y) {
+                loot.push(Loot { x, y, what: Find::Herb });
+            }
+        }
+        Kit::new(loot)
+    }
+
+    /// Whether smoke hangs between two places.
+    pub fn smoke_between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+        self.spy.as_ref().map_or(false, |s| {
+            s.kit.clouds.iter().any(|q| {
+                let (dx, dy) = (bx - ax, by - ay);
+                let t = (((q.x - ax) * dx + (q.y - ay) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+                dist(ax + dx * t, ay + dy * t, q.x, q.y) < SMOKE_R * 0.9
+            })
+        })
+    }
+
+    /// Whether smoke hides `o` from `c`. It doesn't hide the spy's smell from a nose downwind of him.
+    pub(in crate::sim) fn smoke_hides(&self, c: &Creature, o: &Creature) -> bool {
+        if !self.smoke_between(c.x, c.y, o.x, o.y) {
+            return false;
+        }
+        let d = dist(c.x, c.y, o.x, o.y).max(1.0);
+        let (wx, wy) = self.wind_now;
+        let downwind = ((c.x - o.x) * wx + (c.y - o.y) * wy) / d;
+        !(self.is_spy(o.id) && downwind > 0.4 && d < SCENT_THROUGH_SMOKE)
+    }
+
+    /// Asleep, or up a tree: what is left of what he was asked to do.
+    pub(super) fn held_still(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) -> Orders {
+        let stir = o.go != (0.0, 0.0) || o.dodge || o.interact || o.bag;
+        if s.kit.asleep {
+            let hunted = self.creatures.iter().any(|q| q.alive && dist(q.x, q.y, c.x, c.y) < 260.0 && (q.target_id == Some(s.id) || q.irate_at == Some(s.id)) && q.speed_now > 3.0 && !self.wall_between(q.x, q.y, c.x, c.y));
+            let why = if s.hurt < 0.2 || hunted || s.kit.alarm { Some("Something woke you!") } else if s.kit.owed <= 0.0 { Some("You wake rested.") } else if stir || o.fire { Some("Awake.") } else { None };
+            if let Some(why) = why {
+                s.kit.asleep = false;
+                s.kit.alarm = false;
+                s.cue("sleep_wake", 0.6);
+                s.note(why);
+            }
+            (c.vx, c.vy) = (0.0, 0.0);
+            return Orders::default();
+        }
+        let u = s.kit.up.as_mut().unwrap();
+        if !u.down && u.t >= 1.0 && stir {
+            u.down = true;
+            s.cue("spy_climb", 0.5);
+        }
+        let u = s.kit.up.as_mut().unwrap();
+        let was = u.t;
+        u.t = (u.t + if u.down { -dt } else { dt } / CLIMB_SECS).clamp(0.0, 1.0);
+        if (was * 4.0) as i32 != (u.t * 4.0) as i32 {
+            s.cues.push(Cue { name: "spy_climb", volume: 0.4, at: None });
+        }
+        if u.down && u.t <= 0.0 {
+            s.kit.up = None;
+        }
+        (c.vx, c.vy) = (0.0, 0.0);
+        let still = Orders { look: o.look, ..Default::default() };
+        if !s.kit.aloft() {
+            return still;
+        }
+        Orders { aim: o.aim, fire: o.fire, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, rock: o.rock, smoke: o.smoke, ..still }
+    }
+
+    /// A step of everything in his pack.
+    pub(super) fn spy_kit(&mut self, s: &mut Spy, c: &mut Creature, o: &mut Orders, dt: f32) {
+        self.wear(s, c, o, dt);
+        self.burn(s, c, dt);
+        self.fly(s, c, dt);
+        self.smell(s, c, dt);
+        self.work(s, c, o, dt);
+        self.arms(s, c, o, dt);
+        if s.kit.job.is_some() || s.kit.asleep || s.bandage_t > 0.0 || s.search_t > 0.0 {
+            return;
+        }
+        if o.eat {
+            if s.kit.rations == 0 {
+                s.note(if s.kit.raw > 0 { "Only raw meat. Cook it at a fire." } else { "Nothing to eat." });
+            } else if s.kit.food > 0.75 {
+                s.note("Not hungry yet.");
+            } else {
+                s.kit.start(Work::Eat, 3.0);
+                s.cue("spy_eat", 0.6);
+            }
+        } else if o.drink {
+            if s.kit.flask == 0 {
+                s.note("The flask is empty.");
+            } else if s.kit.wet > 0.9 {
+                s.note("Not thirsty yet.");
+            } else {
+                s.kit.start(Work::Drink, 1.5);
+                s.cue("spy_drink", 0.6);
+            }
+        } else if let Some(k) = o.craft {
+            self.make(s, c, k);
+        } else if o.bag {
+            let hunter = self.creatures.iter().any(|q| q.alive && dist(q.x, q.y, c.x, c.y) < 300.0 && (q.target_id == Some(s.id) || q.irate_at == Some(s.id)) && self.spy_wary_of(s, q));
+            if s.swimming || c.depth > 0.05 {
+                s.note("Not in the water.");
+            } else if hunter {
+                s.note("Not with that about.");
+            } else if s.kit.owed < 0.5 {
+                s.note("Not tired yet.");
+            } else {
+                s.kit.asleep = true;
+                s.kit.alarm = false;
+                s.cue("sleep_start", 0.6);
+                s.note("Asleep. Any key to move wakes you.");
+            }
+        } else if o.interact {
+            if let Some(h) = self.at_hand(s, c.x, c.y) {
+                self.lend_hand(s, c, h);
+            }
+        } else if o.take_apart {
+            match self.to_undo(s, c.x, c.y) {
+                Some(Undo::Douse(i)) => {
+                    s.kit.fires[i].left = 0.0;
+                    s.kit.fires[i].cook = 0.0;
+                    s.cue("fire_out", 0.7);
+                }
+                Some(Undo::Stones(i)) => {
+                    s.kit.fires.remove(i);
+                    s.kit.stones = (s.kit.stones + 3).min(MOST_STONES);
+                    s.cue("pickup_stone", 0.6);
+                }
+                Some(Undo::Den(i)) => {
+                    s.kit.start(Work::Den(i), 5.0);
+                    s.cue("nest_dismantle", 0.7);
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Whether he would have noticed `q` (for going to sleep).
+    fn spy_wary_of(&self, s: &Spy, q: &Creature) -> bool {
+        !self.wall_between(s.x, s.y, q.x, q.y)
+    }
+
+    /// The hours passing: hunger, thirst, tiredness, batteries.
+    fn wear(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
+        let night = sleep::night_depth(self.time_of_day());
+        let inside = self.indoors(c.x, c.y);
+        let k = &mut s.kit;
+        let day = dt / DAY_SECONDS;
+        let hours = dt / HOUR;
+        let was = (k.food, k.wet, k.owed);
+        k.food -= day * if k.asleep { 0.6 } else { 1.0 };
+        k.wet -= day * if k.asleep { 0.6 } else { 1.0 };
+        k.ill = (k.ill - dt).max(0.0);
+        k.owed = if k.asleep { (k.owed - hours).max(0.0) } else { k.owed + hours * SLEEP_NEED / (24.0 - SLEEP_NEED) };
+        k.alarm &= k.asleep;
+        k.blade_cd -= dt;
+        k.bow_cd -= dt;
+        k.swung += dt;
+        k.reek = (k.reek - dt).max(0.0);
+        let mut notes = Vec::new();
+        if k.food <= 0.0 && was.0 > 0.0 {
+            notes.push("You are hungry.");
+        }
+        if k.wet <= 0.0 && was.1 > 0.0 {
+            notes.push("You are thirsty.");
+        }
+        if k.owed >= OWES && was.2 < OWES {
+            notes.push("You need sleep.");
+        }
+        if k.food < STARVES_AT || k.wet < PARCHED_AT {
+            c.health -= WASTES * dt;
+        }
+        if k.asleep {
+            c.health = (c.health + 4.0 * hours).min(HEALTH);
+        }
+        // the lamp
+        if o.lamp {
+            if k.lamp_on {
+                k.lamp_on = false;
+                s.cues.push(Cue { name: "headlamp_off", volume: 0.5, at: None });
+            } else if k.lamp > 0.0 {
+                k.lamp_on = true;
+                s.cues.push(Cue { name: "headlamp_on", volume: 0.5, at: None });
+            } else if k.spare > 0 {
+                (k.spare, k.flat, k.lamp, k.lamp_on) = (k.spare - 1, k.flat + 1, 1.0, true);
+                s.cues.push(Cue { name: "battery_swap", volume: 0.6, at: None });
+                notes.push("Fresh battery in the headlamp.");
+            } else {
+                notes.push("No battery. The solar charger fills one in half a day of sun.");
+                s.cues.push(Cue { name: "ui_error", volume: 0.3, at: None });
+            }
+        }
+        if k.asleep {
+            k.lamp_on = false;
+        }
+        if k.lamp_on {
+            let was = k.lamp;
+            k.lamp = (k.lamp - dt / LAMP_LASTS).max(0.0);
+            if (was > 0.15 && k.lamp <= 0.15) || k.lamp <= 0.0 {
+                s.cues.push(Cue { name: "battery_low", volume: 0.5, at: None });
+                notes.push(if k.lamp <= 0.0 { "The headlamp is dead." } else { "The headlamp is running low." });
+            }
+            k.lamp_on = k.lamp > 0.0;
+        }
+        k.glare = if k.lamp_on { if inside { night.max(0.4) } else { night } } else { 0.0 };
+        // the charger drinks sunlight, and keeps it
+        if let Some((x, y)) = k.charger {
+            let was = k.charge;
+            if !self.nav.as_ref().map_or(false, |n| n.room_at(x, y).is_some()) {
+                k.charge = (k.charge + dt / CHARGE_TIME * (1.0 - night) * if self.weather == Weather::Monsoon { 0.5 } else { 1.0 }).min(1.0);
+            }
+            if was < 1.0 && k.charge >= 1.0 {
+                s.cues.push(Cue { name: "charger_done", volume: 0.8, at: Some((x, y, 500.0)) });
+            }
+        }
+        // a good swim takes the scent off
+        k.washed = if s.swimming { k.washed + dt } else { 0.0 };
+        if k.washed >= WASH_SECS && k.washed - dt < WASH_SECS {
+            k.trail.clear();
+            k.reek = 0.0;
+            self.blood.retain(|b| dist(b.x, b.y, c.x, c.y) > 900.0);
+            notes.push("The water has washed your scent away.");
+        }
+        k.glasses = o.aim && s.tool == Tool::Binoculars && !s.swimming && !s.sprinting && k.job.is_none();
+        for n in notes {
+            s.note(n);
+        }
+    }
+
+    fn burn(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+        let night = sleep::night_depth(self.time_of_day());
+        for i in 0..s.kit.fires.len() {
+            let mut f = s.kit.fires[i];
+            if f.left <= 0.0 {
+                continue;
+            }
+            let rained = self.weather == Weather::Monsoon && !self.indoors(f.x, f.y);
+            f.left -= dt * if rained { 25.0 } else { 1.0 };
+            if f.left <= 0.0 {
+                (f.left, f.cook) = (0.0, 0.0);
+                s.cue_at("fire_out", 0.7, f.x, f.y, 500.0);
+                s.note(if rained { "The rain has put your fire out." } else { "Your fire has burnt out." });
+            }
+            // cooking waits if he walks off
+            if f.cook > 0.0 && dist(c.x, c.y, f.x, f.y) < FIRE_NEAR {
+                f.cook -= dt;
+                s.kit.reek = s.kit.reek.max(40.0);
+                if f.cook <= 0.0 {
+                    f.cook = 0.0;
+                    let (meat, water) = (s.kit.raw, s.kit.dirty && s.kit.flask > 0);
+                    s.kit.rations = (s.kit.rations + meat).min(MOST_FOOD);
+                    s.kit.raw = 0;
+                    s.kit.dirty = false;
+                    s.cue("craft_item", 0.6);
+                    s.note(match (meat > 0, water) {
+                        (true, true) => "The meat is cooked and the water boiled.",
+                        (true, false) => "The meat is cooked.",
+                        _ => "The water is safe to drink.",
+                    });
+                }
+            }
+            f.draws_t -= dt;
+            if f.draws_t <= 0.0 {
+                f.draws_t = 4.0;
+                let reach = (FIRE_DRAWS[0] + (FIRE_DRAWS[1] - FIRE_DRAWS[0]) * night) * if self.indoors(f.x, f.y) { 0.5 } else { 1.0 };
+                self.hunters_check(f.x, f.y, reach, 0.25, 70.0, true);
+            }
+            s.kit.fires[i] = f;
+        }
+    }
+
+    fn fly(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+        for q in &mut s.kit.clouds {
+            q.age += dt;
+        }
+        s.kit.clouds.retain(|q| q.age < SMOKE_SECS);
+        let mut landed = Vec::new();
+        for f in &mut s.kit.flights {
+            f.t += dt;
+            if f.t >= f.secs {
+                landed.push(*f);
+            }
+        }
+        s.kit.flights.retain(|f| f.t < f.secs);
+        for f in landed {
+            let (x, y) = f.to;
+            match f.what {
+                Thrown::Rock => {
+                    s.cue_at("rock_land", 0.9, x, y, 900.0);
+                    self.knock(s.id, x, y, ROCK_STARTLES, ROCK_HEARD);
+                }
+                Thrown::Arrow(at, wall) => {
+                    let mark = at.and_then(|id| self.index.get(&id).copied()).filter(|&j| self.creatures[j].alive && dist(self.creatures[j].x, self.creatures[j].y, x, y) < self.creatures[j].radius() + 30.0);
+                    if let Some(j) = mark {
+                        let q = self.creatures[j];
+                        s.cue_at("arrow_hit", 0.8, x, y, 900.0);
+                        let dmg = ARROW_HURTS * if q.def().base_radius <= SMALL_GAME { 1.0 } else { ARROW_STINGS };
+                        self.shoot(s, c, j, dmg, (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0), false, Hit::Arrow);
+                    } else {
+                        s.cue_at(if wall { "arrow_land_wall" } else { "arrow_land_ground" }, 0.8, x, y, 700.0);
+                        self.knock(s.id, x, y, ARROW_STARTLES, ARROW_HEARD);
+                    }
+                    if self.rng.chance(ARROW_KEPT) && self.terrain.is_land(x, y) {
+                        s.kit.loot.push(Loot { x, y, what: Find::Arrow });
+                    }
+                }
+                Thrown::Smoke => {
+                    s.cue_at("smoke_burst", 1.0, x, y, 1500.0);
+                    s.kit.clouds.push(Cloud { x, y, age: 0.0 });
+                    let mut near = Vec::new();
+                    self.creature_grid.query(x, y, SMOKE_R + 60.0, &mut near);
+                    let mut big = None;
+                    for &j in &near {
+                        let q = self.creatures[j as usize];
+                        if q.alive && q.id != s.id && dist(q.x, q.y, x, y) - q.radius() < SMOKE_R && !self.wall_between(x, y, q.x, q.y) {
+                            s.dazed.push((q.id, SMOKE_STUNS));
+                            s.strikes.retain(|k| k.0 != q.id);
+                            big = Some(big.unwrap_or(false) || q.radius() > 14.0);
+                        }
+                    }
+                    if let Some(b) = big {
+                        s.cue_at(if b { "stunned_large" } else { "stunned_small" }, 0.8, x, y, 900.0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Something lands with a clatter at (x, y): small plant-eaters by it bolt, and hunters come to look, even one that was
+    /// after him but has lost sight of him.
+    fn knock(&mut self, me: u32, x: f32, y: f32, startles: f32, heard: f32) {
+        let man = self.index.get(&me).map(|&i| self.creatures[i]);
+        let mut near = Vec::new();
+        self.creature_grid.query(x, y, heard, &mut near);
+        for &j in &near {
+            let mut q = self.creatures[j as usize];
+            let d = dist(q.x, q.y, x, y);
+            if !q.alive || q.id == me || matches!(q.state, State::Vendetta | State::Duelling) {
+                continue;
+            }
+            if !q.is_carn() && q.def().base_radius <= SCARED_PREY && d < startles * self.muffled(x, y, q.x, q.y).max(0.4) {
+                self.startled(&mut q);
+                (q.fx, q.fy) = (x, y);
+                q.flee_t = 3.0;
+                q.state = State::Fleeing;
+                (q.tx, q.ty) = self.flee_point(&q);
+                self.creatures[j as usize] = q;
+            } else if q.is_carn() && q.target_id == Some(me) && d < heard && man.map_or(false, |m| !self.can_see(&q, &m, q.vision())) {
+                q.target_id = None;
+                q.committed_to = None;
+                q.search_t = 0.0;
+                (q.heed, q.heed_id, q.heed_at, q.heed_t) = (Heed::Meal, 0, (x, y), 12.0);
+                self.creatures[j as usize] = q;
+            }
+        }
+        self.hunters_check(x, y, heard, 0.9, 90.0, false);
+    }
+
+    /// Blood, raw meat and cooking leave a trail, and carry down the wind to hungry hunters.
+    fn smell(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+        let k = &mut s.kit;
+        for t in &mut k.trail {
+            t.2 += dt;
+        }
+        k.trail.retain(|t| t.2 < TRAIL_LASTS);
+        let strong = if s.bleeding > 0.0 || k.reek > 0.0 { 1.0 } else if k.raw > 0 { 0.7 } else { 0.0 };
+        if strong > 0.0 && !s.swimming && k.trail.last().map_or(true, |t| dist(t.0, t.1, c.x, c.y) > 25.0) {
+            k.trail.push((c.x, c.y, 0.0));
+        }
+        k.smell_t -= dt;
+        if k.smell_t > 0.0 || (strong <= 0.0 && k.trail.is_empty()) {
+            return;
+        }
+        k.smell_t = 2.0;
+        let (wx, wy) = self.wind_now;
+        for j in 0..self.creatures.len() {
+            let q = self.creatures[j];
+            let open = q.alive && q.is_carn() && q.sp != DSUC && q.hunger < 75.0 && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && !matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting);
+            if !open || (q.x - c.x).abs() > 3000.0 || (q.y - c.y).abs() > 3000.0 {
+                continue;
+            }
+            let d = dist(q.x, q.y, c.x, c.y).max(1.0);
+            let downwind = ((q.x - c.x) * wx + (q.y - c.y) * wy) / d;
+            let on_wind = strong > 0.0 && d < REEK_REACH * strong * (1.0 + 0.7 * downwind) * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(c.x, c.y, q.x, q.y);
+            let to = if on_wind {
+                Some((c.x, c.y))
+            } else {
+                // (a trail it has crossed: on along it, towards the fresher end)
+                let t = &s.kit.trail;
+                t.iter().rposition(|p| dist(p.0, p.1, q.x, q.y) < TRAIL_NEAR).map(|i| { let p = t[(i + 8).min(t.len() - 1)]; (p.0, p.1) })
+            };
+            if let Some(at) = to.filter(|_| self.rng.chance(0.5)) {
+                if q.heed == Heed::None && d < 700.0 {
+                    s.cues.push(Cue { name: "sniff", volume: 0.7, at: Some((q.x, q.y, 400.0)) });
+                }
+                let q = &mut self.creatures[j];
+                (q.heed, q.heed_id, q.heed_at, q.heed_t) = (Heed::Meal, 0, at, 12.0);
+                q.hunt_rest = 0.0;
+            }
+        }
+    }
+
+    /// Whatever his hands are busy with.
+    fn work(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
+        let Some(mut j) = s.kit.job else { return };
+        let on_the_move = matches!(j.work, Work::Eat | Work::Drink);
+        if (s.moving && !on_the_move) || o.dodge || o.fire || s.hurt < 0.1 {
+            s.kit.job = None;
+            return;
+        }
+        j.left -= dt;
+        j.noise_t -= dt;
+        if j.noise_t <= 0.0 {
+            j.noise_t = 1.5;
+            let loud = match j.work {
+                Work::Barricade(..) | Work::Reinforce(..) => 300.0,
+                Work::Dismantle(..) | Work::Den(_) => 220.0,
+                Work::Butcher => 120.0,
+                _ => 0.0,
+            };
+            if loud > 0.0 {
+                self.hunters_hear(c.x, c.y, loud);
+            }
+        }
+        if j.left > 0.0 {
+            s.kit.job = Some(j);
+            return;
+        }
+        s.kit.job = None;
+        match j.work {
+            Work::Eat => {
+                s.kit.rations -= 1;
+                s.kit.food = (s.kit.food.max(-0.5) + 1.0).min(1.25);
+            }
+            Work::Drink => {
+                s.kit.flask -= 1;
+                s.kit.wet = (s.kit.wet.max(-0.5) + DRINK_GIVES).min(1.25);
+                if s.kit.dirty && self.rng.chance(DIRTY_ILL) {
+                    s.kit.ill = ILL_SECS;
+                    s.note("That water has made you ill. Boil it at a fire first.");
+                }
+                s.kit.dirty &= s.kit.flask > 0;
+            }
+            Work::Fill => {
+                s.kit.flask = FLASK;
+                s.kit.dirty = true;
+                s.cue("flask_fill", 0.6);
+                s.note("Flask full. Boil it at a fire before you drink.");
+            }
+            Work::Butcher => {
+                if let Some(k) = self.meat_at(c.x, c.y) {
+                    self.carcasses[k].meat -= 12.0;
+                    s.kit.raw += 1;
+                    s.kit.reek = s.kit.reek.max(60.0);
+                    s.cue("machete_butcher", 0.7);
+                    s.note("Raw meat. Cook it at a fire; hunters can smell it.");
+                }
+            }
+            Work::Den(k) => {
+                if let Some(d) = self.colonies.get_mut(k) {
+                    // (the list is known by number, so the den stays in it, empty and out of the way)
+                    (d.count, d.cap, d.x, d.y) = (0.0, 0.0, -9.0e5, -9.0e5);
+                    s.kit.twigs = (s.kit.twigs + 3).min(MOST_TWIGS);
+                    s.cue("nest_dismantle", 0.7);
+                    s.note("The nest is gone: 3 twigs from it.");
+                }
+            }
+            Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) => self.door_done(s, c, j.work, b, k),
+            Work::Make(k) => self.made(s, c, k),
+        }
+    }
+
+    fn make(&mut self, s: &mut Spy, c: &Creature, k: Craft) {
+        if let Err(why) = s.kit.can_make(k, s.bandages) {
+            s.note(why);
+            s.cue("ui_error", 0.3);
+            return;
+        }
+        if matches!(k, Craft::Fire | Craft::Charger) {
+            let (x, y) = Self::before_him(s, c);
+            if !self.terrain.is_land(x, y) || self.terrain.depth_at(x, y) > 0.02 || self.wall_between(c.x, c.y, x, y) {
+                s.note("Not there.");
+                return;
+            }
+            if k == Craft::Fire && self.weather == Weather::Monsoon && !self.indoors(x, y) {
+                s.note("Too wet out here for a fire.");
+                return;
+            }
+        }
+        s.kit.start(Work::Make(k), if k == Craft::Bow { 4.0 } else { 2.0 });
+        s.cue("craft_item", 0.6);
+    }
+
+    fn before_him(s: &Spy, c: &Creature) -> (f32, f32) {
+        (c.x + s.aim.cos() * 22.0, c.y + s.aim.sin() * 22.0)
+    }
+
+    fn made(&mut self, s: &mut Spy, c: &Creature, k: Craft) {
+        let cost = k.what().1;
+        if s.kit.can_make(k, s.bandages).is_err() {
+            return;
+        }
+        s.kit.twigs -= cost[0];
+        s.kit.stones -= cost[1];
+        s.kit.herbs -= cost[2];
+        let (x, y) = Self::before_him(s, c);
+        match k {
+            Craft::Fire => {
+                s.kit.fires.push(Fire::lit(x, y));
+                s.cue("fire_light", 0.8);
+            }
+            Craft::Bow => {
+                s.kit.bow = true;
+                s.note("A bow. It is silent, and good only for small game.");
+            }
+            Craft::Arrow => s.kit.arrows += 1,
+            Craft::Bandage => s.bandages += 1,
+            Craft::Charger => {
+                s.kit.charger = Some((x, y));
+                s.cue("charger_place", 0.7);
+                s.note("The charger needs 12 hours of sun.");
+            }
+        }
+    }
+
+    /// Bow, machete, and what he throws.
+    fn arms(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
+        let _ = dt;
+        if s.kit.asleep || s.swimming || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 {
+            return;
+        }
+        if s.tool == Tool::Bow && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
+            if s.kit.arrows == 0 {
+                s.note("No arrows. One takes a twig and a stone.");
+                s.cue("ui_error", 0.3);
+                s.kit.bow_cd = 0.4;
+            } else {
+                s.kit.arrows -= 1;
+                s.kit.bow_cd = BOW_GAP;
+                let far = o.look.map_or(BOW_RANGE, |l| dist(l.0, l.1, c.x, c.y)).clamp(30.0, BOW_RANGE);
+                let shaky = if s.stance == Stance::Standing { 1.0 } else { 0.6 } * if c.speed_now > 4.0 { 2.0 } else { 1.0 };
+                let a = s.aim + normal(&mut self.rng, 0.0, 0.02 * shaky * s.kit.shake());
+                let (end, wall, hit) = self.ray(c, a, far);
+                let to = (c.x + a.cos() * end, c.y + a.sin() * end);
+                s.kit.flights.push(Flight { from: (c.x, c.y), to, t: 0.0, secs: end / 620.0, what: Thrown::Arrow(hit.map(|j| self.creatures[j].id), wall) });
+                s.cue("bow_fire", 0.6);
+            }
+        }
+        if (o.rock || o.smoke) && s.kit.job.is_none() {
+            let left = if o.smoke { s.kit.smoke } else { s.kit.stones };
+            if left == 0 {
+                s.note(if o.smoke { "No smoke bombs left." } else { "No stones to throw." });
+                s.cue("ui_error", 0.3);
+            } else {
+                let far = o.look.map_or(THROW, |l| dist(l.0, l.1, c.x, c.y)).clamp(20.0, THROW);
+                let a = s.aim + normal(&mut self.rng, 0.0, 0.03 * s.kit.shake());
+                let (end, _, _) = self.ray(c, a, far);
+                let to = (c.x + a.cos() * end, c.y + a.sin() * end);
+                let what = if o.smoke { Thrown::Smoke } else { Thrown::Rock };
+                if o.smoke { s.kit.smoke -= 1 } else { s.kit.stones -= 1 }
+                s.kit.flights.push(Flight { from: (c.x, c.y), to, t: 0.0, secs: 0.25 + end / 450.0, what });
+                s.cue(if o.smoke { "smoke_throw" } else { "rock_throw" }, 0.6);
+            }
+        }
+        if o.machete && s.kit.blade_cd <= 0.0 && s.kit.job.is_none() {
+            s.kit.blade_cd = BLADE_GAP;
+            s.kit.swung = 0.0;
+            s.search_t = 0.0;
+            let mut near = Vec::new();
+            self.creature_grid.query(c.x, c.y, BLADE_REACH + 60.0, &mut near);
+            let hit = near.iter().map(|&j| j as usize).filter(|&j| {
+                let q = &self.creatures[j];
+                let d = dist(q.x, q.y, c.x, c.y) - q.radius();
+                q.alive && q.id != s.id && d < BLADE_REACH && (d < 4.0 || turn_between((q.y - c.y).atan2(q.x - c.x), s.aim).abs() < 1.1) && !self.wall_between(c.x, c.y, q.x, q.y)
+            }).min_by(|&a, &b| dist(self.creatures[a].x, self.creatures[a].y, c.x, c.y).total_cmp(&dist(self.creatures[b].x, self.creatures[b].y, c.x, c.y)));
+            if let Some(j) = hit {
+                s.cue("machete_hit", 0.8);
+                let a = s.aim;
+                self.shoot(s, c, j, BLADE_HURTS, a, false, Hit::Blade);
+                s.kit.reek = s.kit.reek.max(30.0);
+            } else if self.meat_at(c.x, c.y).is_some() && !s.moving {
+                if s.kit.raw + s.kit.rations >= MOST_FOOD {
+                    s.note("You can't carry more food.");
+                } else {
+                    s.kit.start(Work::Butcher, 3.0);
+                    s.cue("machete_butcher", 0.7);
+                }
+            } else {
+                s.cue("machete_swing", 0.6);
+            }
+        }
+    }
+
+    /// A carcass with meat on it within reach.
+    fn meat_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.carcasses.iter().position(|q| q.meat >= 12.0 && dist(q.x, q.y, x, y) < REACH + SPECIES[q.sp].base_radius * q.scale.max(0.5))
+    }
+
+    fn at_hand(&self, s: &Spy, x: f32, y: f32) -> Option<Hand> {
+        let k = &s.kit;
+        let near = |a: f32, b: f32, r: f32| dist(a, b, x, y) < r && !self.wall_between(a, b, x, y);
+        if let Some(i) = (0..k.loot.len()).filter(|&i| near(k.loot[i].x, k.loot[i].y, REACH)).min_by(|&a, &b| dist(k.loot[a].x, k.loot[a].y, x, y).total_cmp(&dist(k.loot[b].x, k.loot[b].y, x, y))) {
+            let full = match k.loot[i].what {
+                Find::Twig => k.twigs >= MOST_TWIGS,
+                Find::Stone => k.stones >= MOST_STONES,
+                Find::Herb => k.herbs >= MOST_HERBS,
+                Find::Arrow => k.arrows >= MOST_ARROWS,
+            };
+            if !full {
+                return Some(Hand::Pick(i));
+            }
+        }
+        if let Some(i) = k.fires.iter().position(|f| near(f.x, f.y, FIRE_NEAR)) {
+            let f = &k.fires[i];
+            if f.left <= 0.0 {
+                return (k.twigs >= 3).then_some(Hand::Relight(i));
+            }
+            if f.cook <= 0.0 && (k.raw > 0 || (k.dirty && k.flask > 0)) {
+                return Some(Hand::Cook(i));
+            }
+            if f.left < FIRE_LASTS - TWIG_ADDS * 0.5 && k.twigs > 0 {
+                return Some(Hand::Feed(i));
+            }
+        }
+        if k.charger.map_or(false, |p| near(p.0, p.1, REACH)) {
+            return Some(if k.charge >= 1.0 && (k.flat > 0 || k.lamp < 0.5) { Hand::Swap } else { Hand::TakeCharger });
+        }
+        let water = |r: f32| (0..8).any(|a| { let a = a as f32 * std::f32::consts::FRAC_PI_4; self.drinkable_at(x + a.cos() * r, y + a.sin() * r) });
+        if k.flask < FLASK && (self.drinkable_at(x, y) || water(24.0)) {
+            return Some(Hand::Fill);
+        }
+        let mut tree = None;
+        self.tree_grid.any(x, y, 90.0, |i| {
+            let t = &self.trees[i];
+            let hit = dist(t.x, t.y, x, y) < t.r * 0.4 + REACH * 0.6 && !self.wall_between(t.x, t.y, x, y);
+            if hit {
+                tree = Some(i);
+            }
+            hit
+        });
+        tree.filter(|_| !s.swimming).map(Hand::Climb)
+    }
+
+    fn lend_hand(&mut self, s: &mut Spy, c: &mut Creature, h: Hand) {
+        match h {
+            Hand::Pick(i) => {
+                // (everything of the kind within reach)
+                let what = s.kit.loot[i].what;
+                let mut n = 0;
+                let mut j = 0;
+                while j < s.kit.loot.len() {
+                    let l = s.kit.loot[j];
+                    let (have, most, _, _) = s.kit.store(what);
+                    if l.what == what && *have < most && dist(l.x, l.y, c.x, c.y) < REACH {
+                        *have += 1;
+                        n += 1;
+                        s.kit.loot.swap_remove(j);
+                    } else {
+                        j += 1;
+                    }
+                }
+                let (have, most, name, cue) = s.kit.store(what);
+                let line = format!("{n} {name}{} ({} of {most})", if n == 1 { "" } else { "s" }, *have);
+                s.cue(cue, 0.6);
+                s.note(line);
+            }
+            Hand::Cook(i) => {
+                s.kit.fires[i].cook = COOK_SECS;
+                s.note("Stay by the fire while it cooks.");
+            }
+            Hand::Feed(i) => {
+                s.kit.twigs -= 1;
+                s.kit.fires[i].left = (s.kit.fires[i].left + TWIG_ADDS).min(FIRE_LASTS);
+                s.cue("fire_light", 0.4);
+            }
+            Hand::Relight(i) => {
+                let f = s.kit.fires[i];
+                if self.weather == Weather::Monsoon && !self.indoors(f.x, f.y) {
+                    s.note("Too wet out here for a fire.");
+                    return;
+                }
+                s.kit.twigs -= 3;
+                s.kit.fires[i].left = FIRE_LASTS;
+                s.cue("fire_light", 0.8);
+            }
+            Hand::Swap => {
+                if s.kit.lamp < 0.5 {
+                    s.kit.lamp = 1.0;
+                    s.note("Headlamp charged.");
+                } else {
+                    s.kit.flat -= 1;
+                    s.kit.spare = (s.kit.spare + 1).min(MOST_BATTERIES);
+                    s.note("One spare battery charged.");
+                }
+                s.kit.charge = 0.0;
+                s.cue("battery_swap", 0.6);
+            }
+            Hand::TakeCharger => {
+                s.kit.charger = None;
+                s.cue("charger_place", 0.5);
+                s.note("Charger packed.");
+            }
+            Hand::Fill => s.kit.start(Work::Fill, 2.0),
+            Hand::Climb(i) => {
+                (c.x, c.y) = (self.trees[i].x, self.trees[i].y);
+                s.kit.up = Some(Climb { tree: i, t: 0.0, down: false });
+                s.stance = Stance::Standing;
+                s.cue("grapple_throw", 0.7);
+            }
+        }
+    }
+
+    fn to_undo(&self, s: &Spy, x: f32, y: f32) -> Option<Undo> {
+        if let Some(i) = s.kit.fires.iter().position(|f| dist(f.x, f.y, x, y) < FIRE_NEAR && !self.wall_between(f.x, f.y, x, y)) {
+            return Some(if s.kit.fires[i].left > 0.0 { Undo::Douse(i) } else { Undo::Stones(i) });
+        }
+        self.colonies.iter().position(|k| dist(k.x, k.y, x, y) < 48.0 && !self.wall_between(k.x, k.y, x, y)).map(Undo::Den)
+    }
+
+    /// What E and F would do here, for the screen.
+    pub(super) fn kit_prompt(&self, s: &Spy) -> Option<String> {
+        if s.kit.asleep || s.kit.job.is_some() {
+            return None;
+        }
+        if s.kit.up.is_some() {
+            return s.kit.aloft().then(|| "[E] Climb down".into());
+        }
+        let e = self.at_hand(s, s.x, s.y).map(|h| match h {
+            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "twigs", Find::Stone => "stones", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
+            Hand::Cook(_) => match (s.kit.raw > 0, s.kit.dirty && s.kit.flask > 0) {
+                (true, true) => "[E] Cook the meat and boil the water".into(),
+                (true, false) => "[E] Cook the meat".into(),
+                _ => "[E] Boil the water".into(),
+            },
+            Hand::Feed(_) => "[E] Add a twig".into(),
+            Hand::Relight(_) => "[E] Relight it (3 twigs)".into(),
+            Hand::Swap => "[E] Take the charged battery".into(),
+            Hand::TakeCharger => format!("[E] Pack the charger ({:.0}% charged)", s.kit.charge * 100.0),
+            Hand::Fill => "[E] Fill the flask".into(),
+            Hand::Climb(_) => "[E] Climb the tree".into(),
+        });
+        let f = self.to_undo(s, s.x, s.y).map(|u| match u {
+            Undo::Douse(_) => "[F] Put the fire out",
+            Undo::Stones(_) => "[F] Take the stones back",
+            Undo::Den(_) => "[F] Take the nest apart",
+        });
+        let meat = (self.meat_at(s.x, s.y).is_some()).then_some("[Middle click] Cut meat");
+        let all: Vec<String> = e.into_iter().chain(f.map(String::from)).chain(meat.map(String::from)).collect();
+        (!all.is_empty()).then(|| all.join("    "))
+    }
+
+    // ---------------------------------------------------------------- the stars
+
+    /// Whether he can take his place from the stars now, and if not, why.
+    pub fn stars_out(&self) -> Result<(), &'static str> {
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return Err("") };
+        if s.kit.asleep || s.swimming || s.moving {
+            Err("Stand still to use the sextant.")
+        } else if self.indoors(s.x, s.y) {
+            Err("No stars in here.")
+        } else if self.weather == Weather::Monsoon {
+            Err("Cloud and rain hide the stars.")
+        } else if sleep::night_depth(self.time_of_day()) < 0.7 {
+            Err("The stars aren't out yet.")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// How much a high place sharpens a sighting: 1 at sea level, less the higher he is.
+    pub fn sharpness(&self) -> f32 {
+        let Some(s) = &self.spy else { return 1.0 };
+        let high = (self.terrain.height_at(s.x, s.y) / self.terrain.height_at(s.hilltop.0, s.hilltop.1).max(1.0)).clamp(0.0, 1.0) + if s.kit.aloft() { 0.2 } else { 0.0 };
+        1.0 - 0.6 * high.min(1.0)
+    }
+
+    /// Marks on his map where two stars put him, `miss` (each about -1 to 1) being how far he was off with each, and
+    /// `off` how far off the scanner's dial was (radians).
+    pub fn take_fix(&mut self, miss: (f32, f32), off: f32) {
+        let sharp = self.sharpness();
+        let k = 1300.0 * sharp;
+        let Some(s) = self.spy.as_mut() else { return };
+        // (even a perfect sighting is only as good as the instrument)
+        let r = 90.0 + 160.0 * sharp + k * miss.0.hypot(miss.1);
+        let (x, y) = (s.x + miss.0 * k, s.y + miss.1 * k);
+        let bearing = (!s.shard.taken).then(|| (s.shard.y - s.y).atan2(s.shard.x - s.x) + off);
+        s.kit.fixes.push(Fix { x, y, r, bearing });
+        if s.kit.fixes.len() > 4 {
+            s.kit.fixes.remove(0);
+        }
+        s.cue("locator_lock", 0.7);
+        s.note(format!("The stars put you near map square {}.", square(x, y)));
+    }
+
+    // ---------------------------------------------------------------- sounds that go on
+
+    /// What should be sounding round him: name, place and reach (None: in his ear), loudness.
+    pub fn spy_loops(&self) -> Vec<(&'static str, Option<(f32, f32, f32)>, f32)> {
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return Vec::new() };
+        let mut v = Vec::new();
+        for f in s.kit.fires.iter().filter(|f| f.left > 0.0).take(2) {
+            v.push(("fire_loop", Some((f.x, f.y, 600.0)), 0.6));
+            if f.cook > 0.0 {
+                v.push((if s.kit.raw > 0 { "cook_loop" } else { "boil_loop" }, Some((f.x, f.y, 400.0)), 0.6));
+            }
+        }
+        match s.kit.job.map(|j| j.work) {
+            Some(Work::Barricade(..)) => v.push(("barricade_build_loop", None, 0.7)),
+            Some(Work::Reinforce(..)) => v.push(("reinforce_loop", None, 0.7)),
+            Some(Work::Dismantle(..)) => v.push(("dismantle_loop", None, 0.7)),
+            _ => {}
+        }
+        if let Some(q) = s.kit.clouds.first() {
+            v.push(("smoke_cloud_loop", Some((q.x, q.y, 500.0)), 0.5));
+        }
+        if s.kit.aloft() {
+            v.push(("spy_treetop_loop", None, 0.35));
+        }
+        if s.health < 30.0 {
+            v.push(("spy_heartbeat_loop", None, 0.5));
+        }
+        if let Some(b) = s.boat.filter(|b| b.air) {
+            let (x, y) = s.hilltop;
+            v.push(("flare_loop", Some((x, y, 500.0)), 0.5));
+            if self.time > b.comes - BOAT_SAIL {
+                let near = dist(s.x, s.y, x, y) < 900.0;
+                v.push((if near { "heli_near_loop" } else { "heli_far_loop" }, Some((x, y, 5000.0)), 0.8));
+            }
+        }
+        v
+    }
+}
