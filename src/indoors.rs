@@ -1016,6 +1016,10 @@ impl World {
     pub fn can_get_to(&self, c: &Creature, x: f32, y: f32) -> bool {
         self.nav.as_ref().map_or(true, |n| n.can_get_to(c, x, y))
     }
+    /// Whether a foot put down here falls on paving or a floor, not earth.
+    pub fn hard_ground(&self, x: f32, y: f32) -> bool {
+        self.nav.as_ref().map_or(false, |n| n.on_paving(x, y) || n.room_at(x, y).is_some())
+    }
     pub fn indoors(&self, x: f32, y: f32) -> bool {
         self.nav.as_ref().map_or(false, |n| n.room_at(x, y).is_some())
     }
@@ -1310,7 +1314,7 @@ impl World {
         if c.vocal_cd <= 0.0 {
             c.vocal_cd = self.rng.range(4.5, 8.0);
             c.siege.pause = 1.4;
-            self.fx(Fx::Roar, c.x, c.y, c.sp, (door.1 - c.y).atan2(door.0 - c.x), c.radius() * 4.0);
+            self.fx_as(Fx::Roar, c.x, c.y, c.sp, (door.1 - c.y).atan2(door.0 - c.x), c.radius() * 4.0, Some(heard::SHUT_OUT));
         }
         if c.siege.pause > 0.0 {
             c.heading = (door.1 - c.y).atan2(door.0 - c.x);
