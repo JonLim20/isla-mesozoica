@@ -15,11 +15,17 @@ pub struct Listener {
     pub walls: bool,
 }
 
-/// The distance at which a sound has its own loudness: twice as far is half as loud (6 dB less).
+/// The distance at which a sound has its own loudness.
 pub const REF: f32 = 300.0;
+/// How fast it fades beyond that: twice as far is 9 dB less. (In the open air it would be 6, a STEEPNESS of 1, which
+/// sounded too much alike near and far.) The most it grows close by.
+const STEEPNESS: f32 = 1.5;
+const LOUDEST: f32 = 1.15;
 /// The lowest and highest the ears hang.
-pub const LOW: f32 = 240.0;
-const HIGH: f32 = 1100.0;
+pub const LOW: f32 = 160.0;
+const HIGH: f32 = 800.0;
+/// How high they hang at zoom 1.
+const HEIGHT: f32 = 220.0;
 /// Below this zoom the view is too high up for walls to matter (as for the sound of rooms).
 pub const WALLS_ZOOM: f32 = 0.6;
 /// The most of a sound that goes to one side (1 would leave the other ear silent).
@@ -27,9 +33,12 @@ const WIDEST: f32 = 0.85;
 /// A sound's highest pitches, in Hz, up to REF away; they go down as the distance goes up, as they do through air
 /// and leaves.
 const CLEAR: f32 = 18000.0;
-const DULLEST: f32 = 900.0;
-/// Echo at the reference distance. It fades half as fast (in dB) as the sound itself, so far sounds are mostly echo.
-const ECHO: f32 = 0.16;
+const DULLEST: f32 = 500.0;
+const DULLING: f32 = 1.4;
+/// Echo. It fades half as fast (in dB) as the sound itself, and there is hardly any closer than DRY, so near sounds are
+/// dry and far ones mostly echo.
+const ECHO: f32 = 0.22;
+const DRY: f32 = 210.0;
 /// What a wall in between leaves of the loudness, and the highest pitch it lets through.
 const WALL_LOUD: f32 = 0.55;
 const WALL_CLEAR: f32 = 1100.0;
@@ -60,7 +69,7 @@ impl Heard {
 
 impl Listener {
     pub fn above(x: f32, y: f32, zoom: f32) -> Listener {
-        Listener { x, y, height: (REF / zoom.max(0.01)).clamp(LOW, HIGH), walls: zoom > WALLS_ZOOM }
+        Listener { x, y, height: (HEIGHT / zoom.max(0.01)).clamp(LOW, HIGH), walls: zoom > WALLS_ZOOM }
     }
 
     /// How something at (x, y) is heard, if it is heard at all: nothing carries further than `reach`.
@@ -72,8 +81,8 @@ impl Listener {
         }
         // (the last stretch before `reach` fades to nothing, so that sounds don't cut out)
         let edge = ((reach - d) / (reach * 0.25)).min(1.0);
-        let gain = (REF / d).min(1.25);
-        let mut h = Heard { gain: gain * edge, side: dx / d * WIDEST, cutoff: (CLEAR * REF / d).clamp(DULLEST, CLEAR), echo: ECHO * gain.sqrt() * edge };
+        let gain = (REF / d).powf(STEEPNESS).min(LOUDEST);
+        let mut h = Heard { gain: gain * edge, side: dx / d * WIDEST, cutoff: (CLEAR * (REF / d).powf(DULLING)).clamp(DULLEST, CLEAR), echo: ECHO * gain.sqrt() * (1.0 - DRY / d).max(0.0) * edge };
         if walled {
             h.gain *= WALL_LOUD;
             h.cutoff = h.cutoff.min(WALL_CLEAR);
@@ -387,7 +396,7 @@ mod tests {
     #[test]
     fn further_is_quieter_duller_and_more_echo() {
         let mut last = at(0.0);
-        for d in [150.0, 300.0, 600.0, 1200.0, 2400.0, 4000.0, 4900.0] {
+        for d in [300.0, 600.0, 1200.0, 2400.0, 4000.0, 4900.0] {
             let h = at(d);
             assert!(h.gain < last.gain && h.cutoff <= last.cutoff && h.echo / h.gain > last.echo / last.gain, "at {d}: {h:?} after {last:?}");
             last = h;
@@ -396,9 +405,9 @@ mod tests {
     }
 
     #[test]
-    fn twice_as_far_is_half_as_loud() {
-        let r = at(1200.0).gain / at(2400.0).gain;
-        assert!((r - 2.0).abs() < 0.05, "{r}");
+    fn twice_as_far_is_nine_decibels_less() {
+        let r = 20.0 * (at(1200.0).gain / at(2400.0).gain).log10();
+        assert!((r - 9.0).abs() < 0.3, "{r}");
     }
 
     #[test]
