@@ -2,8 +2,9 @@
 # from each still, one leg is cut out too, and the legs are posed step by step under the body.
 #   python3 tools/walk_frames.py [folder for a picture and a clip to look at]
 # Reads assets/sprites/spy.png (rows: standing, running, crouching; columns: facing down, right, up) and writes
-# assets/sprites/spy_walk.png: 9 rows (walk, run, crouch, each facing down, right, up) of 16 frames of two steps and,
-# in the 17th column, standing still.
+# assets/sprites/spy_walk.png: 9 rows (walk, run, crouch, each facing down, right, up) of 16 frames of two steps, legs only,
+# in the 17th column the legs standing still, and in the 18th the body with the rifle that goes on them. The game puts body and
+# legs together (`draw_man`, which must sway the body as `head_on` and `sideways` do here); tools/arm_frames.py makes the other bodies.
 import math
 import sys
 import numpy as np
@@ -85,7 +86,7 @@ THIGH = big(piece(side[0], 24, 39, 36, 51))
 SHIN = big(piece(side[0], 23, 49, 36, 62))
 
 
-def head_on(way, kind, phase, still):
+def head_on(way, kind, phase, still, whole=False):
     """Seen from the front or behind: the leg swinging through is foreshortened and lifted, the other is planted."""
     leg, x0 = (LEG_DOWN, 46.3) if way == 'down' else (LEG_UP, 35.5)
     lift, sway, bob = [(0.36, 0.7, 1.0), (0.48, 1.0, 1.7), (0.30, 0.6, 0.8)][kind]
@@ -103,10 +104,10 @@ def head_on(way, kind, phase, still):
         legs.append((k, placed(leg, (x0, 40.0), (x, hip - up), 0.0, -1.0 if flip else 1.0, length * (1.0 - short), 1.0 if k <= 0 else 1.0 - 0.18 * k)))
     legs.sort(key=lambda l: -l[0])
     body = placed(BODY[way][kind], (41, 40), (41 + sway * s, 40 - up), math.radians(1.3) * s * (0 if still else 1))
-    return stack([legs[0][1], legs[1][1], body])
+    return stack([legs[0][1], legs[1][1]] + [body] * whole)
 
 
-def sideways(kind, phase, still):
+def sideways(kind, phase, still, whole=False):
     """Seen from the side: hip and knee."""
     swing, bend, base, crook, bob = [(33, 46, -3, 5, 1.2), (48, 78, -8, 14, 2.0), (22, 34, -40, 62, 0.8)][kind]
     hip = [(31.5, 40.0), (33.0, 41.0), (31.0, 39.5)][kind]
@@ -128,27 +129,28 @@ def sideways(kind, phase, still):
         layers.append(placed(SHIN, (30.0, 50.0), kn, thigh + knee, scale, scale, d))
         layers.append(placed(THIGH, (31.0, 40.0), h, thigh, scale, scale, d))
     body = placed(BODY['side'][kind], (32, 40), (32, 40 - up), math.radians(1.0) * math.sin(2 * phase) * (0 if still else 1))
-    return stack(layers + [body])
+    return stack(layers + [body] * whole)
 
 
-sheet = Image.new('RGBA', (CW * (N + 1), CH * 9))
-for kind in range(3):
-    for w, way in enumerate(('down', 'side', 'up')):
-        for f in range(N + 1):
-            still, phase = f == N, f / N * math.tau
-            im = sideways(kind, phase, still) if way == 'side' else head_on(way, kind, phase, still)
-            sheet.paste(im, (f * CW, (kind * 3 + w) * CH))
+def frame(kind, way, f, whole=False):
+    still, phase = f == N, f / N * math.tau
+    return sideways(kind, phase, still, whole) if way == 'side' else head_on(way, kind, phase, still, whole)
+
+
+WAYS = ('down', 'side', 'up')
+sheet = Image.new('RGBA', (CW * (N + 2), CH * 9))
+for r in range(9):
+    for f in range(N + 1):
+        sheet.paste(frame(r // 3, WAYS[r % 3], f), (f * CW, r * CH))
+    sheet.paste(stack([BODY[WAYS[r % 3]][r // 3]]), ((N + 1) * CW, r * CH))
 sheet.save('assets/sprites/spy_walk.png', optimize=True)
 
 if len(sys.argv) > 1:
     out = sys.argv[1].rstrip('/')
-    ground = Image.new('RGBA', sheet.size, (112, 140, 84, 255))
-    ground.alpha_composite(sheet)
-    ground.convert('RGB').resize((sheet.width * 2, sheet.height * 2), Image.Resampling.LANCZOS).save(out + '/spy-frames.png')
     clip = []
     for f in range(N):
         g = Image.new('RGBA', (CW * 3, CH * 3), (112, 140, 84, 255))
         for r in range(9):
-            g.alpha_composite(sheet.crop((f * CW, r * CH, (f + 1) * CW, (r + 1) * CH)), (r % 3 * CW, r // 3 * CH))
+            g.alpha_composite(frame(r // 3, WAYS[r % 3], f, True), (r % 3 * CW, r // 3 * CH))
         clip.append(g.convert('RGB').resize((CW * 9, CH * 9), Image.Resampling.LANCZOS))
     clip[0].save(out + '/spy-walking.gif', save_all=True, append_images=clip[1:], duration=55, loop=0)

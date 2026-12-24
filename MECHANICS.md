@@ -2634,9 +2634,10 @@ home" means: that is left open on purpose.
 - **Sight**: 214 degrees* wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only very
   slightly darker by day* (`UNSEEN_DAY`). An animal he has seen stays in the picture, lit, for 5 s after it leaves his sight* (`RECALLS`). Other animals outside it aren't drawn,
   but are heard, from where he stands. Something moving within about 170 out of sight shows as ripples on that side; a stalker much fainter and from a third of the distance*.
-- **Slopes**: uphill his speed is divided by 1 + 0.7 x the grade (`CLIMBS`; animals 1 + 3 x). The ground is shaded by its slope and carries contour lines, 24 of height apart, where it is steep*; climbing,
+- **Slopes**: uphill his speed is divided by 1 + 0.7 x the grade (`CLIMBS`; animals 1 + 3 x). The ground is shaded by its slope and carries faint contour lines*, 24 of height apart, where it is steep*; climbing,
   he leans forward with shorter steps.
-- **His pictures**: `tools/walk_frames.py` builds 16 frames of walking, running and crouch-walking, each for three facings, out of Jon's own stills (`assets/sprites/spy_walk.png`). They run with the ground he covers.
+- **His pictures**: `tools/walk_frames.py` builds 16 frames of walking, running and crouch-walking, each for three facings, out of Jon's own stills (`assets/sprites/spy_walk.png`). They run with the ground he covers. The body is a second picture on the legs: with the rifle, the revolver (it kicks), the scanner
+  or the machete (6 frames of a swing), the last three from Jon's action sheet* by `tools/arm_frames.py` (`assets/sprites/spy_arms.png`), which also puts together the views the sheet lacks. The bow and the binoculars still show the rifle.
 - **Blows** at him take 0.42 s to land, shown by a red arc. Space rolls him clear (0.38 s, at most every 1.4 s, 1.5 s of sprint). Clear of its reach he is
   unhurt; caught in the roll, a bite that would have killed costs 35 and bleeds*, a lesser one nothing. Every wound bleeds 0.5 a second for up to 60 s until bandaged (3 s; gives
   back 25). He starts with 3 bandages* and carries 5.
