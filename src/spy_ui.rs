@@ -259,6 +259,7 @@ pub struct Front {
     word: (&'static str, f32),
     /// Lessons that come up when they are needed (src/spy_tips.rs).
     pub tips: Tips,
+    pub track: crate::track::Tracker, // TRACKER
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -277,7 +278,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true) }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -428,6 +429,16 @@ impl Front {
             Stage::Play => self.play_frame(game, dt),
             Stage::Over => self.over_frame(game, dt),
         };
+        // TRACKER (before the sounds are played, which empties the list of them)
+        let at = match self.stage {
+            Stage::Menu if !self.phone => track::At::Menu,
+            Stage::Play => track::At::Play,
+            Stage::Over => track::At::Over,
+            _ => track::At::Elsewhere,
+        };
+        let screens = track::Screens { paused: self.paused && at == track::At::Play, map: self.map, craft: self.craft, stars: self.sextant.is_some() };
+        let tips = std::mem::take(&mut self.tips.news);
+        self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, &tips);
         if let Some(au) = sound.as_mut() {
             if self.live && is_key_pressed(KeyCode::X) {
                 au.muted = !au.muted;
@@ -890,6 +901,7 @@ impl Front {
         // (asleep, the hours fly, as fast as the computer can keep up with)
         let began = crate::clock::Instant::now();
         with_cores(|| world.spy_frame(orders, dt, || began.elapsed().as_secs_f32() < 0.03));
+        self.track.sim = began.elapsed().as_secs_f32() * 1000.0; // TRACKER
         game.art.update(&game.world, dt);
     }
 

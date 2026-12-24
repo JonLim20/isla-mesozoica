@@ -95,6 +95,20 @@ PR #14 (old soak notes) was closed on 22 Dec 2026: its results predate all three
 4. **First message:** ask Claude to read the docs, confirm it can build and run a short soak, and list the open items.
    Don't have two threads change the simulation at the same time: PRs #26 and #27 clashed that way.
 
+## The play tracker (temporary)
+Jon asked on 24 Dec 2026 for a tracker he can switch on so that Claude can study how he plays The Spy's Tale. F8, or the button in
+the top right corner of the start, pause and end screens, switches it on and off; it stays as he left it. While it is on, F8 during
+play marks a moment to look at. It records only in The Spy's Tale, and only watches (a test checks that the island comes out the same).
+- **Claude's copy (claude.ai):** the recording goes by itself, every 15 seconds, to the page's own store, collection `plays`, which only
+  the page's owner can read or write. Save what `db_query` gives to a file for the reader.
+- **GitHub Pages:** it stays in the browser until "Save the recording" (F9 on those screens) writes a file.
+- **Desktop:** `isla_spy_track.jsonl` beside the save.
+- **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
+
+**Taking the play tracker out:** delete `src/track.rs` and `tools/read_track.py`, every place marked TRACKER in `src/main.rs`,
+`src/spy_ui.rs`, `src/spy_test.rs` and `web/index.html` (`grep -rn TRACKER src web`), with the `track` field of `Front`, and the lines
+about it in README, MECHANICS, CLAUDE.md and here; then take `db` out of the claude.ai page's declaration.
+
 ## Publishing on GitHub Pages
 `.github/workflows/pages.yml` builds the browser version on every PR (as a check) and publishes it on every
 merge to main (or by hand: Actions > "Browser build and GitHub Pages" > Run workflow). It is switched on and working. The
