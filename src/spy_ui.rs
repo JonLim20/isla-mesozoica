@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::ruins::Site;
+use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
 use crate::sim::spy::*;
 use std::collections::HashMap;
 
@@ -24,6 +25,35 @@ const UNSEEN: f32 = 0.66;
 const TALL: f32 = 34.0;
 /// Letters of the dialogue a second.
 const TALK_SPEED: f32 = 55.0;
+/// How long E or G must be held to count as held.
+const HELD: f32 = 0.35;
+/// Where his own save goes, beside the island's (which it never touches), and his toolbar.
+const SPY_SLOT: u32 = 1;
+const BAR_SLOT: u32 = 2;
+const SPY_MAGIC: &[u8; 8] = b"SPYTALE1";
+/// In a browser, which may close without a word, his run is written this often.
+const KEEP_EVERY: f32 = 60.0;
+
+/// What a place on the toolbar holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+enum Slot {
+    Hold(Tool),
+    Bandage,
+    Food,
+    Water,
+}
+
+const BAR: [Slot; 8] = [Slot::Hold(Tool::Revolver), Slot::Hold(Tool::Bow), Slot::Hold(Tool::Rifle), Slot::Hold(Tool::Scanner), Slot::Hold(Tool::Binoculars), Slot::Bandage, Slot::Food, Slot::Water];
+const DIGITS: [KeyCode; 8] = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8];
+
+/// A sighting under way: how far off each star still is before he turns the arm, which he is at (2: the scanner's dial), and
+/// his misses so far.
+struct Sextant {
+    off: [f32; 2],
+    at: usize,
+    miss: [f32; 2],
+    dial: f32,
+}
 
 #[derive(serde::Deserialize)]
 struct Line {
@@ -141,6 +171,17 @@ pub struct Front {
     /// The person has the mouse (not for pictures).
     live: bool,
     seen: Vec<u32>,
+    craft: bool,
+    sextant: Option<Sextant>,
+    bar: [Slot; 8],
+    /// The place on the toolbar picked up to be swapped (in the pause menu).
+    lifted: Option<usize>,
+    /// How long E and G have been down (None: up, or already done with).
+    e_t: Option<f32>,
+    g_t: Option<f32>,
+    /// A run waiting to be carried on, and when this one was last written.
+    waiting: bool,
+    kept: f32,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -159,7 +200,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0 }
     }
 
     fn go(&mut self, to: Stage) {
@@ -177,8 +218,20 @@ impl Front {
         self.paused = false;
         self.map = false;
         self.marks.clear();
+        self.settle(game);
         self.keys = true;
         self.keys_t = 0.0;
+        self.go(Stage::Play);
+    }
+
+    /// The view and the screens as he begins, or carries on.
+    fn settle(&mut self, game: &mut Game) {
+        self.paused = false;
+        self.map = false;
+        self.craft = false;
+        self.sextant = None;
+        self.lifted = None;
+        self.kept = 0.0;
         self.seen.clear();
         game.view.selected = None;
         game.view.follow = false;
@@ -189,7 +242,44 @@ impl Front {
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
         }
+    }
+
+    // ---------------------------------------------------------------- leaving off and carrying on
+
+    /// Writes his run down, if he is alive. It is the only save he has, and it goes when he dies.
+    pub fn keep(&mut self, game: &mut Game) -> bool {
+        let Some(s) = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live) else { return false };
+        let tail = bincode::serialize(&(&**s, &self.marks));
+        let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
+        let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return false };
+        let mut out = SPY_MAGIC.to_vec();
+        out.extend_from_slice(&(island.len() as u64).to_le_bytes());
+        out.extend_from_slice(&island);
+        out.extend_from_slice(&tail);
+        self.waiting = write_slot(SPY_SLOT, &out);
+        self.waiting
+    }
+
+    fn forget(&mut self) {
+        if self.live && self.waiting {
+            write_slot(SPY_SLOT, &[]);
+            self.waiting = false;
+        }
+    }
+
+    /// Back into a run left off earlier, in whatever trouble it was.
+    fn carry_on(&mut self, game: &mut Game) -> bool {
+        let Some(b) = read_slot(SPY_SLOT) else { return false };
+        let Some((spy, marks, island)) = run_from(&b) else { return false };
+        if !game.load_from(island) {
+            return false;
+        }
+        game.world.spy = Some(Box::new(spy));
+        self.marks = marks;
+        self.settle(game);
+        self.keys = false;
         self.go(Stage::Play);
+        true
     }
 
     /// Back to the choice of modes.
@@ -236,6 +326,8 @@ impl Front {
                     (w.x, w.y)
                 },
             );
+            let loops = if running { game.world.spy_loops() } else { Vec::new() };
+            au.keep_on(&game.world, &loops);
             for q in cues {
                 match q.at {
                     Some((x, y, reach)) => au.cue_at(q.name, &game.world, x, y, reach, q.volume),
@@ -311,6 +403,20 @@ impl Front {
             }
             if (hot && self.click()) || (!shut && self.key([KeyCode::Key1, KeyCode::Key2][k])) {
                 pick = Some(k);
+            }
+        }
+        if self.waiting && !self.phone {
+            let r = cards[1];
+            let b = Rect::new(r.x + r.w * 0.5 - 150.0, (r.y + r.h + 10.0).min(sh - 46.0), 300.0, 40.0);
+            self.button(b, "Carry on the mission", GOLD);
+            if self.t > 0.25 && ((over(b) && self.click()) || self.key(KeyCode::Key3)) {
+                game.cues.push("ui_click");
+                if !self.carry_on(game) {
+                    // (written by another version of the game, or spoilt)
+                    self.forget();
+                    game.cues.push("ui_error");
+                }
+                return Next::Stay;
             }
         }
         // (the click that wakes the page's sound shouldn't also choose)
@@ -446,8 +552,10 @@ impl Front {
     // ---------------------------------------------------------------- on the island
 
     fn play_frame(&mut self, game: &mut Game, dt: f32) -> Next {
-        if self.key(KeyCode::Escape) && self.map {
+        if self.key(KeyCode::Escape) && (self.map || self.craft || self.sextant.is_some()) {
             self.map = false;
+            self.craft = false;
+            self.sextant = None;
             game.cues.push("ui_close");
         } else if self.key(KeyCode::Escape) || self.key(KeyCode::P) {
             self.paused = !self.paused;
@@ -457,6 +565,28 @@ impl Front {
             self.map = !self.map;
             game.cues.push(if self.map { "ui_open" } else { "ui_close" });
         }
+        if self.key(KeyCode::Tab) && !self.paused && !self.map {
+            self.craft = !self.craft;
+            self.sextant = None;
+            game.cues.push(if self.craft { "ui_open" } else { "ui_close" });
+        }
+        if self.key(KeyCode::T) && !self.paused && !self.map {
+            self.craft = false;
+            if self.sextant.take().is_none() {
+                match game.world.stars_out() {
+                    Ok(()) => {
+                        let f = |k: f32| 0.45 + 0.5 * (game.t * 13.7 + k).sin().abs();
+                        self.sextant = Some(Sextant { off: [f(0.0), -f(2.1)], at: 0, miss: [0.0; 2], dial: 0.0 });
+                        game.cues.push("sextant_adjust");
+                    }
+                    Err(why) => {
+                        if let Some(s) = game.world.spy.as_mut() {
+                            s.note(why);
+                        }
+                    }
+                }
+            }
+        }
         if self.key(KeyCode::H) {
             self.keys = !self.keys;
             self.keys_t = -1e9;
@@ -465,8 +595,8 @@ impl Front {
         if self.keys_t > 45.0 {
             self.keys = false;
         }
-        show_mouse(self.paused || self.map || !self.live);
-        let orders = if self.live && !self.paused { self.orders(game) } else { Orders::default() };
+        show_mouse(self.paused || self.map || self.craft || !self.live);
+        let orders = if self.live && !self.paused { self.orders(game, dt) } else { Orders::default() };
         if !self.paused {
             self.step(game, &orders, dt);
         }
@@ -477,12 +607,24 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            if self.craft && !self.paused {
+                self.craft_menu(game);
+            }
+            self.sight_stars(game);
         }
-        if self.paused {
+        self.kept += dt;
+        if cfg!(target_arch = "wasm32") && self.kept > KEEP_EVERY && !over_now {
+            self.kept = 0.0;
+            self.keep(game);
+        }
+        if self.paused && !over_now {
             return self.pause_menu(game);
         }
         if over_now {
+            self.forget();
             self.map = false;
+            self.craft = false;
+            self.sextant = None;
             let won = game.world.spy.as_ref().map_or(false, |s| s.end == Some(End::Extracted));
             game.cues.push(if won { "music_extracted" } else { "music_lost" });
             self.go(Stage::Over);
@@ -490,7 +632,7 @@ impl Front {
         Next::Stay
     }
 
-    fn orders(&self, game: &Game) -> Orders {
+    fn orders(&mut self, game: &Game, dt: f32) -> Orders {
         let mut o = Orders::default();
         let down = |a: KeyCode, b: KeyCode| (is_key_down(a) || is_key_down(b)) as i32 as f32;
         o.go = (down(KeyCode::D, KeyCode::Right) - down(KeyCode::A, KeyCode::Left), down(KeyCode::S, KeyCode::Down) - down(KeyCode::W, KeyCode::Up));
@@ -501,32 +643,71 @@ impl Front {
         if self.map {
             return o; // (his eyes are on the map)
         }
+        // E and G do one thing at a tap and another when held
+        let mut tap = |t: &mut Option<f32>, k: KeyCode| {
+            if is_key_pressed(k) {
+                *t = Some(0.0);
+            }
+            let Some(d) = *t else { return (false, false) };
+            if !is_key_down(k) {
+                *t = None;
+                return (true, false);
+            }
+            *t = Some(d + dt);
+            if d + dt > HELD {
+                *t = None;
+                return (false, true);
+            }
+            (false, false)
+        };
+        (o.interact, o.hold) = tap(&mut self.e_t, KeyCode::E);
+        (o.rock, o.smoke) = tap(&mut self.g_t, KeyCode::G);
+        o.take_apart = is_key_pressed(KeyCode::F);
+        o.lamp = is_key_pressed(KeyCode::L);
+        o.bag = is_key_pressed(KeyCode::B);
+        o.reload = is_key_pressed(KeyCode::R);
+        for (k, _) in DIGITS.iter().enumerate().filter(|d| is_key_pressed(*d.1)) {
+            match self.bar[k] {
+                Slot::Hold(t) => o.tool = Some(t),
+                Slot::Bandage => o.bandage = true,
+                Slot::Food => o.eat = true,
+                Slot::Water => o.drink = true,
+            }
+        }
+        if self.craft || self.sextant.is_some() {
+            return o; // (the mouse is busy)
+        }
         let (mx, my) = mouse_position();
         let w = game.cam.to_world(mx, my);
         o.look = Some((w.x, w.y));
         o.aim = is_mouse_button_down(MouseButton::Right);
         o.fire = is_mouse_button_pressed(MouseButton::Left);
-        o.reload = is_key_pressed(KeyCode::R);
-        o.interact = is_key_pressed(KeyCode::E);
-        // Jon's order: 1 revolver, 2 the bow (not built yet), 3 rifle
-        o.bandage = is_key_pressed(KeyCode::Key5);
-        o.tool = [(KeyCode::Key1, Tool::Revolver), (KeyCode::Key3, Tool::Rifle), (KeyCode::Key4, Tool::Scanner)].into_iter().find(|k| is_key_pressed(k.0)).map(|k| k.1);
+        o.machete = is_mouse_button_pressed(MouseButton::Middle) || is_key_pressed(KeyCode::V);
         o
     }
 
     fn step(&mut self, game: &mut Game, orders: &Orders, dt: f32) {
         let world = &mut game.world;
         let dt = dt.min(DT);
-        with_cores(|| {
-            world.move_spy(orders, dt);
-            world.step(dt);
-            world.after_spy_step();
-        });
+        // (asleep, the hours fly, as fast as the computer can keep up with)
+        let began = get_time();
+        for k in 0..kit::SLEEP_SPEED {
+            let asleep = world.spy.as_ref().map_or(false, |s| s.kit.asleep);
+            if k > 0 && (!asleep || get_time() - began > 0.03) {
+                break;
+            }
+            with_cores(|| {
+                world.move_spy(orders, dt);
+                world.step(dt);
+                world.after_spy_step();
+            });
+        }
         game.art.update(&game.world, dt);
     }
 
     /// The camera keeps by him, leaning the way he looks.
     fn look(&mut self, game: &mut Game, dt: f32) {
+        let world_sight = game.world.spy_sight();
         let Some(s) = &game.world.spy else { return };
         let cam = &mut game.cam;
         if self.live && !self.map && !self.paused {
@@ -535,8 +716,9 @@ impl Front {
                 cam.target_zoom = (cam.target_zoom * 1.1f32.powf(wheel.signum())).clamp(ZOOMS.0, ZOOMS.1);
             }
         }
-        cam.zoom += (cam.target_zoom - cam.zoom) * (10.0 * dt).min(1.0);
-        let lean = if s.aiming { 200.0 } else { 80.0 };
+        let zoom = if s.glassing() || s.kit.aloft() { cam.target_zoom.min(0.95) * if s.glassing() { 0.85 } else { 1.0 } } else { cam.target_zoom };
+        cam.zoom += (zoom - cam.zoom) * (10.0 * dt).min(1.0);
+        let lean = if s.glassing() { world_sight * 0.55 } else if s.aiming || s.kit.aloft() { 200.0 } else { 80.0 };
         let (x, y) = (s.x + s.aim.cos() * lean, s.y + s.aim.sin() * lean);
         let k = (5.0 * dt).min(1.0);
         cam.x += (x - cam.x) * k;
@@ -582,6 +764,11 @@ impl Front {
             let p = g.cam.to_screen(s.crit.0, s.crit.1);
             mid_text("CRITICAL", p.x, p.y - (24.0 + 26.0 * s.crit.2) * z, 24.0, Color::new(1.0, 0.82, 0.35, 1.0 - s.crit.2 / 0.9));
         }
+        if s.kit.asleep {
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.01, 0.03, 0.82));
+            mid_text("Asleep", screen_width() * 0.5, screen_height() * 0.44, 40.0, CREAM);
+            mid_text(&format!("{}   {:.1} hours to go. Move to wake.", clock_text(g.world.time_of_day()), s.kit.owed), screen_width() * 0.5, screen_height() * 0.44 + 34.0, 22.0, DIM);
+        }
         if s.hurt < 0.6 {
             let a = 0.4 * (1.0 - s.hurt / 0.6);
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.7, 0.05, 0.03, a));
@@ -594,61 +781,120 @@ impl Front {
         let w = &game.world;
         let Some(s) = &w.spy else { return };
         let (sw, sh) = (screen_width(), screen_height());
-        // health
-        let (x, y) = (14.0, sh - 112.0);
-        panel(x, y, 290.0, 98.0);
+        // health, and how he is doing for food, water and sleep
+        let k = &s.kit;
+        let (x, y) = (14.0, sh - 146.0);
+        panel(x, y, 290.0, 132.0);
         show(FACE, Rect::new(x + 8.0, y + 8.0, 82.0, 82.0), if s.hurt < 0.3 { Color::new(1.0, 0.5, 0.45, 1.0) } else { WHITE });
         let bx = x + 102.0;
         gauge(bx, y + 14.0, 174.0, 16.0, s.health / HEALTH, if s.health < 30.0 { RED } else { Color::new(0.45, 0.78, 0.42, 1.0) });
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
         gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / STAMINA, Color::new(0.85, 0.75, 0.35, 1.0));
-        let stance = if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
+        let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
         text(stance, bx, y + 65.0, 18.0, CREAM);
+        let blink = (self.t * 3.0).fract() < 0.6;
         if s.bleeding > 0.0 {
-            text("BLEEDING", bx, y + 86.0, 18.0, if (self.t * 3.0).fract() < 0.6 { RED } else { DIM });
+            text("BLEEDING", bx, y + 86.0, 18.0, if blink { RED } else { DIM });
+        } else if k.ill > 0.0 {
+            text("ILL", bx, y + 86.0, 18.0, Color::new(0.7, 0.8, 0.35, 1.0));
         }
-        // what he carries
-        let (bw, bh) = (104.0, 72.0);
-        let x0 = (sw - bw * 4.0 - 24.0) * 0.5;
-        let y0 = sh - bh - 14.0;
-        for k in 0..4 {
-            let r = Rect::new(x0 + k as f32 * (bw + 8.0), y0, bw, bh);
-            let on = k == match s.tool { Tool::Revolver => 0, Tool::Rifle => 1, Tool::Scanner => 2 };
+        let wants = k.wants();
+        for (j, (name, f, col)) in [("Food", k.food, Color::new(0.82, 0.58, 0.32, 1.0)), ("Water", k.wet, Color::new(0.38, 0.66, 0.86, 1.0)), ("Rest", 1.0 - k.owed / 5.0, Color::new(0.68, 0.60, 0.84, 1.0))].into_iter().enumerate() {
+            let gx = x + 12.0 + j as f32 * 91.0;
+            text(name, gx, y + 108.0, 16.0, if wants[j] > 0.0 { if blink { RED } else { DIM } } else { CREAM });
+            gauge(gx, y + 114.0, 82.0, 8.0, f, col);
+        }
+        // his pack
+        let mut lines = vec![format!("Twigs {}/{}   Stones {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
+        if k.bow || k.arrows > 0 {
+            lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
+        }
+        if k.raw > 0 {
+            lines.push(format!("Raw meat {}", k.raw));
+        }
+        lines.push(format!("Lamp {:.0}%{}   Batteries {}", k.lamp * 100.0, if k.lamp_on { " on" } else { "" }, k.spare));
+        let ph = lines.len() as f32 * 20.0 + 14.0;
+        panel(x, y - ph - 8.0, 222.0, ph);
+        for (j, l) in lines.iter().enumerate() {
+            text(l, x + 12.0, y - ph + 12.0 + j as f32 * 20.0, 17.0, CREAM);
+        }
+        // his toolbar
+        let slots = self.slots();
+        let y0 = slots[0].y;
+        for (j, r) in slots.iter().enumerate() {
+            let what = self.bar[j];
+            let on = what == Slot::Hold(s.tool);
             panel(r.x, r.y, r.w, r.h);
-            if on {
-                draw_rectangle_lines(r.x, r.y, r.w, r.h, 4.0, GOLD);
+            if on || self.lifted == Some(j) {
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 4.0, if on { GOLD } else { CYAN });
             }
-            let pic = Rect::new(r.x + 10.0, r.y + 8.0, r.w - 20.0, 40.0);
-            let label = match k {
-                0 | 1 => {
-                    show(TOOLS[k], pic, WHITE);
-                    format!("{} / {}", s.loaded[k], s.spare[k])
+            let pic = Rect::new(r.x + 8.0, r.y + 10.0, r.w - 16.0, 38.0);
+            let c = vec2(r.x + r.w * 0.5, r.y + 28.0);
+            let linen = Color::new(0.90, 0.87, 0.79, 1.0);
+            let label = match what {
+                Slot::Hold(Tool::Revolver) => {
+                    show(TOOLS[0], pic, WHITE);
+                    format!("{} / {}", s.loaded[0], s.spare[0])
                 }
-                2 => {
+                Slot::Hold(Tool::Rifle) => {
+                    show(TOOLS[1], pic, WHITE);
+                    format!("{} / {}", s.loaded[1], s.spare[1])
+                }
+                Slot::Hold(Tool::Scanner) => {
                     show(TOOLS[2], pic, WHITE);
                     "Scanner".into()
                 }
-                _ => {
-                    let c = vec2(r.x + r.w * 0.5, r.y + 28.0);
-                    draw_circle(c.x, c.y, 17.0, Color::new(0.90, 0.87, 0.79, 1.0));
+                Slot::Hold(Tool::Bow) => {
+                    let wood = if k.bow { Color::new(0.72, 0.50, 0.28, 1.0) } else { Color::new(0.4, 0.4, 0.38, 0.6) };
+                    draw_arc(c.x - 12.0, c.y, 24, 20.0, -62.0, 3.5, 124.0, wood);
+                    draw_line(c.x - 2.0, c.y - 19.0, c.x - 2.0, c.y + 19.0, 1.5, if k.bow { linen } else { wood });
+                    draw_line(c.x - 14.0, c.y, c.x + 18.0, c.y, 2.0, wood);
+                    if k.bow { format!("x {}", k.arrows) } else { "No bow".into() }
+                }
+                Slot::Hold(Tool::Binoculars) => {
+                    let dark = Color::new(0.24, 0.27, 0.25, 1.0);
+                    for d in [-1.0, 1.0] {
+                        draw_rectangle(c.x + d * 10.0 - 6.0, c.y - 15.0, 12.0, 14.0, dark);
+                        draw_rectangle(c.x + d * 11.0 - 8.5, c.y - 3.0, 17.0, 16.0, dark);
+                        draw_rectangle(c.x + d * 11.0 - 8.5, c.y + 11.0, 17.0, 4.0, Color::new(0.45, 0.72, 0.80, 1.0));
+                    }
+                    draw_rectangle(c.x - 4.0, c.y - 8.0, 8.0, 8.0, Color::new(0.38, 0.42, 0.38, 1.0));
+                    "Glasses".into()
+                }
+                Slot::Bandage => {
+                    draw_circle(c.x, c.y, 16.0, linen);
                     draw_circle(c.x, c.y, 6.0, Color::new(0.62, 0.58, 0.50, 1.0));
-                    draw_rectangle(c.x, c.y + 11.0, 26.0, 6.0, Color::new(0.90, 0.87, 0.79, 1.0));
+                    draw_rectangle(c.x, c.y + 10.0, 24.0, 6.0, linen);
                     format!("x {}", s.bandages)
                 }
+                Slot::Food => {
+                    draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 26.0, Color::new(0.46, 0.50, 0.36, 1.0));
+                    draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 5.0, Color::new(0.68, 0.70, 0.62, 1.0));
+                    draw_rectangle(c.x - 9.0, c.y - 2.0, 18.0, 9.0, linen);
+                    format!("x {}", k.rations)
+                }
+                Slot::Water => {
+                    draw_rectangle(c.x - 5.0, c.y - 18.0, 10.0, 7.0, Color::new(0.68, 0.70, 0.72, 1.0));
+                    draw_rectangle(c.x - 12.0, c.y - 12.0, 24.0, 28.0, Color::new(0.33, 0.42, 0.47, 1.0));
+                    let h = 24.0 * k.flask as f32 / kit::FLASK as f32;
+                    draw_rectangle(c.x - 9.0, c.y + 14.0 - h, 18.0, h, if k.dirty { Color::new(0.55, 0.52, 0.30, 1.0) } else { Color::new(0.40, 0.72, 0.92, 1.0) });
+                    format!("{}/{}{}", k.flask, kit::FLASK, if k.dirty { " dirty" } else { "" })
+                }
             };
-            text(["1", "3", "4", "5"][k], r.x + 6.0, r.y + 15.0, 16.0, DIM);
-            mid_text(&label, r.x + r.w * 0.5, r.y + r.h - 8.0, 17.0, if on { GOLD } else { CREAM });
+            text(&(j + 1).to_string(), r.x + 5.0, r.y + 14.0, 16.0, DIM);
+            mid_text(&label, r.x + r.w * 0.5, r.y + r.h - 7.0, 15.0, if on { GOLD } else { CREAM });
         }
         // busy hands
-        let busy = if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if s.search_t > 0.0 { Some(("Searching", 1.0 - s.search_t / SEARCH_SECS)) } else { None };
+        let mid = slots[3].x + slots[3].w + 3.0;
+        let cooking = k.fires.iter().find(|f| f.cook > 0.0 && dist(f.x, f.y, s.x, s.y) < kit::FIRE_NEAR);
+        let busy = if let Some(j) = k.job { Some((j.name(), 1.0 - j.left / j.total)) } else if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if s.search_t > 0.0 { Some(("Searching", 1.0 - s.search_t / SEARCH_SECS)) } else if let Some(f) = cooking { Some((if k.raw > 0 { "Cooking" } else { "Boiling" }, 1.0 - f.cook / kit::COOK_SECS)) } else { None };
         if let Some((what, f)) = busy {
-            gauge(sw * 0.5 - 90.0, y0 - 28.0, 180.0, 12.0, f, CYAN);
-            mid_text(what, sw * 0.5, y0 - 34.0, 18.0, CREAM);
-        } else if let Some(p) = w.spy_prompt() {
-            let p = format!("[E] {p}");
+            gauge(mid - 90.0, y0 - 28.0, 180.0, 12.0, f, CYAN);
+            mid_text(what, mid, y0 - 34.0, 18.0, CREAM);
+        } else if let Some(p) = w.spy_prompt().filter(|_| !k.asleep) {
             let m = measure_text(&p, None, 20, 1.0);
-            draw_rectangle(sw * 0.5 - m.width * 0.5 - 10.0, y0 - 44.0, m.width + 20.0, 28.0, Color::new(0.05, 0.08, 0.08, 0.8));
-            mid_text(&p, sw * 0.5, y0 - 24.0, 20.0, GOLD);
+            draw_rectangle(mid - m.width * 0.5 - 10.0, y0 - 44.0, m.width + 20.0, 28.0, Color::new(0.05, 0.08, 0.08, 0.8));
+            mid_text(&p, mid, y0 - 24.0, 20.0, GOLD);
         }
         // what he has just noticed
         for (k, (n, age)) in s.notes.iter().rev().enumerate() {
@@ -665,26 +911,161 @@ impl Front {
         text(&clock, 26.0, 34.0, 20.0, CREAM);
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
-            let help = ["WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  2nd fire: hold", "  rifle: aim 2 s, let go", "  revolver: fan all rounds", "R  reload         1,3-5 tools", "E  search, pick up, board", "M  map            P  pause", "H  hide this list X  sound"];
-            panel(14.0, 54.0, 300.0, help.len() as f32 * 21.0 + 16.0);
+            let help = [
+                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use     hold E  search,", "           make a door strong", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
+                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "H  hide this list X  sound",
+            ];
+            panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
             for (k, l) in help.iter().enumerate() {
-                text(l, 26.0, 78.0 + k as f32 * 21.0, 17.0, CREAM);
+                text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
             text("H: keys", 16.0, 62.0, 16.0, DIM);
         }
         // the sights
-        if self.live && !self.paused && s.end.is_none() {
+        if self.live && !self.paused && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
             let (mx, my) = mouse_position();
-            let far = s.gun().map_or(false, |g| {
+            let reach = s.gun().map(|g| GUNS[g].range).or((s.tool == Tool::Bow).then_some(kit::BOW_RANGE));
+            let far = reach.map_or(false, |r| {
                 let p = game.cam.to_world(mx, my);
-                dist(p.x, p.y, s.x, s.y) > GUNS[g].range
+                dist(p.x, p.y, s.x, s.y) > r
             });
-            let (gap, col) = (if s.aiming { 14.0 - 11.0 * (s.aimed / STEADY).min(1.0) } else if s.fan_t > 0.0 || s.fanning { 20.0 } else { 9.0 }, if s.gun().is_none() { CYAN } else if far { DIM } else { WHITE });
+            let (gap, col) = (if s.aiming { 14.0 - 11.0 * (s.aimed / STEADY).min(1.0) } else if s.fan_t > 0.0 || s.fanning { 20.0 } else { 9.0 }, if reach.is_none() { CYAN } else if far { DIM } else { WHITE });
             for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
                 draw_line(mx + dx * gap, my + dy * gap, mx + dx * (gap + 9.0), my + dy * (gap + 9.0), 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
                 draw_line(mx + dx * gap, my + dy * gap, mx + dx * (gap + 9.0), my + dy * (gap + 9.0), 2.0, col);
             }
+        }
+    }
+
+    /// Where the toolbar's places are.
+    fn slots(&self) -> [Rect; 8] {
+        let (sw, sh) = (screen_width(), screen_height());
+        // (between his health and the scanner)
+        let (left, right) = (312.0, sw - 258.0);
+        let w = ((right - left - 7.0 * 6.0) / 8.0).clamp(50.0, 84.0);
+        let x0 = ((left + right) * 0.5 - (w * 8.0 + 42.0) * 0.5).max(left);
+        std::array::from_fn(|k| Rect::new(x0 + k as f32 * (w + 6.0), sh - 86.0, w, 72.0))
+    }
+
+    /// Tab: what he can make here and now.
+    fn craft_menu(&mut self, game: &mut Game) {
+        let (sw, sh) = (screen_width(), screen_height());
+        let (w, h) = (430.0, 74.0 + CRAFTS.len() as f32 * 50.0);
+        let (x, y) = (sw * 0.5 - w * 0.5, (sh * 0.5 - h * 0.5 - 40.0).max(10.0));
+        panel(x, y, w, h);
+        text("Make", x + 18.0, y + 32.0, 26.0, GOLD);
+        text("Cooking and boiling: E beside a burning fire", x + 88.0, y + 30.0, 16.0, DIM);
+        let Some(s) = game.world.spy.as_ref() else { return };
+        let have = [s.kit.twigs, s.kit.stones, s.kit.herbs];
+        let mut pick: Option<Craft> = None;
+        for (k, c) in CRAFTS.iter().enumerate() {
+            let r = Rect::new(x + 14.0, y + 48.0 + k as f32 * 50.0, w - 28.0, 44.0);
+            let ok = s.kit.can_make(*c, s.bandages).is_ok();
+            let hot = over(r) && ok;
+            draw_rectangle(r.x, r.y, r.w, r.h, if hot { Color::new(0.18, 0.24, 0.21, 1.0) } else { Color::new(0.09, 0.13, 0.12, 1.0) });
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, if hot { GOLD } else { Color::new(0.85, 0.75, 0.5, 0.3) });
+            let (name, cost) = c.what();
+            let grey = Color::new(0.45, 0.46, 0.43, 1.0);
+            text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
+            let mut cx = r.x + r.w - 14.0;
+            for (j, what) in ["herbs", "stones", "twigs"].iter().enumerate() {
+                let j = 2 - j;
+                if cost[j] > 0 {
+                    let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
+                    cx -= measure_text(&l, None, 18, 1.0).width;
+                    text(&l, cx, r.y + 28.0, 18.0, if have[j] >= cost[j] { CREAM } else { RED });
+                    cx -= 16.0;
+                }
+            }
+            if over(r) && self.click() {
+                pick = Some(*c);
+            }
+        }
+        text("Click to make. Tab closes.", x + 18.0, y + h - 10.0, 16.0, DIM);
+        if let Some(c) = pick {
+            game.cues.push("ui_click");
+            // (what is set down goes where he faces: out of the way with the menu)
+            self.craft = !matches!(c, Craft::Fire | Craft::Charger);
+            with_cores(|| game.world.move_spy(&Orders { craft: Some(c), ..Default::default() }, 0.0));
+        }
+    }
+
+    /// T: his place by two stars, and the scanner's dial. Bring each star down to the horizon and click; then turn the dial to
+    /// where the signal is strongest and click.
+    fn sight_stars(&mut self, game: &mut Game) {
+        let t = game.t;
+        let Some(q) = self.sextant.as_mut() else { return };
+        let Some(s) = game.world.spy.as_ref() else { return };
+        if s.moving || s.hurt < 0.2 || s.end.is_some() {
+            self.sextant = None;
+            return;
+        }
+        let (sw, sh) = (screen_width(), screen_height());
+        let (w, h) = (460.0f32.min(sw - 20.0), 380.0);
+        let (x, y) = (sw * 0.5 - w * 0.5, (sh * 0.44 - h * 0.5).max(8.0));
+        panel(x, y, w, h);
+        let c = vec2(x + w * 0.5, y + 196.0);
+        let radius = 132.0;
+        draw_circle(c.x, c.y, radius + 5.0, Color::new(0.62, 0.50, 0.28, 1.0));
+        draw_circle(c.x, c.y, radius, Color::from_rgba(9, 14, 34, 255));
+        let (mx, my) = if self.live { mouse_position() } else { (c.x + 60.0, c.y - 40.0) };
+        let clicked = self.live && is_mouse_button_pressed(MouseButton::Left);
+        if q.at < 2 {
+            for k in 0..26 {
+                let (a, r) = (k as f32 * 2.4, (k as f32 * 37.0 % 100.0) / 100.0 * radius * 0.94);
+                draw_circle(c.x + a.cos() * r, c.y + a.sin() * r, 1.2, Color::new(0.9, 0.93, 1.0, 0.5));
+            }
+            // the sea below the horizon
+            let half = |dy: f32| (radius * radius - dy * dy).max(0.0).sqrt();
+            for k in 0..(radius as i32 - 40) {
+                let dy = 40.0 + k as f32;
+                draw_line(c.x - half(dy), c.y + dy, c.x + half(dy), c.y + dy, 1.5, Color::from_rgba(20, 44, 58, 255));
+            }
+            draw_line(c.x - half(40.0), c.y + 40.0, c.x + half(40.0), c.y + 40.0, 2.0, Color::new(0.55, 0.85, 0.95, 0.9));
+            // his hand is never quite steady, and less so worn out
+            let sway = ((t * 1.7).sin() * 4.0 + (t * 4.3).sin() * 2.0) * s.kit.shake();
+            let arm = ((my - y) / h - 0.5) * 1.9;
+            let miss = q.off[q.at] + arm;
+            let star = vec2(c.x + 26.0 * (q.at as f32 * 2.0 - 1.0), c.y + 40.0 + (miss * 110.0 + sway).clamp(-150.0, 70.0));
+            for (r, a) in [(11.0, 0.15), (6.0, 0.35), (3.0, 1.0)] {
+                draw_circle(star.x, star.y, r, Color::new(1.0, 0.95, 0.75, a));
+            }
+            mid_text(&format!("Star {} of 2", q.at + 1), c.x, y + 34.0, 24.0, GOLD);
+            mid_text("Move the mouse to bring it down to the horizon, then click", c.x, y + h - 18.0, 17.0, CREAM);
+            if clicked {
+                q.miss[q.at] = (miss + sway / 110.0).clamp(-1.0, 1.0);
+                q.at += 1;
+                game.cues.push("sextant_adjust");
+                if q.at == 2 && s.shard.taken {
+                    let m = q.miss;
+                    self.sextant = None;
+                    game.world.take_fix((m[0], m[1]), 0.0);
+                }
+            }
+            return;
+        }
+        // the dial: the signal swells as it comes round to the shard
+        q.dial = (my - c.y).atan2(mx - c.x);
+        let true_way = (s.shard.y - s.y).atan2(s.shard.x - s.x);
+        let off = (q.dial - true_way + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        let strength = (-(off / 0.4) * (off / 0.4)).exp() * 0.9 + 0.05 + 0.05 * (t * 9.0).sin();
+        for k in 0..36 {
+            let a = k as f32 * std::f32::consts::TAU / 36.0;
+            let r = radius - if k % 9 == 0 { 16.0 } else { 8.0 };
+            draw_line(c.x + a.cos() * r, c.y + a.sin() * r, c.x + a.cos() * radius, c.y + a.sin() * radius, 2.0, Color::new(0.5, 0.75, 0.8, 0.6));
+        }
+        draw_line(c.x, c.y, c.x + q.dial.cos() * (radius - 20.0), c.y + q.dial.sin() * (radius - 20.0), 4.0, CYAN);
+        for k in 1..5 {
+            let on = strength > k as f32 * 0.2;
+            draw_circle_lines(c.x, c.y, 16.0 * k as f32, 3.0, Color::new(0.38, 0.88, 0.92, if on { 0.8 } else { 0.1 }));
+        }
+        mid_text("The shard's bearing", c.x, y + 34.0, 24.0, GOLD);
+        mid_text("Turn the dial to where the signal is strongest, then click", c.x, y + h - 18.0, 17.0, CREAM);
+        if clicked {
+            let m = q.miss;
+            self.sextant = None;
+            game.world.take_fix((m[0], m[1]), off);
         }
     }
 
@@ -744,6 +1125,31 @@ impl Front {
             draw_circle(p.x, p.y, 4.5, CYAN);
             label("Dock", p.x, p.y + 24.0, 17.0, CYAN);
         }
+        if let Some(s) = &game.world.spy {
+            if s.boat.map_or(false, |b| b.air) {
+                let p = at(s.hilltop.0, s.hilltop.1);
+                draw_circle(p.x, p.y, 7.0, Color::new(0.05, 0.08, 0.1, 1.0));
+                draw_circle(p.x, p.y, 5.0, RED);
+                label("Helicopter", p.x, p.y + 24.0, 17.0, CYAN);
+            }
+            // where the stars have put him, and the way to the shard from each
+            for (j, f) in s.kit.fixes.iter().enumerate() {
+                let p = at(f.x, f.y);
+                let last = j + 1 == s.kit.fixes.len();
+                let col = Color::new(1.0, 0.85, 0.5, if last { 0.95 } else { 0.5 });
+                draw_circle_lines(p.x, p.y, (f.r * k).max(4.0), 2.0, col);
+                draw_circle(p.x, p.y, 2.5, col);
+                if let Some(a) = f.bearing {
+                    // (as far as the edge of the map)
+                    let mut l = 0.0;
+                    while (0.0..WORLD_W).contains(&(f.x + a.cos() * l)) && (0.0..WORLD_H).contains(&(f.y + a.sin() * l)) {
+                        l += 50.0;
+                    }
+                    let q = at(f.x + a.cos() * l, f.y + a.sin() * l);
+                    draw_line(p.x, p.y, q.x, q.y, 2.0, Color::new(0.38, 0.88, 0.92, if last { 0.9 } else { 0.5 }));
+                }
+            }
+        }
         let (mx, my) = mouse_position();
         let here = ((mx - x0) / k, (my - y0) / k);
         let inside = self.live && here.0 > 0.0 && here.1 > 0.0 && here.0 < WORLD_W && here.1 < WORLD_H;
@@ -766,32 +1172,66 @@ impl Front {
         if inside {
             label(&square(here.0, here.1), mx + 24.0, my - 10.0, 18.0, GOLD);
         }
-        mid_text("Click to mark a place or rub a mark out. The map doesn't show where you are. M closes it; the island doesn't wait.", sw * 0.5, sh - 16.0, 18.0, CREAM);
+        mid_text("Click to mark a place or rub a mark out. The map doesn't show where you are; the stars can (T, at night). M closes it; the island doesn't wait.", sw * 0.5, sh - 16.0, 18.0, CREAM);
     }
 
     // ---------------------------------------------------------------- pause and the end
 
-    /// Two buttons in the middle; which was pressed.
-    fn two(&self, y: f32, labels: [&str; 2], keys: [KeyCode; 2]) -> Option<usize> {
+    /// Buttons in the middle, one under another; which was pressed.
+    fn pick(&self, y: f32, labels: &[&str], keys: &[KeyCode]) -> Option<usize> {
         let sw = screen_width();
-        (0..2).find(|&k| {
+        let mut picked = None;
+        for k in 0..labels.len() {
             let r = Rect::new(sw * 0.5 - 150.0, y + k as f32 * 54.0, 300.0, 44.0);
             self.button(r, labels[k], GOLD);
-            (over(r) && self.click()) || self.key(keys[k])
-        })
+            if (over(r) && self.click()) || self.key(keys[k]) {
+                picked = Some(k);
+            }
+        }
+        picked
     }
 
     fn pause_menu(&mut self, game: &mut Game) -> Next {
         let (sw, sh) = (screen_width(), screen_height());
-        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.6));
-        mid_text("Paused", sw * 0.5, sh * 0.34, 48.0, GOLD);
-        match self.two(sh * 0.42, ["Carry on", "Give up the mission"], [KeyCode::Enter, KeyCode::F10]) {
+        draw_rectangle(0.0, 0.0, sw, sh - 92.0, Color::new(0.02, 0.04, 0.05, 0.6));
+        mid_text("Paused", sw * 0.5, sh * 0.26, 48.0, GOLD);
+        mid_text("Click two places on the toolbar to swap them", sw * 0.5, sh - 104.0, 18.0, CREAM);
+        // the toolbar, set out as he likes it
+        if self.click() {
+            if let Some(k) = self.slots().iter().position(|r| over(*r)) {
+                match self.lifted.take() {
+                    Some(j) => {
+                        self.bar.swap(j, k);
+                        write_slot(BAR_SLOT, serde_json::to_string(&self.bar).unwrap_or_default().as_bytes());
+                        game.cues.push("ui_click");
+                    }
+                    None => {
+                        self.lifted = Some(k);
+                        game.cues.push("ui_select");
+                    }
+                }
+            }
+        }
+        match self.pick(sh * 0.32, &["Carry on", "Save and leave", "Give up the mission"], &[KeyCode::Enter, KeyCode::F6, KeyCode::F10]) {
             Some(0) => {
                 self.paused = false;
+                self.lifted = None;
                 game.cues.push("ui_resume");
                 Next::Stay
             }
+            Some(1) => {
+                if self.keep(game) {
+                    game.cues.push("ui_save");
+                    return Next::NewIsland { land: false };
+                }
+                game.cues.push("ui_error");
+                if let Some(s) = game.world.spy.as_mut() {
+                    s.note("It couldn't be saved here.");
+                }
+                Next::Stay
+            }
             Some(_) => {
+                self.forget();
                 game.cues.push("ui_click");
                 Next::NewIsland { land: false }
             }
@@ -826,7 +1266,7 @@ impl Front {
             text(a, sw * 0.5 - 14.0 - m.width, y, 20.0, DIM);
             text(b, sw * 0.5 + 14.0, y, 20.0, CREAM);
         }
-        match self.two(sh * 0.27 + 214.0, ["Try again on a new island", "Main menu"], [KeyCode::Enter, KeyCode::Escape]) {
+        match self.pick(sh * 0.27 + 214.0, &["Try again on a new island", "Main menu"], &[KeyCode::Enter, KeyCode::Escape]) {
             Some(k) => {
                 game.cues.push("ui_click");
                 Next::NewIsland { land: k == 0 }
@@ -838,7 +1278,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, map,
-    /// dock, pause, dead or won.
+    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree or door.
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.live = false;
@@ -862,7 +1302,11 @@ impl Front {
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
         }
-        f.map = what == "map";
+        f.map = what == "map" || what == "fixes";
+        f.craft = what == "craft";
+        if what == "sextant" {
+            f.sextant = Some(Sextant { off: [0.4, -0.5], at: 0, miss: [0.0; 2], dial: 0.0 });
+        }
         f.paused = what == "pause";
         if what == "map" {
             f.marks.push((WORLD_W * 0.4, WORLD_H * 0.55));
@@ -892,15 +1336,16 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
         panel(x, y, pw, ph);
         let coming = w.time < b.comes;
         let left = if coming { b.comes - w.time } else { b.leaves - w.time }.max(0.0);
-        text(if coming { "BOAT ARRIVES IN" } else { "BOAT LEAVES IN" }, x + 14.0, y + 28.0, 18.0, if coming { CREAM } else { RED });
+        let what = if b.air { "HELICOPTER" } else { "BOAT" };
+        text(&format!("{what} {}", if coming { "ARRIVES IN" } else { "LEAVES IN" }), x + 14.0, y + 28.0, 18.0, if coming { CREAM } else { RED });
         text(&format!("{}:{:02}", left as u32 / 60, left as u32 % 60), x + 14.0, y + 76.0, 52.0, CYAN);
-        text(&format!("Dock, map square {}", w.dock_square()), x + 14.0, y + 112.0, 18.0, CREAM);
+        text(&format!("{}, map square {}", if b.air { "Hilltop" } else { "Dock" }, w.pickup_square(s, b.air)), x + 14.0, y + 112.0, 18.0, CREAM);
         return;
     }
     if s.shard.taken {
         panel(x, y, pw, ph);
         text("SHARD SECURED", x + 14.0, y + 28.0, 18.0, CYAN);
-        for (k, l) in ["Radio for extraction:", "scanner in hand (4),", "then left click."].iter().enumerate() {
+        for (k, l) in ["Radio for extraction:", "scanner in hand,", "then left click."].iter().enumerate() {
             text(l, x + 14.0, y + 58.0 + k as f32 * 22.0, 18.0, CREAM);
         }
         return;
@@ -995,20 +1440,41 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
         draw_triangle(q(0.0, -9.0), q(4.5, 0.0), q(-4.5, 0.0), Color::from_rgba(150, 240, 250, 255));
         draw_triangle(q(-4.5, 0.0), q(4.5, 0.0), q(1.0, 8.0), Color::from_rgba(70, 180, 205, 255));
     }
-    if let (Some(b), Some(p)) = (s.boat, world.nav.as_ref().and_then(|n| n.ruins.piers.first())) {
+    draw_kit(world, s, cam, t);
+    if let (Some(b), Some(p)) = (s.boat.filter(|b| !b.air), world.nav.as_ref().and_then(|n| n.ruins.piers.first())) {
         // it comes in from the open sea, lies alongside, and goes out again
         let out = ((b.comes - world.time) / BOAT_SAIL).max(0.0);
         if out < 1.0 {
             crate::ruins_art::pickup_boat(p, cam, out * out * 900.0);
         }
     }
+    if s.kit.up.is_none() {
+        draw_man(world, cam, t);
+    }
+}
+
+/// Up a tree he is drawn over it (called by `draw_world`, after the trees).
+pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
+    if world.spy.as_ref().map_or(false, |s| s.kit.up.is_some()) {
+        draw_man(world, cam, t);
+    }
+}
+
+fn draw_man(world: &World, cam: &Cam, t: f32) {
+    let Some(s) = &world.spy else { return };
     if s.end == Some(End::Extracted) {
         return;
     }
-    let p = cam.to_screen(s.x, s.y);
+    let z = cam.zoom;
+    let mut p = cam.to_screen(s.x, s.y);
+    if let Some(u) = s.kit.up {
+        // (up the trunk to the crown)
+        p.y -= world.trees.get(u.tree).map_or(0.0, |q| q.r * 1.3) * (u.t - 0.4) * cam.zoom;
+    }
     let h = TALL * z;
     draw_ellipse(p.x, p.y + h * 0.30, h * 0.26, h * 0.12, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
-    let row = if s.end.is_some() { 3 } else if s.swimming { 5 } else {
+    let climbing = s.kit.up.filter(|u| u.t < 1.0);
+    let row = if s.end.is_some() || s.kit.asleep { 3 } else if climbing.is_some() { 6 } else if s.swimming { 5 } else {
         match s.stance {
             Stance::Prone => 3,
             _ if s.reload_t > 0.0 => 4,
@@ -1034,17 +1500,250 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
     }
     let (cx, cy) = (s.aim.cos(), s.aim.sin());
     let (col, flip) = if cx.abs() > cy.abs() * 0.8 { (1, cx < 0.0) } else { (if cy > 0.0 { 0 } else { 2 }, false) };
+    let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let src = Rect::new(col as f32 * 84.0, row as f32 * 68.0, 84.0, 68.0);
     let bob = if s.moving && s.end.is_none() { (t * if s.sprinting { 17.0 } else { 11.0 }).sin() * h * 0.03 } else { 0.0 };
     let (dh, dw) = (h * 1.28, h * 1.28 * 84.0 / 68.0);
     let roll = if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
+    if s.kit.asleep {
+        // his sleeping bag
+        draw_ellipse(p.x, p.y + h * 0.12, h * 0.62, h * 0.26, 0.0, Color::from_rgba(70, 84, 60, 255));
+    }
+    if s.kit.swung < 0.22 {
+        // the machete's sweep
+        let a = s.aim.to_degrees() - 60.0 + 110.0 * s.kit.swung / 0.22;
+        draw_arc(p.x, p.y, 16, h * 0.55, a, h * 0.22, 26.0, Color::new(0.92, 0.95, 0.98, 0.75));
+    }
     let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
     draw_texture_ex(&picture(false), p.x - dw * 0.5, p.y - dh * 0.5 + bob, tint, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: flip, ..Default::default() });
+}
+
+/// His fires, smoke, charger, things to gather, things in the air, barricades, and the helicopter.
+fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
+    let z = cam.zoom;
+    let k = &s.kit;
+    let c = |r: u8, g: u8, b: u8| Color::from_rgba(r, g, b, 255);
+    let sight = world.spy_sight() + 20.0;
+    for l in k.loot.iter().filter(|l| (l.x - s.x).abs() < sight && (l.y - s.y).abs() < sight && world.spy_sees(l.x, l.y, 4.0)) {
+        let p = cam.to_screen(l.x, l.y);
+        // (each lies its own way)
+        let a = l.x * 1.7 + l.y;
+        let (dx, dy) = (a.cos() * 8.0 * z, a.sin() * 8.0 * z);
+        match l.what {
+            Find::Twig => {
+                draw_line(p.x - dx, p.y - dy + 1.5 * z, p.x + dx, p.y + dy + 1.5 * z, 3.0 * z, Color::new(0.0, 0.0, 0.0, 0.3));
+                draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 2.6 * z, c(150, 108, 66));
+                draw_line(p.x, p.y, p.x + dy * 0.6 + dx * 0.4, p.y - dx * 0.6 + dy * 0.4, 1.8 * z, c(176, 132, 84));
+            }
+            Find::Stone => {
+                draw_ellipse(p.x + 1.0 * z, p.y + 2.0 * z, 6.0 * z, 4.5 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+                draw_ellipse(p.x, p.y, 5.5 * z, 4.2 * z, a.to_degrees(), c(150, 150, 146));
+                draw_ellipse(p.x - 1.2 * z, p.y - 1.2 * z, 2.6 * z, 1.8 * z, a.to_degrees(), c(192, 192, 186));
+            }
+            Find::Herb => {
+                for j in 0..5 {
+                    let b = a + j as f32 * 1.257;
+                    draw_ellipse(p.x + b.cos() * 4.0 * z, p.y + b.sin() * 4.0 * z, 4.0 * z, 2.0 * z, b.to_degrees(), c(74, 158, 104));
+                }
+                draw_circle(p.x, p.y, 2.2 * z, c(212, 178, 236));
+            }
+            Find::Arrow => {
+                draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 1.8 * z, c(206, 178, 130));
+                draw_circle(p.x - dx, p.y - dy, 2.4 * z, c(230, 226, 214));
+            }
+        }
+    }
+    for f in &k.fires {
+        let p = cam.to_screen(f.x, f.y);
+        let lit = f.left > 0.0;
+        // (it dims in its last hour)
+        let full = (f.left / (DAY_SECONDS / 24.0)).clamp(0.35, 1.0);
+        if lit {
+            let flick = 1.0 + 0.08 * (t * 11.0 + f.x).sin() + 0.05 * (t * 23.0).sin();
+            for (r, a) in [(95.0, 0.06), (60.0, 0.09), (32.0, 0.14)] {
+                draw_circle(p.x, p.y, r * z * flick * (0.6 + 0.4 * full), Color::new(1.0, 0.62, 0.22, a));
+            }
+        }
+        for j in 0..7 {
+            let a = j as f32 * std::f32::consts::TAU / 7.0;
+            draw_circle(p.x + a.cos() * 11.0 * z, p.y + a.sin() * 9.0 * z, 3.6 * z, c(118, 116, 112));
+        }
+        draw_ellipse(p.x, p.y, 8.5 * z, 7.0 * z, 0.0, c(38, 32, 30));
+        if lit {
+            for (j, col, h) in [(0, c(232, 96, 34), 17.0), (1, c(250, 160, 48), 12.0), (2, c(255, 226, 128), 7.0)] {
+                let w = (6.5 - j as f32 * 1.8) * z * full;
+                let sway = (t * (7.0 + j as f32 * 2.0)).sin() * 2.0 * z;
+                draw_triangle(vec2(p.x - w, p.y + 3.0 * z), vec2(p.x + w, p.y + 3.0 * z), vec2(p.x + sway, p.y - h * z * full), col);
+            }
+        }
+    }
+    if let Some((x, y)) = k.charger {
+        let p = cam.to_screen(x, y);
+        draw_rectangle(p.x - 13.0 * z, p.y - 8.0 * z, 26.0 * z, 17.0 * z, c(44, 48, 52));
+        for i in 0..3 {
+            for j in 0..2 {
+                draw_rectangle(p.x + (-12.0 + i as f32 * 8.2) * z, p.y + (-7.0 + j as f32 * 7.8) * z, 7.6 * z, 7.0 * z, c(38, 72, 122));
+            }
+        }
+        draw_circle(p.x + 10.0 * z, p.y - 10.5 * z, 2.2 * z, if k.charge >= 1.0 { c(110, 230, 120) } else { c(232, 170, 60) });
+    }
+    // barricades, and doors made stronger or showing their blows
+    if let Some(nav) = world.nav.as_ref() {
+        for d in &k.doors {
+            let h = &nav.ruins.buildings[d.b];
+            let o = &h.openings[d.k];
+            if o.open || o.breach || !(d.strong || d.barricade || d.hits > 0) {
+                continue;
+            }
+            let at = |u: f32, v: f32| {
+                let q = if o.vertical { h.to_world(o.x + v, o.y + u) } else { h.to_world(o.x + u, o.y + v) };
+                cam.to_screen(q.0, q.1)
+            };
+            let w = o.width * 0.5;
+            let plank = |u0: f32, v0: f32, u1: f32, v1: f32, col: Color| {
+                let (a, b) = (at(u0, v0), at(u1, v1));
+                draw_line(a.x, a.y, b.x, b.y, 4.0 * z, col);
+            };
+            if d.barricade {
+                plank(-w - 3.0, -3.0, w + 3.0, 3.5, c(142, 104, 64));
+                plank(-w - 3.0, 3.5, w + 3.0, -3.0, c(166, 124, 78));
+                plank(-w - 2.0, 0.0, w + 2.0, 0.0, c(122, 88, 54));
+            }
+            if d.strong {
+                plank(-w - 4.0, -5.0, w + 4.0, -5.0, c(190, 148, 96));
+                plank(-w - 4.0, 5.0, w + 4.0, 5.0, c(190, 148, 96));
+            }
+            for j in 0..d.hits {
+                let u = -w + (j as f32 + 0.5) * 2.0 * w / d.holds() as f32;
+                let (a, b) = (at(u - 2.0, -5.0), at(u + 2.0, 5.0));
+                draw_line(a.x, a.y, b.x, b.y, 1.6 * z, c(28, 20, 16));
+            }
+        }
+    }
+    for f in &k.flights {
+        let u = (f.t / f.secs.max(0.01)).min(1.0);
+        let (x, y) = (f.from.0 + (f.to.0 - f.from.0) * u, f.from.1 + (f.to.1 - f.from.1) * u);
+        let p = cam.to_screen(x, y);
+        match f.what {
+            Thrown::Arrow(..) => {
+                let a = (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0);
+                draw_line(p.x - a.cos() * 9.0 * z, p.y - a.sin() * 9.0 * z, p.x + a.cos() * 9.0 * z, p.y + a.sin() * 9.0 * z, 2.0 * z, c(230, 206, 160));
+            }
+            what => {
+                let up = (u * std::f32::consts::PI).sin() * 34.0 * z;
+                draw_circle(p.x, p.y, 3.0 * z, Color::new(0.0, 0.0, 0.0, 0.3));
+                draw_circle(p.x, p.y - up, if what == Thrown::Smoke { 4.0 } else { 3.6 } * z, if what == Thrown::Smoke { c(86, 96, 92) } else { c(160, 158, 152) });
+            }
+        }
+    }
+    if let Some(b) = s.boat.filter(|b| b.air) {
+        let p = cam.to_screen(s.hilltop.0, s.hilltop.1);
+        // the flare to stand by, and its smoke
+        for j in 0..9 {
+            let u = (t * 0.35 + j as f32 / 9.0).fract();
+            draw_circle(p.x + (u * 70.0 + (t + j as f32).sin() * 5.0) * z, p.y - u * 90.0 * z, (6.0 + 22.0 * u) * z, Color::new(0.92, 0.25, 0.2, 0.38 * (1.0 - u)));
+        }
+        draw_circle(p.x, p.y, (9.0 + 2.0 * (t * 17.0).sin()) * z, Color::new(1.0, 0.35, 0.2, 0.45));
+        draw_circle(p.x, p.y, 3.5 * z, c(255, 220, 190));
+        let out = ((b.comes - world.time) / BOAT_SAIL).max(0.0);
+        if out < 1.0 {
+            draw_helicopter(cam.to_screen(s.hilltop.0 + 50.0 + out * 2400.0, s.hilltop.1 - 26.0 - out * 1500.0), z, t, out);
+        }
+    }
+    for q in &k.clouds {
+        let p = cam.to_screen(q.x, q.y);
+        let grow = (q.age / 0.7).min(1.0).sqrt();
+        let a = ((kit::SMOKE_SECS - q.age) / 3.0).clamp(0.0, 1.0);
+        for j in 0..18 {
+            let (b, r) = (j as f32 * 2.4 + t * 0.12, ((j * 41 % 100) as f32 / 100.0).sqrt() * kit::SMOKE_R * 0.8 * grow);
+            draw_circle(p.x + b.cos() * r * z, p.y + b.sin() * r * z, kit::SMOKE_R * 0.34 * grow * z, Color::new(0.80, 0.82, 0.82, 0.34 * a));
+        }
+    }
+}
+
+fn draw_helicopter(p: Vec2, z: f32, t: f32, out: f32) {
+    let q = |x: f32, y: f32| vec2(p.x + x * z, p.y + y * z);
+    let hull = Color::from_rgba(52, 62, 58, 255);
+    draw_ellipse(p.x + 10.0 * z, p.y + (18.0 + 60.0 * out) * z, 40.0 * z, 16.0 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.25));
+    for d in [-1.0, 1.0] {
+        let (a, b) = (q(-24.0, d * 17.0), q(26.0, d * 17.0));
+        draw_line(a.x, a.y, b.x, b.y, 3.0 * z, Color::from_rgba(30, 34, 34, 255));
+    }
+    draw_rectangle(p.x + 18.0 * z, p.y - 4.0 * z, 62.0 * z, 8.0 * z, hull);
+    draw_rectangle(p.x + 74.0 * z, p.y - 14.0 * z, 9.0 * z, 28.0 * z, hull);
+    draw_ellipse(p.x, p.y, 34.0 * z, 16.0 * z, 0.0, hull);
+    draw_ellipse(p.x - 20.0 * z, p.y, 13.0 * z, 12.0 * z, 0.0, Color::from_rgba(120, 178, 196, 255));
+    draw_circle(p.x, p.y, 50.0 * z, Color::new(0.85, 0.88, 0.9, 0.12));
+    for k in 0..2 {
+        let a = t * 31.0 + k as f32 * std::f32::consts::FRAC_PI_2;
+        let (b, c) = (q(a.cos() * 50.0, a.sin() * 50.0), q(-a.cos() * 50.0, -a.sin() * 50.0));
+        draw_line(b.x, b.y, c.x, c.y, 3.0 * z, Color::new(0.1, 0.12, 0.12, 0.7));
+    }
+}
+
+// ---------------------------------------------------------------- his save and his toolbar, kept apart from the island's
+
+/// A run from its bytes: him, his marks on the map, and his island.
+fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, (SaveMeta, World))> {
+    if b.get(..8)? != SPY_MAGIC {
+        return None;
+    }
+    let n = u64::from_le_bytes(b.get(8..16)?.try_into().ok()?) as usize;
+    let end = 16usize.checked_add(n)?;
+    let (spy, marks): (Spy, Vec<(f32, f32)>) = bincode::deserialize(b.get(end..)?).ok()?;
+    Some((spy, marks, island_from(b.get(16..end)?).ok()?))
+}
+
+fn load_bar() -> [Slot; 8] {
+    // (whatever else is in there, each thing must be on it once)
+    let bar: Option<[Slot; 8]> = read_slot(BAR_SLOT).and_then(|b| serde_json::from_slice(&b).ok());
+    bar.filter(|b| BAR.iter().all(|s| b.contains(s))).unwrap_or(BAR)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run left off comes back as it was: him, his pack, the doors and his marks.
+    #[test]
+    fn a_run_comes_back_as_it_was() {
+        let mut w = World::new(3);
+        assert!(w.land_spy());
+        let step = |w: &mut World, o: Orders| {
+            w.move_spy(&o, DT);
+            w.step(DT);
+            w.after_spy_step();
+        };
+        w.spy.as_mut().unwrap().kit.twigs = 7;
+        w.spy.as_mut().unwrap().health = 61.0;
+        let id = w.spy.as_ref().unwrap().id;
+        let i = w.creatures.iter().position(|c| c.id == id).unwrap();
+        w.creatures[i].health = 61.0;
+        for _ in 0..60 {
+            step(&mut w, Orders { go: (1.0, 0.0), ..Default::default() });
+        }
+        let s = w.spy.as_ref().unwrap();
+        let meta = SaveMeta { version: SAVE_VERSION, cam: (0.0, 0.0, 1.0), selected: None, speed: 0 };
+        let t = std::time::Instant::now();
+        let island = island_bytes(&meta, &w).unwrap();
+        let mut out = SPY_MAGIC.to_vec();
+        out.extend_from_slice(&(island.len() as u64).to_le_bytes());
+        out.extend_from_slice(&island);
+        out.extend_from_slice(&bincode::serialize(&(&**s, &vec![(5.0f32, 6.0f32)])).unwrap());
+        println!("{} KB in {:.0} ms", out.len() / 1024, t.elapsed().as_secs_f32() * 1000.0);
+        let (spy, marks, (_, mut back)) = run_from(&out).unwrap();
+        assert_eq!((spy.kit.twigs, spy.x, spy.y, spy.health, marks.len()), (7, s.x, s.y, s.health, 1));
+        assert_eq!(spy.kit.loot.len(), s.kit.loot.len());
+        let doors = |w: &World| w.nav.as_ref().unwrap().ruins.buildings.iter().flat_map(|b| b.openings.iter().map(|o| (o.open, o.breach))).collect::<Vec<_>>();
+        assert_eq!(doors(&w), doors(&back));
+        back.spy = Some(Box::new(spy));
+        for _ in 0..60 {
+            step(&mut back, Orders { go: (0.0, 1.0), ..Default::default() });
+        }
+        assert!(back.spy.as_ref().unwrap().end.is_none() && back.get(id).is_some());
+        // (and a spoilt one is refused)
+        assert!(run_from(&out[..out.len() / 2]).is_none() && run_from(b"SPYTALE1").is_none());
+    }
 
     /// Every way through the dialogue leads to the start of the mission.
     #[test]

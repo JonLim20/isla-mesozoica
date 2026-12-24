@@ -378,5 +378,16 @@
 {"name": "rounds in a find", "group": "spy", "value": "1 revolver or 2 rifle", "estimated": true},
 {"name": "room search", "group": "spy", "value": "5 s, once a room; rounds 1 in 6, a bandage 1 in 20", "estimated": true},
 {"name": "rounds lying about", "group": "spy", "value": "5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks", "estimated": true},
+{"name": "spy toolbar", "group": "spy", "value": "1 revolver, 2 bow, 3 rifle (Jon), 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; can be changed", "estimated": true},
+{"name": "panic from gunfire", "group": "spy", "value": "hit 2 x % health lost x nerve + 10, near miss (45) 10; a hunter breaks off at 70", "estimated": true},
+{"name": "spy bow", "group": "spy", "value": "6 twigs and 2 herbs, arrow 1 twig and 1 stone (Jon); range 300, 30 damage, x0.3 on big animals, 1.1 s", "estimated": true},
+{"name": "spy machete", "group": "spy", "value": "40 damage, 0.7 s; cuts meat in 3 s", "estimated": true},
+{"name": "spy stone and smoke", "group": "spy", "value": "stone 280, startles 150, heard 420; 2 smoke bombs, radius 80, 14 s, 2 s stun (Jon)", "estimated": true},
+{"name": "spy fire", "group": "spy", "value": "3 twigs and 3 stones (Jon); 6 h, a twig adds 2 h; cook or boil 10 s beside it; keeps small off 190, draws big hunters 350 / 900", "estimated": true},
+{"name": "spy food, water, sleep", "group": "spy", "value": "a meal and two drinks a day, 5 h sleep (Jon); river water makes ill 1 in 2; asleep 12x time", "estimated": true},
+{"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
+{"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
+{"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, sight x1.6; binoculars x2.2", "estimated": true},
+{"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true}
 ]}
