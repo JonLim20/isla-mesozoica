@@ -184,7 +184,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
         id: "oviraptor", name: "Oviraptor", role: "Solitary Nest Raider", diet: Diet::Omni,
         color: (0xdf, 0x7b, 0x42), accent: (0xf5, 0xc4, 0x51), scent: (245, 196, 81, 0.5),
         // max_speed raised from the original 74 (the person asked for much faster Oviraptor)
-        base_radius: 7.5, max_speed: 112.0, max_health: 106.0, mass: 33.0, fearsome: 3.0, hunger_burn: 0.36, thirst_burn: 0.11,
+        base_radius: 7.5, max_speed: 112.0, max_health: 112.0, mass: 33.0, fearsome: 3.0, hunger_burn: 0.34, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 305.0, initial_count: 28,
         growth_time: 85.0, breed_min_age: 85.0, breed_max_age: 860.0, lifespan: 1060.0,
         mating_call_range: 10500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, Highlands, Coast],
@@ -277,7 +277,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "protoceratops", name: "Protoceratops", role: "Dune Herd Browser", diet: Diet::Herb,
         color: (0xd2, 0xa8, 0x72), accent: (0x8c, 0x5c, 0x36), scent: (210, 168, 114, 0.45),
-        base_radius: 9.0, max_speed: 53.0, max_health: 106.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
+        base_radius: 9.0, max_speed: 53.0, max_health: 112.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
         move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
         mating_call_range: 5000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Coast, Plains, Highlands],
@@ -311,7 +311,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "stegosaurus", name: "Stegosaurus", role: "Spiked Jungle-Edge Browser", diet: Diet::Herb,
         color: (0x86, 0x8a, 0x52), accent: (0xb4, 0x5c, 0x36), scent: (150, 140, 80, 0.5),
-        base_radius: 18.0, max_speed: 34.0, max_health: 470.0, mass: 5000.0, fearsome: 6.5, hunger_burn: 0.14, thirst_burn: 0.13,
+        base_radius: 18.0, max_speed: 34.0, max_health: 510.0, mass: 5000.0, fearsome: 6.5, hunger_burn: 0.14, thirst_burn: 0.13,
         move_cost_mult: 0.22, vision: 230.0, initial_count: 14,
         growth_time: 175.0, breed_min_age: 175.0, breed_max_age: 1400.0, lifespan: 1700.0,
         // (one breeding season, as Triceratops: a slow-living giant)
@@ -323,7 +323,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "pachycephalosaurus", name: "Pachycephalosaurus", role: "Dome-Headed Upland Forager", diet: Diet::Herb,
         color: (0x9a, 0x80, 0x5c), accent: (0x5c, 0x4a, 0x3a), scent: (170, 140, 100, 0.45),
-        base_radius: 11.0, max_speed: 64.0, max_health: 145.0, mass: 450.0, fearsome: 4.5, hunger_burn: 0.22, thirst_burn: 0.15,
+        base_radius: 11.0, max_speed: 64.0, max_health: 150.0, mass: 450.0, fearsome: 4.5, hunger_burn: 0.22, thirst_burn: 0.15,
         move_cost_mult: 0.28, vision: 290.0, initial_count: 16,
         growth_time: 95.0, breed_min_age: 95.0, breed_max_age: 900.0, lifespan: 1100.0,
         mating_call_range: 6000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Highlands, Plains],

@@ -162,6 +162,7 @@ animals can use" in MECHANICS.md. Options:
 
 - `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
+- `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
 - `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
   `island`, `harbour`, `pier`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
