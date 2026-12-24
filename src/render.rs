@@ -971,6 +971,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             sp.trees.draw_standing(rc, s.x + sway, foot, height, tint);
         }
     }
+    crate::spy_ui::draw_climber(world, cam, t);
     // Animations: bites, takedowns, calls, roars, alarms, courtship hearts, shoves, splashes
     for e in world.effects.iter().filter(|e| e.kind != Fx::LeafLitter) {
         if visible(e.x, e.y) && (on_foot.is_none() || world.spy_sees(e.x, e.y, 10.0)) {

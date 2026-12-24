@@ -72,6 +72,9 @@ pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
+/// A shard he carries chirps this often, and is heard from this far.
+const CHIRPS: f32 = 9.0;
+const CHIRP_HEARD: f32 = 150.0;
 /// The boat: how long after the call it comes, how long after a second one, and how long it stays.
 pub(super) const BOAT_COMES: f32 = DAY_SECONDS * 0.25;
 pub(super) const BOAT_COMES_AGAIN: f32 = DAY_SECONDS * 0.5;
@@ -419,6 +422,10 @@ pub fn square(x: f32, y: f32) -> String {
     format!("{}{}", (b'A' + col.min(25)) as char, (y / GRID).max(0.0) as u32 + 1)
 }
 
+fn o_at(h: &crate::ruins::Building, k: usize) -> (f32, f32) {
+    (h.openings[k].x, h.openings[k].y)
+}
+
 fn turn_between(a: f32, b: f32) -> f32 {
     (a - b + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
@@ -458,6 +465,49 @@ impl World {
                 }
                 s.shard.taken = true;
                 s.boat = Some(Boat { air: false, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
+            }
+            "camp" | "craft" => {
+                // an evening by the fire, with one of everything he can set down
+                self.time = (self.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.62;
+                self.weather = Weather::Mild;
+                let k = &mut s.kit;
+                k.fires.push(kit::Fire::lit(at.0 + 30.0, at.1 - 12.0));
+                k.charger = Some((at.0 + 40.0, at.1 + 40.0));
+                k.clouds.push(kit::Cloud { x: at.0 + 190.0, y: at.1 - 60.0, age: 2.0 });
+                for (i, w) in [kit::Find::Twig, kit::Find::Stone, kit::Find::Herb, kit::Find::Arrow].into_iter().enumerate() {
+                    k.loot.push(kit::Loot { x: at.0 + 70.0 + i as f32 * 22.0, y: at.1 + 12.0, what: w });
+                }
+                (k.twigs, k.stones, k.herbs, k.arrows, k.bow, k.raw, k.food, k.wet, k.dirty) = (5, 3, 2, 4, true, 1, 0.4, -0.1, true);
+                s.aim = 0.1;
+            }
+            "sextant" | "fixes" => {
+                self.time = (self.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.75;
+                s.kit.fixes = vec![kit::Fix { x: at.0 + 300.0, y: at.1 - 200.0, r: 600.0, bearing: Some(1.0) }, kit::Fix { x: at.0 - 3000.0, y: at.1 + 900.0, r: 250.0, bearing: Some(0.4) }];
+            }
+            "heli" => {
+                at = (s.hilltop.0 - 40.0, s.hilltop.1 + 30.0);
+                s.aim = 0.0;
+                s.shard.taken = true;
+                s.boat = Some(Boat { air: true, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
+            }
+            "tree" => {
+                let t = self.trees.iter().enumerate().min_by(|a, b| dist(a.1.x, a.1.y, at.0, at.1).total_cmp(&dist(b.1.x, b.1.y, at.0, at.1))).unwrap();
+                at = (t.1.x, t.1.y);
+                s.kit.up = Some(kit::Climb { tree: t.0, t: 1.0, down: false });
+            }
+            "door" => {
+                // before a barricade, reinforced and battered
+                let nav = self.nav.clone().unwrap();
+                let find = nav.ruins.buildings.iter().enumerate().find_map(|(b, h)| h.openings.iter().position(|o| o.breach && o.b.is_none() && o.width <= 32.0).map(|k| (b, k, h.to_world(o_at(h, k).0, o_at(h, k).1), h.to_world(h.rooms[h.openings[k].a].mid().0, h.rooms[h.openings[k].a].mid().1))));
+                drop(nav);
+                if let Some((b, k, g, m)) = find {
+                    let l = dist(g.0, g.1, m.0, m.1).max(1.0);
+                    at = (g.0 + (m.0 - g.0) / l * 26.0, g.1 + (m.1 - g.1) / l * 26.0);
+                    s.aim = (g.1 - at.1).atan2(g.0 - at.0);
+                    s.kit.twigs = 6;
+                    s.kit.doors.push(doors::Door { b, k, hits: 3, strong: true, barricade: true });
+                    self.set_door(b, k, false, false);
+                }
             }
             _ => {}
         }
@@ -1546,6 +1596,15 @@ impl World {
                 s.ping_t = 0.22 + 2.4 * (1.0 - near).powf(1.5);
                 s.pinged = 0.0;
                 s.cue("locator_ping", 0.12 + 0.6 * near);
+            }
+        }
+        if s.shard.taken {
+            // (it chirps now and then, for anything near to hear)
+            s.ping_t -= dt;
+            if s.ping_t <= 0.0 {
+                s.ping_t = CHIRPS;
+                s.cue("shard_chirp", 0.3);
+                self.hunters_hear(c.x, c.y, CHIRP_HEARD);
             }
         }
         if s.scan_t > 0.0 {

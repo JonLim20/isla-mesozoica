@@ -236,7 +236,10 @@ miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (
 }});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
-  let cached = null, db = null;
+  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar)
+  const KEYS = ['island', 'spy', 'spy-toolbar'];
+  const cached = [null, null, null];
+  let db = null;
   function open() {
     return new Promise(res => {
       try {
@@ -250,20 +253,24 @@ const SaveStore = (() => {
   async function init() {
     db = await open();
     if (!db) return;
-    cached = await new Promise(res => {
+    await Promise.all(KEYS.map((key, k) => new Promise(res => {
       try {
-        const q = db.transaction('saves').objectStore('saves').get('island');
-        q.onsuccess = () => res(q.result ? new Uint8Array(q.result) : null);
-        q.onerror = () => res(null);
-      } catch (e) { res(null); }
-    });
+        const q = db.transaction('saves').objectStore('saves').get(key);
+        q.onsuccess = () => { cached[k] = q.result ? new Uint8Array(q.result) : null; res(); };
+        q.onerror = () => res();
+      } catch (e) { res(); }
+    })));
   }
-  function put(bytes) {
+  function put(bytes, k = 0) {
     if (!db) return false;
-    try { db.transaction('saves', 'readwrite').objectStore('saves').put(bytes.buffer, 'island'); cached = bytes; return true; }
-    catch (e) { return false; }
+    try {
+      const store = db.transaction('saves', 'readwrite').objectStore('saves');
+      if (bytes.length) store.put(bytes.buffer, KEYS[k]); else store.delete(KEYS[k]);
+      cached[k] = bytes.length ? bytes : null;
+      return true;
+    } catch (e) { return false; }
   }
-  return { init, put, get: () => cached };
+  return { init, put, get: (k = 0) => cached[k] };
 })();
 // a phone or tablet without a mouse: The Spy's Tale needs a keyboard and mouse
 miniquad_add_plugin({ name: 'isla_touch', version: 1, register_plugin: function (o) {
@@ -271,6 +278,9 @@ miniquad_add_plugin({ name: 'isla_touch', version: 1, register_plugin: function 
 }});
 miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (o) {
   o.env.isla_save_put = (ptr, len) => SaveStore.put(new Uint8Array(wasm_memory.buffer, ptr, len).slice()) ? 1 : 0;
+  o.env.isla_slot_put = (k, ptr, len) => SaveStore.put(new Uint8Array(wasm_memory.buffer, ptr, len).slice(), k) ? 1 : 0;
+  o.env.isla_slot_len = (k) => { const c = SaveStore.get(k); return c ? c.length : 0; };
+  o.env.isla_slot_get = (k, ptr, len) => { const c = SaveStore.get(k); if (c) new Uint8Array(wasm_memory.buffer, ptr, len).set(c.subarray(0, len)); };
   o.env.isla_save_len = () => { const c = SaveStore.get(); return c ? c.length : 0; };
   o.env.isla_save_get = (ptr, len) => { const c = SaveStore.get(); if (c) new Uint8Array(wasm_memory.buffer, ptr, len).set(c.subarray(0, len)); };
 }});

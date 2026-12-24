@@ -1419,8 +1419,9 @@ impl World {
                 return Some(self.lift_siege(c, group, 2.0));
             }
             let int = c.stat(INT);
+            // (after the spy, whose doors give way, even most of the cunning ones try the door)
             let mate = self.creatures.iter().find(|o| o.id != c.id && o.alive && c.group.is_some() && o.group == c.group && o.siege.left > 0.0 && o.target_id == c.target_id).map(|o| o.siege.hidden);
-            let hidden = mate.unwrap_or_else(|| self.rng.chance(((int - 3.0) * 0.16).clamp(0.0, 0.95)));
+            let hidden = mate.unwrap_or_else(|| self.rng.chance(((int - 3.0) * 0.16).clamp(0.0, 0.95) * if self.is_spy(prey.id) { 0.4 } else { 1.0 }));
             let (door, out) = nav.door_to(b, r, c);
             c.siege = Siege { left: if hidden { 8.0 + 6.5 * int } else { 12.0 + 1.5 * c.stat(AGG) }, hidden, b, door, turn: if c.id % 2 == 0 { 1.0 } else { -1.0 }, ..Siege::default() };
             self.probe.sieges[hidden as usize] += 1;

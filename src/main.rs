@@ -280,6 +280,43 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
     std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())
 }
 
+/// The other things kept beside the island's save (The Spy's Tale's run, 1, and its toolbar, 2). An empty one is none.
+#[cfg(not(target_arch = "wasm32"))]
+fn slot_path(slot: u32) -> std::path::PathBuf {
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json"][slot as usize])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_slot(slot: u32) -> Option<Vec<u8>> {
+    std::fs::read(slot_path(slot)).ok().filter(|b| !b.is_empty())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_slot(slot: u32, out: &[u8]) -> bool {
+    let path = slot_path(slot);
+    if out.is_empty() {
+        return std::fs::remove_file(&path).is_ok();
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &path)).is_ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_slot(slot: u32) -> Option<Vec<u8>> {
+    let n = unsafe { isla_slot_len(slot) };
+    if n <= 0 {
+        return None;
+    }
+    let mut v = vec![0u8; n as usize];
+    unsafe { isla_slot_get(slot, v.as_mut_ptr(), n as u32) };
+    Some(v)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_slot(slot: u32, out: &[u8]) -> bool {
+    unsafe { isla_slot_put(slot, out.as_ptr(), out.len() as u32) == 1 }
+}
+
 // In the browser the save lives in the page's own storage (IndexedDB), kept by the page's script:
 // it reads the save before the game starts and stores each new one in the background.
 #[cfg(target_arch = "wasm32")]
@@ -287,6 +324,9 @@ extern "C" {
     fn isla_save_put(ptr: *const u8, len: u32) -> i32;
     fn isla_save_len() -> i32;
     fn isla_save_get(ptr: *mut u8, len: u32);
+    fn isla_slot_put(slot: u32, ptr: *const u8, len: u32) -> i32;
+    fn isla_slot_len(slot: u32) -> i32;
+    fn isla_slot_get(slot: u32, ptr: *mut u8, len: u32);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -2207,6 +2247,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
     };
     loop {
         let dt = get_frame_time().min(0.1);
+        // (closing the window in the middle of The Spy's Tale is leaving off, not giving up)
+        #[cfg(not(target_arch = "wasm32"))]
+        if mode == Mode::Play {
+            prevent_quit();
+            if is_quit_requested() {
+                if let Some(f) = front.as_mut() {
+                    f.keep(&mut game);
+                }
+                break;
+            }
+        }
         if let Some(f) = front.as_mut() {
             match f.frame(&mut game, &mut sound, dt) {
                 spy_ui::Next::Stay => {}

@@ -129,6 +129,12 @@ pub struct Fire {
     draws_t: f32,
 }
 
+impl Fire {
+    pub fn lit(x: f32, y: f32) -> Fire {
+        Fire { x, y, left: FIRE_LASTS, cook: 0.0, draws_t: 2.0 }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Cloud {
     pub x: f32,
@@ -418,7 +424,7 @@ impl World {
             }
         }
         let banks = self.terrain.water_points.len();
-        for _ in 0..if banks == 0 { 0 } else { HERBS * 3 } {
+        for _ in 0..if banks == 0 { 0 } else { HERBS * 8 } {
             if loot.iter().filter(|l| l.what == Find::Herb).count() >= HERBS {
                 break;
             }
@@ -932,7 +938,7 @@ impl World {
         let (x, y) = Self::before_him(s, c);
         match k {
             Craft::Fire => {
-                s.kit.fires.push(Fire { x, y, left: FIRE_LASTS, cook: 0.0, draws_t: 2.0 });
+                s.kit.fires.push(Fire::lit(x, y));
                 s.cue("fire_light", 0.8);
             }
             Craft::Bow => {
