@@ -339,7 +339,7 @@ pub struct Spy {
     /// What became of him.
     pub fate: String,
     #[serde(skip)]
-    by: &'static str,
+    pub by: &'static str,
     // (a blow leaves marks an animal carries for days; he has his own kind of wound instead)
     clean_bleed: f32,
     pub kit: Kit,
