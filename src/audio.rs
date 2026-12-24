@@ -383,7 +383,7 @@ impl Audio {
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
         let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
-        self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener { x, y, height: crate::spatial::LOW, walls: true }));
+        self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener::on_foot(x, y)));
         let me = self.spot.map(|s| s.0);
         self.ambience_update(world, sw, sh, zoom, dt, &to_world);
         let mut events = std::mem::take(&mut world.sound_events);
@@ -716,22 +716,25 @@ pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
     (FILES.len(), FILES.len(), missing, Vec::new(), true)
 }
 
-/// Check option: write a WAV of a T. rex calling from further and further away, then from left to right, then behind a
+/// Check option: write a WAV of a T. rex and a Deinonychus calling to a player on foot from eight ways round (`round`:
+/// from the top of the screen, clockwise), or of a T. rex calling from further and further away, then from left to right, then behind a
 /// wall, exactly as the desktop game prepares it, and print how loud each is and how long it took to prepare.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn spatial_demo(file: &str) {
+pub fn spatial_demo(file: &str, round: bool) {
     let find = |name: &str| FILES.iter().find(|(n, _)| *n == name).copied().unwrap();
-    let ears = Listener::above(0.0, 0.0, 1.0);
-    let places = [
+    let ears = if round { Listener::on_foot(0.0, 0.0) } else { Listener::above(0.0, 0.0, 1.0) };
+    let mut places = vec![
         (0.0, 0.0, false), (0.0, 500.0, false), (0.0, 1000.0, false), (0.0, 2000.0, false), (0.0, 4000.0, false),
         (-500.0, 0.0, false), (0.0, 0.0, false), (500.0, 0.0, false),
         (0.0, 300.0, false), (0.0, 300.0, true),
     ];
-    let clips = engine::decode_all(&[find("trex_call_1")]);
-    let clip = clips[0].as_ref().unwrap();
+    if round {
+        places = (0..8).map(|i| (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| (s * 600.0, -c * 600.0, false)).collect();
+    }
+    let clips = engine::decode_all(&[find("trex_call_1"), find("deinonychus_call_1")][..if round { 2 } else { 1 }]);
     let mut out: Vec<(f32, f32)> = Vec::new();
     println!("{:>7} {:>7} {:>5}  {:>7} {:>7}  {:>6} {:>6}  {:>6}", "x", "y", "wall", "left dB", "right dB", "Hz", "echo", "ms");
-    for (x, y, wall) in places {
+    for (clip, &(x, y, wall)) in clips.iter().flatten().flat_map(|c| places.iter().map(move |p| (c, p))) {
         let h = ears.hears(x, y, 5000.0, wall).unwrap();
         let t0 = std::time::Instant::now();
         let s = engine::as_heard(clip, &h);
@@ -739,9 +742,12 @@ pub fn spatial_demo(file: &str) {
         let (l, r) = h.ears();
         let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
         let db = |v: f32| 20.0 * (v * rms).max(1e-6).log10();
-        println!("{x:>7} {y:>7} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
-        // (a little quieter than in the game, so that the nearest fits)
-        out.extend(s.iter().map(|v| (v * l * 0.7, v * r * 0.7)));
+        println!("{x:>7.0} {y:>7.0} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
+        // (quieter than in the game, so that the nearest fits; the round, all at one distance, louder)
+        let (n, ll, lr) = engine::lags(s.len(), &h);
+        let at = |i: usize, lag: usize| i.checked_sub(lag).and_then(|i| s.get(i)).copied().unwrap_or(0.0);
+        let loud = if round { 1.4 } else { 0.7 };
+        out.extend((0..n).map(|i| (at(i, ll) * l * loud, at(i, lr) * r * loud)));
         out.extend(std::iter::repeat((0.0, 0.0)).take(engine::RATE as usize / 3));
     }
     std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
