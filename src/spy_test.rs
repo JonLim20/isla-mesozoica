@@ -12,6 +12,8 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 const STEP: f32 = 1.0 / 30.0;
+/// Steps aside the stand-in has taken on this leg.
+static SIDESTEPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl World {
     fn tick(&mut self, o: Orders) {
@@ -78,6 +80,10 @@ impl World {
         self.creatures.iter().filter(|q| q.alive && (q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id)))).map(|q| (q.x, q.y, dist(q.x, q.y, s.x, s.y) - q.radius())).min_by(|a, b| a.2.total_cmp(&b.2))
     }
 
+    fn near_a_house(&self, p: (f32, f32)) -> bool {
+        self.indoors(p.0, p.1) || (0..8).any(|k| { let a = k as f32 * std::f32::consts::FRAC_PI_4; self.wall_between(p.0, p.1, p.0 + a.cos() * 40.0, p.1 + a.sin() * 40.0) })
+    }
+
     /// Walks there. False if he gets stuck or dies.
     fn walk_spy(&mut self, to: (f32, f32), near: f32, brave: bool) -> bool {
         let s = self.spy.as_ref().unwrap();
@@ -88,7 +94,15 @@ impl World {
             println!("  no way from {:.0},{:.0} to {:.0},{:.0}", here.0, here.1, to.0, to.1);
             return false;
         };
+        // (from indoors, or up against a wall, the first of it in short strides too)
+        if far && dist(here.0, here.1, way[0].0, way[0].1) < 40.0 {
+            if let Some(j) = (0..way.len().min(12)).find(|&j| dist(here.0, here.1, way[j].0, way[j].1) > 160.0 && !self.indoors(way[j].0, way[j].1)).filter(|_| self.near_a_house(here)) {
+                let on = way[j];
+                return self.walk_spy(on, 15.0, brave) && self.walk_spy(to, near, brave);
+            }
+        }
         let (mut k, mut stuck, mut last) = (0, 0.0, here);
+        let mut mark = (here, self.time);
         let show = std::env::var("ISLA_SHOW").is_ok();
         while k < way.len() {
             let s = self.spy.as_ref().unwrap();
@@ -122,6 +136,24 @@ impl World {
                 let s = self.spy.as_ref().unwrap();
                 let after: Vec<_> = self.creatures.iter().filter(|q| q.target_id == Some(s.id) || q.irate_at == Some(s.id)).map(|q| (q.id, q.def().name, dist(q.x, q.y, s.x, s.y) as i32, q.state, q.committed_to == Some(s.id), q.health as i32)).collect();
                 println!("    {:.0} min at {:.0},{:.0} rounds {:?} {after:?}", self.time / 60.0, s.x, s.y, (s.ammo_for(0), s.ammo_for(1)));
+            }
+            let s = self.spy.as_ref().unwrap();
+            if self.time - mark.1 > 12.0 {
+                // (to and fro at a corner, with nothing after him: planned afresh in short strides, to a point further on)
+                let still = dist(mark.0 .0, mark.0 .1, s.x, s.y) < 60.0 && self.after_him().is_none();
+                mark = ((s.x, s.y), self.time);
+                if still && far {
+                    let on = way[(k + 10).min(way.len() - 1)];
+                    return self.walk_spy(on, 15.0, brave) && self.walk_spy(to, near, brave);
+                } else if still && SIDESTEPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+                    // (caught on a corner: a step aside, and planned afresh)
+                    let a = self.rng.range(0.0, std::f32::consts::TAU);
+                    self.ticks(0.6, Orders { go: (a.cos(), a.sin()), ..Default::default() });
+                    return self.walk_spy(to, near, brave);
+                } else if still {
+                    println!("  to and fro at {:.0},{:.0} on the way to {:.0},{:.0}", s.x, s.y, to.0, to.1);
+                    return false;
+                }
             }
             let s = self.spy.as_ref().unwrap();
             if dist(last.0, last.1, s.x, s.y) > 12.0 {
@@ -174,13 +206,22 @@ impl World {
         }
     }
 
-    fn whole_run(&mut self, safe: bool) -> &'static str {
-        let t0 = self.time;
+    /// The stand-in doesn't eat, drink or sleep: over two days it is spared that.
+    fn spare_him(&mut self) {
+        let k = &mut self.spy.as_mut().unwrap().kit;
+        (k.food, k.wet, k.owed) = (1.0, 1.0, 0.0);
+    }
+
+    /// Walks to the shard he is after, and picks it up.
+    fn fetch_shard(&mut self, safe: bool, t0: f32) -> Result<(), &'static str> {
+        self.spare_him();
+        SIDESTEPS.store(0, std::sync::atomic::Ordering::Relaxed);
+        let had = self.spy.as_ref().unwrap().secured.len();
         let shard = self.spy.as_ref().unwrap().shard;
         let nav = self.nav.clone().unwrap();
         let house = &nav.ruins.buildings[shard.room.0];
         let start = (self.spy.as_ref().unwrap().x, self.spy.as_ref().unwrap().y);
-        println!("  landed {} at {:.0},{:.0}; shard {:.0} away in a {:?} with {} rooms", square(start.0, start.1), start.0, start.1, dist(start.0, start.1, shard.x, shard.y), house.kind, house.rooms.len());
+        println!("  {} at {:.0},{:.0}; shard {} is {:.0} away in a {:?} with {} rooms", square(start.0, start.1), start.0, start.1, had + 1, dist(start.0, start.1, shard.x, shard.y), house.kind, house.rooms.len());
         // he tries the building's other rooms first, then the right one
         let mut rooms: Vec<usize> = (0..house.rooms.len()).filter(|&r| r != shard.room.1 && nav.fits[shard.room.0][r] >= 7.0).take(2).collect();
         rooms.push(shard.room.1);
@@ -188,7 +229,7 @@ impl World {
             let q = house.rooms[r];
             let at = house.to_world((q.x0 + q.x1) * 0.5, (q.y0 + q.y1) * 0.5);
             if !self.walk_spy(at, 12.0, !safe) {
-                return "walk";
+                return Err("walk");
             }
             for k in 0..200 {
                 let mut o = Orders { tool: Some(Tool::Scanner), fire: k == 20, ..Default::default() };
@@ -206,16 +247,28 @@ impl World {
             }
         }
         if !self.spy.as_ref().unwrap().shard.found {
-            return "scan";
+            return Err("scan");
         }
         if !self.walk_spy((shard.x, shard.y), 20.0, !safe) {
-            return "shard";
+            return Err("shard");
         }
         self.tick(Orders { interact: true, ..Default::default() });
-        if !self.spy.as_ref().unwrap().shard.taken {
-            return "pick up";
+        if self.spy.as_ref().unwrap().secured.len() != had + 1 {
+            return Err("pick up");
         }
-        println!("  shard taken after {:.1} min", (self.time - t0) / 60.0);
+        println!("  shard {} taken after {:.1} min, health {:.0}", had + 1, (self.time - t0) / 60.0, self.spy.as_ref().unwrap().health);
+        Ok(())
+    }
+
+    fn whole_run(&mut self, safe: bool) -> &'static str {
+        let t0 = self.time;
+        while !self.spy.as_ref().unwrap().shard.taken {
+            if let Err(why) = self.fetch_shard(safe, t0) {
+                return why;
+            }
+        }
+        let shard = self.spy.as_ref().unwrap().shard;
+        self.spare_him();
         for k in 0..40 {
             self.tick(Orders { tool: Some(Tool::Scanner), fire: k == 20, ..Default::default() });
         }
@@ -233,6 +286,7 @@ impl World {
             if self.spy.as_ref().unwrap().end.is_some() || self.spy.as_ref().unwrap().boat.map_or(true, |b| b.air != air) {
                 break;
             }
+            self.spare_him();
             let s = self.spy.as_ref().unwrap();
             let mut o = Orders { interact: true, ..Default::default() };
             if s.boat.is_none() {
@@ -1001,14 +1055,50 @@ impl World {
             w.tick(call);
         }
         let first = w.spy.as_ref().unwrap().boat.map(|b| b.comes - w.time);
-        w.time += BOAT_COMES + BOAT_STAYS + 1.0;
+        w.time = w.spy.as_ref().unwrap().boat.unwrap().leaves + 1.0;
         w.tick(none);
         let gone = w.spy.as_ref().unwrap().boat.is_none();
         for _ in 0..30 {
             w.tick(call);
         }
         let again = w.spy.as_ref().unwrap().boat.map(|b| b.comes - w.time);
-        check("missed boat", gone && again > first, format!("first in {first:?} s, then {again:?} s"));
+        let near = |a: Option<f32>, b: f32| a.map_or(false, |a| (a - b).abs() < 5.0);
+        check("missed boat", gone && near(first, FIRST_LIFT) && near(again, BOAT_COMES_AGAIN), format!("first in {first:?} s, then {again:?} s"));
+        // called after the two days, it comes in six hours
+        let mut w = World::alone(seed);
+        w.spy.as_mut().unwrap().shard.taken = true;
+        w.time += FIRST_LIFT + 60.0;
+        w.ticks(1.0, call);
+        let late = w.spy.as_ref().unwrap().boat.map(|b| b.comes - w.time);
+        check("a late call", near(late, BOAT_COMES), format!("in {late:?} s"));
+        // five shards, one after another: each in another building, in a room he can get to, with more rooms as they go, and
+        // not next door; no lift before he has them all, and what he knew of the last is forgotten
+        let (mut fine, mut rooms, mut gaps) = (true, vec![0.0; SHARDS], Vec::new());
+        const TRIES: u32 = 8;
+        for k in 0..TRIES {
+            let mut w = World::alone(seed + k);
+            let nav = w.nav.clone().unwrap();
+            for j in 0..SHARDS {
+                let s = w.spy.as_mut().unwrap();
+                let q = s.shard;
+                fine &= !q.taken && !q.found && !s.secured.contains(&q.room.0) && nav.room_at(q.x, q.y) == Some(q.room) && nav.fits[q.room.0][q.room.1] >= 7.0 && s.scanned.is_empty();
+                rooms[j] += nav.ruins.buildings[q.room.0].rooms.len() as f32 / TRIES as f32;
+                s.shard.found = true;
+                s.scanned.push((0, 0));
+                let i = w.index[&w.spy.as_ref().unwrap().id];
+                (w.creatures[i].x, w.creatures[i].y) = (q.x, q.y);
+                w.tick(Orders { interact: true, ..none });
+                let s = w.spy.as_ref().unwrap();
+                fine &= s.secured.len() == j + 1 && s.shard.taken == (j + 1 == SHARDS);
+                if j + 1 < SHARDS {
+                    gaps.push(dist(q.x, q.y, s.shard.x, s.shard.y) as i32);
+                }
+            }
+            w.ticks(1.0, call);
+            fine &= w.spy.as_ref().unwrap().boat.is_some();
+        }
+        gaps.sort();
+        check("five shards", fine && rooms.windows(2).all(|r| r[1] > r[0] - 0.6) && gaps[gaps.len() / 2] > 3000, format!("rooms in their buildings {rooms:.1?}; next one {} to {} away, {} in the middle", gaps[0], gaps[gaps.len() - 1], gaps[gaps.len() / 2]));
         // rooms searched: a quarter or so give a few rounds, a twelfth a bandage, and each only once
         let mut w = World::alone(seed);
         let nav = w.nav.clone().unwrap();
@@ -1246,4 +1336,4 @@ impl World {
 }
 
 /// How long he waits on the pier for the boat, at most.
-const BOARD_WAIT: f32 = BOAT_COMES + BOAT_COMES_AGAIN;
+const BOARD_WAIT: f32 = FIRST_LIFT + BOAT_COMES_AGAIN;

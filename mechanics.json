@@ -391,12 +391,13 @@
 {"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day (more at Jon's word), health goes after 24 h dry or 30 h unfed, 5 h sleep (Jon); river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
+{"name": "spy shards", "group": "spy", "value": "5, one after another (Jon); buildings of 2, 3, 3-5, 5-8, 6+ rooms; next one 3000 to 11000 away; chirp heard 150, +25 for each further one", "estimated": true},
 {"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, costing 0.15 food and 0.25 water (half a drink); sight x1.6; binoculars x2.2, x1.5 up a tree", "estimated": true},
 {"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
 {"name": "twigs come back", "group": "spy", "value": "about half of a picked place in 12 h, most in a day; 2,600 on the island", "estimated": true},
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
-{"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
+{"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call but not before two full days on the island, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
 {"name": "spy sound marks", "group": "spy", "value": "top and bottom edges only, 1.7 s, the same edge again after 3 s, up to 0.16 rad out, for sounds of unseen animals further than 120 and more than 24 degrees above or below", "estimated": true},
 {"name": "spy tips", "group": "spy", "value": "22 lessons, shown when needed; urgent ones at once, others in quiet moments; gone after 90 s if ignored, back after 150 s, at most 3 times a run", "estimated": true}
 ]}

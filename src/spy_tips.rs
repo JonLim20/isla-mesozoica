@@ -178,11 +178,11 @@ const LESSONS: &[Lesson] = &[
             step(
                 |v| {
                     if v.s.tool != Tool::Scanner {
-                        format!("Your scanner leads to the data shard. Press [{}] to take it in hand.", v.key(Slot::Hold(Tool::Scanner)))
+                        format!("Your scanner leads to the first of five data shards. Press [{}] to take it in hand.", v.key(Slot::Hold(Tool::Scanner)))
                     } else if dist(v.s.x, v.s.y, v.s.shard.x, v.s.shard.y) > PING_RANGE {
-                        "The scanner, bottom right, leads to the data shard. It is far off, so the arc shows only roughly which way. Walk that way.".into()
+                        "The scanner, bottom right, leads to the first of five data shards. It is far off, so the arc shows only roughly which way. Walk that way.".into()
                     } else {
-                        "The scanner, bottom right, leads to the data shard. The signal grows and pings faster the nearer you are. Walk, and watch it change.".into()
+                        "The scanner, bottom right, leads to the first of five data shards. The signal grows and pings faster the nearer you are. Walk, and watch it change.".into()
                     }
                 },
                 |v| v.s.tool == Tool::Scanner && v.gone() > 160.0,

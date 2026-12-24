@@ -82,10 +82,21 @@ pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
-/// A shard he carries chirps this often, and is heard from this far.
+/// How many there are to bring out.
+pub const SHARDS: usize = 5;
+/// The rooms in the building each shard is in, at least and at most: each is harder to get through than the last.
+const HOUSES: [(usize, usize); SHARDS] = [(2, 2), (3, 3), (3, 5), (5, 8), (6, 99)];
+/// How far off the next one turns up, at least and at most.
+const NEXT_SHARD: (f32, f32) = (3000.0, 11000.0);
+/// What each has on it, when it is recorded (assets/sounds; the words are in assets/shard_recordings.json).
+const RECORDINGS: [&str; SHARDS] = ["shard_recording_1", "shard_recording_2", "shard_recording_3", "shard_recording_4", "shard_recording_5"];
+/// The shards he carries chirp this often, and one is heard from this far, each further one from this much more.
 const CHIRPS: f32 = 9.0;
 const CHIRP_HEARD: f32 = 150.0;
-/// The boat: how long after the call it comes, how long after a second one, and how long it stays.
+const CHIRP_MORE: f32 = 25.0;
+/// Nothing comes for him before he has been on the island this long.
+pub(super) const FIRST_LIFT: f32 = DAY_SECONDS * 2.0;
+/// The boat: how long after the call it comes at the soonest, how long after a second one, and how long it stays.
 pub(super) const BOAT_COMES: f32 = DAY_SECONDS * 0.25;
 pub(super) const BOAT_COMES_AGAIN: f32 = DAY_SECONDS * 0.5;
 pub(super) const BOAT_STAYS: f32 = DAY_SECONDS * 0.125;
@@ -304,7 +315,12 @@ pub struct Spy {
     pub bandages: u32,
     pub bandage_t: f32,
     healing: f32,
+    /// The shard to be found next, taken only once it is the last; and the buildings the ones he has were in.
     pub shard: Shard,
+    pub secured: Vec<usize>,
+    chirp_t: f32,
+    /// Seconds until the radio has something to say again about calling too early.
+    early_t: f32,
     pub scanned: Vec<(usize, usize)>,
     pub scan_t: f32,
     ping_t: f32,
@@ -545,7 +561,9 @@ impl World {
                 s.end = Some(End::Dead);
                 s.fate = "Killed by a Tyrannosaurus rex".into();
             }
+            "shards" => s.secured = vec![0, 1],
             "won" => {
+                s.secured = vec![0; SHARDS];
                 s.end = Some(End::Extracted);
                 s.shard.taken = true;
                 s.fate = "Extracted by boat".into();
@@ -559,7 +577,39 @@ impl World {
         self.rebuild_index();
     }
 
-    /// Puts the spy down on the island, with a data shard to find. False on an island without buildings or a pier.
+    /// Where the next data shard is: in a room that something as broad as `wide` can walk to, of a building he has had none
+    /// from yet, with about as many rooms as its turn asks for, and some way from `from`.
+    fn next_shard(&mut self, had: &[usize], wide: f32, from: Option<(f32, f32)>) -> Option<Shard> {
+        let nav = self.nav.clone()?;
+        let (least, most) = HOUSES[had.len().min(SHARDS - 1)];
+        // (each building with its rooms, and how far it is from what is asked for)
+        let mut homes: Vec<(f32, usize, Vec<usize>)> = Vec::new();
+        for (b, h) in nav.ruins.buildings.iter().enumerate() {
+            if had.contains(&b) || matches!(h.kind, Kind::Shack | Kind::NetStore | Kind::Barn) {
+                continue;
+            }
+            let rooms: Vec<usize> = h.rooms.iter().enumerate().filter(|(r, q)| q.kind != Use::Basin && nav.fits[b][*r] >= wide && q.w() > 44.0 && q.h() > 44.0).map(|(r, _)| r).collect();
+            if rooms.is_empty() {
+                continue;
+            }
+            let n = rooms.len();
+            let d = from.map_or(NEXT_SHARD.0, |p| dist(p.0, p.1, h.x, h.y));
+            let off = (least.saturating_sub(n) + n.saturating_sub(most)) as f32 + ((NEXT_SHARD.0 - d).max(0.0) + (d - NEXT_SHARD.1).max(0.0)) / 1500.0;
+            homes.push((off, b, rooms));
+        }
+        let best = homes.iter().map(|h| h.0).fold(f32::MAX, f32::min);
+        homes.retain(|h| h.0 <= best);
+        if homes.is_empty() {
+            return None;
+        }
+        let (_, b, rooms) = &homes[self.rng.below(homes.len())];
+        let (b, r) = (*b, rooms[self.rng.below(rooms.len())]);
+        let q = nav.ruins.buildings[b].rooms[r];
+        let (x, y) = nav.ruins.buildings[b].to_world(self.rng.range(q.x0 + 18.0, q.x1 - 18.0), self.rng.range(q.y0 + 18.0, q.y1 - 18.0));
+        Some(Shard { x, y, room: (b, r), found: false, taken: false })
+    }
+
+    /// Puts the spy down on the island, with the first data shard to find. False on an island without buildings or a pier.
     pub fn land_spy(&mut self) -> bool {
         let Some(nav) = self.nav.clone().filter(|n| !n.ruins.piers.is_empty()) else { return false };
         let mut c = self.new_creature(DRYO, 0.0, 0.0, 0.875, true, false);
@@ -569,26 +619,8 @@ impl World {
         c.stats = [5.0, 5.0, 5.0, 5.0, 1.0, 5.0];
         c.temper = [5.0; 3];
         c.health = HEALTH;
-        // every room a man can walk to
-        let mut rooms = Vec::new();
-        for (b, h) in nav.ruins.buildings.iter().enumerate() {
-            for (r, q) in h.rooms.iter().enumerate() {
-                if q.kind != Use::Basin && nav.fits[b][r] >= indoors::shoulder(&c) + 1.0 && q.w() > 44.0 && q.h() > 44.0 {
-                    rooms.push((b, r));
-                }
-            }
-        }
-        let inside = |w: &mut World, (b, r): (usize, usize)| {
-            let q = nav.ruins.buildings[b].rooms[r];
-            nav.ruins.buildings[b].to_world(w.rng.range(q.x0 + 18.0, q.x1 - 18.0), w.rng.range(q.y0 + 18.0, q.y1 - 18.0))
-        };
-        let homes: Vec<(usize, usize)> = rooms.iter().copied().filter(|&(b, _)| !matches!(nav.ruins.buildings[b].kind, Kind::Shack | Kind::NetStore | Kind::Barn)).collect();
-        if homes.is_empty() {
-            return false;
-        }
-        let room = homes[self.rng.below(homes.len())];
-        let (sx, sy) = inside(self, room);
-        let shard = Shard { x: sx, y: sy, room, found: false, taken: false };
+        let Some(shard) = self.next_shard(&[], indoors::shoulder(&c) + 1.0, None) else { return false };
+        let (sx, sy) = (shard.x, shard.y);
         // he comes down in the open, some way from the shard, with nothing dangerous near
         let mut best = (f32::MIN, self.stage_x, self.stage_y);
         for _ in 0..600 {
@@ -651,6 +683,9 @@ impl World {
             bandage_t: 0.0,
             healing: 0.0,
             shard,
+            secured: Vec::new(),
+            chirp_t: 1.0,
+            early_t: 0.0,
             scanned: Vec::new(),
             scan_t: 0.0,
             ping_t: 1.0,
@@ -683,7 +718,7 @@ impl World {
             hilltop: hilltop.unwrap_or((0.0, 0.0)),
         };
         s.cue("parachute_land", 0.6);
-        s.note("Find the data shard. The scanner shows the way.");
+        s.note(format!("Find the {} data shards, one after another. The scanner shows the way.", ["no", "one", "two", "three", "four", "five"][SHARDS]));
         self.spy = Some(Box::new(s));
         true
     }
@@ -1655,13 +1690,14 @@ impl World {
                 s.cue("locator_ping", 0.12 + 0.6 * near);
             }
         }
-        if s.shard.taken {
-            // (it chirps now and then, for anything near to hear)
-            s.ping_t -= dt;
-            if s.ping_t <= 0.0 {
-                s.ping_t = CHIRPS;
+        s.early_t -= dt;
+        if !s.secured.is_empty() {
+            // (they chirp now and then, for anything near to hear)
+            s.chirp_t -= dt;
+            if s.chirp_t <= 0.0 {
+                s.chirp_t = CHIRPS;
                 s.cue("shard_chirp", 0.3);
-                self.hunters_hear(c.x, c.y, CHIRP_HEARD);
+                self.hunters_hear(c.x, c.y, CHIRP_HEARD + CHIRP_MORE * (s.secured.len() - 1) as f32);
             }
         }
         if s.scan_t > 0.0 {
@@ -1687,8 +1723,14 @@ impl World {
             } else if s.shard.found {
                 s.note("The shard is in this room. Pick it up (E).");
             } else if here.is_none() {
-                s.cue("ui_error", 0.3);
-                s.note("Scan from inside a room.");
+                // (the radio is only for when he has them all)
+                if !s.secured.is_empty() && s.early_t <= 0.0 {
+                    s.early_t = 20.0;
+                    s.cue("radio_too_early", 0.7);
+                } else {
+                    s.cue("ui_error", 0.3);
+                }
+                s.note(if s.secured.is_empty() { "Scan from inside a room.".into() } else { format!("Too early to radio: {} of {SHARDS} shards. To scan, be inside a room.", s.secured.len()) });
             } else if here.map_or(false, |r| s.scanned.contains(&r)) {
                 s.note("Already scanned this room.");
             } else {
@@ -1698,9 +1740,25 @@ impl World {
         }
         if o.interact && s.shard.found && !s.shard.taken && dist(c.x, c.y, s.shard.x, s.shard.y) < REACH {
             o.interact = false;
-            s.shard.taken = true;
+            let n = s.secured.len();
             s.cue("shard_pickup", 0.8);
-            s.note("Data shard secured. Radio for extraction: scanner in hand, then left click.");
+            s.cue(RECORDINGS[n.min(SHARDS - 1)], 0.8);
+            s.secured.push(s.shard.room.0);
+            let next = if n + 1 < SHARDS { self.next_shard(&s.secured, indoors::shoulder(c) + 1.0, Some((c.x, c.y))) } else { None };
+            match next {
+                Some(next) => {
+                    // (what he knew of the last one is no help with this one)
+                    s.shard = next;
+                    s.scanned.clear();
+                    s.ping_t = 3.0;
+                    s.kit.fixes.iter_mut().for_each(|f| f.bearing = None);
+                    s.note(format!("Shard {} of {SHARDS} secured. The scanner has picked up the next one.", n + 1));
+                }
+                None => {
+                    s.shard.taken = true;
+                    s.note("That is all of them. Radio for extraction: scanner in hand, then left click.");
+                }
+            }
         }
     }
 
@@ -1709,7 +1767,7 @@ impl World {
             s.note(format!("The {} is already on its way to the {}, map square {}.", b.name(), b.place(), self.pickup_square(s, b.air)));
             return;
         }
-        let comes = self.time + if s.missed == 0 { BOAT_COMES } else { BOAT_COMES_AGAIN };
+        let comes = if s.missed == 0 { (self.time + BOAT_COMES).max(s.landed + FIRST_LIFT) } else { self.time + BOAT_COMES_AGAIN };
         let b = Boat { air: s.by_air, comes, leaves: comes + BOAT_STAYS, told: 0 };
         s.boat = Some(b);
         s.cue("radio_call", 0.6);
@@ -1771,6 +1829,10 @@ impl World {
         let now = self.time;
         if now >= b.comes && b.told == 0 {
             b.told = 1;
+            if s.kit.asleep {
+                s.kit.asleep = false;
+                s.cue("sleep_wake", 0.6);
+            }
             s.cue("radio_arrived", 0.7);
             if !b.air {
                 s.cue_at("boat_horn", 1.0, lies.0, lies.1, 9000.0);

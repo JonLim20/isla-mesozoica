@@ -35,11 +35,13 @@ const HELD: f32 = 0.35;
 /// Where his own save goes, beside the island's (which it never touches), and his toolbar.
 const SPY_SLOT: u32 = 1;
 const BAR_SLOT: u32 = 2;
-const SPY_MAGIC: &[u8; 8] = b"SPYTALE1";
+const SPY_MAGIC: &[u8; 8] = b"SPYTALE2";
 /// In a browser, which may close without a word, his run is written this often.
 const KEEP_EVERY: f32 = 20.0;
 /// Where the page leaves a run read from a file.
 const FILE_SLOT: u32 = 3;
+/// How long the words of a recording stay up.
+const RECORDING_SHOWS: f32 = 10.0;
 /// Holds something once the marks for sounds are switched off.
 const HEARD_SLOT: u32 = 6;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
@@ -273,6 +275,9 @@ pub struct Front {
     lowered: bool,
     /// Why an aimed shot came to nothing, and for how long that has been shown.
     gave_up: (&'static str, f32),
+    /// The words on the shards; which of them he heard last (from 1), and how long ago.
+    recordings: Vec<String>,
+    played: (usize, f32),
     /// A run waiting to be carried on, and when this one was last written.
     waiting: bool,
     kept: f32,
@@ -303,7 +308,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -349,6 +354,7 @@ impl Front {
         game.cam.target_zoom = ZOOM;
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
+            self.played = (s.secured.len(), 1e9);
         }
     }
 
@@ -594,7 +600,7 @@ impl Front {
         let y0 = top + title * 0.6 + 26.0;
         let gap = 24.0;
         let cards = if narrow { [Rect::new(16.0, y0, w, h), Rect::new(16.0, y0 + h + 14.0, w, h)] } else { [Rect::new(sw * 0.5 - w - gap * 0.5, y0 + 14.0, w, h), Rect::new(sw * 0.5 + gap * 0.5, y0 + 14.0, w, h)] };
-        let what = [("The Living Island", "Watch nineteen kinds of dinosaur live their lives. Follow one, name it, and let the years go by."), ("The Spy's Tale", "On foot, among them. Find the data shard, call for extraction, and get out alive.")];
+        let what = [("The Living Island", "Watch nineteen kinds of dinosaur live their lives. Follow one, name it, and let the years go by."), ("The Spy's Tale", "On foot, among them. Find five data shards, call for extraction, and get out alive.")];
         let mut pick = None;
         for (k, r) in cards.iter().enumerate() {
             let shut = k == 1 && self.phone;
@@ -874,6 +880,10 @@ impl Front {
             self.step(game, &orders, dt);
         }
         self.gave_up.1 += dt;
+        self.played.1 += if self.paused { 0.0 } else { dt };
+        if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.played.0) {
+            self.played = (n, 0.0);
+        }
         if let Some(s) = game.world.spy.as_ref().filter(|s| s.aimed == 0.0 && was.0 > 0.25 && s.shots == was.1) {
             let why = if orders.lower || orders.bandage { "Shot cancelled" } else if s.hurt < 0.2 { "Hit: aim lost" } else if s.dodge_t > 0.0 || orders.sprint || s.swimming || s.reload_t > 0.0 { "Aim lost" } else { "Too soon: not fired" };
             self.gave_up = (why, 0.0);
@@ -1222,6 +1232,22 @@ impl Front {
         let m = measure_text(&clock, None, 20, 1.0);
         panel(14.0, 12.0, m.width + 24.0, 32.0);
         text(&clock, 26.0, 34.0, 20.0, CREAM);
+        // the shards he has, and those still to find
+        let px = 14.0 + m.width + 24.0 + 8.0;
+        panel(px, 12.0, SHARDS as f32 * 20.0 + 14.0, 32.0);
+        for j in 0..SHARDS {
+            let c = vec2(px + 17.0 + j as f32 * 20.0, 28.0);
+            let q = [vec2(c.x, c.y - 10.0), vec2(c.x + 6.0, c.y), vec2(c.x, c.y + 10.0), vec2(c.x - 6.0, c.y)];
+            if j < s.secured.len() {
+                draw_triangle(q[0], q[1], q[3], Color::from_rgba(150, 240, 250, 255));
+                draw_triangle(q[3], q[1], q[2], Color::from_rgba(70, 180, 205, 255));
+            } else {
+                for e in 0..4 {
+                    draw_line(q[e].x, q[e].y, q[(e + 1) % 4].x, q[(e + 1) % 4].y, 1.5, Color::new(0.38, 0.88, 0.92, 0.45));
+                }
+            }
+        }
+        self.recording();
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let help = [
@@ -1287,6 +1313,22 @@ impl Front {
         } else if self.gave_up.1 < 1.2 {
             let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
             line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
+        }
+    }
+
+    /// What was on the shard he has just picked up.
+    fn recording(&self) {
+        let (n, t) = self.played;
+        let Some(words) = self.recordings.get(n.wrapping_sub(1)).filter(|_| t < RECORDING_SHOWS) else { return };
+        let w = 460.0f32.min(screen_width() - 40.0);
+        let rows = wrap_px(words, w - 36.0, 19);
+        let h = 44.0 + rows.len() as f32 * 23.0;
+        let (x, y) = ((screen_width() - w) * 0.5, 12.0 - (1.0 - (t / 0.3).min(1.0)) * (h + 20.0));
+        panel(x, y, w, h);
+        draw_rectangle(x, y, w, 4.0, CYAN);
+        text(&format!("DATA SHARD {n} OF {SHARDS}: RECORDING"), x + 18.0, y + 28.0, 18.0, CYAN);
+        for (j, r) in rows.iter().enumerate() {
+            text(r, x + 18.0, y + 52.0 + j as f32 * 23.0, 19.0, CREAM);
         }
     }
 
@@ -1705,7 +1747,7 @@ impl Front {
         mid_text(&format!("{} on day {}, {}", s.fate, game.world.day(), clock_text(game.world.time_of_day())), sw * 0.5, sh * 0.27 + 38.0, 22.0, CREAM);
         let mins = (game.world.time - s.landed) / 60.0;
         let rows = [
-            ("Data shard", if !s.shard.taken { "not found" } else if won { "brought out" } else { "lost with you" }.to_string()),
+            ("Data shards", if won { format!("all {SHARDS} brought out") } else if s.secured.is_empty() { "none found".into() } else { format!("{} of {SHARDS}, lost with you", s.secured.len()) }),
             ("Time on the island", format!("{:.0} min {:02.0} s", mins.floor(), (mins.fract() * 60.0).floor())),
             ("Shots fired", s.shots.to_string()),
             ("Animals killed", s.kills.to_string()),
@@ -1742,7 +1784,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, map,
-    /// dock, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
+    /// dock, shards, pause, dead, won, camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -1768,6 +1810,7 @@ impl Front {
         game.world.stage_spy(what);
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
+            f.played = (s.secured.len(), 1.0);
         }
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
@@ -1859,7 +1902,7 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     }
     if s.shard.taken {
         panel(x, y, pw, ph);
-        text("SHARD SECURED", x + 14.0, y + 28.0, 18.0, CYAN);
+        text("ALL SHARDS SECURED", x + 14.0, y + 28.0, 18.0, CYAN);
         for (k, l) in ["Radio for extraction:", "scanner in hand,", "then left click."].iter().enumerate() {
             text(l, x + 14.0, y + 58.0 + k as f32 * 22.0, 18.0, CREAM);
         }
@@ -1871,9 +1914,10 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
         return;
     }
     panel(x, y, pw, ph);
+    let n = s.secured.len() + 1;
     if far {
         // only a rough idea of the way, wavering
-        text("SIGNAL FAR OFF", x + 14.0, y + 28.0, 18.0, DIM);
+        text(&format!("SHARD {n}: FAR OFF"), x + 14.0, y + 28.0, 18.0, DIM);
         let a = (s.shard.y - s.y).atan2(s.shard.x - s.x) + 0.35 * (game.t * 0.4).sin();
         let c = vec2(x + pw * 0.5, y + 80.0);
         draw_circle_lines(c.x, c.y, 38.0, 2.0, Color::new(0.38, 0.88, 0.92, 0.25));
@@ -1882,7 +1926,7 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     }
     let near = 1.0 - (d / PING_RANGE).sqrt();
     let flash = (1.0 - s.pinged / 0.25).max(0.0);
-    text(if s.shard.found { "SHARD IN THIS ROOM" } else { "SHARD SIGNAL" }, x + 14.0, y + 28.0, 18.0, CREAM);
+    text(&format!("SHARD {n}: {}", if s.shard.found { "IN THIS ROOM" } else { "SIGNAL" }), x + 14.0, y + 28.0, 18.0, CREAM);
     draw_circle(x + pw - 22.0, y + 22.0, 7.0, Color::new(0.38, 0.88, 0.92, 0.2 + 0.8 * flash));
     let n = 20;
     for k in 0..n {
@@ -2465,7 +2509,7 @@ mod tests {
         }
         assert!(back.spy.as_ref().unwrap().end.is_none() && back.get(id).is_some());
         // (and a spoilt one is refused)
-        assert!(run_from(&out[..out.len() / 2]).is_none() && run_from(b"SPYTALE1").is_none());
+        assert!(run_from(&out[..out.len() / 2]).is_none() && run_from(b"SPYTALE2").is_none());
     }
 
     /// Every way through the dialogue leads to the start of the mission.

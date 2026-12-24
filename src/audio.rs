@@ -119,6 +119,8 @@ const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "su
 /// A file's name without its take: "trex_call_2" is a take of "trex_call".
 fn without_take(name: &str) -> &str {
     match name.rsplit_once('_') {
+        // (these are five different ones, not takes)
+        Some(("shard_recording", _)) => name,
         Some((base, n)) if n.bytes().all(|b| b.is_ascii_digit()) => base,
         _ => name,
     }
@@ -700,7 +702,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire charger_done charger_place cook_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop smoke_throw sniff spy_climb spy_climb_strain spy_drink spy_eat spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire charger_done charger_place cook_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop smoke_throw sniff spy_climb spy_climb_strain spy_drink spy_eat spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
@@ -717,7 +719,7 @@ pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
     let good = FILES.par_iter().filter(|(_, mp3)| decode(mp3).map_or(false, |(s, rate)| rate == 44100 && s.iter().any(|x| x.abs() > 0.05))).count();
     let wanted = wanted();
     let missing = wanted.iter().filter(|w| !FILES.iter().any(|(n, _)| without_take(n) == *w)).cloned().collect();
-    let idle = FILES.iter().map(|(n, _)| *n).filter(|n| !wanted.iter().any(|w| w == without_take(n))).collect();
+    let idle = FILES.iter().map(|(n, _)| *n).filter(|n| !n.starts_with("shard_recording") && !wanted.iter().any(|w| w == without_take(n))).collect();
     // the share of a sound's energy below about 120 Hz (a crude low-pass)
     let bass = |name: &str| {
         let Some((s, _)) = FILES.iter().find(|(n, _)| *n == name).and_then(|(_, mp3)| decode(mp3)) else { return 0.0 };
