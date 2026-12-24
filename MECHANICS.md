@@ -419,7 +419,7 @@ sleep count briefly exceeded its size.
   - It keeps away from every bigger hunter.
   - Breeds when fed (hunger > 62) and with 2 prey per raptor within 2000. Other hunters there count as
     0.2 of a rival each, because they share its small game.
-- **Psittacosaurus** (radius 6.5, speed 60, health 50).
+- **Psittacosaurus** (radius 6.5, speed 63 (60 until 24 Dec 2026), health 50).
   - Lives: hunger 0.26/s, lifespan 760, grows up in 50. Clutches of 4 in Bloom, High Wet and Early Rains.
     Seven troops of 6 at the start, in jungle and river country; troops split above 8.
   - Foraging: it prefers the low plants of jungle and river margins (+18 to their score, -15 on plains,
@@ -662,7 +662,7 @@ sleep count briefly exceeded its size.
 - **T. rex**: health 640 (original 470), top speed 71 (original 67), bite 118 (original 92), and its
   wounds land 30% lighter.
 - **Raptor packs take on giants.** In a pack hunt, a Deinonychus pack of 3+ or a Utahraptor band of 2+
-  will go for an adult Brachiosaurus, and an adult Ankylosaurus if the hunter is bold (Aggression 7+).
+  will go for an adult Brachiosaurus. (A sound, grown Ankylosaurus only when close to starving, since 24 Dec 2026.)
   Big game (health over 300) scores +110 per pack member, and a full Deinonychus pack is tempted by it
   even when not hungry. Packs call each other in more often (Deinonychus 50% hungry / 20% otherwise,
   Utahraptor 35% / 10%).
@@ -700,7 +700,7 @@ sleep count briefly exceeded its size.
   Intelligence s (+8 once it has drawn blood), then gives up.
 - **Boulders**: up to 2,600 tries, kept 30 apart, in every biome (most on the hills), radius 14-34 (x1.3 on hills). Animals steer
   round them and can't walk through them.
-- **Utahraptor** (new): radius 13, top speed 78, health 230, bite 46, sight 400, 24 at the start in eight
+- **Utahraptor** (new): radius 13, top speed 78, health 250 (230 until 24 Dec 2026), bite 46, sight 400, 24 at the start in eight
   bands of three (12 in four until 23 Dec 2026). Bands split above 4 (Deinonychus 6), call each other in less often (25% when hungry, 6%
   otherwise, always for prey over 220 health), drop a pack target 900 from the band (Deinonychus 1300),
   and only one in four flanks. Prefers Parasaurolophus (+180); also takes Dryosaurus, Oviraptor, Troodon
@@ -708,7 +708,7 @@ sleep count briefly exceeded its size.
   Baryonyx; Deinonychus fear it. Art: rust-brown with a dark saddle, pale rosettes and chest, banded tail
   with a dark plume, white-tipped arm feathers, a snout ridge and quill ruff, orange slit eyes, huge
   sickle claws.
-- **Troodon** (new): radius 6.5, top speed 84, health 62, sight 430, 18 at the start, solitary
+- **Troodon** (new): radius 6.5, top speed 84, health 68 (62 until 24 Dec 2026), sight 430, 18 at the start, solitary
   omnivore (plants, crabs, eggs). Keeps 160 from small animals and 320 from big ones and hunters, is wary
   of predators at 1.7x the usual range, never squares up to an intruder (it slips away), and hunts only
   when desperate (hunger under 25), and only small prey. Art: slender, long neck and tail with a pale tuft,
@@ -1693,7 +1693,7 @@ outside help, as before.
 |---|---|---|---|
 | diet, way of life | plant-eater, small herds (split over 6) | plant-eater that also takes small game, bands (split over 7) | hunter, solitary |
 | start | 14 (herds of 5, 5 and 4, jungle edge) | 16 (4 bands of 4, highlands) | 6 (plains, 2400 apart, 1200 from T. rex) |
-| radius, top speed, health | 18, 34, 470 | 11, 58, 115 | 15.5, 96, 290 |
+| radius, top speed, health | 18, 34, 510 (470 until 24 Dec 2026) | 11, 64, 150 (58, 115) | 15.5, 96, 320 (290) |
 | hunger, thirst burn | 0.14, 0.13 | 0.22, 0.15 | 0.10, 0.12 |
 | sight | 230 | 290 | 440 |
 | grown and breeding at, lifespan | 175, 1700 | 95, 1100 | 135, 1600 |
@@ -2502,6 +2502,58 @@ Alertness; x0.4 for a sleeper, x1.6 for its own mother. A wall in between leaves
 up or down. On each island in two days about 850 cries from hunted or wounded animals and 3300 from lost young; about 80% of the mothers that set out reached
 their young, 0-5 drove a hunter off; 9-23 lone hunters and 10-21 packs came to look, and 0-2 lone hunters took a kill from another (packs aren't
 counted). Too short to show extinctions: that needs the 24-island run.
+
+### Raptors pick giants with care, light animals dodge (Jon, 24 Dec 2026; values estimated)
+About 60% of Deinonychus died fighting prey, and an island lost about 5 of them for every giant they brought down.
+- **Choosier about giants.** Unless its hunger is 25 or less, a Deinonychus or Utahraptor leaves alone a sound, grown Ankylosaurus (one
+  swing of the club can kill a Deinonychus) and a young giant with a sound, grown one of its kind awake within 250. One in trouble (hurt,
+  lamed or bogged down) is still fair game, as is a quarry it has already bitten. Packs following scent no longer make for herds
+  of Triceratops or Stegosaurus.
+- **Dodging.** An animal of up to 500 kg can spring clear of a blow from something much heavier: chance = 6% x Agility x bulk. Bulk is 0
+  up to 3 times its own weight and rises to 1 at 10 times. At Agility 5.5 that is 33% for a Deinonychus against an
+  Ankylosaurus, 14% against a Pachycephalosaurus and nothing against a Protoceratops; a Dryosaurus dodges a T. rex 33% of the time.
+  - It goes for hunters and hunted alike: bites, blows in defence and fights to the death (not mobbing).
+  - No dodging asleep, resting, stumbling, badly lamed or more than 0.3 deep in water, nor by prey that hasn't noticed the hunter. Half
+    the chance above 80 fatigue.
+  - Only animals' blows can be dodged, never bullets. The Spy's Tale's spy has his own roll and doesn't dodge by chance.
+  - The word "dodged" and two pale arcs show it. `ISLA_DODGE=off` turns dodging off; the soak report counts dodges by species.
+- **Stats.**
+
+| | top speed | health | hunger burn |
+|---|---|---|---|
+| Protoceratops | 50 -> 53 | 96 -> 112 | |
+| Psittacosaurus | 60 -> 63 | | |
+| Pachycephalosaurus | 58 -> 64 | 115 -> 150 | |
+| Oviraptor | | 88 -> 112 | 0.39 -> 0.34 |
+| Troodon | | 62 -> 68 | |
+| Utahraptor | | 230 -> 250 | |
+| Carnotaurus | | 290 -> 320 | |
+| Stegosaurus | | 470 -> 510 | |
+
+Test: 12.5 days, recolonisation off. "Before" is the game up to PR 44 on islands 701-748. "After" is a second mix on 701-724 and, with the last
+boosts to the four weakest (Oviraptor, Stegosaurus, Protoceratops, Pachycephalosaurus), these final values on 725-748.
+
+| | Survived before (of 48) | after (of 48) | Final values only (of 24; before) | Late mean before | after |
+|---|---|---|---|---|---|
+| Deinonychus | 34 | 43 | 21 (18) | 17 | 27 |
+| Pachycephalosaurus | 37 | 42 | 22 (19) | 29 | 39 |
+| Protoceratops | 48 | 43 | 22 (24) | 68 | 61 |
+| Oviraptor | 40 | 40 | 21 (20) | 42 | 57 |
+| Troodon | 43 | 42 | 19 (19) | 33 | 35 |
+| Stegosaurus | 43 | 44 | 24 (22) | 22 | 29 |
+| Utahraptor | 44 | 44 | 21 (21) | 24 | 29 |
+| Carnotaurus | 44 | 46 | 22 (23) | 27 | 24 |
+| T. rex | 46 | 44 | 20 (22) | 16 | 14 |
+| Dryosaurus | 47 | 46 | 23 (24) | 77 | 63 |
+| Species lost per island | 1.19 | 1.04 | 1.17 (1.25) | | |
+
+- The Deinonychus gain is unlikely to be chance (survival p 0.04, late mean 4 standard errors). Species lost per island is within chance.
+- The price: fewer Dryosaurus, and probably Protoceratops lost more often (p 0.06). Watch both, and T. rex.
+- Alone, on 701-724 (Deinonychus survived 16 before): choosing giants with care 22; a raptors-only dodge 19, with Protoceratops down from 24 to
+  19 and Pachycephalosaurus from 18 to 14.
+- A first mix with a stronger dodge (from twice the weight) and smaller boosts: Deinonychus 24, but Protoceratops 18 and 1.62 species lost per
+  island (1.12 before).
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
 ### Jon's own sounds (24 Dec 2026; volumes estimated)
 All sound is now Jon's generated recordings (`assets/sounds`, 488 clips built in). They replace the 16 re-pitched recordings and the

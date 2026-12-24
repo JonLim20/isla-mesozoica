@@ -1540,6 +1540,10 @@ fn soak_inner(days: f32) {
         "sprang clear of a losing fight: {}",
         (0..NSP).filter(|&s| w.probe.sprang_clear[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.sprang_clear[s])).collect::<Vec<_>>().join("  ")
     );
+    println!(
+        "dodged a heavier animal's blow: {}",
+        (0..NSP).filter(|&s| w.probe.dodged[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.dodged[s])).collect::<Vec<_>>().join("  ")
+    );
     println!("bites at heavier quarry with 0/1/2/3+ pack-mates at it too: Dein {:?}  Utah {:?}", w.probe.pack_bites[0], w.probe.pack_bites[1]);
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
     ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
@@ -2096,6 +2100,23 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.cam.target_zoom = 1.4;
                     game.paused = true;
                     println!("{}: {} #{} at day {}", c.state.name(), SPECIES[c.sp].name, c.id, w.day());
+                    break;
+                }
+            }
+        }
+        // ISLA_DODGE=1 runs the island on until a Deinonychus springs clear of a blow, then looks at it
+        if std::env::var("ISLA_DODGE").as_deref() == Ok("1") {
+            for _ in 0..200_000 {
+                game.world.step(0.05);
+                let w = &game.world;
+                let dodge = w.effects.iter().find(|e| e.kind == Fx::Dodge && SPECIES[e.sp].id == "deinonychus" && e.age > 0.15);
+                let found = dodge.and_then(|e| w.creatures.iter().find(|c| c.alive && c.sp == e.sp && dist(c.x, c.y, e.x, e.y) < 60.0)).copied();
+                if let Some(c) = found {
+                    game.view.selected = Some(c.id);
+                    (game.cam.x, game.cam.y) = (c.x, c.y);
+                    game.cam.zoom = 2.2;
+                    game.cam.target_zoom = 2.2;
+                    game.paused = true;
                     break;
                 }
             }
