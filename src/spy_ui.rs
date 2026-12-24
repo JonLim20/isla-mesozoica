@@ -508,8 +508,9 @@ impl Front {
         o.fire = is_mouse_button_pressed(MouseButton::Left);
         o.reload = is_key_pressed(KeyCode::R);
         o.interact = is_key_pressed(KeyCode::E);
-        o.bandage = is_key_pressed(KeyCode::Key4);
-        o.tool = [(KeyCode::Key1, Tool::Revolver), (KeyCode::Key2, Tool::Rifle), (KeyCode::Key3, Tool::Scanner)].into_iter().find(|k| is_key_pressed(k.0)).map(|k| k.1);
+        // Jon's order: 1 revolver, 2 the bow (not built yet), 3 rifle
+        o.bandage = is_key_pressed(KeyCode::Key5);
+        o.tool = [(KeyCode::Key1, Tool::Revolver), (KeyCode::Key3, Tool::Rifle), (KeyCode::Key4, Tool::Scanner)].into_iter().find(|k| is_key_pressed(k.0)).map(|k| k.1);
         o
     }
 
@@ -635,7 +636,7 @@ impl Front {
                     format!("x {}", s.bandages)
                 }
             };
-            text(&format!("{}", k + 1), r.x + 6.0, r.y + 15.0, 16.0, DIM);
+            text(["1", "3", "4", "5"][k], r.x + 6.0, r.y + 15.0, 16.0, DIM);
             mid_text(&label, r.x + r.w * 0.5, r.y + r.h - 8.0, 17.0, if on { GOLD } else { CREAM });
         }
         // busy hands
@@ -664,7 +665,7 @@ impl Front {
         text(&clock, 26.0, 34.0, 20.0, CREAM);
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
-            let help = ["WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  2nd fire: hold", "  rifle: aim 2 s, let go", "  revolver: fan all rounds", "R  reload         1-4  tools", "E  search, pick up, board", "M  map            P  pause", "H  hide this list X  sound"];
+            let help = ["WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  2nd fire: hold", "  rifle: aim 2 s, let go", "  revolver: fan all rounds", "R  reload         1,3-5 tools", "E  search, pick up, board", "M  map            P  pause", "H  hide this list X  sound"];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 21.0 + 16.0);
             for (k, l) in help.iter().enumerate() {
                 text(l, 26.0, 78.0 + k as f32 * 21.0, 17.0, CREAM);
@@ -899,7 +900,7 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     if s.shard.taken {
         panel(x, y, pw, ph);
         text("SHARD SECURED", x + 14.0, y + 28.0, 18.0, CYAN);
-        for (k, l) in ["Radio for extraction:", "scanner in hand (3),", "then left click."].iter().enumerate() {
+        for (k, l) in ["Radio for extraction:", "scanner in hand (4),", "then left click."].iter().enumerate() {
             text(l, x + 14.0, y + 58.0 + k as f32 * 22.0, 18.0, CREAM);
         }
         return;
