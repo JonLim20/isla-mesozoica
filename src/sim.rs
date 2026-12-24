@@ -1298,6 +1298,26 @@ fn hunt_cost(c: &Creature, o: &Creature) -> f32 {
     fight_cost(c, o) * if o.mass() <= c.mass() { 0.4 } else { 1.0 }
 }
 
+/// ISLA_DODGE=off keeps every blow landing (for comparisons).
+fn dodge_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| matches!(std::env::var("ISLA_DODGE").ok().as_deref(), Some("off" | "0" | "no")))
+}
+
+/// The heaviest animal light enough on its feet to spring clear of a blow.
+pub const DODGE_MASS: f32 = 500.0;
+
+/// The chance that `c` springs clear of a blow from `striker`: 6% per point of Agility against something many times
+/// heavier, whose blow is slow to come; less the nearer the two are in weight, none under three times its own. It must be
+/// awake, on its feet and out of the water, and a tired animal dodges half as often.
+pub fn dodge_chance(c: &Creature, striker: &Creature) -> f32 {
+    if c.mass() > DODGE_MASS || matches!(c.state, State::Sleeping | State::Resting) || c.injury_speed() < 0.6 || c.stumble_t > 0.0 || c.depth > 0.3 {
+        return 0.0;
+    }
+    let bulk = ((striker.mass() / c.mass().max(0.1) - 3.0) / 7.0).clamp(0.0, 1.0);
+    0.06 * c.stat(AGI) * bulk * if c.fatigue > 80.0 { 0.5 } else { 1.0 }
+}
+
 /// The might of an average full-grown animal of a kind.
 pub fn typical_might(sp: usize) -> f32 {
     SPECIES[sp].fearsome * SPECIES[sp].mass.cbrt()
@@ -1561,6 +1581,8 @@ pub enum Fx {
     LeafLitter,
     /// A cry for help: broken rings spreading a long way.
     Cry,
+    /// A blow that hit nothing: the animal it was meant for sprang clear.
+    Dodge,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -1794,6 +1816,8 @@ pub struct PathStat {
 pub struct Probe {
     /// Times a hunter sprang clear of a fight it was losing.
     pub sprang_clear: [u32; NSP],
+    /// Blows from a heavier animal that each species sprang clear of.
+    pub dodged: [u32; NSP],
     /// Per species: times it bedded down, in cover, and on raised ground.
     pub beds: [(u32, u32, u32); NSP],
     /// Buildings: beds made indoors, runs for a room the hunter can't get into, times that held it off, and trips
@@ -2250,6 +2274,7 @@ impl World {
             Fx::Leaves => 1.4,
             Fx::LeafLitter => 22.0,
             Fx::Cry => 1.8,
+            Fx::Dodge => 1.2,
         };
         self.effects.push(Effect { kind, x, y, age: 0.0, dur, sp, angle, r });
         if let Some(v) = voice {
@@ -5122,13 +5147,16 @@ impl World {
                                 if dd < radius + p.radius() + 14.0 && c.attack_cd <= 0.0 && p.hurt_t <= 0.0 {
                                     c.attack_cd = 1.2;
                                     c.lunge_t = 0.35;
+                                    let dodged = self.dodges(&p, &c);
                                     // (a Psittacosaurus' beak mostly snaps at air against a darting Velociraptor)
                                     let dmg = c.damage() * if defender { 0.55 } else { 0.4 } * if c.sp == PSIT && p.sp == VELO { 0.5 } else { 1.0 }
                                         // (a heavier hunter shrugs off more of the blow)
                                         * blow_share(c.mass(), p.mass());
-                                    self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
-                                    self.hear(heard::HURT, p.x, p.y, p.sp);
-                                    if let Some(&pi) = self.index.get(&p.id) {
+                                    if !dodged {
+                                        self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
+                                        self.hear(heard::HURT, p.x, p.y, p.sp);
+                                    }
+                                    if let Some(&pi) = self.index.get(&p.id).filter(|_| !dodged) {
                                         let attacker_r = radius;
                                         let q = &mut self.creatures[pi];
                                         if defender {
@@ -6726,6 +6754,17 @@ impl World {
             .count()
     }
 
+    /// Whether `c` springs clear of the blow `striker` has just aimed at it (see `dodge_chance`).
+    fn dodges(&mut self, c: &Creature, striker: &Creature) -> bool {
+        let p = dodge_chance(c, striker);
+        if p <= 0.0 || dodge_off() || !self.rng.chance(p) {
+            return false;
+        }
+        self.probe.dodged[c.sp] += 1;
+        self.fx(Fx::Dodge, c.x, c.y, c.sp, (c.y - striker.y).atan2(c.x - striker.x), c.radius());
+        true
+    }
+
     /// Whether `c` can outrun `foe` from here (wounds and water slow a runner). One that can't had better face it.
     fn can_outrun(&self, c: &Creature, foe: &Creature) -> bool {
         let pace = |a: &Creature| a.def().max_speed * a.speed_mult() * (0.6 + 0.4 * a.growth()) * self.water_factor(a);
@@ -6814,6 +6853,9 @@ impl World {
         // a blow: its full bite, butt or club
         c.attack_cd = if c.sp == TREX { 1.25 } else if c.is_carn() { 0.92 } else { 1.2 };
         c.lunge_t = 0.35;
+        if self.dodges(&o, c) {
+            return true;
+        }
         let mut dmg = c.damage();
         if o.sp == ANKY && c.is_carn() {
             dmg *= 0.3; // the armour turns teeth and claws, as in a hunt
@@ -7825,6 +7867,11 @@ impl World {
                 false
             };
         }
+        // Raptors know which giants cost more than they are worth: unless close to starving, they leave alone a sound,
+        // grown Ankylosaurus (one swing of its club can kill a Deinonychus) and a young giant with a grown one beside it.
+        if ok && matches!(c.sp, DEINO | UTAH) && matches!(o.sp, ANKY | BRACH | TRIC | STEG) && c.hunger > 25.0 && c.committed_to != Some(o.id) && !self.in_trouble(o) {
+            ok = if armoured(o) { o.sp != ANKY } else { !self.guarded(o) };
+        }
         // fractured or weakened hunters leave Ankylosaurus alone
         if o.sp == ANKY && (c.fracture_t > 0.0 || c.health < c.max_health() * 0.55) {
             ok = false;
@@ -7836,6 +7883,15 @@ impl World {
     /// An animal that can't put up its usual fight: badly hurt, lamed or bogged down in water.
     fn in_trouble(&self, o: &Creature) -> bool {
         o.health < o.max_health() * 0.6 || o.wound_serious > 0.0 || o.broken_leg > 0.0 || o.lost_limb || o.depth > 0.3
+    }
+
+    /// A young giant with a sound, grown one of its kind awake within 250, ready to come to its defence.
+    fn guarded(&self, o: &Creature) -> bool {
+        let mut near = Vec::new();
+        self.creature_grid.query(o.x, o.y, 250.0, &mut near);
+        near.iter().map(|&j| &self.creatures[j as usize]).any(|b| {
+            b.alive && b.id != o.id && b.sp == o.sp && armoured(b) && b.state != State::Sleeping && dist(b.x, b.y, o.x, o.y) < 250.0 && !self.in_trouble(b)
+        })
     }
 
     /// A Brachiosaurus with no other of its kind within 450: cut off from its pod.
@@ -8199,7 +8255,8 @@ impl World {
                         let range = 2600.0 * (0.7 + 0.06 * c.stat(ALE)) * if c.hunger < 50.0 { 2.0 } else { 1.0 };
                         let mut best: Option<(f32, f32, f32)> = None;
                         for g in &self.groups {
-                            if SPECIES[g.sp].diet == Diet::Carn || g.sp == BRACH {
+                            // (nor herds of giants: a pack that walks in among them gets gored)
+                            if SPECIES[g.sp].diet == Diet::Carn || matches!(g.sp, BRACH | TRIC | STEG) {
                                 continue;
                             }
                             let mut d = dist(gx, gy, g.cx, g.cy);
@@ -8569,6 +8626,10 @@ impl World {
                 c.attack_cd = if c.sp == TREX { 1.25 } else { 0.92 }; // original cooldowns
                 c.lunge_t = 0.35;
                 c.heading = (prey.y - c.y).atan2(prey.x - c.x);
+                // (prey that hasn't seen it coming can't dodge)
+                if !unaware && self.dodges(&prey, c) {
+                    return true;
+                }
                 // experience against this species: +4% damage per kill (up to +40%)
                 let mut dmg = c.damage() * (1.0 + 0.04 * experience);
                 if c.sp == BARY && self.terrain.water_at(c.x, c.y) != Water::None {
@@ -8591,7 +8652,10 @@ impl World {
                 }
                 // defenders strike back: the original Ankylosaurus tail club (48, fracture 14 s)
                 let mut counter = 0.0;
-                if prey.sp == ANKY && prey.growth() > 0.68 {
+                let strikes_back = prey.state == State::Defending || armoured;
+                if strikes_back && self.dodges(c, &prey) {
+                    // (it springs clear of the blow)
+                } else if prey.sp == ANKY && prey.growth() > 0.68 {
                     counter = 105.0 * (0.6 + 0.08 * prey.stat(STR)); // original 48, now much harder
                     c.fracture_t = 22.0;
                     self.fx(Fx::Shove, c.x, c.y, prey.sp, prey.heading, radius);
@@ -9553,6 +9617,41 @@ mod might_tests {
         assert!(!w.valid_prey(&rex, &anky, false));
         rex.hunger = 15.0;
         assert!(w.valid_prey(&rex, &anky, false));
+    }
+
+    #[test]
+    fn light_animals_dodge_the_blows_of_heavy_ones() {
+        let mut w = World::new(1);
+        let a: Vec<Creature> = (0..NSP).map(|sp| avg(&mut w, sp)).collect();
+        let p = |c: usize, by: usize| dodge_chance(&a[c], &a[by]);
+        assert!((p(DEINO, ANKY) - 0.33).abs() < 0.01 && (p(DEINO, PARA) - 0.33).abs() < 0.01);
+        assert!((p(DRYO, TREX) - 0.33).abs() < 0.01 && p(PACH, TREX) > 0.3);
+        assert_eq!(p(DEINO, PROTO), 0.0, "small prey is no slower than the raptor");
+        assert_eq!(p(DRYO, DEINO), 0.0);
+        assert_eq!(p(CARN, BRACH), 0.0, "a Carnotaurus is no dodger");
+        let mut quick = a[DEINO];
+        quick.stats[AGI] = 9.0;
+        assert!(dodge_chance(&quick, &a[ANKY]) > 0.5);
+        quick.state = State::Sleeping;
+        assert_eq!(dodge_chance(&quick, &a[ANKY]), 0.0);
+    }
+
+    #[test]
+    fn raptors_leave_the_worst_giants_alone() {
+        let mut w = World::new(1);
+        w.creatures.clear();
+        let deino = avg(&mut w, DEINO);
+        let (anky, tric) = (avg(&mut w, ANKY), avg(&mut w, TRIC));
+        let mut calf = avg(&mut w, TRIC);
+        calf.born = true;
+        calf.age = 0.1 * calf.def().growth_s();
+        calf.health = calf.max_health();
+        assert!(!w.valid_prey(&deino, &anky, true));
+        w.creature_grid.clear();
+        assert!(!w.guarded(&calf));
+        w.creatures.push(tric);
+        w.creature_grid.insert(0, tric.x, tric.y);
+        assert!(w.guarded(&calf) && !w.valid_prey(&deino, &calf, true), "its mother is beside it");
     }
 
     #[test]
