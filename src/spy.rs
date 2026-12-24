@@ -950,6 +950,7 @@ impl World {
         }
         self.creatures[i] = c;
         self.spy = Some(s);
+        self.litter(dt);
         self.spy_senses(dt);
     }
 

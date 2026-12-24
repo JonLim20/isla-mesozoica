@@ -329,7 +329,9 @@ impl World {
         // picking up, and no more than he can carry
         w.me().kit.loot = (0..20).map(|i| kit::Loot { x: x0 + (i % 5) as f32, y: y0 + 10.0, what: kit::Find::Twig }).collect();
         w.tick(tap);
-        check("gathering", w.me().kit.twigs == kit::MOST_TWIGS && w.me().kit.loot.len() == 8, format!("{} twigs of 20", w.me().kit.twigs));
+        // (another may have fallen somewhere else meanwhile)
+        let left = w.me().kit.loot.iter().filter(|l| dist(l.x, l.y, x0, y0) < 20.0).count();
+        check("gathering", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
         // crafting: not without the makings
         w.me().kit.loot.clear();
         w.tick(Orders { craft: Some(Craft::Bow), ..none });

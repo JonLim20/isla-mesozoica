@@ -16,6 +16,8 @@ pub const FLASK: u32 = 4;
 const MOST_BATTERIES: u32 = 2;
 /// What lies about the island for him to find.
 const TWIGS: usize = 2600;
+/// How fast old twigs rot and new ones fall: lower is faster. (Many tries come to nothing, so a place is really renewed in about half a day.)
+const TWIGS_LAST: f32 = 500.0;
 const STONES: usize = 1300;
 const HERBS: usize = 1000;
 /// The bow: how far, how hard, how long to draw, and how far off an arrow's landing is heard. On anything bigger than small
@@ -407,7 +409,6 @@ impl World {
     /// Everything he lands with, and what lies about for him.
     pub(super) fn pack_kit(&mut self) -> Kit {
         let mut loot = Vec::with_capacity(TWIGS + STONES + HERBS);
-        let open = |w: &World, x: f32, y: f32| w.terrain.is_land(x, y) && w.terrain.depth_at(x, y) < 0.05 && !w.indoors(x, y) && !w.rock_grid.any(x, y, 60.0, |i| dist(x, y, w.rocks[i].x, w.rocks[i].y) < w.rocks[i].r + 5.0);
         // twigs under trees, stones round boulders and along the hills, herbs by the rivers
         for (what, n, base) in [(Find::Twig, TWIGS, self.trees.len()), (Find::Stone, STONES, self.rocks.len())] {
             for _ in 0..if base == 0 { 0 } else { n * 2 } {
@@ -416,9 +417,8 @@ impl World {
                 }
                 let k = self.rng.below(base);
                 let (x, y, r) = if what == Find::Twig { (self.trees[k].x, self.trees[k].y, self.trees[k].r) } else { (self.rocks[k].x, self.rocks[k].y, self.rocks[k].r + 6.0) };
-                let (a, d) = (self.rng.range(0.0, std::f32::consts::TAU), r + self.rng.range(0.0, 45.0));
-                let (x, y) = (x + a.cos() * d, y + a.sin() * d);
-                if open(self, x, y) {
+                let (x, y) = self.beside(x, y, r);
+                if self.bare(x, y) {
                     loot.push(Loot { x, y, what });
                 }
             }
@@ -431,11 +431,46 @@ impl World {
             let p = self.terrain.water_points[self.rng.below(banks)];
             let (a, d) = (self.rng.range(0.0, std::f32::consts::TAU), self.rng.range(5.0, 60.0));
             let (x, y) = (p.x + a.cos() * d, p.y + a.sin() * d);
-            if p.permanent && open(self, x, y) {
+            if p.permanent && self.bare(x, y) {
                 loot.push(Loot { x, y, what: Find::Herb });
             }
         }
         Kit::new(loot)
+    }
+
+    /// Dry open ground, where something can lie.
+    fn bare(&self, x: f32, y: f32) -> bool {
+        self.terrain.is_land(x, y) && self.terrain.depth_at(x, y) < 0.05 && !self.indoors(x, y) && !self.rock_grid.any(x, y, 60.0, |i| dist(x, y, self.rocks[i].x, self.rocks[i].y) < self.rocks[i].r + 5.0)
+    }
+
+    /// A place just outside a tree or boulder of radius `r`.
+    fn beside(&mut self, x: f32, y: f32, r: f32) -> (f32, f32) {
+        let (a, d) = (self.rng.range(0.0, std::f32::consts::TAU), r + self.rng.range(0.0, 45.0));
+        (x + a.cos() * d, y + a.sin() * d)
+    }
+
+    /// Twigs go on falling under the trees while old ones rot, so a place he has picked clean fills up again. It all
+    /// happens where he isn't looking.
+    pub(super) fn litter(&mut self, dt: f32) {
+        if self.trees.is_empty() || self.rng.range(0.0, 1.0) > dt * TWIGS as f32 / TWIGS_LAST {
+            return;
+        }
+        let k = self.rng.below(self.trees.len());
+        let (x, y) = self.beside(self.trees[k].x, self.trees[k].y, self.trees[k].r);
+        if !self.bare(x, y) || self.spy_sees(x, y, 5.0) {
+            return;
+        }
+        let Some(s) = &self.spy else { return };
+        let (lying, twigs) = (s.kit.loot.len(), s.kit.loot.iter().filter(|l| l.what == Find::Twig).count());
+        if twigs >= TWIGS {
+            let i = self.rng.below(lying);
+            let old = self.spy.as_ref().unwrap().kit.loot[i];
+            if old.what != Find::Twig || self.spy_sees(old.x, old.y, 5.0) {
+                return;
+            }
+            self.spy.as_mut().unwrap().kit.loot.swap_remove(i);
+        }
+        self.spy.as_mut().unwrap().kit.loot.push(Loot { x, y, what: Find::Twig });
     }
 
     /// Whether smoke hangs between two places.
@@ -1260,5 +1295,36 @@ impl World {
             }
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wood he has picked clean has most of its twigs back after a day, and there are never more than at first.
+    #[test]
+    fn twigs_come_back() {
+        let mut w = World::new(3);
+        assert!(w.land_spy());
+        let (x, y) = {
+            let s = w.spy.as_ref().unwrap();
+            // (the richest place well away from him)
+            let far = |l: &&Loot| l.what == Find::Twig && dist(l.x, l.y, s.x, s.y) > 3000.0;
+            let around = |a: &Loot| s.kit.loot.iter().filter(|l| l.what == Find::Twig && dist(l.x, l.y, a.x, a.y) < 1200.0).count();
+            s.kit.loot.iter().filter(far).max_by_key(|a| around(a)).map(|l| (l.x, l.y)).unwrap()
+        };
+        let count = |w: &World, r: f32| w.spy.as_ref().unwrap().kit.loot.iter().filter(|l| l.what == Find::Twig && dist(l.x, l.y, x, y) < r).count();
+        let (all, before) = (count(&w, 1e9), count(&w, 1200.0));
+        w.spy.as_mut().unwrap().kit.loot.retain(|l| l.what != Find::Twig || dist(l.x, l.y, x, y) >= 1200.0);
+        let mut seen = Vec::new();
+        for k in 1..=108000 {
+            w.litter(1.0 / 60.0);
+            if k % 27000 == 0 {
+                seen.push(count(&w, 1200.0));
+            }
+        }
+        println!("{before} twigs, then none, and every 6 hours after: {seen:?}; on the island {all} and {}", count(&w, 1e9));
+        assert!(seen[3] * 10 > before * 7 && count(&w, 1e9) <= all.max(TWIGS));
     }
 }

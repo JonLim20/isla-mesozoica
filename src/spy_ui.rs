@@ -36,7 +36,11 @@ const SPY_SLOT: u32 = 1;
 const BAR_SLOT: u32 = 2;
 const SPY_MAGIC: &[u8; 8] = b"SPYTALE1";
 /// In a browser, which may close without a word, his run is written this often.
-const KEEP_EVERY: f32 = 60.0;
+const KEEP_EVERY: f32 = 20.0;
+/// Where the page leaves a run read from a file.
+const FILE_SLOT: u32 = 3;
+/// Seconds on the death screen before the island goes on by itself.
+const GOES_ON: f32 = 12.0;
 
 /// What a place on the toolbar holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -192,6 +196,12 @@ pub enum Next {
     NewIsland { land: bool },
 }
 
+/// Something that would lose the mission left off earlier.
+enum Ask {
+    New,
+    File(Vec<u8>),
+}
+
 pub struct Front {
     stage: Stage,
     script: Script,
@@ -222,6 +232,9 @@ pub struct Front {
     /// A run waiting to be carried on, and when this one was last written.
     waiting: bool,
     kept: f32,
+    ask: Option<Ask>,
+    /// How saving to a file, or loading, went, and when it was said.
+    word: (&'static str, f32),
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -240,7 +253,7 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0 }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0) }
     }
 
     fn go(&mut self, to: Stage) {
@@ -262,6 +275,8 @@ impl Front {
         self.keys = true;
         self.keys_t = 0.0;
         self.go(Stage::Play);
+        // (kept from the first moment)
+        self.keep(game);
     }
 
     /// The view and the screens as he begins, or carries on.
@@ -286,18 +301,68 @@ impl Front {
 
     // ---------------------------------------------------------------- leaving off and carrying on
 
-    /// Writes his run down, if he is alive. It is the only save he has, and it goes when he dies.
-    pub fn keep(&mut self, game: &mut Game) -> bool {
-        let Some(s) = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live) else { return false };
+    /// His run as it is written down, if he is alive.
+    fn pack(&self, game: &Game) -> Option<Vec<u8>> {
+        let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
         let tail = bincode::serialize(&(&**s, &self.marks));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
-        let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return false };
+        let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
         out.extend_from_slice(&(island.len() as u64).to_le_bytes());
         out.extend_from_slice(&island);
         out.extend_from_slice(&tail);
-        self.waiting = write_slot(SPY_SLOT, &out);
-        self.waiting
+        Some(out)
+    }
+
+    /// Writes his run down. The game keeps only this one, and it goes when he dies.
+    pub fn keep(&mut self, game: &mut Game) -> bool {
+        let Some(out) = self.pack(game) else { return false };
+        let done = write_slot(SPY_SLOT, &out);
+        self.waiting |= done;
+        done
+    }
+
+    /// Hears how a file went.
+    fn hear_file(&mut self, game: &mut Game) {
+        let (word, cue) = match file_said() {
+            1 => ("Saved to a file. Load it from the start screen.", "ui_save"),
+            2 => ("The file wasn't saved.", "ui_error"),
+            3 => ("That isn't a saved mission.", "ui_error"),
+            4 => {
+                let run = read_slot(FILE_SLOT);
+                write_slot(FILE_SLOT, &[]);
+                match run {
+                    Some(b) if self.stage == Stage::Menu => {
+                        if self.waiting {
+                            self.ask = Some(Ask::File(b));
+                        } else {
+                            self.open_file(game, &b);
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.word = (word, game.t);
+        game.cues.push(cue);
+    }
+
+    /// Into a run from a file, which becomes the one the game keeps.
+    fn open_file(&mut self, game: &mut Game, b: &[u8]) {
+        if self.carry_on(game, b) {
+            self.waiting |= write_slot(SPY_SLOT, b);
+        } else {
+            self.word = (OTHER_VERSION, game.t);
+            game.cues.push("ui_error");
+        }
+    }
+
+    fn say_word(&self, game: &Game, y: f32) {
+        if !self.word.0.is_empty() && game.t - self.word.1 < 8.0 {
+            mid_text(self.word.0, screen_width() * 0.5, y, 20.0, GOLD);
+        }
     }
 
     fn forget(&mut self) {
@@ -308,9 +373,8 @@ impl Front {
     }
 
     /// Back into a run left off earlier, in whatever trouble it was.
-    fn carry_on(&mut self, game: &mut Game) -> bool {
-        let Some(b) = read_slot(SPY_SLOT) else { return false };
-        let Some((spy, marks, island)) = run_from(&b) else { return false };
+    fn carry_on(&mut self, game: &mut Game, b: &[u8]) -> bool {
+        let Some((spy, marks, island)) = run_from(b) else { return false };
         if !game.load_from(island) {
             return false;
         }
@@ -397,7 +461,12 @@ impl Front {
 
     fn menu_frame(&mut self, game: &mut Game) -> Next {
         show_mouse(true);
+        self.hear_file(game);
+        if self.stage != Stage::Menu {
+            return Next::Stay;
+        }
         let (sw, sh) = (screen_width(), screen_height());
+        let free = self.ask.is_none();
         // the island lies waiting behind the choice
         draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.05, 0.07, 0.72));
@@ -414,7 +483,7 @@ impl Front {
         let mut pick = None;
         for (k, r) in cards.iter().enumerate() {
             let shut = k == 1 && self.phone;
-            let hot = over(*r) && !shut;
+            let hot = free && over(*r) && !shut;
             draw_rectangle(r.x + 4.0, r.y + 6.0, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.35));
             draw_rectangle(r.x, r.y, r.w, r.h, if hot { Color::new(0.11, 0.16, 0.15, 0.97) } else { Color::new(0.07, 0.10, 0.10, 0.95) });
             draw_rectangle_lines(r.x, r.y, r.w, r.h, if hot { 4.0 } else { 2.0 }, if hot { GOLD } else { Color::new(0.85, 0.75, 0.5, 0.4) });
@@ -441,23 +510,62 @@ impl Front {
                 mid_text(&l, r.x + r.w * 0.5, ly, 18.0, if shut { DIM } else { CREAM });
                 ly += 21.0;
             }
-            if (hot && self.click()) || (!shut && self.key([KeyCode::Key1, KeyCode::Key2][k])) {
+            if (hot && self.click()) || (free && !shut && self.key([KeyCode::Key1, KeyCode::Key2][k])) {
                 pick = Some(k);
             }
         }
-        if self.waiting && !self.phone {
+        if !self.phone {
             let r = cards[1];
-            let b = Rect::new(r.x + r.w * 0.5 - 150.0, (r.y + r.h + 10.0).min(sh - 46.0), 300.0, 40.0);
-            self.button(b, "Carry on the mission", GOLD);
-            if self.t > 0.25 && ((over(b) && self.click()) || self.key(KeyCode::Key3)) {
-                game.cues.push("ui_click");
-                if !self.carry_on(game) {
-                    // (written by another version of the game, or spoilt)
-                    self.forget();
-                    game.cues.push("ui_error");
+            let y = (r.y + r.h + 10.0).min(sh - 46.0);
+            let files = cfg!(target_arch = "wasm32") || !self.live;
+            let w = if files && self.waiting { (r.w - 12.0) * 0.5 } else { r.w.min(300.0) };
+            let left = if files && self.waiting { r.x } else { r.x + (r.w - w) * 0.5 };
+            if self.waiting {
+                let b = Rect::new(left, y, w, 40.0);
+                self.button(b, "Carry on", GOLD);
+                if free && self.t > 0.25 && ((over(b) && self.click()) || self.key(KeyCode::Key3)) {
+                    game.cues.push("ui_click");
+                    let run = read_slot(SPY_SLOT);
+                    if !run.map_or(false, |b| self.carry_on(game, &b)) {
+                        // (written by another version of the game, or spoilt)
+                        self.waiting = false;
+                        self.word = (OTHER_VERSION, game.t);
+                        game.cues.push("ui_error");
+                    }
+                    return Next::Stay;
                 }
-                return Next::Stay;
             }
+            if files {
+                let b = Rect::new(r.x + r.w - (left - r.x) - w, y, w, 40.0);
+                self.button(b, "Load from a file", GOLD);
+                if free && self.t > 0.25 && over(b) && self.click() {
+                    game.cues.push("ui_click");
+                    file_in();
+                    return Next::Stay;
+                }
+            }
+        }
+        self.say_word(game, y0 - 2.0);
+        if self.ask.is_some() {
+            draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.82));
+            mid_text("You left a mission unfinished.", sw * 0.5, sh * 0.36, 32.0, GOLD);
+            mid_text("Going ahead loses it.", sw * 0.5, sh * 0.36 + 32.0, 22.0, CREAM);
+            let ahead = if matches!(self.ask, Some(Ask::New)) { "Start a new mission" } else { "Load the file" };
+            match self.pick(sh * 0.36 + 62.0, &["Go back", ahead], &[KeyCode::Escape, KeyCode::Enter]) {
+                Some(0) => {
+                    self.ask = None;
+                    game.cues.push("ui_click");
+                }
+                Some(_) => {
+                    game.cues.push("ui_click");
+                    match self.ask.take() {
+                        Some(Ask::File(b)) => self.open_file(game, &b),
+                        _ => self.brief(),
+                    }
+                }
+                None => {}
+            }
+            return Next::Stay;
         }
         // (the click that wakes the page's sound shouldn't also choose)
         match pick.filter(|_| self.t > 0.25) {
@@ -467,13 +575,21 @@ impl Front {
             }
             Some(_) => {
                 game.cues.push("ui_click");
-                self.line = self.script.start.clone();
-                self.said = 0.0;
-                self.go(Stage::Talk);
+                if self.waiting {
+                    self.ask = Some(Ask::New);
+                } else {
+                    self.brief();
+                }
                 Next::Stay
             }
             None => Next::Stay,
         }
+    }
+
+    fn brief(&mut self) {
+        self.line = self.script.start.clone();
+        self.said = 0.0;
+        self.go(Stage::Talk);
     }
 
     // ---------------------------------------------------------------- the opening dialogue
@@ -653,7 +769,7 @@ impl Front {
             self.sight_stars(game);
         }
         self.kept += dt;
-        if cfg!(target_arch = "wasm32") && self.kept > KEEP_EVERY && !over_now {
+        if (self.kept > KEEP_EVERY && !self.paused || page_leaving()) && !over_now {
             self.kept = 0.0;
             self.keep(game);
         }
@@ -1265,7 +1381,13 @@ impl Front {
                 }
             }
         }
-        match self.pick(sh * 0.32, &["Carry on", "Save and leave", "Give up the mission"], &[KeyCode::Enter, KeyCode::F6, KeyCode::F10]) {
+        self.hear_file(game);
+        self.say_word(game, sh * 0.26 + 30.0);
+        let files = cfg!(target_arch = "wasm32") || !self.live;
+        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission"], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10]);
+        let shown: Vec<usize> = (0..4).filter(|&k| k != 2 || files).collect();
+        let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
+        match picked.map(|k| shown[k]) {
             Some(0) => {
                 self.paused = false;
                 self.lifted = None;
@@ -1280,6 +1402,13 @@ impl Front {
                 game.cues.push("ui_error");
                 if let Some(s) = game.world.spy.as_mut() {
                     s.note("It couldn't be saved here.");
+                }
+                Next::Stay
+            }
+            Some(2) => {
+                game.cues.push("ui_click");
+                if let Some(run) = self.pack(game) {
+                    file_out(&run, game.world.day() as u32);
                 }
                 Next::Stay
             }
@@ -1319,10 +1448,24 @@ impl Front {
             text(a, sw * 0.5 - 14.0 - m.width, y, 20.0, DIM);
             text(b, sw * 0.5 + 14.0, y, 20.0, CREAM);
         }
-        match self.pick(sh * 0.27 + 214.0, &["Try again on a new island", "Main menu"], &[KeyCode::Enter, KeyCode::Escape]) {
+        let picked = if won {
+            self.pick(sh * 0.27 + 214.0, &["Try again on a new island", "Main menu"], &[KeyCode::Enter, KeyCode::Escape]).map(|k| k + 1)
+        } else {
+            // the game is over, but not the island: it goes on in The Living Island
+            let left = (GOES_ON - self.t).max(0.0);
+            let on = format!("The island goes on ({:.0})", left.ceil());
+            let picked = self.pick(sh * 0.27 + 214.0, &[&on, "Try again on a new island", "Main menu"], &[KeyCode::Enter, KeyCode::F5, KeyCode::Escape]);
+            picked.or((self.live && left <= 0.0).then_some(0))
+        };
+        match picked {
+            Some(0) => {
+                game.cues.push("ui_click");
+                game.outlive_spy();
+                Next::Leave
+            }
             Some(k) => {
                 game.cues.push("ui_click");
-                Next::NewIsland { land: k == 0 }
+                Next::NewIsland { land: k == 1 }
             }
             None => Next::Stay,
         }
@@ -1884,6 +2027,9 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, (SaveMeta, World))> {
     let (spy, marks): (Spy, Vec<(f32, f32)>) = bincode::deserialize(b.get(end..)?).ok()?;
     Some((spy, marks, island_from(b.get(16..end)?).ok()?))
 }
+
+/// Said of a run that can't be read.
+const OTHER_VERSION: &str = "That mission was saved by another version of the game and can't be opened.";
 
 fn load_bar() -> [Slot; 8] {
     // (whatever else is in there, each thing must be on it once)
