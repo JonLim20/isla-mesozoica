@@ -43,8 +43,8 @@ const SIGHT: f32 = 620.0;
 const SIGHT_NIGHT: f32 = 250.0;
 const SIGHT_ROOM: f32 = 170.0;
 const HALF_ANGLE: f32 = 0.62;
-/// Half the angle he sees by day.
-const HALF_ANGLE_DAY: f32 = 0.88;
+/// Half the angle he sees by day: 214 degrees across*.
+const HALF_ANGLE_DAY: f32 = 107.0 * std::f32::consts::PI / 180.0;
 /// Uphill his speed is divided by 1 + this x the grade (animals: `UPHILL_SLOW`).
 const CLIMBS: f32 = 0.7;
 /// How close his middle comes to a wall.

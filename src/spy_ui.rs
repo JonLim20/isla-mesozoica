@@ -21,7 +21,7 @@ const ZOOM: f32 = 1.35;
 const ZOOMS: (f32, f32) = (0.9, 2.2);
 /// How dark it is where he isn't looking.
 const UNSEEN: f32 = 0.66;
-const UNSEEN_DAY: f32 = 0.36;
+const UNSEEN_DAY: f32 = 0.08;
 const UNSEEN_ROOM: f32 = 0.42;
 /// How strongly slopes are shaded.
 const SLOPE_INK: f32 = 0.7;
@@ -1452,16 +1452,18 @@ fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
     const ROUND: usize = 192;
     const RINGS: usize = 7;
     const PART: usize = 32;
+    // (the wider his view, the softer its sides)
+    let blur = 0.40 + 0.9 * ((half - 0.62) / 1.25).clamp(0.0, 1.0);
     let soft = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
     // how far he sees each way: along the cone as far as the walls let him, elsewhere just round about, and in between at its sides
     let ink = |a: f32| Color::new(0.01, 0.03, 0.05, a);
     let rim: Vec<[Vertex; RINGS + 1]> = (0..=ROUND).map(|k| {
         let off = -std::f32::consts::PI + k as f32 / ROUND as f32 * std::f32::consts::TAU;
         let a = s.aim + off;
-        let side = soft((half + 0.20 - off.abs()) / 0.40);
+        let side = soft((half + blur * 0.5 - off.abs()) / blur);
         let want = NEAR * 1.3 + (sight - NEAR * 1.3).max(0.0) * side;
         let r = world.spy_ray(a, want);
-        let edge = if r < want - 1.0 { (r * 0.5).min(24.0) } else { r * 0.42 };
+        let edge = if r < want - 1.0 { (r * 0.5).min(24.0 + 16.0 * (1.0 - night)) } else { r * (0.42 + 0.2 * (1.0 - night)) };
         std::array::from_fn(|j| {
             let (d, o) = if j == RINGS { (far, dark) } else { let u = j as f32 / (RINGS - 1) as f32; (r - edge * (1.0 - u), dark * soft(u)) };
             Vertex::new(c.x + a.cos() * d * z, c.y + a.sin() * d * z, 0.0, 0.0, 0.0, ink(o))
