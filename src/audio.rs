@@ -69,7 +69,7 @@ const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
 const EAT_REACH: f32 = 900.0;
 const BLOW_REACH: [f32; 2] = [1500.0, 2600.0];
 /// Voices fainter than this are far off: at most one starts every 0.6 s, so that they don't blur into a drone.
-const FAR: f32 = 0.2;
+const FAR: f32 = 0.1;
 /// Time left for a sound to leave the mixer (and its echo to die down) before it is let go.
 const TAIL: f32 = 0.5;
 
@@ -703,7 +703,8 @@ pub fn spatial_demo(file: &str) {
         let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
         let db = |v: f32| 20.0 * (v * rms).max(1e-6).log10();
         println!("{x:>7} {y:>7} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
-        out.extend(s.iter().map(|v| (v * l, v * r)));
+        // (a little quieter than in the game, so that the nearest fits)
+        out.extend(s.iter().map(|v| (v * l * 0.7, v * r * 0.7)));
         out.extend(std::iter::repeat((0.0, 0.0)).take(engine::RATE as usize / 3));
     }
     std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
