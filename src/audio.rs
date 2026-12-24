@@ -60,7 +60,16 @@ pub fn weight_class(radius: f32) -> usize {
     }
 }
 const BODIES: [&str; 4] = ["small", "raptor", "heavy", "giant"];
-const GROUNDS: [&str; 4] = ["walk", "run", "water", "paving"];
+const GROUNDS: [&str; 5] = ["walk", "run", "water", "paving", "wood"];
+
+/// The sound of a body's foot on a kind of ground (a pier's planks tell only small from large).
+fn footfall(body: &str, ground: &str) -> String {
+    match (body, ground) {
+        ("small" | "raptor", "wood") => "step_small_wood".into(),
+        (_, "wood") => "step_large_wood".into(),
+        _ => format!("step_{body}_{ground}"),
+    }
+}
 
 /// What a species' blows sound like.
 fn weapon(sp: usize) -> &'static str {
@@ -88,8 +97,10 @@ const AMB_NIGHT_DEEP: usize = 8;
 const AMB_ROOM_SMALL: usize = 9;
 const AMB_ROOM_LARGE: usize = 10;
 const AMB_RAIN_ROOF: usize = 11;
-const AMB_COUNT: usize = 12;
-const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "surf", "rain", "stream", "highwind", "night_deep", "room_small", "room_large", "rain_roof"];
+const AMB_HARBOUR: usize = 12;
+const AMB_PIER: usize = 13;
+const AMB_COUNT: usize = 14;
+const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "surf", "rain", "stream", "highwind", "night_deep", "room_small", "room_large", "rain_roof", "harbour", "pier"];
 
 /// A file's name without its take: "trex_call_2" is a take of "trex_call".
 fn without_take(name: &str) -> &str {
@@ -236,7 +247,7 @@ impl Audio {
                 v
             })
             .collect();
-        let steps = BODIES.iter().map(|b| GROUNDS.iter().map(|g| get(format!("step_{b}_{g}"))).collect()).collect();
+        let steps = BODIES.iter().map(|b| GROUNDS.iter().map(|g| get(footfall(b, g))).collect()).collect();
         let ambient = AMBIENCE.iter().map(|a| get(format!("amb_{a}_loop")).pop()).collect();
         Audio {
             voices,
@@ -459,6 +470,8 @@ impl Audio {
                 2
             } else if world.hard_ground(c.x, c.y) {
                 3
+            } else if world.terrain.on_deck(c.x, c.y) {
+                4
             } else if pace > 0.62 {
                 1
             } else {
@@ -545,6 +558,17 @@ impl Audio {
         target[AMB_SURF] = 0.7 * coast * (0.5 + 0.5 * near);
         target[AMB_RAIN] = if monsoon { 0.5 } else { 0.0 };
         target[AMB_STREAM] = 0.55 * water.min(0.6) / 0.6 * near;
+        // the harbour front, and the sea under the pier; now and then the bell of a buoy lost somewhere off it
+        if let Some(p) = world.nav.as_ref().and_then(|n| n.ruins.piers.first()) {
+            let (front, out) = p.how_near(mx, my);
+            target[AMB_HARBOUR] = 0.5 * (1.0 - front / 700.0).max(0.0) * near;
+            target[AMB_PIER] = 0.55 * (1.0 - out / 350.0).max(0.0) * near;
+            target[AMB_SURF] *= 1.0 - target[AMB_PIER];
+            let heard = (1.0 - out / 900.0).max(0.0) * near;
+            if heard > 0.05 && self.roll() < dt / 22.0 {
+                self.cue("buoy_bell", 0.3 * heard);
+            }
+        }
         if let Some(kind) = room {
             for v in &mut target {
                 *v *= 0.35;
@@ -587,9 +611,9 @@ fn wanted() -> Vec<String> {
     for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
         v.push(format!("{}_shutout", SPECIES[sp].id));
     }
-    v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| format!("step_{b}_{g}"))));
+    v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
-    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night";
+    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night buoy_bell";
     v.extend(rest.split(' ').map(String::from));
     v.sort();
     v.dedup();

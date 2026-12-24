@@ -153,12 +153,12 @@ page's splash through `isla_splash` (1 = making an island, 2 = getting the sound
 
 Each new island has two towns, villages, outposts, lone shacks and broken roads, with buildings of one or many rooms. Any animal that fits
 through an open door can go in: to sleep, to get out of the rain, to hunt small game, or to hide from a hunter too big to follow. Zoom
-in to see inside; from far off the roofs are drawn. The building art is a placeholder. An island saved before there were buildings loads without them. See "Buildings
+in to see inside; from far off the roofs are drawn. The port town has a pier to walk down and a harbour. The building art is a placeholder. An island saved before there were buildings loads without them. See "Buildings
 animals can use" in MECHANICS.md. Options:
 
 - `ISLA_BUILDINGS=off` makes islands without them.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
-  `island`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
+  `island`, `harbour`, `pier`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
   `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
 - `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
 - `--indoor-test move|herd|chase|siege|night|rain|den|vermin|pier` checks how animals manage in buildings.

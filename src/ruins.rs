@@ -236,6 +236,15 @@ impl Pier {
         [self.to_world(self.x0, -PIER_ROOT), self.to_world(self.x1, -PIER_ROOT), self.to_world(self.x1, y), self.to_world(self.x0, y)]
     }
 
+    /// How far a place is from the harbour front, and from the pier's deck.
+    pub fn how_near(&self, x: f32, y: f32) -> (f32, f32) {
+        let front = self.quay.iter().map(|q| (q.0 - x).hypot(q.1 - y)).fold(f32::MAX, f32::min);
+        let (u, v) = turn(x - self.x, y - self.y, -self.angle);
+        let off = |x0: f32, y0: f32, x1: f32, y1: f32| (u - u.clamp(x0, x1)).hypot(v - v.clamp(y0, y1));
+        let h = self.w * 0.5;
+        (front, off(-h, 0.0, h, self.len).min(off(self.x0, self.len, self.x1, self.len + self.depth)))
+    }
+
     fn on_quay(&self, x: f32, y: f32, margin: f32) -> bool {
         self.quay.iter().any(|q| (q.0 - x).hypot(q.1 - y) < QUAY * 0.5 + margin)
     }
