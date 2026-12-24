@@ -2227,7 +2227,7 @@ between waits, and seldom wait at night, when little comes to drink: hundreds of
 Utahraptor spent a sixth of its time at it. Oviraptor lays 3 eggs (was 2; its fossil nests hold many more).
 
 **Skipping time.** The +1 day and +5 days buttons are gone. To daytime, +1 day, +6 hours and +1 hour replace them, with a Stop button;
-pause and speed are unchanged. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own
+pause and speed are unchanged. By day (06:00 to 22:00) the first button reads To nighttime instead, and goes to 22:43, when dusk is over. Steps cost about 40% less than at first (mates looked up by kind, hunters kept in their own
 search grid, plants growing in turns, one step in four).
 
 **Saves** from before (`SAVE_VERSION` 11 and below) don't load. The history graph is kept by the hour.
@@ -2419,9 +2419,28 @@ gone, or until hunger or thirst drives it out. Caught in a room the hunter can e
 A new island starts with 48 Deinonychus (twelve packs of four, was 24) and 24 Utahraptor (eight bands of three, was 12). The balance has
 not been tested with these numbers; every balance result above was measured with the old ones.
 
+### Jon's own sounds (24 Dec 2026; volumes estimated)
+All sound is now Jon's generated recordings (`assets/sounds`, 396 clips built in). They replace the 16 re-pitched recordings and the
+footfalls, eating and ambience the program used to make, so the older sound notes above describe what came before. None of it
+affects the animals.
+- **Voices**: each of the 19 species has its own call (3 takes), alarm, threat, cry when hurt, death cry, courtship call and hatchling
+  call. Deinonychus, Utahraptor and Velociraptor also call the pack in; six hunters roar at a building they can't get into. Each
+  voice waits for itself to finish (0.6 s for alarms and hurts, 1-3 s by size for the rest); at most 3 voices and 3 blows a frame, deaths first.
+- **Every few seconds** (1.8-4.3) an animal in view speaks: hatchling calls under 60% grown, threats from meat-eaters, calls from the
+  rest. Hunters that are sneaking, stalking, lying in wait or following blood keep quiet.
+- **Blows** by weapon: tail club, tail spikes, horns, domed head, stomp, claws, small and large bites, a lunge from the water for Deinosuchus.
+  Also shoving, falls by size, eggs hatching, drinking, and an egg cracking in a raided nest.
+- **Footfalls**: four body classes, walking, running (above 62% of top speed), in water, and on paving or floors. Loudness
+  0.25 / 0.32 / 0.42 / 0.6 by class.
+- **Ambience**: twelve 19-20 s loops. New ones: hard wind on peaks, a hush in the middle of the night, the inside of a small or a large
+  building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
+- **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
+- `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 347 more wait in `assets/sounds/unused`.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
-1-4: speed x1/x2/x4/x8. N: skip to daytime (06:43). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
+1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history.
