@@ -9,8 +9,9 @@ use crate::ruins::Kind;
 use crate::sim::*;
 use crate::species::*;
 use crate::terrain::*;
-use macroquad::audio::{load_sound_from_bytes, play_sound, set_sound_volume, PlaySoundParams, Sound};
+use crate::spatial::{engine, engine::Clip, engine::Playing, Heard, Listener};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 // (name, file) of every sound built in, in order of name
 include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
@@ -59,6 +60,19 @@ pub fn weight_class(radius: f32) -> usize {
         0
     }
 }
+/// How far a species' voice carries: from about 2600 for Troodon to 5000 for the giants.
+fn voice_reach(sp: usize) -> f32 {
+    if far_heard(sp) { 5000.0 } else { 1600.0 + 2400.0 * VOICE_LOUDNESS[sp] }
+}
+/// How far footfalls carry, by body class; eating and drinking; and blows and falls, of small and large animals.
+const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
+const EAT_REACH: f32 = 900.0;
+const BLOW_REACH: [f32; 2] = [1500.0, 2600.0];
+/// Voices fainter than this are far off: at most one starts every 0.6 s, so that they don't blur into a drone.
+const FAR: f32 = 0.2;
+/// Time left for a sound to leave the mixer (and its echo to die down) before it is let go.
+const TAIL: f32 = 0.5;
+
 const BODIES: [&str; 4] = ["small", "raptor", "heavy", "giant"];
 const GROUNDS: [&str; 5] = ["walk", "run", "water", "paving", "wood"];
 
@@ -112,7 +126,7 @@ fn without_take(name: &str) -> &str {
 
 /// An MP3's samples (mixed down to one channel) and rate. The browser decodes them itself.
 #[cfg(not(target_arch = "wasm32"))]
-fn decode(mp3: &'static [u8]) -> Option<(Vec<f32>, u32)> {
+pub fn decode(mp3: &'static [u8]) -> Option<(Vec<f32>, u32)> {
     use symphonia::core::{audio::SampleBuffer, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
     let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(mp3)), Default::default());
     // (gapless: leave out the padding MP3 adds at both ends, so that loops join up)
@@ -134,86 +148,43 @@ fn decode(mp3: &'static [u8]) -> Option<(Vec<f32>, u32)> {
     (!out.is_empty()).then_some((out, rate))
 }
 
-/// A 16-bit WAV, which the desktop's mixer can read.
-#[cfg(not(target_arch = "wasm32"))]
-fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
-    let data_len = samples.len() * 2;
-    let mut v = Vec::with_capacity(44 + data_len);
-    v.extend_from_slice(b"RIFF");
-    v.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
-    v.extend_from_slice(b"WAVEfmt ");
-    v.extend_from_slice(&16u32.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&rate.to_le_bytes());
-    v.extend_from_slice(&(rate * 2).to_le_bytes());
-    v.extend_from_slice(&2u16.to_le_bytes());
-    v.extend_from_slice(&16u16.to_le_bytes());
-    v.extend_from_slice(b"data");
-    v.extend_from_slice(&(data_len as u32).to_le_bytes());
-    for s in samples {
-        v.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
-    v
+/// A sound under way, and where it comes from.
+struct Voice {
+    playing: Playing,
+    x: f32,
+    y: f32,
+    reach: f32,
+    walled: bool,
+    volume: f32,
+    /// When it is over.
+    end: f32,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-async fn load_all() -> Vec<Option<Sound>> {
-    use rayon::prelude::*;
-    let wavs: Vec<Option<Vec<u8>>> = FILES.par_iter().map(|(_, mp3)| decode(mp3).map(|(s, rate)| wav(&s, rate))).collect();
-    let mut out = Vec::new();
-    for w in wavs {
-        out.push(match w {
-            Some(w) => load_sound_from_bytes(&w).await.ok(),
-            None => None,
-        });
-    }
-    out
-}
-
-/// The browser decodes sounds in the background, so hand it all of them at once instead of waiting a frame or more
-/// for each. One it can't decode never reports back: give up on the stragglers when none has come in for a while.
-#[cfg(target_arch = "wasm32")]
-async fn load_all() -> Vec<Option<Sound>> {
-    use std::future::Future;
-    use std::task::Poll;
-    const PATIENCE: f32 = 8.0;
-    let mut waiting: Vec<_> = FILES.iter().map(|(_, mp3)| Some(Box::pin(load_sound_from_bytes(mp3)))).collect();
-    let mut out: Vec<Option<Sound>> = FILES.iter().map(|_| None).collect();
-    let mut last = crate::clock::Instant::now();
-    std::future::poll_fn(move |cx| {
-        let mut left = 0;
-        for (w, o) in waiting.iter_mut().zip(out.iter_mut()) {
-            let Some(f) = w else { continue };
-            if let Poll::Ready(r) = f.as_mut().poll(cx) {
-                *o = r.ok();
-                *w = None;
-                last = crate::clock::Instant::now();
-            } else {
-                left += 1;
-            }
-        }
-        if left == 0 || last.elapsed().as_secs_f32() > PATIENCE { Poll::Ready(std::mem::take(&mut out)) } else { Poll::Pending }
-    })
-    .await
-}
+/// The most sounds from the world at once.
+const AT_ONCE: usize = 48;
 
 pub struct Audio {
     /// Every sound by name, with its takes.
-    bank: HashMap<&'static str, Vec<Sound>>,
+    bank: HashMap<&'static str, Vec<Rc<Clip>>>,
     /// [species][voice, as in `heard`][take]
-    voices: Vec<Vec<Vec<Sound>>>,
+    voices: Vec<Vec<Vec<Rc<Clip>>>>,
     /// [body class][ground][take]
-    steps: Vec<Vec<Vec<Sound>>>,
+    steps: Vec<Vec<Vec<Rc<Clip>>>>,
     eat_budget: f32,
     eat_t: HashMap<u32, f32>,
-    ambient: Vec<Option<Sound>>,
+    ambient: Vec<Option<Playing>>,
     amb_vol: [f32; AMB_COUNT],
-    amb_set: [f32; AMB_COUNT],
-    amb_started: bool,
+    amb_side: [f32; AMB_COUNT],
+    /// Sounds from the world still playing: they follow the ears.
+    under_way: Vec<Voice>,
+    /// Sounds without a place (controls, news), and when each is over.
+    plain: Vec<(Playing, f32)>,
+    ears: Listener,
     pub muted: bool,
-    /// Until when each species' voices are busy.
-    busy: [[f32; heard::VOICES]; NSP],
+    /// Until when each species' voices are busy, and how loud the one playing is.
+    busy: [[(f32, f32); heard::VOICES]; NSP],
+    /// Until when far-off voices wait for the last one.
+    far_t: f32,
     chatter_t: f32,
     step_budget: f32,
     step_idx: HashMap<u32, i64>,
@@ -225,11 +196,11 @@ pub struct Audio {
 
 impl Audio {
     pub async fn load() -> Audio {
-        let mut bank: HashMap<&'static str, Vec<Sound>> = HashMap::new();
+        let mut bank: HashMap<&'static str, Vec<Rc<Clip>>> = HashMap::new();
         let mut loaded = 0;
-        for ((name, _), s) in FILES.iter().zip(load_all().await) {
+        for ((name, _), s) in FILES.iter().zip(engine::load(&FILES).await) {
             if let Some(s) = s {
-                bank.entry(without_take(name)).or_default().push(s);
+                bank.entry(without_take(name)).or_default().push(Rc::new(s));
                 loaded += 1;
             }
         }
@@ -237,7 +208,7 @@ impl Audio {
         let voices = SPECIES
             .iter()
             .map(|d| {
-                let mut v: Vec<Vec<Sound>> = VOICES.iter().map(|k| get(format!("{}_{}", d.id, k))).collect();
+                let mut v: Vec<Vec<Rc<Clip>>> = VOICES.iter().map(|k| get(format!("{}_{}", d.id, k))).collect();
                 // (not every kind hunts in packs or roars at buildings)
                 for k in [heard::PACK, heard::SHUT_OUT] {
                     if v[k].is_empty() {
@@ -248,7 +219,7 @@ impl Audio {
             })
             .collect();
         let steps = BODIES.iter().map(|b| GROUNDS.iter().map(|g| get(footfall(b, g))).collect()).collect();
-        let ambient = AMBIENCE.iter().map(|a| get(format!("amb_{a}_loop")).pop()).collect();
+        let ambient = AMBIENCE.iter().map(|a| get(format!("amb_{a}_loop")).pop().map(|s| engine::play(&s, &Heard::PLAIN, 0.0, true, matches!(*a, "surf" | "stream")))).collect();
         Audio {
             voices,
             steps,
@@ -257,10 +228,13 @@ impl Audio {
             eat_t: Default::default(),
             ambient,
             amb_vol: [0.0; AMB_COUNT],
-            amb_set: [-1.0; AMB_COUNT],
-            amb_started: false,
+            amb_side: [0.0; AMB_COUNT],
+            under_way: Vec::new(),
+            plain: Vec::new(),
+            ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
-            busy: [[0.0; heard::VOICES]; NSP],
+            busy: [[(0.0, 0.0); heard::VOICES]; NSP],
+            far_t: 0.0,
             chatter_t: 2.0,
             step_budget: 4.0,
             step_idx: Default::default(),
@@ -278,46 +252,95 @@ impl Audio {
         self.rng as f32 / u32::MAX as f32
     }
 
-    fn play(&self, s: &Sound, volume: f32) {
+    /// Play a sound by its name in the sound list, without the take number (it picks one). It comes from nowhere in
+    /// particular: for controls and news. Sounds in the world go through `cue_at`.
+    pub fn cue(&mut self, name: &str, volume: f32) {
+        let Some(s) = self.take(name) else { return };
         if self.muted || volume < 0.02 {
             return;
         }
-        play_sound(s, PlaySoundParams { looped: false, volume: volume.min(1.2) });
+        let p = engine::play(&s, &Heard::PLAIN, volume.min(1.2), false, false);
+        let end = self.t + p.lasts + TAIL;
+        self.plain.push((p, end));
     }
 
-    /// Play a sound by its name in the sound list, without the take number (it picks one).
-    pub fn cue(&mut self, name: &str, volume: f32) {
+    /// One of a sound's takes.
+    fn take(&mut self, name: &str) -> Option<Rc<Clip>> {
         let r = self.roll();
-        if let Some(takes) = self.bank.get(name) {
-            self.play(&takes[(r * takes.len() as f32) as usize % takes.len()], volume);
+        let takes = self.bank.get(name)?;
+        takes.get((r * takes.len() as f32) as usize % takes.len().max(1)).cloned()
+    }
+
+    /// How loud something at (x, y) that carries as far as `reach` is, before walls (0 if it can't be heard).
+    fn loudness(&self, x: f32, y: f32, reach: f32) -> f32 {
+        self.ears.hears(x, y, reach, false).map_or(0.0, |h| h.gain)
+    }
+
+    /// Play a sound at a place in the world. `volume` is its own loudness; the distance does the rest.
+    fn play_at(&mut self, s: &Clip, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
+        if self.muted || self.under_way.len() >= AT_ONCE {
+            return;
+        }
+        let walled = self.ears.walls && world.wall_between(self.ears.x, self.ears.y, x, y);
+        let Some(h) = self.ears.hears(x, y, reach, walled) else { return };
+        if h.gain * volume < 0.012 {
+            return;
+        }
+        let playing = engine::play(s, &h, volume, false, true);
+        let end = self.t + playing.lasts + TAIL;
+        self.under_way.push(Voice { playing, x, y, reach, walled, volume, end });
+    }
+
+    fn cue_at(&mut self, name: &str, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
+        if let Some(s) = self.take(name) {
+            self.play_at(&s, world, x, y, reach, volume);
         }
     }
 
-    /// How loud something at screen position (sx, sy) is: full in the middle of the view, fading
-    /// towards (and `reach` times past) the edges, quieter when zoomed far out.
-    fn loudness(sx: f32, sy: f32, sw: f32, sh: f32, zoom: f32, reach: f32) -> f32 {
-        let dx = (sx - sw * 0.5) / (sw * 0.5 * reach);
-        let dy = (sy - sh * 0.5) / (sh * 0.5 * reach);
-        let d = (dx * dx + dy * dy).sqrt();
-        (1.0 - d * 0.75).max(0.0) * (zoom / 0.7).clamp(0.2, 1.0)
+    /// Move the ears, and let what is playing follow: louder and clearer as they come nearer, and from the right side.
+    fn follow(&mut self, ears: Listener) {
+        self.ears = ears;
+        let (t, muted) = (self.t, self.muted);
+        self.under_way.retain(|v| v.end > t);
+        self.plain.retain(|p| p.1 > t);
+        for v in &mut self.under_way {
+            let h = ears.hears(v.x, v.y, v.reach, v.walled && ears.walls).unwrap_or(Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN });
+            v.playing.update(&h, if muted { 0.0 } else { v.volume });
+        }
+        if muted {
+            for (p, _) in &mut self.plain {
+                p.update(&Heard::PLAIN, 0.0);
+            }
+        }
     }
 
-    /// Whether the voice was heard.
-    fn voice(&mut self, sp: usize, kind: usize, vol: f32) -> bool {
+    /// Speak at (x, y), unless the species is still busy with a voice about as loud. Returns whether it was played.
+    fn voice(&mut self, world: &World, sp: usize, kind: usize, x: f32, y: f32, vol: f32) -> bool {
         let n = self.voices[sp][kind].len();
-        if n == 0 || self.busy[sp][kind] > self.t {
+        let reach = voice_reach(sp);
+        let near = self.loudness(x, y, reach);
+        let (until, playing) = self.busy[sp][kind];
+        // (a voice far off never keeps a near one from being heard)
+        if n == 0 || (until > self.t && near < playing * 2.0) {
             return false;
         }
+        if near < FAR {
+            if self.far_t > self.t {
+                return false;
+            }
+            self.far_t = self.t + 0.6;
+        }
         let pick = (self.roll() * n as f32) as usize % n;
-        self.play(&self.voices[sp][kind][pick], vol * VOICE_LOUDNESS[sp]);
+        let s = self.voices[sp][kind][pick].clone();
+        self.play_at(&s, world, x, y, reach, vol * VOICE_LOUDNESS[sp]);
         // (calls last 1 to 4 seconds, longer for bigger animals; alarms and cries of pain are short)
         let size = SPECIES[sp].base_radius;
-        self.busy[sp][kind] = self.t
-            + match kind {
-                heard::ALARM | heard::HURT => 0.6,
-                heard::DEATH => 0.2,
-                _ => (size / 9.0).clamp(1.0, 3.0),
-            };
+        let wait = match kind {
+            heard::ALARM | heard::HURT => 0.6,
+            heard::DEATH => 0.2,
+            _ => (size / 9.0).clamp(1.0, 3.0),
+        };
+        self.busy[sp][kind] = (self.t + wait, near);
         true
     }
 
@@ -325,38 +348,43 @@ impl Audio {
     /// then a voice from an animal in view, eating and drinking, footfalls for animals in view, and the ambience.
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
+        let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
+        self.follow(Listener::above(ex, ey, zoom));
         self.ambience_update(world, sw, sh, zoom, dt, &to_world);
         let mut events = std::mem::take(&mut world.sound_events);
         if !live {
             return;
         }
-        // at most three voices and three blows a frame: deaths first, then wounds, then cries for help, then the rest as they came
-        events.sort_by_key(|e| match e.0 {
+        // at most three voices and three blows a frame: deaths first, then wounds, then cries for help, then the rest, the nearest first of each
+        let ears = self.ears;
+        let order = |e: &(usize, f32, f32, usize)| match e.0 {
             heard::DEATH => 0,
             heard::HURT => 1,
             heard::DISTRESS | heard::YOUNG_LOST => 2,
             _ => 3,
-        });
+        };
+        events.sort_by(|a, b| order(a).cmp(&order(b)).then(dist(ears.x, ears.y, a.1, a.2).total_cmp(&dist(ears.x, ears.y, b.1, b.2))));
         let (mut voices, mut blows) = (0, 0);
         for (what, x, y, sp) in events {
             if sp >= NSP {
                 continue;
             }
-            let (sx, sy) = to_screen(x, y);
-            let vol = Self::loudness(sx, sy, sw, sh, zoom, if far_heard(sp) { 2.2 } else { 1.4 });
             match what {
                 heard::ARRIVAL => self.cue("event_arrival", 0.6),
                 heard::EXTINCT => self.cue("event_extinct", 0.7),
-                _ if vol < 0.05 => {}
                 _ if what < heard::VOICES => {
-                    let vol = vol * if matches!(what, heard::CALL | heard::DEATH | heard::DISTRESS) { 1.0 } else { 0.8 };
-                    if voices < 3 && self.voice(sp, what, vol) {
+                    let vol = if matches!(what, heard::CALL | heard::DEATH | heard::DISTRESS) { 1.0 } else { 0.8 };
+                    if voices < 3 && self.voice(world, sp, what, x, y, vol) {
                         voices += 1;
                     }
                 }
                 _ if blows < 3 => {
-                    blows += 1;
                     let big = SPECIES[sp].base_radius >= 12.5;
+                    let reach = BLOW_REACH[big as usize];
+                    if self.loudness(x, y, reach) < 0.05 {
+                        continue;
+                    }
+                    blows += 1;
                     let name = match what {
                         heard::BLOW if sp == DSUC && world.terrain.water_at(x, y) != Water::None => "river_lunge",
                         heard::BLOW => weapon(sp),
@@ -370,7 +398,7 @@ impl Audio {
                         heard::HATCHING => "egg_hatch",
                         _ => continue,
                     };
-                    self.cue(name, vol * if big { 0.8 } else { 0.5 });
+                    self.cue_at(name, world, x, y, reach, if big { 0.8 } else { 0.5 });
                 }
                 _ => {}
             }
@@ -391,7 +419,6 @@ impl Audio {
                 .collect();
             if !visible.is_empty() && zoom > 0.2 {
                 let c = visible[(self.roll() * visible.len() as f32) as usize % visible.len()];
-                let (sx, sy) = to_screen(c.x, c.y);
                 let kind = if c.growth() < 0.6 {
                     heard::YOUNG
                 } else if c.def().diet == Diet::Carn && !(c.sp == TREX && self.roll() > 0.7) {
@@ -399,8 +426,7 @@ impl Audio {
                 } else {
                     heard::CALL
                 };
-                let vol = Self::loudness(sx, sy, sw, sh, zoom, 1.4) * 0.6;
-                self.voice(c.sp, kind, vol);
+                self.voice(world, c.sp, kind, c.x, c.y, 0.6);
             }
         }
 
@@ -408,7 +434,7 @@ impl Audio {
         // lapping at the water's edge; about 6 a second in all, loudest first
         if zoom >= 0.35 {
             self.eat_budget = (self.eat_budget + dt * 6.0).min(3.0);
-            let mut eaters: Vec<(f32, &'static str)> = Vec::new();
+            let mut eaters: Vec<(f32, f32, &Creature, &'static str)> = Vec::new();
             for c in &world.creatures {
                 let big = weight_class(c.radius()) >= 2;
                 // (what it sounds like, how loud, and the time from one to the next)
@@ -420,8 +446,8 @@ impl Audio {
                     State::Drinking if c.speed_now < 3.0 => (if big { "drink_large" } else { "drink_small" }, 0.5, if big { 2.4 } else { 1.6 }),
                     _ => continue,
                 };
-                let (sx, sy) = to_screen(c.x, c.y);
-                if sx < -40.0 || sy < -40.0 || sx > sw + 40.0 || sy > sh + 40.0 {
+                let near = self.loudness(c.x, c.y, EAT_REACH);
+                if near <= 0.0 {
                     continue;
                 }
                 let due = self.eat_t.entry(c.id).or_insert(self.t + (c.id % 7) as f32 * 0.07);
@@ -430,9 +456,9 @@ impl Audio {
                 }
                 *due = self.t + gap + (c.id % 5) as f32 * 0.04;
                 let body = 0.35 + c.radius() / 40.0;
-                let vol = Self::loudness(sx, sy, sw, sh, zoom, 1.0) * body * loud;
-                if vol > 0.04 {
-                    eaters.push((vol, name));
+                let vol = body * loud;
+                if vol * near > 0.04 {
+                    eaters.push((vol * near, vol, c, name));
                 }
             }
             if self.eat_t.len() > 4000 {
@@ -441,8 +467,8 @@ impl Audio {
             eaters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
             let n = (self.eat_budget.floor() as usize).min(eaters.len());
             self.eat_budget -= n as f32;
-            for (vol, name) in eaters.into_iter().take(n) {
-                self.cue(name, vol);
+            for (_, vol, c, name) in eaters.into_iter().take(n) {
+                self.cue_at(name, world, c.x, c.y, EAT_REACH, vol);
             }
         }
 
@@ -450,13 +476,14 @@ impl Audio {
         if zoom < 0.3 {
             return;
         }
-        let mut cands: Vec<(f32, usize, usize)> = Vec::new();
+        let mut cands: Vec<(f32, f32, &Creature, usize, usize)> = Vec::new();
         for c in &world.creatures {
             if c.speed_now < 3.0 {
                 continue;
             }
-            let (sx, sy) = to_screen(c.x, c.y);
-            if sx < -80.0 || sy < -80.0 || sx > sw + 80.0 || sy > sh + 80.0 {
+            let w = weight_class(c.radius());
+            let near = self.loudness(c.x, c.y, STEP_REACH[w]);
+            if near <= 0.0 {
                 continue;
             }
             // one footfall each time a foot comes down (twice per stride)
@@ -465,7 +492,6 @@ impl Audio {
             if prev.map_or(true, |p| p == idx) {
                 continue;
             }
-            let w = weight_class(c.radius());
             let pace = (c.speed_now / c.def().max_speed).clamp(0.0, 1.2);
             let ground = if c.depth > 0.08 {
                 2
@@ -478,11 +504,10 @@ impl Audio {
             } else {
                 0
             };
-            let reach = [0.9, 1.1, 1.5, 2.2][w];
             let base = [0.25, 0.32, 0.42, 0.6][w];
-            let vol = Self::loudness(sx, sy, sw, sh, zoom, reach) * base * (0.45 + 0.75 * pace);
-            if vol > 0.03 {
-                cands.push((vol, w, ground));
+            let vol = base * (0.45 + 0.75 * pace);
+            if vol * near > 0.03 {
+                cands.push((vol * near, vol, c, w, ground));
             }
         }
         if self.step_idx.len() > 4000 {
@@ -494,11 +519,12 @@ impl Audio {
         self.step_budget = (self.step_budget + dt * 14.0).min(4.0);
         let n = (self.step_budget.floor() as usize).min(cands.len());
         self.step_budget -= n as f32;
-        for (vol, w, ground) in cands.into_iter().take(n) {
+        for (_, vol, c, w, ground) in cands.into_iter().take(n) {
             let n = self.steps[w][ground].len();
             if n > 0 {
                 let pick = (self.roll() * n as f32) as usize % n;
-                self.play(&self.steps[w][ground][pick], vol);
+                let s = self.steps[w][ground][pick].clone();
+                self.play_at(&s, world, c.x, c.y, STEP_REACH[w], vol);
             }
         }
     }
@@ -508,31 +534,38 @@ impl Audio {
     /// crickets at night and a hush in its darkest hours, surf on the coast, running water near rivers and lakes, rain in
     /// the monsoon. With the view close in on a room, the room's own sound, and rain on its roof.
     fn ambience_update(&mut self, world: &World, sw: f32, sh: f32, zoom: f32, dt: f32, to_world: &impl Fn(f32, f32) -> (f32, f32)) {
-        if !self.amb_started {
-            for s in self.ambient.iter().flatten() {
-                play_sound(s, PlaySoundParams { looped: true, volume: 0.0 });
-            }
-            self.amb_started = true;
-        }
         let t = &world.terrain;
         let (mut jungle, mut plains, mut hills, mut coast, mut water, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        // (which side of the view the sea and the running water are on, -1 to 1)
+        let (mut sea_side, mut water_side) = (0.0f32, 0.0f32);
         for j in 0..4 {
             for i in 0..6 {
+                let side = (i as f32 - 2.5) / 2.5;
                 let (x, y) = to_world(sw * (i as f32 + 0.5) / 6.0, sh * (j as f32 + 0.5) / 4.0);
                 n += 1.0;
                 if matches!(t.water_at(x, y), Water::River | Water::Lake) {
                     water += 1.0;
+                    water_side += side;
                     continue;
                 }
                 match t.biome_at(x, y) {
                     Biome::Jungle => jungle += 1.0,
                     Biome::Plains => plains += 1.0,
                     Biome::Highlands => hills += 1.0,
-                    Biome::Coast | Biome::Ocean => coast += 1.0,
-                    Biome::River => water += 1.0,
+                    Biome::Coast | Biome::Ocean => {
+                        coast += 1.0;
+                        sea_side += side;
+                    }
+                    Biome::River => {
+                        water += 1.0;
+                        water_side += side;
+                    }
                 }
             }
         }
+        let mut sides = [0.0f32; AMB_COUNT];
+        sides[AMB_SURF] = sea_side / coast.max(1.0) * 0.7;
+        sides[AMB_STREAM] = water_side / water.max(1.0) * 0.7;
         let (jungle, plains, hills, coast, water) = (jungle / n, plains / n, hills / n, coast / n, water / n);
         let tod = world.time_of_day();
         let night = crate::sim::sleep::night_depth(tod);
@@ -567,7 +600,9 @@ impl Audio {
             target[AMB_SURF] *= 1.0 - target[AMB_PIER];
             let heard = (1.0 - out / 900.0).max(0.0) * near;
             if heard > 0.05 && self.roll() < dt / 22.0 {
-                self.cue("buoy_bell", 0.3 * heard);
+                // (out at sea, off the head of the pier)
+                let (bx, by) = p.to_world(0.0, p.len + p.depth + 250.0);
+                self.cue_at("buoy_bell", world, bx, by, 3000.0, 0.5);
             }
         }
         if let Some(kind) = room {
@@ -585,11 +620,9 @@ impl Audio {
         let k = (dt * 1.2).min(1.0);
         for i in 0..AMB_COUNT {
             self.amb_vol[i] += (target[i] * master - self.amb_vol[i]) * k;
-            if (self.amb_vol[i] - self.amb_set[i]).abs() > 0.004 {
-                if let Some(s) = &self.ambient[i] {
-                    set_sound_volume(s, self.amb_vol[i]);
-                }
-                self.amb_set[i] = self.amb_vol[i];
+            self.amb_side[i] += (sides[i] - self.amb_side[i]) * k;
+            if let Some(p) = &mut self.ambient[i] {
+                p.update(&Heard { side: self.amb_side[i], ..Heard::PLAIN }, self.amb_vol[i]);
             }
         }
     }
@@ -644,4 +677,34 @@ pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
 pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
     let missing = wanted().into_iter().filter(|w| !FILES.iter().any(|(n, _)| without_take(n) == w)).collect();
     (FILES.len(), FILES.len(), missing, Vec::new(), true)
+}
+
+/// Check option: write a WAV of a T. rex calling from further and further away, then from left to right, then behind a
+/// wall, exactly as the desktop game prepares it, and print how loud each is and how long it took to prepare.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn spatial_demo(file: &str) {
+    let find = |name: &str| FILES.iter().find(|(n, _)| *n == name).copied().unwrap();
+    let ears = Listener::above(0.0, 0.0, 1.0);
+    let places = [
+        (0.0, 0.0, false), (0.0, 500.0, false), (0.0, 1000.0, false), (0.0, 2000.0, false), (0.0, 4000.0, false),
+        (-500.0, 0.0, false), (0.0, 0.0, false), (500.0, 0.0, false),
+        (0.0, 300.0, false), (0.0, 300.0, true),
+    ];
+    let clips = engine::decode_all(&[find("trex_call_1")]);
+    let clip = clips[0].as_ref().unwrap();
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    println!("{:>7} {:>7} {:>5}  {:>7} {:>7}  {:>6} {:>6}  {:>6}", "x", "y", "wall", "left dB", "right dB", "Hz", "echo", "ms");
+    for (x, y, wall) in places {
+        let h = ears.hears(x, y, 5000.0, wall).unwrap();
+        let t0 = std::time::Instant::now();
+        let s = engine::as_heard(clip, &h);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        let (l, r) = h.ears();
+        let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        let db = |v: f32| 20.0 * (v * rms).max(1e-6).log10();
+        println!("{x:>7} {y:>7} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
+        out.extend(s.iter().map(|v| (v * l, v * r)));
+        out.extend(std::iter::repeat((0.0, 0.0)).take(engine::RATE as usize / 3));
+    }
+    std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
 }

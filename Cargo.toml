@@ -9,7 +9,7 @@ size2 = []
 size4 = []
 
 [dependencies]
-macroquad = { version = "0.4", features = ["audio"] }
+macroquad = "0.4"
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"
 
@@ -17,6 +17,8 @@ bincode = "1.3"
 # (the browser build has no threads, so it does them one after another)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.10"
+# plays the sounds (in the browser, web/index.html does)
+quad-snd = "0.2"
 # decodes the sounds (a browser does that itself)
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 
