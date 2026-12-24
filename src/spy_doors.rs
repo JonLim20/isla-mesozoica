@@ -12,6 +12,7 @@ const GIVES_UP: u32 = 4;
 const BLOW_GAP: f32 = 1.6;
 /// Twigs for a barricade, and for making a door or barricade stronger.*
 const TWIGS: u32 = 3;
+const BARRICADES: &str = "[E] Barricade the doorway";
 const BUILD_SECS: f32 = 10.0;
 const REINFORCE_SECS: f32 = 5.0;
 const UNDO_SECS: [f32; 2] = [10.0, 15.0];
@@ -75,12 +76,18 @@ impl World {
         best.map(|q| (q.1, q.2))
     }
 
-    /// Whether he faces a shut door and has the twigs to make it stronger.
-    pub(super) fn door_wants_twigs(&self, s: &Spy, x: f32, y: f32) -> bool {
-        self.door_faced(s, x, y).map_or(false, |(b, k)| {
-            let o = &self.nav.as_ref().unwrap().ruins.buildings[b].openings[k];
-            !o.open && !o.breach && s.kit.twigs >= TWIGS && !Self::door_known(s, b, k).map_or(false, |i| s.kit.doors[i].strong && s.kit.doors[i].hits == 0)
-        })
+    /// The doorway a barricade would go in if he pressed E now, or is going in: which, whether nothing is in the way, and how
+    /// far on the work is.
+    pub fn barricade_here(&self) -> Option<(usize, usize, bool, f32)> {
+        let s = self.spy.as_ref().filter(|s| s.end.is_none())?;
+        if let Some(j) = &s.kit.job {
+            return if let Work::Barricade(b, k) = j.work { Some((b, k, true, 1.0 - j.left / j.total)) } else { None };
+        }
+        if !self.spy_prompt().map_or(false, |p| p.starts_with(BARRICADES)) {
+            return None;
+        }
+        let (b, k) = self.door_faced(s, s.x, s.y)?;
+        Some((b, k, self.doorway_clear(self.get(s.id)?, b, k).is_ok(), 0.0))
     }
 
     fn door_known(s: &Spy, b: usize, k: usize) -> Option<usize> {
@@ -219,7 +226,7 @@ impl World {
         let d = Self::door_known(s, b, k).map(|i| s.kit.doors[i]);
         let worn = d.filter(|d| d.hits > 0).map_or(String::new(), |d| format!("  ({} of {} blows)", d.hits, d.holds()));
         if op.breach {
-            return (op.width <= NARROW && s.kit.twigs >= TWIGS).then(|| "[E] Barricade the doorway (3 twigs)".into());
+            return (op.width <= NARROW && s.kit.twigs >= TWIGS).then(|| format!("{BARRICADES} (3 twigs)"));
         }
         if op.open {
             return Some("[E] Shut the door".into());

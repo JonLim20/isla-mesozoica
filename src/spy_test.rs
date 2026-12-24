@@ -943,7 +943,7 @@ impl World {
             let s = w.spy.as_mut().unwrap();
             (s.spare, s.bandages) = ([0, 0], 0);
             for _ in 0..(SEARCH_SECS / STEP) as usize + 10 {
-                w.tick(Orders { hold: true, ..none });
+                w.tick(Orders { search: true, ..none });
             }
             let s = w.spy.as_ref().unwrap();
             rooms += 1;
@@ -952,6 +952,93 @@ impl World {
         }
         let once = w.spy.as_ref().unwrap().searched.len() as i32 == rooms;
         check("searching rooms", once && rooms > 60 && (rooms / 12..rooms / 3).contains(&rounds) && (1..rooms / 7).contains(&wraps), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}"));
+        // indoors: he slides along walls without catching on them, and goes through a door he doesn't meet square
+        let mut w = World::alone(seed);
+        // (at a fast screen's pace, as short steps catch where long ones don't)
+        const FINE: f32 = 1.0 / 120.0;
+        let tick = |w: &mut World, o: Orders| { w.move_spy(&o, FINE); w.step(FINE); w.after_spy_step(); };
+        let nav = w.nav.clone().unwrap();
+        let (mut slid, mut stuck, mut through, mut doors) = (0, 0, 0, 0);
+        for h in nav.ruins.buildings.iter().step_by(2).take(40) {
+            let put = |w: &mut World, x: f32, y: f32| {
+                let i = w.index[&w.spy.as_ref().unwrap().id];
+                (w.creatures[i].x, w.creatures[i].y, w.creatures[i].vx, w.creatures[i].vy) = (x, y, 0.0, 0.0);
+            };
+            let r = &h.rooms[0];
+            for k in 0..8 {
+                let m = h.to_world((r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5);
+                put(&mut w, m.0, m.1);
+                tick(&mut w, none);
+                // (slantwise at a wall, 35 degrees off it)
+                let a = h.angle + (k / 2) as f32 * std::f32::consts::FRAC_PI_2 + if k % 2 == 0 { 0.61 } else { -0.61 };
+                let o = Orders { go: (a.cos(), a.sin()), ..none };
+                let mut last = (m.0, m.1);
+                for t in 0..360 {
+                    tick(&mut w, o);
+                    let s = w.spy.as_ref().unwrap();
+                    let v = dist(last.0, last.1, s.x, s.y) / FINE;
+                    last = (s.x, s.y);
+                    let (u, q) = h.to_local(s.x, s.y);
+                    let corner = [r.x0, r.x1].iter().any(|x| (u - x).abs() < 14.0) && [r.y0, r.y1].iter().any(|y| (q - y).abs() < 14.0);
+                    if t > 40 && corner {
+                        break;
+                    }
+                    if t > 40 {
+                        slid += 1;
+                        stuck += (v < 24.0) as i32;
+                    }
+                }
+            }
+            for o in h.openings.iter().filter(|o| (o.open || o.breach) && o.width < 40.0) {
+                for (side, off) in [(-1.0f32, -0.35f32), (1.0, 0.35)] {
+                    let at = |d: f32, u: f32| if o.vertical { h.to_world(o.x + d, o.y + u) } else { h.to_world(o.x + u, o.y + d) };
+                    let (p, q) = (at(side * 20.0, off * o.width), at(-side * 20.0, off * o.width));
+                    put(&mut w, p.0, p.1);
+                    tick(&mut w, none);
+                    let l = dist(p.0, p.1, q.0, q.1);
+                    for _ in 0..180 {
+                        tick(&mut w, Orders { go: ((q.0 - p.0) / l, (q.1 - p.1) / l), ..none });
+                    }
+                    let s = w.spy.as_ref().unwrap();
+                    let d = h.to_local(s.x, s.y);
+                    doors += 1;
+                    through += (if o.vertical { (d.0 - o.x) * -side } else { (d.1 - o.y) * -side } > 8.0) as i32;
+                }
+            }
+        }
+        check("moving indoors", stuck * 20 < slid && through * 20 > doors * 18, format!("caught on a wall {stuck} of {slid} steps; through {through} of {doors} doors met off centre"));
+        // an animal he has seen stays in his mind for five seconds after he turns away
+        let mut w = World::alone(seed);
+        if let Some(q) = w.put_near(BRACH, 0.0, 200.0) {
+            let at = w.get(q).map(|c| (c.x, c.y));
+            let me = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let away = at.map(|a| (me.0 * 2.0 - a.0, me.1 * 2.0 - a.1));
+            let knows = |w: &World| w.spy.as_ref().unwrap().recalls(q, w.time);
+            let before = knows(&w);
+            w.ticks(0.5, Orders { look: at, ..none });
+            let sees = knows(&w);
+            w.ticks(4.5, Orders { look: away, ..none });
+            let still = knows(&w);
+            w.ticks(1.0, Orders { look: away, ..none });
+            check("seen a moment ago", !before && sees && still && !knows(&w), format!("before {before}, looking {sees}, 4.5 s after {still}, 5.5 s after {}", knows(&w)));
+        }
+        let mut w = World::alone(seed);
+        // a door shut and opened again leaves the ground plan as it was, and shutting it costs no more than a moment
+        let was = w.nav.as_ref().unwrap().plan_sum();
+        let which: Vec<(usize, usize, bool, bool)> = nav.ruins.buildings.iter().enumerate().flat_map(|(b, h)| h.openings.iter().enumerate().map(move |(k, o)| (b, k, o.open, o.breach))).step_by(37).take(12).collect();
+        drop(nav);
+        let (mut same, mut ms) = (true, 0.0f32);
+        for &(b, k, open, breach) in &which {
+            let t = std::time::Instant::now();
+            w.set_door(b, k, false, false);
+            ms = ms.max(t.elapsed().as_secs_f32() * 1000.0);
+            let quick = w.nav.as_ref().unwrap().plan_sum();
+            w.set_doors(&[(b, k), (b, k)], false, false);
+            same &= quick == w.nav.as_ref().unwrap().plan_sum();
+            w.set_door(b, k, open, breach);
+            same &= w.nav.as_ref().unwrap().plan_sum() == was;
+        }
+        check("ground plan at a door", same, format!("{} doors, {ms:.1} ms at most", which.len()));
         // the second ways of firing: an aimed rifle shot is sure to be critical, and takes two seconds each time; fanning
         // the revolver takes one, empties it, and hits with about two in five
         let (mut aimed, mut hits, mut early) = (0, 0, 0);

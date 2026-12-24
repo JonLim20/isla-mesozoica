@@ -369,7 +369,7 @@
 {"name": "spy revolver", "group": "spy", "value": "5 shots, 120 damage, 35 rounds at most (Jon); range 260, lands with 10", "estimated": true},
 {"name": "spy rifle", "group": "spy", "value": "30 shots, 45 damage, 60 rounds at most (Jon); range 620, lands with 30", "estimated": true},
 {"name": "spy speed, seen, heard", "group": "spy", "value": "walk 45; sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%", "estimated": true},
-{"name": "spy sight", "group": "spy", "value": "71 degree cone, 480 by day, 250 at night, 170 indoors", "unit": "units", "estimated": true},
+{"name": "spy sight", "group": "spy", "value": "100 degree cone, 620 long by day; 71 degrees, 250 at night; 170 indoors; animals seen stay in view 5 s (Jon)", "unit": "units", "estimated": true},
 {"name": "spy dodge", "group": "spy", "value": "blows take 0.42 s to land; roll 0.38 s, every 1.4 s; a deadly bite caught in the roll costs 35", "estimated": true},
 {"name": "gunshot turns a hunter", "group": "spy", "value": "below 45% health, unless Aggression 8 or more", "source": "Jon, 24 Dec 2026"},
 {"name": "critical hits", "group": "spy", "value": "5% of hits, 3x damage, always an injury: 75% minor and bleeding, 15% serious, 6% broken leg, 4% lost eye", "source": "Jon, 24 Dec 2026"},
@@ -377,7 +377,7 @@
 {"name": "revolver fan fire", "group": "spy", "value": "1 s wind-up, then every round at 0.11 s a shot; 2 in 5 true, 30% critical; 3 shots or more daze all within 260 for 0.8 s", "source": "Jon, 24 Dec 2026"},
 {"name": "gunshot heard", "group": "spy", "value": "scares small animals within 950 / 1150, draws bigger hunters from 2300 / 2800, angers big plant-eaters within 420", "unit": "units", "estimated": true},
 {"name": "rounds in a find", "group": "spy", "value": "1 revolver or 2 rifle", "estimated": true},
-{"name": "room search", "group": "spy", "value": "5 s, once a room; rounds 1 in 6, a bandage 1 in 20", "estimated": true},
+{"name": "room search", "group": "spy", "value": "H, 5 s, once a room; rounds 1 in 6, a bandage 1 in 20", "estimated": true},
 {"name": "rounds lying about", "group": "spy", "value": "5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks", "estimated": true},
 {"name": "spy toolbar", "group": "spy", "value": "1 revolver, 2 bow, 3 rifle (Jon), 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; can be changed", "estimated": true},
 {"name": "panic from gunfire", "group": "spy", "value": "hit 2 x % health lost x nerve + 10, near miss (45) 10; a hunter breaks off at 70", "estimated": true},
@@ -390,5 +390,6 @@
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
 {"name": "spy tree and binoculars", "group": "spy", "value": "4 s to climb, sight x1.6; binoculars x2.2", "estimated": true},
 {"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
+{"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true}
 ]}
