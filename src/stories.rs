@@ -85,6 +85,17 @@ pub enum Kind {
     Extinct,
 }
 
+impl Kind {
+    /// The sound of its nudge.
+    pub fn sound(self) -> &'static str {
+        match self {
+            Kind::Hope | Kind::Young | Kind::Clutch => "story_birth",
+            Kind::Died | Kind::Extinct | Kind::Escaped | Kind::KilledFoe | Kind::KilledRival | Kind::BigKill | Kind::LostGround => "story_danger",
+            _ => "story_nudge",
+        }
+    }
+}
+
 /// Something that happened to an animal.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Moment {

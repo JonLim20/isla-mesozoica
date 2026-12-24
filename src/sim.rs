@@ -1489,6 +1489,30 @@ pub struct Carcass {
     pub scale: f32,
 }
 
+/// What can be heard in `World::sound_events`. The first nine are voices.
+pub mod heard {
+    pub const CALL: usize = 0;
+    pub const ALARM: usize = 1;
+    pub const THREAT: usize = 2;
+    /// Calling the pack in to hunt.
+    pub const PACK: usize = 3;
+    /// Roaring at a building it can't get into.
+    pub const SHUT_OUT: usize = 4;
+    pub const HURT: usize = 5;
+    pub const DEATH: usize = 6;
+    pub const COURTING: usize = 7;
+    pub const YOUNG: usize = 8;
+    pub const VOICES: usize = 9;
+    /// A bite, or the blow of a kind that fights with horns, tail or head (the striker's species).
+    pub const BLOW: usize = 20;
+    pub const SHOVE: usize = 21;
+    pub const FALL: usize = 22;
+    pub const HATCHING: usize = 23;
+    /// News of the whole island, heard wherever the view is.
+    pub const ARRIVAL: usize = 30;
+    pub const EXTINCT: usize = 31;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Fx {
     Bite,
@@ -1844,7 +1868,7 @@ pub struct World {
     pub carcasses: Vec<Carcass>,
     pub effects: Vec<Effect>,
     pub blood: Vec<BloodDrop>,
-    /// Voices to play this frame: (kind 0 call/roar, 1 alarm, 2 growl), x, y, species.
+    /// Sounds to play this frame: (what, one of `heard`), x, y, species.
     pub sound_events: Vec<(usize, f32, f32, usize)>,
     pub plant_grid: Grid,
     pub tree_grid: Grid,
@@ -2144,7 +2168,31 @@ impl World {
             .map(|b| (b.x, b.y, b.age))
     }
 
+    /// Something to be heard at (x, y); see `heard`. It has no effect on the animals.
+    pub fn hear(&mut self, what: usize, x: f32, y: f32, sp: usize) {
+        if !self.quiet && self.sound_events.len() < 32 {
+            self.sound_events.push((what, x, y, sp));
+        }
+    }
+
     pub fn fx(&mut self, kind: Fx, x: f32, y: f32, sp: usize, angle: f32, r: f32) {
+        // voices: roars of hunters, growls of tempers and defenders, calls, alarms
+        let voice = match kind {
+            Fx::Roar => Some(if SPECIES[sp].diet == Diet::Carn { heard::CALL } else { heard::THREAT }),
+            Fx::Call => Some(heard::CALL),
+            Fx::Alarm => Some(heard::ALARM),
+            Fx::Shove => Some(heard::THREAT),
+            Fx::Bite if SPECIES[sp].diet == Diet::Carn => Some(heard::THREAT),
+            _ => None,
+        };
+        self.fx_as(kind, x, y, sp, angle, r, voice);
+        if kind == Fx::Bite {
+            self.hear(heard::BLOW, x, y, sp);
+        }
+    }
+
+    /// `fx` with a voice of its own.
+    pub fn fx_as(&mut self, kind: Fx, x: f32, y: f32, sp: usize, angle: f32, r: f32, voice: Option<usize>) {
         if self.quiet || self.effects.len() > 700 {
             return;
         }
@@ -2166,19 +2214,8 @@ impl World {
             Fx::LeafLitter => 22.0,
         };
         self.effects.push(Effect { kind, x, y, age: 0.0, dur, sp, angle, r });
-        // voices: roars of hunters, growls of tempers and defenders, calls, alarms
-        let voice = match kind {
-            Fx::Roar => Some(if SPECIES[sp].diet == Diet::Carn { 0 } else { 2 }),
-            Fx::Call | Fx::Hearts => Some(0),
-            Fx::Alarm => Some(1),
-            Fx::Shove => Some(2),
-            Fx::Bite | Fx::Takedown if SPECIES[sp].diet == Diet::Carn => Some(if kind == Fx::Takedown { 0 } else { 2 }),
-            _ => None,
-        };
         if let Some(v) = voice {
-            if self.sound_events.len() < 32 {
-                self.sound_events.push((v, x, y, sp));
-            }
+            self.hear(v, x, y, sp);
         }
     }
 
@@ -3800,6 +3837,9 @@ impl World {
             self.stats.migrants += 1;
             self.history.on_arrival(r.sp, 1);
             self.recols[k].arrivals += 1;
+            if self.recols[k].arrivals == 1 {
+                self.hear(heard::ARRIVAL, x, y, r.sp);
+            }
             self.recols[k].next_t = self.rng.range(RECOL_GAP.0, RECOL_GAP.1);
             if let Some(rec) = self.recol_log.iter_mut().rev().find(|x| x.sp == r.sp && x.end_day.is_none()) {
                 rec.arrivals += 1;
@@ -3860,6 +3900,7 @@ impl World {
             let name = SPECIES[n.sp].name;
             self.push_log(format!("{} {} hatchling(s) emerge", n.eggs, name), (180, 230, 150));
             self.fx(Fx::Hearts, n.x, n.y, n.sp, 0.0, 20.0);
+            self.hear(heard::HATCHING, n.x, n.y, n.sp);
             if let Some(&mi) = self.index.get(&n.mother) {
                 if mi < self.creatures.len() && self.creatures[mi].id == n.mother {
                     self.creatures[mi].nest = None;
@@ -4893,6 +4934,7 @@ impl World {
                             let dmg = c.damage() * 0.3 * blow_share(c.mass(), p.mass());
                             self.stats.mobs += 1;
                             self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
+                            self.hear(heard::HURT, p.x, p.y, p.sp);
                             if let Some(&pi) = self.index.get(&p.id) {
                                 // mobbing drives a predator off; it doesn't kill it
                                 let q = &mut self.creatures[pi];
@@ -5015,6 +5057,7 @@ impl World {
                                         // (a heavier hunter shrugs off more of the blow)
                                         * blow_share(c.mass(), p.mass());
                                     self.fx(Fx::Bite, p.x, p.y, c.sp, c.heading, p.radius());
+                                    self.hear(heard::HURT, p.x, p.y, p.sp);
                                     if let Some(&pi) = self.index.get(&p.id) {
                                         let attacker_r = radius;
                                         let q = &mut self.creatures[pi];
@@ -5472,7 +5515,7 @@ impl World {
                         self.creatures[j].breed_cd = slow * MOTHER_COOLDOWN;
                         c.breed_cd = slow * FATHER_COOLDOWN;
                         c.target_id = None;
-                        self.fx(Fx::Hearts, f.x, f.y, c.sp, 0.0, 30.0);
+                        self.fx_as(Fx::Hearts, f.x, f.y, c.sp, 0.0, 30.0, Some(heard::COURTING));
                         self.push_log(format!("{} pair laid a clutch of {}", def.name, eggs), (240, 200, 150));
                     }
                 } else {
@@ -6519,6 +6562,7 @@ impl World {
             c.heading = (o.y - c.y).atan2(o.x - c.x);
             let dmg = c.damage() * 0.55;
             self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
+            self.hear(heard::HURT, o.x, o.y, o.sp);
             let Some(&oi) = self.index.get(&o.id) else { return true };
             let attacker_r = c.radius();
             let p = &mut self.creatures[oi];
@@ -6694,6 +6738,7 @@ impl World {
         }
         dmg *= blow_share(c.mass(), o.mass()) * pack_bite(self.pack_on(c, &o));
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
+        self.hear(heard::HURT, o.x, o.y, o.sp);
         let Some(&oi) = self.index.get(&o.id) else { return true };
         let p = &mut self.creatures[oi];
         p.health -= dmg;
@@ -6957,6 +7002,7 @@ impl World {
             let dmg = c.damage() * blow_share(c.mass(), o.mass());
             let ang = (o.y - c.y).atan2(o.x - c.x);
             self.fx(Fx::Shove, o.x, o.y, c.sp, ang, o.radius());
+            self.hear(heard::SHOVE, o.x, o.y, c.sp);
             let retaliate = o.stat(AGG) > c.stat(AGG) + self.rng.range(0.0, 3.0);
             // point made: the shover turns and walks off rather than standing over the other
             let away = (c.y - o.y).atan2(c.x - o.x);
@@ -8015,7 +8061,7 @@ impl World {
                         if big || self.rng.chance(chance) {
                             self.groups[gi].hunt_target = Some(t);
                             self.stats.pack_hunts += 1;
-                            self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0);
+                            self.fx_as(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0, Some(heard::PACK));
                             let prey_sp = self.get(t).map_or(DRYO, |o| o.sp);
                             let msg = format!("A {} pack closes in on a {}", def.name, SPECIES[prey_sp].name);
                             self.push_log(msg, (232, 173, 60));
@@ -8484,6 +8530,8 @@ impl World {
                     counter *= blow_share(prey.mass(), c.mass());
                     c.health -= counter;
                     c.hurt_t = 0.4;
+                    self.hear(heard::BLOW, c.x, c.y, prey.sp);
+                    self.hear(heard::HURT, c.x, c.y, c.sp);
                     if let Some(ev) = injure(&mut self.rng, c, prey.radius(), counter) {
                         let msg = format!("{} {} fighting a {}", self.name_of(c.id, c.sp), ev, SPECIES[prey.sp].name);
                         self.push_log(msg, (230, 170, 120));
@@ -8494,6 +8542,7 @@ impl World {
                     }
                 }
                 self.fx(Fx::Bite, prey.x, prey.y, c.sp, c.heading, prey.radius());
+                self.hear(heard::HURT, prey.x, prey.y, prey.sp);
                 if prey.state == State::Drinking {
                     self.probe.drinker_bites += 1;
                 }
@@ -8507,7 +8556,7 @@ impl World {
                     if let Some(gi) = group {
                         if self.groups[gi].count >= 2 && self.groups[gi].hunt_target != Some(tid) {
                             self.groups[gi].hunt_target = Some(tid);
-                            self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0);
+                            self.fx_as(Fx::Call, c.x, c.y, c.sp, 0.0, 200.0, Some(heard::PACK));
                         }
                     }
                 }
@@ -9110,6 +9159,8 @@ impl World {
             let meat = c.def().max_health * c.size() * 0.8;
             self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale() });
             self.stats.deaths += 1;
+            self.hear(heard::DEATH, c.x, c.y, c.sp);
+            self.hear(heard::FALL, c.x, c.y, c.sp);
             if c.cause == "predation" && !c.is_carn() {
                 self.probe.caught_int[(c.stat(INT).round() as usize).min(10)] += 1;
             }
@@ -9144,6 +9195,12 @@ impl World {
         }
         self.creatures.retain(|c| c.alive);
         self.rebuild_index();
+        for (k, c) in dead.iter().enumerate() {
+            let last = !dead[..k].iter().any(|d| d.sp == c.sp) && !self.creatures.iter().any(|o| o.sp == c.sp) && !self.nests.iter().any(|n| n.sp == c.sp);
+            if last {
+                self.hear(heard::EXTINCT, c.x, c.y, c.sp);
+            }
+        }
     }
 
     pub fn sample(&self) -> DaySample {

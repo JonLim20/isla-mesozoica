@@ -1,110 +1,49 @@
-// Sound: the person's dinosaur recordings, re-pitched per species (small animals higher, giants deeper);
-// footfalls and stomps made here, sized by body and quickened by pace; and looping island ambience
-// (wind, insects, crickets, birds, surf, rain, running water) mixed from the biomes in view and the
-// time of day. Everything is generated at 44.1 kHz (the mixer's own rate).
+// Sound: the person's own generated recordings (assets/sounds, named as in the sound list). Every species has its
+// own voices; footfalls are sized by body, pace and ground; blows by the weapon; and looping island ambience (wind,
+// insects, crickets, birds, surf, rain, running water, rooms) is mixed from what is in view and the time of day.
+//
+// build.rs builds in every .mp3 directly in assets/sounds. Those in assets/sounds/unused wait for the feature that
+// needs them: move the file up one folder, then play it by name, takes and all, with `Audio::cue("skip_to_day", 1.0)`.
 
+use crate::ruins::Kind;
 use crate::sim::*;
-use crate::species::{BRACH, NSP, TREX};
+use crate::species::*;
 use crate::terrain::*;
 use macroquad::audio::{load_sound_from_bytes, play_sound, set_sound_volume, PlaySoundParams, Sound};
+use std::collections::HashMap;
 
-const RATE: u32 = 44100;
+// (name, file) of every sound built in, in order of name
+include!(concat!(env!("OUT_DIR"), "/sounds.rs"));
 
-struct Pcm {
-    rate: u32,
-    samples: Vec<i16>,
-}
+/// The end of each voice's file names, in the order of `heard`.
+const VOICES: [&str; heard::VOICES] = ["call", "alarm", "threat", "pack", "shutout", "hurt", "death", "courtship", "young_call"];
 
-/// Read a PCM WAV (16-bit; stereo is mixed down).
-fn parse_wav(b: &[u8]) -> Option<Pcm> {
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
-        return None;
-    }
-    let mut pos = 12;
-    let (mut rate, mut ch, mut bits) = (44100u32, 1u16, 16u16);
-    while pos + 8 <= b.len() {
-        let id = &b[pos..pos + 4];
-        let size = u32::from_le_bytes([b[pos + 4], b[pos + 5], b[pos + 6], b[pos + 7]]) as usize;
-        let body = pos + 8;
-        if id == b"fmt " && body + 16 <= b.len() {
-            ch = u16::from_le_bytes([b[body + 2], b[body + 3]]);
-            rate = u32::from_le_bytes([b[body + 4], b[body + 5], b[body + 6], b[body + 7]]);
-            bits = u16::from_le_bytes([b[body + 14], b[body + 15]]);
-        } else if id == b"data" {
-            if bits != 16 {
-                return None;
-            }
-            let end = (body + size).min(b.len());
-            let raw: Vec<i16> = b[body..end].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-            let samples = if ch == 2 { raw.chunks_exact(2).map(|p| ((p[0] as i32 + p[1] as i32) / 2) as i16).collect() } else { raw };
-            return Some(Pcm { rate, samples });
-        }
-        pos = body + size + (size & 1);
-    }
-    None
-}
+/// How loud each species' voice is.
+const VOICE_LOUDNESS: [f32; NSP] = [
+    0.55, // Dryosaurus
+    0.8,  // Parasaurolophus
+    0.7,  // Ankylosaurus
+    1.0,  // Brachiosaurus
+    0.55, // Oviraptor
+    0.75, // Deinonychus
+    0.85, // Baryonyx
+    1.0,  // T. rex
+    0.85, // Utahraptor
+    0.4,  // Troodon
+    0.6,  // Velociraptor
+    0.45, // Psittacosaurus
+    0.9,  // Triceratops
+    0.55, // Protoceratops
+    0.5,  // Struthiomimus
+    0.9,  // Deinosuchus
+    0.8,  // Stegosaurus
+    0.6,  // Pachycephalosaurus
+    0.9,  // Carnotaurus
+];
 
-fn write_wav(samples: &[i16], rate: u32) -> Vec<u8> {
-    let data_len = samples.len() * 2;
-    let mut v = Vec::with_capacity(44 + data_len);
-    v.extend_from_slice(b"RIFF");
-    v.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
-    v.extend_from_slice(b"WAVEfmt ");
-    v.extend_from_slice(&16u32.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&1u16.to_le_bytes());
-    v.extend_from_slice(&rate.to_le_bytes());
-    v.extend_from_slice(&(rate * 2).to_le_bytes());
-    v.extend_from_slice(&2u16.to_le_bytes());
-    v.extend_from_slice(&16u16.to_le_bytes());
-    v.extend_from_slice(b"data");
-    v.extend_from_slice(&(data_len as u32).to_le_bytes());
-    for s in samples {
-        v.extend_from_slice(&s.to_le_bytes());
-    }
-    v
-}
-
-/// Float samples (about -1..1) to a 16-bit WAV at 44.1 kHz, gently limited so nothing clips harshly.
-fn wav_from(f: &[f32]) -> Vec<u8> {
-    let s: Vec<i16> = f.iter().map(|&x| (x.tanh() * 30000.0) as i16).collect();
-    write_wav(&s, RATE)
-}
-
-/// Re-pitch by resampling to 44.1 kHz: factor > 1 is higher and shorter, < 1 deeper and longer.
-fn repitch(p: &Pcm, factor: f32, gain: f32) -> Vec<u8> {
-    let step = factor * p.rate as f32 / RATE as f32;
-    let n = ((p.samples.len() as f32) / step) as usize;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = i as f32 * step;
-        let i0 = t as usize;
-        let f = t - i0 as f32;
-        let a = p.samples.get(i0).copied().unwrap_or(0) as f32;
-        let b = p.samples.get(i0 + 1).copied().unwrap_or(0) as f32;
-        out.push(((a + (b - a) * f) * gain).clamp(-32767.0, 32767.0) as i16);
-    }
-    // short fade out so clipped tails don't click
-    let fade = (out.len() / 20).max(1);
-    let len = out.len();
-    for k in 0..fade.min(len) {
-        let idx = len - 1 - k;
-        out[idx] = (out[idx] as f32 * k as f32 / fade as f32) as i16;
-    }
-    write_wav(&out, RATE)
-}
-
-/// A small deterministic noise source.
-struct Noise(u32);
-impl Noise {
-    fn next(&mut self) -> f32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x;
-        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
-    }
+/// Whether a species is a giant, heard from further off.
+fn far_heard(sp: usize) -> bool {
+    sp == TREX || sp == BRACH
 }
 
 /// Body classes for footfalls: 0 small runners (Dryosaurus, Oviraptor), 1 raptors, 2 heavy
@@ -120,108 +59,23 @@ pub fn weight_class(radius: f32) -> usize {
         0
     }
 }
+const BODIES: [&str; 4] = ["small", "raptor", "heavy", "giant"];
+const GROUNDS: [&str; 4] = ["walk", "run", "water", "paving"];
 
-/// A generated footfall. Giants get a long sub-bass stomp with a ground rumble (its harmonics carry
-/// on small speakers), heavy animals a deep thud, raptors a thud with claw scrape, small runners a light
-/// patter. `run` makes it shorter, punchier and brighter; `wet` adds a splash.
-fn footstep(weight: usize, run: bool, wet: bool, seed: u32) -> Vec<u8> {
-    let (len, hz, decay, noise_amt, lp_k): (f32, f32, f32, f32, f32) = match weight {
-        3 => (0.75, 38.0, 5.5, 0.35, 0.015),
-        2 => (0.38, 62.0, 10.0, 0.4, 0.03),
-        1 => (0.16, 120.0, 26.0, 0.55, 0.18),
-        _ => (0.07, 300.0, 60.0, 0.75, 0.35),
-    };
-    let (len, decay, bright) = if run { (len * 0.7, decay * 1.35, 1.6) } else { (len, decay, 1.0) };
-    let n = (len * RATE as f32) as usize;
-    let mut out = Vec::with_capacity(n);
-    let mut rng = Noise(seed.wrapping_mul(2654435761) | 1);
-    let (mut lp, mut lp2, mut phase) = (0.0f32, 0.0f32, 0.0f32);
-    let seed_det = 1.0 + (seed % 7) as f32 * 0.03; // small variety between takes
-    for i in 0..n {
-        let t = i as f32 / RATE as f32;
-        let white = rng.next();
-        lp += (white - lp) * (lp_k * bright).min(0.9);
-        lp2 += (white - lp2) * 0.5;
-        let f = hz * seed_det * (1.0 - 0.4 * (t / len));
-        phase += f / RATE as f32 * std::f32::consts::TAU;
-        let attack = (t / if weight >= 2 { 0.006 } else { 0.002 }).min(1.0);
-        let env = attack * (-t * decay).exp();
-        // fundamental, 2nd and 3rd harmonics (audible "weight" on laptop speakers), and noise
-        let body = phase.sin() + 0.5 * (2.0 * phase).sin() + 0.25 * (3.0 * phase).sin();
-        let mut s = body * (1.0 - noise_amt) + lp * noise_amt * 6.0;
-        if weight == 3 {
-            // a lingering ground rumble after the impact
-            s += lp * 4.0 * (-t * 2.5).exp() * 0.5;
-        }
-        if weight == 1 {
-            // claws scraping
-            s += lp2 * 0.25 * (-t * 40.0).exp();
-        }
-        if wet {
-            s = s * 0.6 + lp2 * 0.9 * (-t * 9.0).exp();
-        }
-        let gain = match weight {
-            3 => 1.6,
-            2 => 1.2,
-            1 => 0.9,
-            _ => 0.7,
-        } * if run { 1.2 } else { 1.0 };
-        out.push(s * env * gain);
+/// What a species' blows sound like.
+fn weapon(sp: usize) -> &'static str {
+    match sp {
+        ANKY => "tail_club",
+        STEG => "tail_spikes",
+        TRIC | PROTO => "horn_charge",
+        PACH => "head_butt",
+        BRACH => "stomp_attack",
+        DEINO | UTAH | VELO => "claw_slash",
+        _ if SPECIES[sp].base_radius >= 12.5 => "bite_large",
+        _ => "bite_small",
     }
-    wav_from(&out)
 }
 
-/// An eating sound. kind 0: meat - wet tearing and bone crunches; 1: plants - soft rhythmic chewing
-/// and leaf rustle; 2: fish - a snap of the jaws and a gulp.
-fn eating(kind: usize, seed: u32) -> Vec<u8> {
-    let len = [0.42f32, 0.5, 0.3][kind];
-    let n = (len * RATE as f32) as usize;
-    let mut rng = Noise(seed.wrapping_mul(747796405) | 1);
-    let (mut lo, mut mid, mut phase) = (0.0f32, 0.0f32, 0.0f32);
-    let mut out = Vec::with_capacity(n);
-    // bite times within the sound
-    let bites: &[f32] = match kind {
-        0 => &[0.0, 0.11, 0.24],
-        1 => &[0.0, 0.17, 0.34],
-        _ => &[0.0, 0.12],
-    };
-    for i in 0..n {
-        let t = i as f32 / RATE as f32;
-        let w = rng.next();
-        lo += (w - lo) * 0.04;
-        mid += (w - mid) * 0.35;
-        let band = mid - lo; // a crude band-pass: the crunchy middle of the noise
-        let mut s = 0.0;
-        for (k, &b) in bites.iter().enumerate() {
-            let d = t - b - (seed % 5) as f32 * 0.004 * k as f32;
-            if d < 0.0 {
-                continue;
-            }
-            s += match kind {
-                // a sharp crunch on a low, wet thud
-                0 => band * 1.6 * (-d * 45.0).exp() + (std::f32::consts::TAU * 95.0 * d).sin() * 0.5 * (-d * 30.0).exp() + lo * 3.0 * (-d * 12.0).exp(),
-                // a soft chew and the rustle of leaves
-                1 => band * 0.7 * (-d * 22.0).exp() + mid * 0.15 * (-d * 8.0).exp(),
-                // the jaws snap, then a gulp that drops in pitch
-                _ => {
-                    if k == 0 {
-                        band * 1.4 * (-d * 70.0).exp()
-                    } else {
-                        phase += (220.0 - 300.0 * d).max(80.0) / RATE as f32 * std::f32::consts::TAU;
-                        phase.sin() * 0.6 * (-d * 18.0).exp() + mid * 0.3 * (-d * 25.0).exp()
-                    }
-                }
-            };
-        }
-        let attack = (t / 0.003).min(1.0);
-        out.push(s * attack * 0.9);
-    }
-    wav_from(&out)
-}
-
-// ---------------------------------------------------------------- ambience
-
-const AMB_LEN: f32 = 8.0;
 const AMB_WIND: usize = 0;
 const AMB_INSECTS: usize = 1;
 const AMB_CRICKETS: usize = 2;
@@ -229,216 +83,130 @@ const AMB_BIRDS: usize = 3;
 const AMB_SURF: usize = 4;
 const AMB_RAIN: usize = 5;
 const AMB_STREAM: usize = 6;
-const AMB_COUNT: usize = 7;
+const AMB_HIGHWIND: usize = 7;
+const AMB_NIGHT_DEEP: usize = 8;
+const AMB_ROOM_SMALL: usize = 9;
+const AMB_ROOM_LARGE: usize = 10;
+const AMB_RAIN_ROOF: usize = 11;
+const AMB_COUNT: usize = 12;
+const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "surf", "rain", "stream", "highwind", "night_deep", "room_small", "room_large", "rain_roof"];
 
-/// Make one seamless 8-second loop: render a little extra and cross-fade the end into the start.
-fn ambience(kind: usize) -> Vec<u8> {
-    let n = (AMB_LEN * RATE as f32) as usize;
-    let fade = RATE as usize / 2;
-    let total = n + fade;
-    let mut s = vec![0.0f32; total];
-    let mut rng = Noise(0x9e37_79b9 ^ (kind as u32 * 7919));
-    let tau = std::f32::consts::TAU;
-    let sr = RATE as f32;
-    match kind {
-        AMB_WIND => {
-            // pink-ish noise through two low-passes, with slow gusts
-            let (mut a, mut b) = (0.0f32, 0.0f32);
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = i as f32 / sr;
-                let w = rng.next();
-                a += (w - a) * 0.02;
-                b += (w - b) * 0.08;
-                let gust = 0.55 + 0.3 * (tau * t / AMB_LEN).sin().powi(2) + 0.15 * (tau * 3.0 * t / AMB_LEN).sin();
-                *v = (a * 3.5 + b * 0.6) * gust;
-            }
-        }
-        AMB_INSECTS => {
-            // two cicadas buzzing, swelling and fading on their own cycles
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = i as f32 / sr;
-                let am1 = (tau * 92.0 * t).sin().abs().powi(4);
-                let am2 = (tau * 113.0 * t).sin().abs().powi(4);
-                let sw1 = 0.5 + 0.5 * (tau * t / AMB_LEN * 2.0).sin();
-                let sw2 = 0.5 + 0.5 * (tau * t / AMB_LEN * 3.0 + 1.3).sin();
-                let hiss = rng.next() * 0.08;
-                *v = ((tau * 4200.0 * t).sin() * am1 * sw1 * 0.5 + (tau * 5300.0 * t).sin() * am2 * sw2 * 0.4 + hiss * (am1 + am2) * 0.3) * 0.45;
-            }
-        }
-        AMB_CRICKETS => {
-            // crickets: groups of three chirps, two singers on different rhythms
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = i as f32 / sr;
-                let mut x = 0.0;
-                for (freq, period, offset, amp) in [(4600.0f32, 0.8f32, 0.0f32, 0.5f32), (4100.0, 1.0, 0.33, 0.35), (3800.0, 2.0, 1.1, 0.25)] {
-                    let p = (t + offset) % period;
-                    for k in 0..3 {
-                        let start = k as f32 * 0.055;
-                        let d = p - start;
-                        if (0.0..0.03).contains(&d) {
-                            let env = (d / 0.03 * std::f32::consts::PI).sin();
-                            x += (tau * freq * t).sin() * env * amp;
-                        }
-                    }
-                }
-                *v = x * 0.5;
-            }
-        }
-        AMB_BIRDS => {
-            // a few rising and falling whistles and a trill, scattered through the loop
-            let mut events: Vec<(f32, f32, f32, f32, bool)> = Vec::new();
-            for k in 0..9 {
-                let at = (k as f32 + 0.3 + 0.4 * (rng.next() * 0.5 + 0.5)) * (AMB_LEN - 0.6) / 9.0;
-                let f0 = 2200.0 + 1600.0 * (rng.next() * 0.5 + 0.5);
-                let f1 = f0 * (0.7 + 0.7 * (rng.next() * 0.5 + 0.5));
-                let dur = 0.08 + 0.12 * (rng.next() * 0.5 + 0.5);
-                events.push((at, f0, f1, dur, k % 3 == 0));
-            }
-            let mut phase = 0.0f32;
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = (i as f32 / sr) % AMB_LEN;
-                let mut x = 0.0;
-                for &(at, f0, f1, dur, trill) in &events {
-                    let d = t - at;
-                    let dur = if trill { dur * 3.0 } else { dur };
-                    if (0.0..dur).contains(&d) {
-                        let k = d / dur;
-                        let mut f = f0 + (f1 - f0) * k;
-                        if trill {
-                            f += 500.0 * (tau * 28.0 * d).sin();
-                        }
-                        phase += f / sr * tau;
-                        x += phase.sin() * (k * std::f32::consts::PI).sin() * 0.5;
-                    }
-                }
-                *v = x;
-            }
-        }
-        AMB_SURF => {
-            // waves: low rumbling noise that swells and breaks twice per loop
-            let (mut a, mut b) = (0.0f32, 0.0f32);
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = i as f32 / sr;
-                let w = rng.next();
-                a += (w - a) * 0.025;
-                b += (w - b) * 0.2;
-                let ph = (t / (AMB_LEN / 2.0)).fract();
-                let swell = if ph < 0.6 { (ph / 0.6).powi(2) } else { (-(ph - 0.6) * 6.0).exp() };
-                *v = a * 3.0 * (0.25 + 0.75 * swell) + b * 0.35 * swell;
-            }
-        }
-        AMB_RAIN => {
-            // steady hiss with patters of drops
-            let (mut a, mut lo) = (0.0f32, 0.0f32);
-            for v in s.iter_mut() {
-                let w = rng.next();
-                a += (w - a) * 0.4;
-                lo += (w - lo) * 0.01;
-                let drop = if rng.next() > 0.9993 { 0.6 } else { 0.0 };
-                *v = (a - lo) * 0.45 + drop;
-            }
-        }
-        _ => {
-            // running water: babbling noise with quick wobbles
-            let mut a = 0.0f32;
-            for (i, v) in s.iter_mut().enumerate() {
-                let t = i as f32 / sr;
-                let w = rng.next();
-                a += (w - a) * 0.15;
-                let wob = 0.6 + 0.2 * (tau * 7.0 * t).sin() + 0.15 * (tau * 11.0 * t + 1.0).sin() + 0.1 * (tau * 17.0 * t + 2.0).sin();
-                *v = a * 1.6 * wob;
-            }
-        }
+/// A file's name without its take: "trex_call_2" is a take of "trex_call".
+fn without_take(name: &str) -> &str {
+    match name.rsplit_once('_') {
+        Some((base, n)) if n.bytes().all(|b| b.is_ascii_digit()) => base,
+        _ => name,
     }
-    let mut out: Vec<f32> = s[..n].to_vec();
-    for i in 0..fade {
-        let k = i as f32 / fade as f32;
-        out[i] = s[i] * k + s[n + i] * (1.0 - k);
+}
+
+/// An MP3's samples (mixed down to one channel) and rate. The browser decodes them itself.
+#[cfg(not(target_arch = "wasm32"))]
+fn decode(mp3: &'static [u8]) -> Option<(Vec<f32>, u32)> {
+    use symphonia::core::{audio::SampleBuffer, formats::FormatOptions, io::MediaSourceStream, probe::Hint};
+    let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(mp3)), Default::default());
+    // (gapless: leave out the padding MP3 adds at both ends, so that loops join up)
+    let options = FormatOptions { enable_gapless: true, ..Default::default() };
+    let mut hint = Hint::new();
+    hint.with_extension("mp3");
+    let mut format = symphonia::default::get_probe().format(&hint, stream, &options, &Default::default()).ok()?.format;
+    let mut decoder = symphonia::default::get_codecs().make(&format.default_track()?.codec_params, &Default::default()).ok()?;
+    let (mut out, mut rate) = (Vec::new(), 0);
+    while let Ok(packet) = format.next_packet() {
+        let Ok(part) = decoder.decode(&packet) else { continue };
+        let spec = *part.spec();
+        let n = spec.channels.count();
+        rate = spec.rate;
+        let mut buf = SampleBuffer::<f32>::new(part.capacity() as u64, spec);
+        buf.copy_interleaved_ref(part);
+        out.extend(buf.samples().chunks_exact(n).map(|f| f.iter().sum::<f32>() / n as f32));
     }
-    wav_from(&out)
+    (!out.is_empty()).then_some((out, rate))
 }
 
-macro_rules! wav {
-    ($n:literal) => {
-        include_bytes!(concat!("../assets/sounds/", $n, ".wav")).as_slice()
-    };
+/// A 16-bit WAV, which the desktop's mixer can read.
+#[cfg(not(target_arch = "wasm32"))]
+fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
+    let data_len = samples.len() * 2;
+    let mut v = Vec::with_capacity(44 + data_len);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&((36 + data_len) as u32).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&rate.to_le_bytes());
+    v.extend_from_slice(&(rate * 2).to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(data_len as u32).to_le_bytes());
+    for s in samples {
+        v.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    v
 }
 
-const FILES: usize = 16;
-fn recordings() -> [&'static [u8]; FILES] {
-    [
-        wav!("Dinosaur_Bellow"),
-        wav!("Dinosaur_Bellow2"),
-        wav!("Dinosaur_Growl"),
-        wav!("Dinosaur_Growl2"),
-        wav!("Dinosaur_Growl3"),
-        wav!("Dinosaur_Growl4"),
-        wav!("Dinosaur_Grunt"),
-        wav!("Dinosaur_MultipleGrowl"),
-        wav!("Dinosaur_PantingGrowl"),
-        wav!("Dinosaur_SoftGrowl"),
-        wav!("Dinosaur_SoftGrowl2"),
-        wav!("Dinosaur_SoftGrowl3"),
-        wav!("Dinosaur_SoftGrowl4"),
-        wav!("Dinosaur_SoftGrowl5"),
-        wav!("Dinosaur_SoftGrowl6"),
-        wav!("Dinosaur_SoftGrowl7"),
-    ]
+#[cfg(not(target_arch = "wasm32"))]
+async fn load_all() -> Vec<Option<Sound>> {
+    use rayon::prelude::*;
+    let wavs: Vec<Option<Vec<u8>>> = FILES.par_iter().map(|(_, mp3)| decode(mp3).map(|(s, rate)| wav(&s, rate))).collect();
+    let mut out = Vec::new();
+    for w in wavs {
+        out.push(match w {
+            Some(w) => load_sound_from_bytes(&w).await.ok(),
+            None => None,
+        });
+    }
+    out
 }
 
-const BELLOW: usize = 0;
-const BELLOW2: usize = 1;
-const GROWL: usize = 2;
-const GROWL2: usize = 3;
-const GROWL3: usize = 4;
-const GROWL4: usize = 5;
-const GRUNT: usize = 6;
-const MULTI: usize = 7;
-const PANT: usize = 8;
-const SOFT: [usize; 7] = [9, 10, 11, 12, 13, 14, 15];
-
-/// Per species: (pitch, loudness, [calls/roars], [alarms], [growls]).
-const PLAN: [(f32, f32, &[usize], &[usize], &[usize]); NSP] = [
-    (1.8, 0.55, &[SOFT[6], SOFT[3]], &[GRUNT], &[SOFT[0]]),                // Dryosaurus: high chirps
-    (1.15, 0.8, &[SOFT[2], SOFT[4], SOFT[1]], &[GRUNT], &[SOFT[1]]),      // Parasaurolophus: honks
-    (0.85, 0.7, &[SOFT[5]], &[GRUNT], &[GROWL2]),                           // Ankylosaurus: grunts
-    (0.55, 1.0, &[SOFT[0], SOFT[1]], &[GRUNT], &[SOFT[5]]),                // Brachiosaurus: deep moans
-    (2.0, 0.55, &[SOFT[3], SOFT[6]], &[GRUNT], &[GROWL4]),                 // Oviraptor: squawks
-    (1.45, 0.75, &[GROWL3, GROWL4], &[GRUNT], &[PANT, GROWL3]),            // Deinonychus: rasping
-    (0.95, 0.85, &[GROWL, GROWL2], &[GRUNT], &[GROWL]),                    // Baryonyx
-    (0.72, 1.0, &[BELLOW, BELLOW2, MULTI], &[GRUNT], &[GROWL, MULTI]),     // T. rex: roars
-    (1.15, 0.85, &[GROWL, GROWL3], &[GRUNT], &[PANT, GROWL2]),            // Utahraptor: deep rasping growls
-    (2.3, 0.4, &[SOFT[6], SOFT[2]], &[GRUNT], &[SOFT[4]]),                // Troodon: soft high chirps
-    (1.85, 0.6, &[GROWL4, SOFT[3]], &[GRUNT], &[PANT, GROWL4]),           // Velociraptor: quick high rasps and chitters
-    (1.6, 0.45, &[SOFT[4], SOFT[6]], &[GRUNT], &[SOFT[0]]),               // Psittacosaurus: chirruping squeaks
-    (0.7, 0.9, &[SOFT[5], SOFT[0]], &[GRUNT], &[GROWL2]),                  // Triceratops: deep snorting bellows
-    (1.35, 0.55, &[SOFT[5], SOFT[2]], &[GRUNT], &[GROWL4]),               // Protoceratops: hoarse barks
-    (2.1, 0.5, &[SOFT[3], SOFT[6]], &[GRUNT], &[SOFT[4]]),                // Struthiomimus: high booming chirrups
-    (0.5, 0.9, &[GROWL, MULTI], &[GRUNT], &[GROWL, GROWL2]),               // Deinosuchus: low hisses and rumbles
-    (0.75, 0.8, &[SOFT[5], SOFT[1]], &[GRUNT], &[GROWL2]),                 // Stegosaurus: low grunting moans
-    (1.4, 0.6, &[SOFT[2], SOFT[5]], &[GRUNT], &[GROWL4]),                  // Pachycephalosaurus: hooting calls
-    (0.95, 0.9, &[BELLOW2, GROWL3], &[GRUNT], &[GROWL, GROWL3]),            // Carnotaurus: harsh barking roars
-];
+/// The browser decodes sounds in the background, so hand it all of them at once instead of waiting a frame or more
+/// for each. One it can't decode never reports back: give up on the stragglers when none has come in for a while.
+#[cfg(target_arch = "wasm32")]
+async fn load_all() -> Vec<Option<Sound>> {
+    use std::future::Future;
+    use std::task::Poll;
+    const PATIENCE: f32 = 8.0;
+    let mut waiting: Vec<_> = FILES.iter().map(|(_, mp3)| Some(Box::pin(load_sound_from_bytes(mp3)))).collect();
+    let mut out: Vec<Option<Sound>> = FILES.iter().map(|_| None).collect();
+    let mut last = crate::clock::Instant::now();
+    std::future::poll_fn(move |cx| {
+        let mut left = 0;
+        for (w, o) in waiting.iter_mut().zip(out.iter_mut()) {
+            let Some(f) = w else { continue };
+            if let Poll::Ready(r) = f.as_mut().poll(cx) {
+                *o = r.ok();
+                *w = None;
+                last = crate::clock::Instant::now();
+            } else {
+                left += 1;
+            }
+        }
+        if left == 0 || last.elapsed().as_secs_f32() > PATIENCE { Poll::Ready(std::mem::take(&mut out)) } else { Poll::Pending }
+    })
+    .await
+}
 
 pub struct Audio {
-    /// [species][kind] where kind 0 = call/roar, 1 = alarm/grunt, 2 = growl (temper, biting)
+    /// Every sound by name, with its takes.
+    bank: HashMap<&'static str, Vec<Sound>>,
+    /// [species][voice, as in `heard`][take]
     voices: Vec<Vec<Vec<Sound>>>,
-    /// [weight class * 4 + run * 2 + wet][take]
-    steps: Vec<Vec<Sound>>,
-    /// [meat, plants, fish][take]
-    eats: Vec<Vec<Sound>>,
+    /// [body class][ground][take]
+    steps: Vec<Vec<Vec<Sound>>>,
     eat_budget: f32,
-    eat_t: std::collections::HashMap<u32, f32>,
-    ambient: Vec<Sound>,
+    eat_t: HashMap<u32, f32>,
+    ambient: Vec<Option<Sound>>,
     amb_vol: [f32; AMB_COUNT],
     amb_set: [f32; AMB_COUNT],
     amb_started: bool,
     pub muted: bool,
-    cooldown: [f32; NSP],
+    /// Until when each species' voices are busy.
+    busy: [[f32; heard::VOICES]; NSP],
     chatter_t: f32,
     step_budget: f32,
-    step_idx: std::collections::HashMap<u32, i64>,
-    rng: Noise,
+    step_idx: HashMap<u32, i64>,
+    rng: u32,
     t: f32,
     /// How many sounds loaded (for the log).
     pub loaded: usize,
@@ -446,64 +214,34 @@ pub struct Audio {
 
 impl Audio {
     pub async fn load() -> Audio {
-        let pcm: Vec<Option<Pcm>> = recordings().iter().map(|b| parse_wav(b)).collect();
+        let mut bank: HashMap<&'static str, Vec<Sound>> = HashMap::new();
         let mut loaded = 0;
-        let mut voices = Vec::new();
-        for (pitch, _, calls, alarms, growls) in PLAN.iter() {
-            let mut kinds = Vec::new();
-            for (k, list) in [calls, alarms, growls].iter().enumerate() {
-                let mut v = Vec::new();
-                for &f in list.iter() {
-                    if let Some(Some(p)) = pcm.get(f) {
-                        let pf = if k == 1 { pitch * 1.25 } else { *pitch };
-                        if let Ok(s) = load_sound_from_bytes(&repitch(p, pf, 1.0)).await {
-                            v.push(s);
-                            loaded += 1;
-                        }
-                    }
-                }
-                kinds.push(v);
-            }
-            voices.push(kinds);
-        }
-        let mut steps = Vec::new();
-        for w in 0..4usize {
-            for run in [false, true] {
-                for wet in [false, true] {
-                    let mut v = Vec::new();
-                    for take in 0..3u32 {
-                        let seed = take + w as u32 * 11 + run as u32 * 37 + wet as u32 * 71;
-                        if let Ok(s) = load_sound_from_bytes(&footstep(w, run, wet, seed)).await {
-                            v.push(s);
-                            loaded += 1;
-                        }
-                    }
-                    steps.push(v);
-                }
-            }
-        }
-        let mut eats = Vec::new();
-        for kind in 0..3usize {
-            let mut v = Vec::new();
-            for take in 0..3u32 {
-                if let Ok(s) = load_sound_from_bytes(&eating(kind, take * 13 + kind as u32 * 101 + 7)).await {
-                    v.push(s);
-                    loaded += 1;
-                }
-            }
-            eats.push(v);
-        }
-        let mut ambient = Vec::new();
-        for k in 0..AMB_COUNT {
-            if let Ok(s) = load_sound_from_bytes(&ambience(k)).await {
-                ambient.push(s);
+        for ((name, _), s) in FILES.iter().zip(load_all().await) {
+            if let Some(s) = s {
+                bank.entry(without_take(name)).or_default().push(s);
                 loaded += 1;
             }
         }
+        let get = |name: String| bank.get(name.as_str()).cloned().unwrap_or_default();
+        let voices = SPECIES
+            .iter()
+            .map(|d| {
+                let mut v: Vec<Vec<Sound>> = VOICES.iter().map(|k| get(format!("{}_{}", d.id, k))).collect();
+                // (not every kind hunts in packs or roars at buildings)
+                for k in [heard::PACK, heard::SHUT_OUT] {
+                    if v[k].is_empty() {
+                        v[k] = v[heard::CALL].clone();
+                    }
+                }
+                v
+            })
+            .collect();
+        let steps = BODIES.iter().map(|b| GROUNDS.iter().map(|g| get(format!("step_{b}_{g}"))).collect()).collect();
+        let ambient = AMBIENCE.iter().map(|a| get(format!("amb_{a}_loop")).pop()).collect();
         Audio {
             voices,
             steps,
-            eats,
+            bank,
             eat_budget: 2.0,
             eat_t: Default::default(),
             ambient,
@@ -511,14 +249,22 @@ impl Audio {
             amb_set: [-1.0; AMB_COUNT],
             amb_started: false,
             muted: false,
-            cooldown: [0.0; NSP],
+            busy: [[0.0; heard::VOICES]; NSP],
             chatter_t: 2.0,
             step_budget: 4.0,
             step_idx: Default::default(),
-            rng: Noise(0x2545_f491),
+            rng: 0x2545_f491,
             t: 0.0,
             loaded,
         }
+    }
+
+    /// A random number from 0 to 1.
+    fn roll(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        self.rng as f32 / u32::MAX as f32
     }
 
     fn play(&self, s: &Sound, volume: f32) {
@@ -526,6 +272,14 @@ impl Audio {
             return;
         }
         play_sound(s, PlaySoundParams { looped: false, volume: volume.min(1.2) });
+    }
+
+    /// Play a sound by its name in the sound list, without the take number (it picks one).
+    pub fn cue(&mut self, name: &str, volume: f32) {
+        let r = self.roll();
+        if let Some(takes) = self.bank.get(name) {
+            self.play(&takes[(r * takes.len() as f32) as usize % takes.len()], volume);
+        }
     }
 
     /// How loud something at screen position (sx, sy) is: full in the middle of the view, fading
@@ -537,80 +291,121 @@ impl Audio {
         (1.0 - d * 0.75).max(0.0) * (zoom / 0.7).clamp(0.2, 1.0)
     }
 
-    fn voice(&mut self, sp: usize, kind: usize, vol: f32) {
-        if sp >= NSP || self.cooldown[sp] > 0.0 {
-            return;
+    /// Whether the voice was heard.
+    fn voice(&mut self, sp: usize, kind: usize, vol: f32) -> bool {
+        let n = self.voices[sp][kind].len();
+        if n == 0 || self.busy[sp][kind] > self.t {
+            return false;
         }
-        let list = &self.voices[sp][kind.min(2)];
-        if list.is_empty() {
-            return;
-        }
-        let pick = (self.rng.next().abs() * list.len() as f32) as usize % list.len();
-        let s = list[pick].clone();
-        self.play(&s, vol * PLAN[sp].1);
-        self.cooldown[sp] = if sp == TREX || sp == BRACH { 1.2 } else { 0.5 };
+        let pick = (self.roll() * n as f32) as usize % n;
+        self.play(&self.voices[sp][kind][pick], vol * VOICE_LOUDNESS[sp]);
+        // (calls last 1 to 4 seconds, longer for bigger animals; alarms and cries of pain are short)
+        let size = SPECIES[sp].base_radius;
+        self.busy[sp][kind] = self.t
+            + match kind {
+                heard::ALARM | heard::HURT => 0.6,
+                heard::DEATH => 0.2,
+                _ => (size / 9.0).clamp(1.0, 3.0),
+            };
+        true
     }
 
-    /// Play this frame's sounds: dinosaur voices for calls, roars, alarms and bites, now and then a
-    /// voice from an animal in view, footfalls for animals walking in view, and the ambience.
+    /// Play this frame's sounds: dinosaur voices for calls, roars, alarms, wounds and deaths, blows and falls, now and
+    /// then a voice from an animal in view, eating and drinking, footfalls for animals in view, and the ambience.
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
-        for c in self.cooldown.iter_mut() {
-            *c = (*c - dt).max(0.0);
-        }
         self.ambience_update(world, sw, sh, zoom, dt, &to_world);
-        let events = std::mem::take(&mut world.sound_events);
+        let mut events = std::mem::take(&mut world.sound_events);
         if !live {
             return;
         }
-        let mut played = 0;
-        for (kind, x, y, sp) in events {
-            if played >= 3 || sp >= NSP {
+        // at most three voices and three blows a frame: deaths first, then wounds, then the rest as they came
+        events.sort_by_key(|e| match e.0 {
+            heard::DEATH => 0,
+            heard::HURT => 1,
+            _ => 2,
+        });
+        let (mut voices, mut blows) = (0, 0);
+        for (what, x, y, sp) in events {
+            if sp >= NSP {
                 continue;
             }
             let (sx, sy) = to_screen(x, y);
-            let reach = if sp == TREX || sp == BRACH { 2.2 } else { 1.4 };
-            let vol = Self::loudness(sx, sy, sw, sh, zoom, reach) * if kind == 0 { 1.0 } else { 0.8 };
-            if vol < 0.05 || self.cooldown[sp] > 0.0 {
-                continue;
+            let vol = Self::loudness(sx, sy, sw, sh, zoom, if far_heard(sp) { 2.2 } else { 1.4 });
+            match what {
+                heard::ARRIVAL => self.cue("event_arrival", 0.6),
+                heard::EXTINCT => self.cue("event_extinct", 0.7),
+                _ if vol < 0.05 => {}
+                _ if what < heard::VOICES => {
+                    let vol = vol * if what == heard::CALL || what == heard::DEATH { 1.0 } else { 0.8 };
+                    if voices < 3 && self.voice(sp, what, vol) {
+                        voices += 1;
+                    }
+                }
+                _ if blows < 3 => {
+                    blows += 1;
+                    let big = SPECIES[sp].base_radius >= 12.5;
+                    let name = match what {
+                        heard::BLOW if sp == DSUC && world.terrain.water_at(x, y) != Water::None => "river_lunge",
+                        heard::BLOW => weapon(sp),
+                        heard::SHOVE => match weapon(sp) {
+                            // (a contest, not a hunt: hunters push without biting)
+                            "bite_small" | "bite_large" | "claw_slash" => "shove",
+                            w => w,
+                        },
+                        heard::FALL if big => "fall_large",
+                        heard::FALL => "fall_small",
+                        heard::HATCHING => "egg_hatch",
+                        _ => continue,
+                    };
+                    self.cue(name, vol * if big { 0.8 } else { 0.5 });
+                }
+                _ => {}
             }
-            self.voice(sp, kind, vol);
-            played += 1;
         }
 
-        // the island's chatter: every few seconds an animal in view calls, grunts or growls
+        // the island's chatter: every few seconds an animal in view calls, grunts or growls (but a hunter on the
+        // prowl keeps quiet)
         self.chatter_t -= dt;
         if self.chatter_t <= 0.0 {
-            self.chatter_t = 1.8 + 2.5 * (self.rng.next() * 0.5 + 0.5);
+            self.chatter_t = 1.8 + 2.5 * self.roll();
             let visible: Vec<&Creature> = world
                 .creatures
                 .iter()
-                .filter(|c| c.state != State::Sleeping && {
+                .filter(|c| !matches!(c.state, State::Sleeping | State::Sneaking | State::Stalking | State::LyingInWait | State::Ambushing | State::TrackingBlood) && {
                     let (sx, sy) = to_screen(c.x, c.y);
                     sx > 0.0 && sy > 0.0 && sx < sw && sy < sh
                 })
                 .collect();
             if !visible.is_empty() && zoom > 0.2 {
-                let c = visible[(self.rng.next().abs() * visible.len() as f32) as usize % visible.len()];
+                let c = visible[(self.roll() * visible.len() as f32) as usize % visible.len()];
                 let (sx, sy) = to_screen(c.x, c.y);
-                let carn = c.def().diet == crate::species::Diet::Carn;
-                let kind = if carn && !(c.sp == TREX && self.rng.next() > 0.4) { 2 } else { 0 };
+                let kind = if c.growth() < 0.6 {
+                    heard::YOUNG
+                } else if c.def().diet == Diet::Carn && !(c.sp == TREX && self.roll() > 0.7) {
+                    heard::THREAT
+                } else {
+                    heard::CALL
+                };
                 let vol = Self::loudness(sx, sy, sw, sh, zoom, 1.4) * 0.6;
-                let sp = c.sp;
-                self.voice(sp, kind, vol);
+                self.voice(c.sp, kind, vol);
             }
         }
 
-        // eating: crunching at kills, munching in meadows and trees, gulps when fishing; each animal
-        // every half second or so, about 6 a second in all, loudest first
+        // eating and drinking: tearing at kills, munching in meadows and trees, gulps when fishing, eggs cracking and
+        // lapping at the water's edge; about 6 a second in all, loudest first
         if zoom >= 0.35 {
             self.eat_budget = (self.eat_budget + dt * 6.0).min(3.0);
-            let mut eaters: Vec<(f32, usize)> = Vec::new();
+            let mut eaters: Vec<(f32, &'static str)> = Vec::new();
             for c in &world.creatures {
-                let kind = match c.state {
-                    State::Feeding | State::RaidingNest => 0,
-                    State::Grazing => 1,
-                    State::Fishing if c.speed_now < 3.0 => 2,
+                let big = weight_class(c.radius()) >= 2;
+                // (what it sounds like, how loud, and the time from one to the next)
+                let (name, loud, gap) = match c.state {
+                    State::Feeding => (if big { "eat_meat_large" } else { "eat_meat_small" }, 0.75, 0.7),
+                    State::RaidingNest if c.speed_now < 3.0 => ("eat_egg", 0.75, 1.2),
+                    State::Grazing => (if big { "eat_plants_large" } else { "eat_plants_small" }, 0.4, if big { 0.9 } else { 0.6 }),
+                    State::Fishing if c.speed_now < 3.0 => ("eat_fish", 0.6, 0.9),
+                    State::Drinking if c.speed_now < 3.0 => (if big { "drink_large" } else { "drink_small" }, 0.5, if big { 2.4 } else { 1.6 }),
                     _ => continue,
                 };
                 let (sx, sy) = to_screen(c.x, c.y);
@@ -621,11 +416,11 @@ impl Audio {
                 if self.t < *due {
                     continue;
                 }
-                *due = self.t + if kind == 1 { 0.55 } else { 0.45 } + (c.id % 5) as f32 * 0.04;
+                *due = self.t + gap + (c.id % 5) as f32 * 0.04;
                 let body = 0.35 + c.radius() / 40.0;
-                let vol = Self::loudness(sx, sy, sw, sh, zoom, 1.0) * body * [0.75, 0.4, 0.6][kind];
+                let vol = Self::loudness(sx, sy, sw, sh, zoom, 1.0) * body * loud;
                 if vol > 0.04 {
-                    eaters.push((vol, kind));
+                    eaters.push((vol, name));
                 }
             }
             if self.eat_t.len() > 4000 {
@@ -634,14 +429,8 @@ impl Audio {
             eaters.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
             let n = (self.eat_budget.floor() as usize).min(eaters.len());
             self.eat_budget -= n as f32;
-            for (vol, kind) in eaters.into_iter().take(n) {
-                let takes = &self.eats[kind];
-                if takes.is_empty() {
-                    continue;
-                }
-                let pick = (self.rng.next().abs() * takes.len() as f32) as usize % takes.len();
-                let s = takes[pick].clone();
-                self.play(&s, vol);
+            for (vol, name) in eaters.into_iter().take(n) {
+                self.cue(name, vol);
             }
         }
 
@@ -649,7 +438,7 @@ impl Audio {
         if zoom < 0.3 {
             return;
         }
-        let mut cands: Vec<(f32, usize)> = Vec::new();
+        let mut cands: Vec<(f32, usize, usize)> = Vec::new();
         for c in &world.creatures {
             if c.speed_now < 3.0 {
                 continue;
@@ -664,16 +453,22 @@ impl Audio {
             if prev.map_or(true, |p| p == idx) {
                 continue;
             }
-            let r = c.radius();
-            let w = weight_class(r);
+            let w = weight_class(c.radius());
             let pace = (c.speed_now / c.def().max_speed).clamp(0.0, 1.2);
-            let run = pace > 0.62;
-            let wet = c.depth > 0.08;
+            let ground = if c.depth > 0.08 {
+                2
+            } else if world.hard_ground(c.x, c.y) {
+                3
+            } else if pace > 0.62 {
+                1
+            } else {
+                0
+            };
             let reach = [0.9, 1.1, 1.5, 2.2][w];
-            let base = [0.22, 0.32, 0.6, 1.0][w];
+            let base = [0.25, 0.32, 0.42, 0.6][w];
             let vol = Self::loudness(sx, sy, sw, sh, zoom, reach) * base * (0.45 + 0.75 * pace);
             if vol > 0.03 {
-                cands.push((vol, w * 4 + run as usize * 2 + wet as usize));
+                cands.push((vol, w, ground));
             }
         }
         if self.step_idx.len() > 4000 {
@@ -685,26 +480,22 @@ impl Audio {
         self.step_budget = (self.step_budget + dt * 14.0).min(4.0);
         let n = (self.step_budget.floor() as usize).min(cands.len());
         self.step_budget -= n as f32;
-        for (vol, set) in cands.into_iter().take(n) {
-            let takes = &self.steps[set];
-            if takes.is_empty() {
-                continue;
+        for (vol, w, ground) in cands.into_iter().take(n) {
+            let n = self.steps[w][ground].len();
+            if n > 0 {
+                let pick = (self.roll() * n as f32) as usize % n;
+                self.play(&self.steps[w][ground][pick], vol);
             }
-            let pick = (self.rng.next().abs() * takes.len() as f32) as usize % takes.len();
-            let s = takes[pick].clone();
-            self.play(&s, vol);
         }
     }
 
     /// Mix the ambience from the land in view: wind on hills and open ground (stronger zoomed out and
-    /// in the dry season), cicadas and birds by day in the jungle and on the plains, crickets at
-    /// night, surf on the coast, running water near rivers and lakes, rain in the monsoon.
+    /// in the dry season) and a harder wind on the peaks, cicadas and birds by day in the jungle and on the plains,
+    /// crickets at night and a hush in its darkest hours, surf on the coast, running water near rivers and lakes, rain in
+    /// the monsoon. With the view close in on a room, the room's own sound, and rain on its roof.
     fn ambience_update(&mut self, world: &World, sw: f32, sh: f32, zoom: f32, dt: f32, to_world: &impl Fn(f32, f32) -> (f32, f32)) {
-        if self.ambient.len() < AMB_COUNT {
-            return;
-        }
         if !self.amb_started {
-            for s in &self.ambient {
+            for s in self.ambient.iter().flatten() {
                 play_sound(s, PlaySoundParams { looped: true, volume: 0.0 });
             }
             self.amb_started = true;
@@ -732,70 +523,100 @@ impl Audio {
         let tod = world.time_of_day();
         let night = crate::sim::sleep::night_depth(tod);
         let day = 1.0 - night;
+        // 0 at sunset and sunrise, 1 in the middle of the night
+        let sunset = crate::sim::sleep::SUNSET;
+        let deep = (1.0 - ((tod - (1.0 + sunset) * 0.5) / ((1.0 - sunset) * 0.5)).abs()).clamp(0.0, 1.0);
         let morning = if tod < 0.2 { 1.0 + (0.2 - tod) * 4.0 } else { 1.0 };
         let near = ((zoom - 0.12) / 0.6).clamp(0.0, 1.0);
         let monsoon = world.weather == Weather::Monsoon;
         let dry = world.weather == Weather::Dry;
         let rain_damp = if monsoon { 0.5 } else { 1.0 };
+        let (mx, my) = to_world(sw * 0.5, sh * 0.5);
+        let peak = ((t.elev_at(mx, my) - 0.62) / 0.15).clamp(0.0, 1.0) * hills;
+        // (the building in the middle of the view, once it fills a good part of it)
+        let room = if zoom > 0.6 { world.nav.as_ref().and_then(|n| n.room_at(mx, my).map(|(b, _)| n.ruins.buildings[b].kind)) } else { None };
         let mut target = [0.0f32; AMB_COUNT];
-        target[AMB_WIND] = (0.14 + 0.55 * hills + 0.22 * plains + 0.2 * coast) * (0.7 + 0.6 * (1.0 - near)) * if dry { 1.3 } else { 1.0 };
+        target[AMB_WIND] = (0.14 + 0.55 * hills + 0.22 * plains + 0.2 * coast) * (0.7 + 0.6 * (1.0 - near)) * if dry { 1.3 } else { 1.0 } * (1.0 - 0.6 * peak);
+        target[AMB_HIGHWIND] = 0.6 * peak;
         target[AMB_INSECTS] = (0.55 * jungle + 0.3 * plains) * day * near * rain_damp * if dry { 1.2 } else { 1.0 };
-        target[AMB_CRICKETS] = (0.5 * jungle + 0.45 * plains + 0.2 * hills) * night * near * rain_damp;
+        target[AMB_CRICKETS] = (0.5 * jungle + 0.45 * plains + 0.2 * hills) * night * near * rain_damp * (1.0 - 0.5 * deep);
+        target[AMB_NIGHT_DEEP] = 0.5 * deep * near * rain_damp;
         target[AMB_BIRDS] = (0.5 * jungle + 0.15 * plains + 0.1 * coast) * day * morning * near * rain_damp;
         target[AMB_SURF] = 0.7 * coast * (0.5 + 0.5 * near);
         target[AMB_RAIN] = if monsoon { 0.5 } else { 0.0 };
         target[AMB_STREAM] = 0.55 * water.min(0.6) / 0.6 * near;
+        if let Some(kind) = room {
+            for v in &mut target {
+                *v *= 0.35;
+            }
+            let large = matches!(kind, Kind::Hospital | Kind::Warehouse | Kind::Factory | Kind::DryDock);
+            target[if large { AMB_ROOM_LARGE } else { AMB_ROOM_SMALL }] = 0.5;
+            if monsoon {
+                target[AMB_RAIN] = 0.1;
+                target[AMB_RAIN_ROOF] = 0.5;
+            }
+        }
         let master = if self.muted { 0.0 } else { 0.55 };
         let k = (dt * 1.2).min(1.0);
         for i in 0..AMB_COUNT {
             self.amb_vol[i] += (target[i] * master - self.amb_vol[i]) * k;
             if (self.amb_vol[i] - self.amb_set[i]).abs() > 0.004 {
-                set_sound_volume(&self.ambient[i], self.amb_vol[i]);
+                if let Some(s) = &self.ambient[i] {
+                    set_sound_volume(s, self.amb_vol[i]);
+                }
                 self.amb_set[i] = self.amb_vol[i];
             }
         }
     }
 }
 
-/// For the self-test, without touching a sound device: how many of the dinosaur recordings read,
-/// how many pitched voices, footfalls and ambience loops come out as valid sound files, and whether
-/// the giants' stomps are louder and deeper than small runners' footfalls.
-pub fn sound_check() -> (usize, usize, usize, usize, bool, usize) {
-    let pcm: Vec<Option<Pcm>> = recordings().iter().map(|b| parse_wav(b)).collect();
-    let read = pcm.iter().filter(|p| p.is_some()).count();
-    let mut voiced = 0;
-    for (pitch, _, calls, alarms, growls) in PLAN.iter() {
-        for list in [calls, alarms, growls] {
-            for &f in list.iter() {
-                if let Some(Some(p)) = pcm.get(f) {
-                    let out = repitch(p, *pitch, 1.0);
-                    if parse_wav(&out).map_or(false, |q| q.rate == RATE && !q.samples.is_empty()) {
-                        voiced += 1;
-                    }
-                }
+/// Every name the game plays, for checking that none is missing.
+fn wanted() -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for (sp, d) in SPECIES.iter().enumerate() {
+        for (k, name) in VOICES.iter().enumerate() {
+            if k != heard::PACK && k != heard::SHUT_OUT {
+                v.push(format!("{}_{}", d.id, name));
             }
         }
+        v.push(weapon(sp).into());
     }
-    let mut steps = 0;
-    for w in 0..4 {
-        for run in [false, true] {
-            for wet in [false, true] {
-                if parse_wav(&footstep(w, run, wet, 1)).map_or(false, |q| !q.samples.is_empty()) {
-                    steps += 1;
-                }
-            }
-        }
+    for sp in [DEINO, UTAH, VELO] {
+        v.push(format!("{}_pack", SPECIES[sp].id));
     }
-    let ambient = (0..AMB_COUNT).filter(|&k| parse_wav(&ambience(k)).map_or(false, |q| q.samples.len() > RATE as usize * 7)).count();
-    // energy below ~120 Hz (a crude low-pass) of a giant's stomp vs a small runner's step
-    let bass = |w: usize| {
-        let p = parse_wav(&footstep(w, false, false, 1)).unwrap();
+    for sp in [DEINO, UTAH, VELO, BARY, TREX, CARN] {
+        v.push(format!("{}_shutout", SPECIES[sp].id));
+    }
+    v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| format!("step_{b}_{g}"))));
+    v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
+    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end";
+    v.extend(rest.split(' ').map(String::from));
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// For the self-test, without touching a sound device: how many sounds are built in and how many of them decode to
+/// something that can be heard, which of the names the game plays have no file, which files it never plays, and
+/// whether the giants' stomps are bassier than small runners' footfalls.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
+    use rayon::prelude::*;
+    let good = FILES.par_iter().filter(|(_, mp3)| decode(mp3).map_or(false, |(s, rate)| rate == 44100 && s.iter().any(|x| x.abs() > 0.05))).count();
+    let wanted = wanted();
+    let missing = wanted.iter().filter(|w| !FILES.iter().any(|(n, _)| without_take(n) == *w)).cloned().collect();
+    let idle = FILES.iter().map(|(n, _)| *n).filter(|n| !wanted.iter().any(|w| w == without_take(n))).collect();
+    // the share of a sound's energy below about 120 Hz (a crude low-pass)
+    let bass = |name: &str| {
+        let Some((s, _)) = FILES.iter().find(|(n, _)| *n == name).and_then(|(_, mp3)| decode(mp3)) else { return 0.0 };
         let mut lp = 0.0f32;
-        p.samples.iter().map(|&s| {
-            lp += (s as f32 - lp) * 0.017;
-            lp * lp
-        }).sum::<f32>()
+        let low: f32 = s.iter().map(|x| { lp += (x - lp) * 0.017; lp * lp }).sum();
+        low / s.iter().map(|x| x * x).sum::<f32>().max(1e-9)
     };
-    let eats = (0..3).filter(|&k| parse_wav(&eating(k, 1)).map_or(false, |q| q.samples.iter().any(|&s| s.abs() > 2000))).count();
-    (read, voiced, steps, ambient, bass(3) > bass(0) * 20.0, eats)
+    (FILES.len(), good, missing, idle, bass("step_giant_walk_1") > bass("step_small_walk_1") * 2.0)
+}
+#[cfg(target_arch = "wasm32")]
+pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
+    let missing = wanted().into_iter().filter(|w| !FILES.iter().any(|(n, _)| without_take(n) == w)).collect();
+    (FILES.len(), FILES.len(), missing, Vec::new(), true)
 }
