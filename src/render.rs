@@ -3255,7 +3255,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         if button(Rect::new(px + 24.0 + bw * 2.0, yy, bw, 24.0), "Save [K]", click, &mut out) {
             out.save = true;
         }
-        if button(Rect::new(px + 8.0, yy + 28.0, PANEL_W - 16.0, 24.0), "Life story [R]", click, &mut out) {
+        if button(Rect::new(px + 8.0, yy + 28.0, PANEL_W - 16.0, 24.0), "Life story [Z]", click, &mut out) {
             out.life = Some(c.id);
         }
         view.hud_drawn[2] = true;
@@ -3415,7 +3415,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to day/night  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  R: life story  C: stories  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to day/night  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  Z: life story  C: stories  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,

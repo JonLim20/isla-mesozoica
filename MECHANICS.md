@@ -2432,7 +2432,7 @@ near starvation or thirst (below 8, then fed above 50 or watered above 60), old 
   chased for 3 s.
 - The lives of the living are all kept. Of the dead, 300: always those named or bookmarked, the last 80 to die, and then the most remarkable.
 
-**Life story page** (R, or the button on the creature panel or stats card): who it is, what stands out, family and companions (tap one to read its life), and its
+**Life story page** (Z, or the button on the creature panel or stats card): who it is, what stands out, family and companions (tap one to read its life), and its
 moments. When an animal being followed dies, its whole story opens, with up to six living relatives or companions to carry on with (its young first).
 
 **Nudges:** a quiet notice when something that matters happens elsewhere; one tap goes there. Each event has a score for its kind and circumstances
@@ -2447,14 +2447,36 @@ gave fewer than three, the day before fills in. The last seven dawns are kept. T
 mother, mate, companion or young; a rival; its rescuer; grown family it no longer lives with) or has a remarkable past of its own (score 60+). At most one in 40 s, the same
 animal once in 15 minutes. Turned off with the nudges.
 
+Each has its own sound from Jon's set: `story_nudge` (`story_danger` for deaths, kills and escapes, `story_birth` for new young of a scarce kind), `story_dawn`,
+`story_crossing`, and `story_life_end` when a followed animal's story closes.
+
 Saved after the buildings, where older versions ignore them. An island saved before there were stories starts them when it is loaded.
+
+### Jon's own sounds (24 Dec 2026; volumes estimated)
+All sound is now Jon's generated recordings (`assets/sounds`, 402 clips built in). They replace the 16 re-pitched recordings and the
+footfalls, eating and ambience the program used to make, so the older sound notes above describe what came before. None of it
+affects the animals.
+- **Voices**: each of the 19 species has its own call (3 takes), alarm, threat, cry when hurt, death cry, courtship call and hatchling
+  call. Deinonychus, Utahraptor and Velociraptor also call the pack in; six hunters roar at a building they can't get into. Each
+  voice waits for itself to finish (0.6 s for alarms and hurts, 1-3 s by size for the rest); at most 3 voices and 3 blows a frame, deaths first.
+- **Every few seconds** (1.8-4.3) an animal in view speaks: hatchling calls under 60% grown, threats from meat-eaters, calls from the
+  rest. Hunters that are sneaking, stalking, lying in wait or following blood keep quiet.
+- **Blows** by weapon: tail club, tail spikes, horns, domed head, stomp, claws, small and large bites, a lunge from the water for Deinosuchus.
+  Also shoving, falls by size, eggs hatching, drinking, and an egg cracking in a raided nest.
+- **Footfalls**: four body classes, walking, running (above 62% of top speed), in water, and on paving or floors. Loudness
+  0.25 / 0.32 / 0.42 / 0.6 by class.
+- **Ambience**: twelve 19-20 s loops. New ones: hard wind on peaks, a hush in the middle of the night, the inside of a small or a large
+  building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
+- **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
+- `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 341 more wait in `assets/sounds/unused`.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
-bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history. R: the selected animal's life story. C: stories of the island.
+bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history. Z: the selected animal's life story. C: stories of the island.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
 Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
