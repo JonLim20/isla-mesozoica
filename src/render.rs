@@ -806,7 +806,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     if z > 0.25 {
-        for r in world.runners.iter().filter(|r| visible(r.x, r.y)) {
+        for r in world.runners.iter().filter(|r| visible(r.x, r.y) && world.spy.as_ref().map_or(true, |s| s.end.is_some() || world.spy_sees(r.x, r.y, 4.0))) {
             let s = cam.to_screen(r.x, r.y);
             // alert pose while it freezes, then three running frames
             let frame = if r.age < crate::smallgame::SG_ALERT { 0 } else { 1 + ((r.age * 12.0) as usize) % 3 };
@@ -913,12 +913,23 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
 
     let mut order: Vec<usize> = (0..world.creatures.len()).filter(|&i| visible(world.creatures[i].x, world.creatures[i].y)).collect();
+    // (on foot one sees only what is in front of one, and the player isn't drawn as an animal)
+    let on_foot = world.spy.as_ref().filter(|s| s.end.is_none());
+    if let Some(s) = &world.spy {
+        order.retain(|&i| {
+            let c = &world.creatures[i];
+            c.id != s.id && (on_foot.is_none() || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
+        });
+    }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
     for &i in &order {
         let c = &world.creatures[i];
         let shown = c.radius() * c.draw_scale() * z >= 4.5;
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
         draw_creature(c, cam, t, view.selected == Some(c.id), turn);
+    }
+    if world.spy.is_some() {
+        crate::spy_ui::draw_spy(world, cam, t);
     }
 
     crate::ruins_art::draw_roofs(world, cam);
@@ -962,7 +973,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
     // Animations: bites, takedowns, calls, roars, alarms, courtship hearts, shoves, splashes
     for e in world.effects.iter().filter(|e| e.kind != Fx::LeafLitter) {
-        if visible(e.x, e.y) {
+        if visible(e.x, e.y) && (on_foot.is_none() || world.spy_sees(e.x, e.y, 10.0)) {
             draw_effect(e, cam);
         }
     }
@@ -2466,7 +2477,7 @@ const TEMPER_COLOR: Color = Color::new(0.93, 0.78, 0.62, 1.0);
 /// Lines about the animals it knows.
 const TIE_COLOR: Color = Color::new(0.62, 0.86, 0.72, 1.0);
 
-fn wrap_px(s: &str, w: f32, size: u16) -> Vec<String> {
+pub fn wrap_px(s: &str, w: f32, size: u16) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
     for word in s.split(' ') {

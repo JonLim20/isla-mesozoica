@@ -265,6 +265,10 @@ const SaveStore = (() => {
   }
   return { init, put, get: () => cached };
 })();
+// a phone or tablet without a mouse: The Spy's Tale needs a keyboard and mouse
+miniquad_add_plugin({ name: 'isla_touch', version: 1, register_plugin: function (o) {
+  o.env.isla_touch_only = () => matchMedia('(any-pointer: fine)').matches ? 0 : 1;
+}});
 miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (o) {
   o.env.isla_save_put = (ptr, len) => SaveStore.put(new Uint8Array(wasm_memory.buffer, ptr, len).slice()) ? 1 : 0;
   o.env.isla_save_len = () => { const c = SaveStore.get(); return c ? c.length : 0; };
