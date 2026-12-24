@@ -1265,8 +1265,9 @@ impl World {
                 }
                 return;
             }
-            // (holding E: the door he faces comes first)
-            let Some(at) = here.filter(|_| o.hold && self.door_faced(s, c.x, c.y).is_none()) else { return };
+            // (holding E: a shut door he faces and could make stronger comes first)
+            let Some(at) = here.filter(|_| o.hold && !self.door_wants_twigs(s, c.x, c.y)) else { return };
+            o.hold = false;
             if s.searched.contains(&at) {
                 s.note("Already searched this room.");
             } else if !s.moving {
@@ -1756,11 +1757,14 @@ impl World {
         if let Some(k) = s.ammo_at_hand(self) {
             return Some(format!("[E] Take the {} rounds", GUNS[s.ammo[k].gun].name.to_lowercase()));
         }
-        if let Some(p) = self.door_prompt(s).or_else(|| self.kit_prompt(s)) {
-            return Some(p);
+        let first = self.door_prompt(s).or_else(|| self.kit_prompt(s));
+        let here = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y));
+        let search = here.map_or(false, |h| s.search_t <= 0.0 && !s.searched.contains(&h)) && !self.door_wants_twigs(s, s.x, s.y) && s.kit.job.is_none();
+        match (first, search) {
+            (Some(p), true) => Some(format!("{p}    Hold [E] Search the room")),
+            (None, true) => Some("Hold [E] Search the room".into()),
+            (p, false) => p,
         }
-        let here = self.nav.as_ref()?.room_at(s.x, s.y)?;
-        (s.search_t <= 0.0 && !s.searched.contains(&here)).then(|| "Hold [E] to search the room".into())
     }
 
     /// What he notices: hunters after him in sight, things moving behind him, herds growing used to him.

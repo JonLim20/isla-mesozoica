@@ -75,6 +75,14 @@ impl World {
         best.map(|q| (q.1, q.2))
     }
 
+    /// Whether he faces a shut door and has the twigs to make it stronger.
+    pub(super) fn door_wants_twigs(&self, s: &Spy, x: f32, y: f32) -> bool {
+        self.door_faced(s, x, y).map_or(false, |(b, k)| {
+            let o = &self.nav.as_ref().unwrap().ruins.buildings[b].openings[k];
+            !o.open && !o.breach && s.kit.twigs >= TWIGS && !Self::door_known(s, b, k).map_or(false, |i| s.kit.doors[i].strong && s.kit.doors[i].hits == 0)
+        })
+    }
+
     fn door_known(s: &Spy, b: usize, k: usize) -> Option<usize> {
         s.kit.doors.iter().position(|d| (d.b, d.k) == (b, k))
     }
@@ -219,7 +227,8 @@ impl World {
         Some(match d {
             Some(d) if d.strong && d.hits == 0 => "[F] Undo the reinforcing".into(),
             Some(d) if d.strong || d.barricade => format!("Hold [E] {} (3 twigs)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
-            _ => format!("[E] Open the door   Hold [E] Reinforce it (3 twigs){worn}"),
+            _ if s.kit.twigs >= TWIGS => format!("[E] Open the door   Hold [E] Reinforce it (3 twigs){worn}"),
+            _ => format!("[E] Open the door{worn}"),
         })
     }
 
