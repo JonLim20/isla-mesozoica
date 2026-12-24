@@ -232,6 +232,23 @@ fn floors(nav: &Nav, house: usize, cam: &Cam) {
     for &(x0, y0, x1, y1) in &nav.walls[house] {
         block(b, cam, x0 - t * 0.45, y0 - t * 0.45, x1 + t * 0.45, y1 + t * 0.45, c(196, 186, 170));
     }
+    // windows: a pale strip of glass between dark jambs, some of it broken
+    let mut rng = Rng::new((b.x as u64) * 53 + b.y as u64 + 11);
+    for o in &nav.windows[house] {
+        let (h, k) = (o.width * 0.5, t * 1.05);
+        let at = |u: f32, v: f32| if o.vertical { (o.x + v, o.y + u) } else { (o.x + u, o.y + v) };
+        let mut strip = |u0: f32, u1: f32, v: f32, col: Color| {
+            let (p, q) = (at(u0, -v), at(u1, v));
+            block(b, cam, p.0, p.1, q.0, q.1, col);
+        };
+        strip(-h - 1.5, h + 1.5, k, c(64, 58, 54));
+        strip(-h, h, k * 0.62, c(126, 186, 206));
+        if rng.chance(0.5) {
+            let u = rng.range(-h, h * 0.3);
+            strip(u, u + h * 0.7, k * 0.62, c(52, 70, 78));
+        }
+        strip(-0.8, 0.8, k * 0.62, c(64, 58, 54));
+    }
     for (i, o) in b.openings.iter().enumerate() {
         let h = o.width * 0.5;
         if o.breach {

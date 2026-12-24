@@ -34,7 +34,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - A 30-minute day with night, sleep need, shelter and body clocks (22 Dec 2026): `src/sleep.rs`, "Day, night and sleep" in
   MECHANICS.md. Skips are to nighttime (to daytime at night), 1 day, 6 hours, 1 hour. Nights are the base for the later player modes.
 - Abandoned settlements animals can use (23 Dec 2026): `src/ruins.rs` lays them out, `src/indoors.rs` is how animals use them; "Buildings
-  animals can use" in MECHANICS.md. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.
+  animals can use" in MECHANICS.md. Windows give a limited view (24 Dec 2026); `World::view_share` is the rule for animals and a later player. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
 
