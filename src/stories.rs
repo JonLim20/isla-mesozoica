@@ -1119,7 +1119,9 @@ impl World {
             format!("At {} {}, {}, {}, {}.", clock, self.place(m.x, m.y), name, self.sort(l, m.t), what)
         };
         // what was behind it: the most remarkable other thing in its life
-        let before: Vec<String> = self.past(s, t.id).into_iter().map(|p| p.1).filter(|p| !p.contains(&what) && !what.contains(p.as_str())).collect();
+        // (not one about the same animal: that is most likely this very story again)
+        let foe = (m.who != NOBODY).then(|| self.name_of(m.who, m.sp as usize));
+        let before: Vec<String> = self.past(s, t.id).into_iter().map(|p| p.1).filter(|p| !p.contains(&what) && !what.contains(p.as_str()) && !foe.as_ref().map_or(false, |f| p.contains(f.as_str()))).collect();
         if let Some(p) = before.first() {
             let p = if l.end.is_some() { p.replacen("has ", "had ", 1) } else { p.clone() };
             text += &format!(" {} {}.", cap(he), p);
