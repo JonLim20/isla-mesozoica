@@ -42,16 +42,22 @@ const KEEP_EVERY: f32 = 20.0;
 const FILE_SLOT: u32 = 3;
 /// Holds something once the marks for sounds are switched off.
 const HEARD_SLOT: u32 = 6;
-/// How long such a mark lasts, how long before the same side is marked again, and how strong it is at most.
+/// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 const HEARD_AGAIN: f32 = 3.0;
-const HEARD_STRONG: f32 = 0.72;
-/// Marks are at least this far apart (radians), and this far off at most from where the sound was: about an eighth
-/// of the way round, no better than a good ear.
-const HEARD_APART: f32 = 0.55;
+const HEARD_STRONG: f32 = 0.55;
+/// Only the top and the bottom are marked, for the ears tell the sides: a sound must lie this far above or below him
+/// (the sine of its angle; 0.4 is 24 degrees). A mark is up to so many radians off from where the sound was.
+const HEARD_UP: f32 = 0.4;
 const HEARD_VAGUE: f32 = 0.16;
 /// Nearer than this the ripples beside him tell of it.
 const HEARD_NEAR: f32 = 120.0;
+/// Which way a sound lies, if it is to be marked: far enough above or below him, with no mark on that edge yet.
+fn heard_from(marks: &[(f32, f32)], dx: f32, dy: f32) -> Option<f32> {
+    let a = dy.atan2(dx);
+    (a.sin().abs() > HEARD_UP && marks.iter().all(|m| m.0.sin() * a.sin() < 0.0)).then_some(a)
+}
+
 /// Seconds on the death screen before the island goes on by itself.
 const GOES_ON: f32 = 12.0;
 
@@ -276,7 +282,7 @@ pub struct Front {
     /// Lessons that come up when they are needed (src/spy_tips.rs).
     pub tips: Tips,
     pub track: crate::track::Tracker, // TRACKER
-    /// Marks at the edge of the screen for animals heard but not seen: which way, and for how long.
+    /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32)>,
     heard_on: bool,
 }
@@ -519,34 +525,34 @@ impl Front {
             if dist(x, y, s.x, s.y) < HEARD_NEAR || (on_screen && w.spy_sees(x, y, 10.0)) {
                 continue;
             }
-            let a = (y - s.y).atan2(x - s.x);
-            if self.heard.iter().all(|h| (h.0 - a).cos() < HEARD_APART.cos()) {
-                self.heard.push((a + HEARD_VAGUE * (x * 0.37 + y * 0.73 + self.t * 9.1).sin(), 0.0));
+            let off = HEARD_VAGUE * (x * 0.37 + y * 0.73 + self.t * 9.1).sin();
+            if let Some(a) = heard_from(&self.heard, x - s.x, y - s.y) {
+                self.heard.push((a + off, 0.0));
             }
         }
     }
 
-    /// Two short curves, like sound arriving, near the edge of the screen. All are alike: they tell neither how far off it
+    /// Two short curves, like sound arriving, near the top or bottom of the screen. All are alike: they tell neither how far off it
     /// was nor what.
     fn draw_heard(&self, game: &Game) {
         let Some(s) = &game.world.spy else { return };
         let (sw, sh) = (screen_width(), screen_height());
         let at = game.cam.to_screen(s.x, s.y);
-        // (clear of the toolbar along the bottom)
-        let (x0, y0, x1, y1) = (34.0, 34.0, sw - 34.0, sh - 122.0);
         for &(a, t) in self.heard.iter().filter(|h| h.1 < HEARD_LASTS) {
-            let (c, n) = (a.cos(), a.sin());
-            let rx = if c > 0.001 { (x1 - at.x) / c } else if c < -0.001 { (x0 - at.x) / c } else { f32::MAX };
-            let ry = if n > 0.001 { (y1 - at.y) / n } else if n < -0.001 { (y0 - at.y) / n } else { f32::MAX };
-            let r = rx.min(ry).max(60.0);
+            // (at the bottom, clear of the toolbar and the panels in the corners)
+            let up = a.sin() < 0.0;
+            let (y, x0, x1) = if up { (34.0, 60.0, sw - 60.0) } else { (sh - 122.0, 360.0, sw - 300.0) };
+            let x = at.x + (y - at.y) * a.cos() / a.sin();
+            let x = if x0 < x1 { x.clamp(x0, x1) } else { sw * 0.5 };
+            let n = if up { -1.0 } else { 1.0 };
             let strong = HEARD_STRONG * (t / 0.15).min(1.0) * (1.0 - t / HEARD_LASTS).powf(0.8);
             for (back, half, k) in [(0.0, 46.0, 1.0f32), (13.0, 28.0, 0.7)] {
-                // (each bends round him, and thins out to its ends)
-                let (r, bend) = (r - back, 110.0);
-                let mid = vec2(at.x + c * (r - bend), at.y + n * (r - bend));
+                // (each thins out to its ends)
+                let bend = 110.0;
+                let mid = vec2(x, y - n * (back + bend));
                 let point = |i: i32| {
-                    let b = a + half / bend * i as f32 / 8.0;
-                    vec2(mid.x + b.cos() * bend, mid.y + b.sin() * bend)
+                    let b = half / bend * i as f32 / 8.0;
+                    vec2(mid.x + b.sin() * bend, mid.y + n * b.cos() * bend)
                 };
                 for i in -8..8 {
                     let (p, q) = (point(i), point(i + 1));
@@ -1639,7 +1645,7 @@ impl Front {
             self.heard_on = !self.heard_on;
             self.heard.clear();
             write_slot(HEARD_SLOT, if self.heard_on { b"" } else { b"off" });
-            self.word = (if self.heard_on { "Faint marks show which way unseen animals were heard." } else { "Sounds are not marked: by ear alone." }, game.t);
+            self.word = (if self.heard_on { "Faint marks show unseen animals heard above or below you." } else { "Sounds are not marked: by ear alone." }, game.t);
             game.cues.push("ui_click");
         }
         let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
@@ -1774,7 +1780,7 @@ impl Front {
             f.tips.stage(tip, &mut game.world);
         }
         if what == "heard" {
-            f.heard = vec![(-1.6, 0.2), (-0.75, 0.5), (3.1, 0.2), (1.5, 0.2)];
+            f.heard = vec![(-0.75, 0.2), (1.3, 0.2)];
         }
         f.paused = what == "pause";
         if what == "map" {
@@ -2410,6 +2416,18 @@ mod tests {
     use super::*;
 
     /// A run left off comes back as it was: him, his pack, the doors and his marks.
+    #[test]
+    fn only_sounds_above_or_below_are_marked() {
+        // (y grows down the screen)
+        assert!(heard_from(&[], 0.0, -500.0).unwrap() < 0.0);
+        assert!(heard_from(&[], 300.0, 400.0).unwrap() > 0.0);
+        assert!(heard_from(&[], 500.0, 100.0).is_none() && heard_from(&[], -500.0, -100.0).is_none());
+        // one at a time on each edge, however vague the mark
+        let top = [(heard_from(&[], 500.0, -230.0).unwrap() + HEARD_VAGUE, 0.0)];
+        assert!(heard_from(&top, 0.0, -500.0).is_none());
+        assert!(heard_from(&top, 0.0, 500.0).is_some());
+    }
+
     #[test]
     fn a_run_comes_back_as_it_was() {
         let mut w = World::new(3);
