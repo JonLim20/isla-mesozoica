@@ -369,7 +369,7 @@
 {"name": "spy revolver", "group": "spy", "value": "5 shots, 120 damage, 35 rounds at most (Jon); range 260, lands with 10", "estimated": true},
 {"name": "spy rifle", "group": "spy", "value": "30 shots, 45 damage, 60 rounds at most (Jon); range 620, lands with 30", "estimated": true},
 {"name": "spy speed, seen, heard", "group": "spy", "value": "walk 45; sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%", "estimated": true},
-{"name": "spy sight", "group": "spy", "value": "100 degree cone, 620 long by day; 71 degrees, 250 at night; 170 indoors; animals seen stay in view 5 s (Jon)", "unit": "units", "estimated": true},
+{"name": "spy sight", "group": "spy", "value": "214 degrees (Jon), 620 long by day; 71 degrees, 250 at night; 170 indoors; animals seen stay in view 5 s (Jon)", "unit": "units", "estimated": true},
 {"name": "spy dodge", "group": "spy", "value": "blows take 0.42 s to land; roll 0.38 s, every 1.4 s; a deadly bite caught in the roll costs 35", "estimated": true},
 {"name": "gunshot turns a hunter", "group": "spy", "value": "below 45% health, unless Aggression 8 or more", "source": "Jon, 24 Dec 2026"},
 {"name": "critical hits", "group": "spy", "value": "5% of hits, 3x damage, always an injury: 75% minor and bleeding, 15% serious, 6% broken leg, 4% lost eye", "source": "Jon, 24 Dec 2026"},

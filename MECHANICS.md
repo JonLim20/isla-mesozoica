@@ -2628,8 +2628,8 @@ home" means: that is left open on purpose.
   it* (P, Save and leave, or closing the window; in the browser also once a minute, as a tab gives no warning), and the save is gone once it is taken up again or he dies.
 - **Moving** (WASD*): walk 45, with speed / how far seen / how far heard at sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%. A sprint lasts 10 s; getting up
   takes 1 s. Hungry hunters may come to see about footsteps within about 190 at a walk.
-- **Sight**: a cone 100 degrees wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only a
-  little darker by day (`UNSEEN_DAY`). An animal he has seen stays in the picture, lit, for 5 s after it leaves his sight* (`RECALLS`). Other animals outside it aren't drawn,
+- **Sight**: 214 degrees* wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only very
+  slightly darker by day* (`UNSEEN_DAY`). An animal he has seen stays in the picture, lit, for 5 s after it leaves his sight* (`RECALLS`). Other animals outside it aren't drawn,
   but are heard, from where he stands. Something moving within about 170 out of sight shows as ripples on that side; a stalker much fainter and from a third of the distance*.
 - **Slopes**: uphill his speed is divided by 1 + 0.7 x the grade (`CLIMBS`; animals 1 + 3 x). The ground is shaded by its slope and carries contour lines, 24 of height apart, where it is steep*; climbing,
   he leans forward with shorter steps.
