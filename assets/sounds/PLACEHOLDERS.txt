@@ -27,3 +27,8 @@ stunned_large_1
 stunned_large_2
 stunned_small_1
 stunned_small_2
+
+Copies of spy_tired, waiting for Jon's recordings of the spy struggling up a tree (three takes of about 4 s):
+
+spy_climb_strain_1
+spy_climb_strain_2

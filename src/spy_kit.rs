@@ -75,6 +75,9 @@ const LAMP_SHOWS: f32 = 1.1;
 const ALOFT_SHOWS: f32 = 0.45;
 /// Climbing up or down.
 const CLIMB_SECS: f32 = 4.0;
+/// What getting to the top of a tree takes out of him, in food and in water*: a seventh of a meal and half a drink. Coming down
+/// is free.
+const CLIMB_COSTS: (f32, f32) = (0.15, 0.25);
 /// The scent he leaves: how long it lasts, how near a hunter must come to it, and how far it carries down the wind.
 const TRAIL_LASTS: f32 = 150.0;
 const TRAIL_NEAR: f32 = 90.0;
@@ -618,6 +621,11 @@ impl World {
         let was = (k.food, k.wet, k.owed);
         k.food -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
         k.wet -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
+        if let Some(u) = k.up.filter(|u| !u.down && u.t < 1.0) {
+            let part = (dt / CLIMB_SECS).min(1.0 - u.t);
+            k.food -= CLIMB_COSTS.0 * part;
+            k.wet -= CLIMB_COSTS.1 * part;
+        }
         k.ill = (k.ill - dt).max(0.0);
         k.owed = if k.asleep { (k.owed - hours).max(0.0) } else { k.owed + hours * SLEEP_NEED / (24.0 - SLEEP_NEED) };
         k.alarm &= k.asleep;
@@ -1180,6 +1188,7 @@ impl World {
                 s.kit.up = Some(Climb { tree: i, t: 0.0, down: false });
                 s.stance = Stance::Standing;
                 s.cue("grapple_throw", 0.7);
+                s.cue("spy_climb_strain", 0.7);
             }
         }
     }
@@ -1211,7 +1220,7 @@ impl World {
             Hand::Swap => "[E] Take the charged battery".into(),
             Hand::TakeCharger => format!("[E] Pack the charger ({:.0}% charged)", s.kit.charge * 100.0),
             Hand::Fill => "[E] Fill the flask".into(),
-            Hand::Climb(_) => "[E] Climb the tree".into(),
+            Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
             Undo::Douse(_) => "[F] Put the fire out",
