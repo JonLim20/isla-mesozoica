@@ -258,9 +258,9 @@ miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (
 }});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
-  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar, 4 the tips already learned; 3 is never stored, see put; 5, TRACKER: whether the play tracker is on)
-  const KEYS = ['island', 'spy', 'spy-toolbar', null, 'spy-tips', 'spy-tracking'];
-  const cached = [null, null, null, null, null, null];
+  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar, 4 the tips already learned; 3 is never stored, see put; 5, TRACKER: whether the play tracker is on; 6 whether the sound marks are off)
+  const KEYS = ['island', 'spy', 'spy-toolbar', null, 'spy-tips', 'spy-tracking', 'spy-sound-marks'];
+  const cached = KEYS.map(() => null);
   let db = null;
   function open() {
     return new Promise(res => {
