@@ -251,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "macroquad",
+ "quad-snd",
  "rayon",
  "serde",
  "symphonia",
@@ -304,7 +305,6 @@ dependencies = [
  "macroquad_macro",
  "miniquad",
  "quad-rand",
- "quad-snd",
 ]
 
 [[package]]
