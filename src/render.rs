@@ -8,6 +8,9 @@ use crate::sprites::*;
 use crate::terrain::*;
 use macroquad::prelude::*;
 
+#[path = "stories_ui.rs"]
+mod stories_ui;
+
 // ---- See-through drawing. A sneaking hunter is drawn a little translucent. These stand in for
 // macroquad's own draw calls everywhere in this file (a module's own functions take precedence over
 // the prelude's glob import) and scale each colour's opacity by FADE, which is 1 (solid) except while
@@ -312,6 +315,28 @@ pub enum Window {
     Bookmarks,
     Forecast,
     History,
+    /// The life story of one animal (`View::life`), and the stories told at dawn (see stories_ui.rs).
+    Life,
+    Stories,
+}
+
+/// Where a tap on a story leads: to an animal (or where it was, if it has died), its life, or the stories.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Go {
+    Animal(u32, f32, f32),
+    Life(u32),
+    Stories,
+}
+
+/// The storyteller's quiet notice.
+#[derive(Clone)]
+pub struct Notice {
+    pub head: String,
+    pub text: String,
+    pub go: Go,
+    /// When it came up and how long it stays (seconds of play).
+    pub at: f32,
+    pub stay: f32,
 }
 
 pub struct View {
@@ -353,6 +378,11 @@ pub struct View {
     /// Where the panel's slider was last drawn (None while it isn't showing), and whether it is being dragged.
     pub night_slider: Option<Rect>,
     pub night_drag: bool,
+    /// Whose life story is open, how far down its page (or the stories') is scrolled, and how far it can be.
+    pub life: Option<u32>,
+    pub page: f32,
+    pub page_max: f32,
+    pub notice: Option<Notice>,
 }
 
 /// The light left at night unless the person changes it.
@@ -475,6 +505,11 @@ pub struct HudOut {
     pub stop_skip: bool,
     /// The person confirmed the new-island warning: replace this island with a new one.
     pub new_island: bool,
+    /// A tap on a story, a life story or the stories page to open, and nudges turned off (true) or on.
+    pub go: Option<Go>,
+    pub life: Option<u32>,
+    pub stories: bool,
+    pub hush: Option<bool>,
 }
 
 /// What the forecast window shows.
@@ -2517,6 +2552,10 @@ fn draw_phone_hud(world: &World, view: &mut View, click: Option<Vec2>, ff: Optio
     if button(nb, "Night light", click, out) {
         view.toggle_night_panel();
     }
+    let tb = Rect::new(fb.x, nb.y + nb.h + 6.0, fb.w, 36.0);
+    if button(tb, "Stories", click, out) {
+        out.stories = true;
+    }
     // the list sits top left, leaving room for that button
     let w = (sw - pad * 3.0 - fb.w).clamp(170.0, 300.0);
     let head_h = 40.0;
@@ -2754,7 +2793,7 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     let mut why = wrap_px(&world.thought(c), w - 24.0, 14);
     why.retain(|l| !l.is_empty());
     let why = &why[..why.len().min(2)];
-    let h = 40.0 + why.len() as f32 * 16.0 + tag_lines.len() as f32 * 16.0 + 6.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0;
+    let h = 40.0 + why.len() as f32 * 16.0 + tag_lines.len() as f32 * 16.0 + 6.0 * 16.0 + 46.0 + 3.0 * 22.0 + extra.len() as f32 * 16.0 + 10.0 + 44.0;
     let y = bottom - h;
     panel(x, y, w, h);
     if in_rect(Rect::new(x, y, w, h)) {
@@ -2819,13 +2858,25 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
         yy += 16.0;
         text(line, x + 12.0, yy, 14.0, *col);
     }
+    if button(Rect::new(x + 12.0, y + h - 44.0, w - 24.0, 36.0), "Life story", click, out) {
+        out.life = Some(c.id);
+    }
 }
 
 pub fn draw_hud(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_label: &str, paused: bool, ff: Option<(f32, SkipTo)>, click: Option<Vec2>, fc: &ForecastView) -> HudOut {
     // while the new-island warning is up, it alone takes taps and clicks
     let modal = view.confirm_new;
     view.night_slider = None; // (set again if the Night light panel is drawn)
-    let mut out = draw_hud_panels(world, art, cam, view, speed_label, paused, ff, if modal { None } else { click }, fc);
+    // (the storyteller's notice lies on top, so a tap on it goes no further)
+    let mut told = HudOut::default();
+    let on_notice = stories_ui::notice_click(view, click, &mut told);
+    let mut out = draw_hud_panels(world, art, cam, view, speed_label, paused, ff, if modal || on_notice { None } else { click }, fc);
+    if on_notice {
+        out.consumed = true;
+        out.go = told.go;
+        out.hush = told.hush;
+    }
+    stories_ui::draw_notice(view);
     if view.confirm_new {
         draw_confirm_new(view, if modal { click } else { None }, &mut out);
     }
@@ -2885,7 +2936,11 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     let in_rect = |r: Rect| click.map_or(false, |p| r.contains(p));
 
     if view.phone {
-        if !view.ui_all_hidden {
+        if view.window == Window::Life {
+            stories_ui::draw_life(world, view, click, &mut out);
+        } else if view.window == Window::Stories {
+            stories_ui::draw_stories(world, view, click, &mut out);
+        } else if !view.ui_all_hidden {
             draw_phone_hud(world, view, click, ff, &mut out);
         }
         return out;
@@ -3060,7 +3115,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         let mut why = wrap_px(&world.thought(c), PANEL_W - 24.0, 15);
         why.retain(|l| !l.is_empty());
         let why = &why[..why.len().min(2)];
-        let h = 478.0 + (extra.len() + why.len()) as f32 * 16.0;
+        let h = 482.0 + (extra.len() + why.len()) as f32 * 16.0;
         let y0 = (top + ph + 8.0).min(sh - h - if view.ui_shows(6) { 34.0 } else { 6.0 });
         panel(px, y0, PANEL_W, h);
         if in_rect(Rect::new(px, y0, PANEL_W, h)) {
@@ -3200,6 +3255,9 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         if button(Rect::new(px + 24.0 + bw * 2.0, yy, bw, 24.0), "Save [K]", click, &mut out) {
             out.save = true;
         }
+        if button(Rect::new(px + 8.0, yy + 28.0, PANEL_W - 16.0, 24.0), "Life story [Z]", click, &mut out) {
+            out.life = Some(c.id);
+        }
         view.hud_drawn[2] = true;
     }
 
@@ -3286,6 +3344,9 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if button(r, "Night light [Q]", click, &mut out) {
         view.toggle_night_panel();
     }
+    if button(Rect::new(ox + 134.0, oy, 100.0, 22.0), "Stories [C]", click, &mut out) {
+        out.stories = true;
+    }
     let ty = oy + 28.0;
     text("Time", bx, ty + 16.0, 16.0, dim);
     let mut tx = bx + 80.0;
@@ -3354,7 +3415,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     if view.ui_shows(6) {
         panel(0.0, sh - 28.0, sw, 28.0);
         text(
-            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to day/night  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
+            "WASD/drag: pan  Wheel: zoom  Click: select  F: follow  Space: pause  1-4: speed  I: hide UI  O: UI parts  N: to day/night  M: +1 day  ,: +6 hours  .: +1 hour  Tab: next  E: name  B: bookmark  K: save  H: elders  Z: life story  C: stories  L: bookmarks  G: forecast  J: history  V/T/Y/U: overlays  Q: night light  X: sound  F6/F9: save/load  F5: new island",
             10.0,
             sh - 9.0,
             14.0,
@@ -3423,6 +3484,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         Window::Bookmarks => draw_bookmarks(world, view, click, &mut out),
         Window::Forecast => draw_forecast(world, fc, click, &mut out),
         Window::History => draw_history(world, view, click, &mut out),
+        Window::Life => stories_ui::draw_life(world, view, click, &mut out),
+        Window::Stories => stories_ui::draw_stories(world, view, click, &mut out),
         Window::None => {}
     }
 
