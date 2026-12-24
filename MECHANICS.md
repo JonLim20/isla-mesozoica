@@ -2646,7 +2646,9 @@ home" means: that is left open on purpose.
   otherwise it comes for him. Great plant-eaters may come for him too, the rest run.
 - **Critical hits**: 5% of hits* (`CRIT`), 3 times the damage* and always an injury*: 75% minor with bleeding, 15% serious, 6% a broken leg, 4% a lost eye*.
 - **Second ways of firing** (right mouse button, held*). *Rifle*: he takes aim; the world goes quiet, his cone narrows to about a third and the sights close up. After 2 s the
-  shot goes off when the button is let go (or on a left click), and is critical if it hits*. Each needs a fresh 2 s; sprinting, rolling or being hurt spoils it*. Aiming, he moves no
+  shot goes off when the button is let go (or on a left click), and is critical if it hits*. Each needs a fresh 2 s; sprinting, rolling or being hurt spoils it*.
+  A gold ring round the sights fills over the 2 s, then turns green with a sound and the word READY*. Changing weapon cancels it without a shot*, as do bandaging and opening the map, the
+  things to make or the pause menu; the right button then has to be pressed again, for the new weapon too. Aiming, he moves no
   faster than a crouch. *Revolver*: after 1 s of winding up*, shaking harder and harder*, he empties it at 0.11 s a shot*: about 2 in 5 go where he points*, 30% of hits are critical*. After a burst of
   3 shots or more, every animal within 260 with no wall in between, giants included, stands dazed for 0.8 s*.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters

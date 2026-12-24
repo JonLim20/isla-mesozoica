@@ -1092,6 +1092,36 @@ impl World {
             hits += (lost > 120.0) as i32;
         }
         check("aimed rifle shot", aimed >= 6 && early == 0 && hits * 10 >= aimed * 8, format!("{aimed} fired on letting go, none before two seconds; {hits} critical hits"));
+        // changing weapon, a bandage or lowering the gun gives a ready shot up: nothing goes off then or when the button is let go
+        let mut quiet = true;
+        let mut rang = 0;
+        for how in 0..5 {
+            let mut w = World::alone(seed);
+            for t in 0..100 {
+                let mut o = Orders { tool: (t == 0).then_some(Tool::Rifle), aim: t < 85, ..none };
+                if t == 80 {
+                    quiet &= w.spy.as_ref().unwrap().aimed >= STEADY;
+                    w.spy.as_mut().unwrap().bleeding = 5.0;
+                    match how {
+                        0 => o.tool = Some(Tool::Scanner),
+                        1 => o.tool = Some(Tool::Revolver),
+                        2 => o.tool = Some(Tool::Bow),
+                        3 => o.bandage = true,
+                        _ => o.lower = true,
+                    }
+                }
+                w.move_spy(&o, STEP); // (tick would throw the sounds away)
+                w.step(STEP);
+                w.after_spy_step();
+                let s = w.spy.as_mut().unwrap();
+                rang += s.cues.iter().filter(|c| c.name == "rifle_ready").count();
+                s.cues.clear();
+                quiet &= t != 80 || s.aimed < 0.1;
+            }
+            w.ticks(4.0, none);
+            quiet &= w.spy.as_mut().unwrap().shots == 0;
+        }
+        check("cancelled aimed shot", quiet && rang == 5, format!("no shot in 5 ways of cancelling; the ready sound {rang} times"));
         let (mut shots, mut struck, mut crits, mut first) = (0, 0, 0, 1e9f32);
         for k in 0..60 {
             let mut w = World::alone(seed + k % 2);
