@@ -3165,6 +3165,9 @@ impl World {
     pub fn can_see(&self, c: &Creature, o: &Creature, vision: f32) -> bool {
         let d = dist(c.x, c.y, o.x, o.y);
         let close = d < 60.0 + o.radius();
+        if self.smoke_hides(c, o) {
+            return false;
+        }
         // (beyond anything the best lookout gives)
         if !close && d > vision * 1.25 {
             return false;
@@ -6862,6 +6865,9 @@ impl World {
         c.fy = o.y;
         c.tx = o.x + o.vx * 0.3;
         c.ty = o.y + o.vy * 0.3;
+        if let Some(at) = self.batters_at(c.id) {
+            (c.tx, c.ty) = at;
+        }
         c.heading = (o.y - c.y).atan2(o.x - c.x);
         *frac = 1.0;
         let reach = c.radius() + o.radius() + if c.is_carn() { 18.0 } else { 16.0 };
