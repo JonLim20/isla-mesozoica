@@ -2,6 +2,8 @@
 
 Dec 21, 2026 · @Dr Jonathan Lim
 
+> Written before Jon's own sounds went in on 24 Dec 2026. The four code fixes below are done; what plays now is in MECHANICS.md, "Jon's own sounds".
+
 ## Principles
 
 Every one of the 19 species should sound different, and every sound should come from something the animal is doing in the simulation. Predators stay silent while they hunt. That makes silence itself a warning in the survivor game.
