@@ -905,6 +905,10 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    if world.spy.is_some() {
+        crate::spy_ui::draw_slopes(world, cam);
+    }
+
     // Leaf litter: torn leaves on the ground where animals have been eating (under the animals)
     for e in world.effects.iter().filter(|e| e.kind == Fx::LeafLitter) {
         if visible(e.x, e.y) {
@@ -918,7 +922,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     if let Some(s) = &world.spy {
         order.retain(|&i| {
             let c = &world.creatures[i];
-            c.id != s.id && (on_foot.is_none() || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
+            c.id != s.id && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
         });
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
@@ -1883,6 +1887,16 @@ fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
         e.0 += (e.1 - e.0) * (1.0 - (-speed * get_frame_time().min(0.1)).exp());
         e.0
     })
+}
+
+/// The animals the player on foot saw a moment ago but doesn't see now, over the shade.
+pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
+    let Some(s) = &world.spy else { return };
+    for c in s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)) {
+        if c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()) {
+            draw_creature(c, cam, t, false, head_turn(world, c, t));
+        }
+    }
 }
 
 fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, turn: f32) {

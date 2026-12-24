@@ -21,6 +21,10 @@ const ZOOM: f32 = 1.35;
 const ZOOMS: (f32, f32) = (0.9, 2.2);
 /// How dark it is where he isn't looking.
 const UNSEEN: f32 = 0.66;
+const UNSEEN_DAY: f32 = 0.36;
+const UNSEEN_ROOM: f32 = 0.42;
+/// How strongly slopes are shaded.
+const SLOPE_INK: f32 = 0.7;
 /// How tall he is drawn, in the island's units.
 const TALL: f32 = 34.0;
 /// Letters of the dialogue a second.
@@ -93,9 +97,40 @@ impl Script {
 struct Pictures {
     small: Texture2D,
     large: Texture2D,
+    walk: Texture2D,
 }
 
+/// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
+#[derive(Clone, Copy, Default)]
+struct Gait {
+    at: (f32, f32),
+    t: f32,
+    man_t: f32,
+    climb: f32,
+    stride: f32,
+    pace: f32,
+    faces: usize,
+    now: Option<Pose>,
+    was: Option<Pose>,
+    fade: f32,
+    /// How far and how wide he sees and how dark the rest is, eased.
+    sight: (f32, f32, f32),
+}
+
+/// A set of pictures: from the sheet of frames or the sheet of stills, the row, and whether it is mirrored.
+#[derive(Clone, Copy, PartialEq)]
+struct Pose {
+    walks: bool,
+    row: usize,
+    col: usize,
+    flip: bool,
+}
+
+/// Frames in two steps, in assets/sprites/spy_walk.png (tools/walk_frames.py); the one after them stands still.
+const FRAMES: usize = 16;
+
 thread_local! {
+    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, sight: (0.0, 0.0, 0.0) }) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -107,10 +142,15 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
+}
+
+fn frames() -> Texture2D {
+    picture(false);
+    PICTURES.with(|p| p.get().unwrap().walk.weak_clone())
 }
 
 // where things are in spy_ui.png
@@ -587,7 +627,7 @@ impl Front {
                 }
             }
         }
-        if self.key(KeyCode::H) {
+        if self.key(KeyCode::K) {
             self.keys = !self.keys;
             self.keys_t = -1e9;
         }
@@ -660,8 +700,15 @@ impl Front {
             }
             (false, false)
         };
-        (o.interact, o.hold) = tap(&mut self.e_t, KeyCode::E);
+        // (E waits to see which it is only at a door he could make stronger)
+        let braces = game.world.spy_prompt().map_or(false, |p| p.contains("Hold [E]"));
+        if self.e_t.is_some() || braces {
+            (o.interact, o.hold) = tap(&mut self.e_t, KeyCode::E);
+        } else {
+            o.interact = is_key_pressed(KeyCode::E);
+        }
         (o.rock, o.smoke) = tap(&mut self.g_t, KeyCode::G);
+        o.search = is_key_pressed(KeyCode::H);
         o.take_apart = is_key_pressed(KeyCode::F);
         o.lamp = is_key_pressed(KeyCode::L);
         o.bag = is_key_pressed(KeyCode::B);
@@ -719,6 +766,10 @@ impl Front {
         let zoom = if s.glassing() || s.kit.aloft() { cam.target_zoom.min(0.95) * if s.glassing() { 0.85 } else { 1.0 } } else { cam.target_zoom };
         cam.zoom += (zoom - cam.zoom) * (10.0 * dt).min(1.0);
         let lean = if s.glassing() { world_sight * 0.55 } else if s.aiming || s.kit.aloft() { 200.0 } else { 80.0 };
+        // (no further than the mouse is from the middle of the picture: with the mouse close by him the view keeps still)
+        let (mx, my) = mouse_position();
+        let off = (mx - screen_width() * 0.5).hypot(my - screen_height() * 0.5) / (screen_height() * 0.38);
+        let lean = if self.live && !self.map && !self.craft { lean * off.min(1.0) } else { lean };
         let (x, y) = (s.x + s.aim.cos() * lean, s.y + s.aim.sin() * lean);
         let k = (5.0 * dt).min(1.0);
         cam.x += (x - cam.x) * k;
@@ -731,7 +782,8 @@ impl Front {
         draw_world(&g.world, &g.art, &g.cam, &g.view, g.t);
         let Some(s) = &g.world.spy else { return };
         if s.end.is_none() {
-            shade(&g.world, &g.cam, s);
+            shade(&g.world, &g.cam, s, g.t);
+            crate::render::draw_recalled(&g.world, &g.cam, g.t);
         }
         for &(x0, y0, x1, y1, age) in &s.tracers {
             let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
@@ -791,7 +843,8 @@ impl Front {
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
         gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / STAMINA, Color::new(0.85, 0.75, 0.35, 1.0));
         let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
-        text(stance, bx, y + 65.0, 18.0, CREAM);
+        let climb = GAIT.get().climb;
+        text(&if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() }, bx, y + 65.0, 18.0, CREAM);
         let blink = (self.t * 3.0).fract() < 0.6;
         if s.bleeding > 0.0 {
             text("BLEEDING", bx, y + 86.0, 18.0, if blink { RED } else { DIM });
@@ -912,15 +965,15 @@ impl Front {
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let help = [
-                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use     hold E  search,", "           make a door strong", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
-                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "H  hide this list X  sound",
+                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
+                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "K  hide this list X  sound",
             ];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
             for (k, l) in help.iter().enumerate() {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            text("H: keys", 16.0, 62.0, 16.0, DIM);
+            text("K: keys", 16.0, 62.0, 16.0, DIM);
         }
         // the sights
         if self.live && !self.paused && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -1381,43 +1434,126 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     }
 }
 
-/// Darkens everything he isn't looking at.
-fn shade(world: &World, cam: &Cam, s: &Spy) {
-    let sight = world.spy_sight();
-    let half = world.spy_angle();
+/// The dark over what he can't see: soft at the edges of his sight, light by day.
+fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
+    let night = night_depth(world.time_of_day());
+    let dark = if world.indoors(s.x, s.y) { UNSEEN_ROOM.max(UNSEEN * night) } else { UNSEEN_DAY + (UNSEEN - UNSEEN_DAY) * night };
+    let to = (world.spy_sight(), world.spy_angle(), dark);
+    // (going in at a door, or raising the rifle, his sight closes in rather than jumps)
+    let mut g = GAIT.get();
+    let k = if g.sight.0 <= 0.0 { 1.0 } else { ((t - g.t) * 7.0).clamp(0.0, 1.0) };
+    g.sight = (g.sight.0 + (to.0 - g.sight.0) * k, g.sight.1 + (to.1 - g.sight.1) * k, g.sight.2 + (to.2 - g.sight.2) * k);
+    g.t = t;
+    GAIT.set(g);
+    let (sight, half, dark) = g.sight;
     let c = cam.to_screen(s.x, s.y);
     let z = cam.zoom;
-    let far = screen_width().max(screen_height()) * 1.6;
-    // how far he sees each way: along the cone as far as the walls let him, elsewhere just round about
-    const IN: usize = 72;
-    const OUT: usize = 48;
-    let mut rim: Vec<(f32, f32)> = Vec::with_capacity(IN + OUT + 4);
-    let close = |a: f32| world.spy_ray(a, NEAR);
-    for k in 0..=IN {
-        let a = s.aim - half + 2.0 * half * k as f32 / IN as f32;
-        rim.push((a, world.spy_ray(a, sight)));
-    }
-    for k in 0..=OUT {
-        let a = s.aim + half + 0.03 + (std::f32::consts::TAU - 2.0 * half - 0.06) * k as f32 / OUT as f32;
-        rim.push((a, close(a)));
-    }
-    rim.push(rim[0]);
-    let mut vertices: Vec<Vertex> = Vec::with_capacity(rim.len() * 4);
-    let mut indices: Vec<u16> = Vec::with_capacity(rim.len() * 18);
+    let far = screen_width().max(screen_height()) * 1.6 / z;
+    const ROUND: usize = 192;
+    const RINGS: usize = 7;
+    const PART: usize = 32;
+    let soft = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+    // how far he sees each way: along the cone as far as the walls let him, elsewhere just round about, and in between at its sides
     let ink = |a: f32| Color::new(0.01, 0.03, 0.05, a);
-    for &(a, r) in &rim {
-        // (a soft edge, then the dark)
-        for (r, o) in [((r - 26.0).max(r * 0.55), 0.0), (r, UNSEEN * 0.8), (r + 14.0, UNSEEN), (far / z, UNSEEN)] {
-            vertices.push(Vertex::new(c.x + a.cos() * r * z, c.y + a.sin() * r * z, 0.0, 0.0, 0.0, ink(o)));
+    let rim: Vec<[Vertex; RINGS + 1]> = (0..=ROUND).map(|k| {
+        let off = -std::f32::consts::PI + k as f32 / ROUND as f32 * std::f32::consts::TAU;
+        let a = s.aim + off;
+        let side = soft((half + 0.20 - off.abs()) / 0.40);
+        let want = NEAR * 1.3 + (sight - NEAR * 1.3).max(0.0) * side;
+        let r = world.spy_ray(a, want);
+        let edge = if r < want - 1.0 { (r * 0.5).min(24.0) } else { r * 0.42 };
+        std::array::from_fn(|j| {
+            let (d, o) = if j == RINGS { (far, dark) } else { let u = j as f32 / (RINGS - 1) as f32; (r - edge * (1.0 - u), dark * soft(u)) };
+            Vertex::new(c.x + a.cos() * d * z, c.y + a.sin() * d * z, 0.0, 0.0, 0.0, ink(o))
+        })
+    }).collect();
+    // (in slices, as one mesh may hold only so much)
+    for part in (0..ROUND).step_by(PART) {
+        let vertices: Vec<Vertex> = rim[part..=part + PART].iter().flatten().copied().collect();
+        let mut indices: Vec<u16> = Vec::with_capacity(PART * RINGS * 6);
+        for k in 0..PART {
+            for j in 0..RINGS {
+                let (p, q) = ((k * (RINGS + 1) + j) as u16, ((k + 1) * (RINGS + 1) + j) as u16);
+                indices.extend([p, p + 1, q, q, p + 1, q + 1]);
+            }
+        }
+        draw_mesh(&Mesh { vertices, indices, texture: None });
+    }
+}
+
+/// The lie of the land about him: slopes lit from the top left and shaded on the other side, with contour lines where they are steep.
+pub fn draw_slopes(world: &World, cam: &Cam) {
+    const STEP: f32 = 32.0;
+    const RISE: f32 = 24.0;
+    let (a, b) = (cam.to_world(0.0, 0.0), cam.to_world(screen_width(), screen_height()));
+    let (i0, j0) = ((a.x / STEP).floor() - 1.0, (a.y / STEP).floor() - 1.0);
+    let (nx, ny) = (((b.x / STEP).ceil() - i0) as usize + 2, ((b.y / STEP).ceil() - j0) as usize + 2);
+    if nx * ny > 9000 {
+        return;
+    }
+    let at = |i: usize, j: usize| ((i0 + i as f32) * STEP, (j0 + j as f32) * STEP);
+    let up: Vec<f32> = (0..nx * ny).map(|k| { let p = at(k % nx, k / nx); world.terrain.height_at(p.0.clamp(0.0, WORLD_W), p.1.clamp(0.0, WORLD_H)) }).collect();
+    let h = |i: usize, j: usize| up[j * nx + i];
+    let grade = |i: usize, j: usize| ((h((i + 1).min(nx - 1), j) - h(i.max(1) - 1, j)) / (2.0 * STEP), (h(i, (j + 1).min(ny - 1)) - h(i, j.max(1) - 1)) / (2.0 * STEP));
+    let ink = |i: usize, j: usize| {
+        let p = at(i, j);
+        if !world.terrain.is_land(p.0, p.1) {
+            return Color::new(0.0, 0.0, 0.0, 0.0);
+        }
+        let (gx, gy) = grade(i, j);
+        let lit = (gx + gy) * 0.7;
+        let a = (lit.abs() * SLOPE_INK).min(0.20);
+        if lit > 0.0 { Color::new(1.0, 0.97, 0.82, a * 0.8) } else { Color::new(0.02, 0.03, 0.08, a) }
+    };
+    for j in 0..ny - 1 {
+        let mut vertices = Vec::with_capacity(nx * 2);
+        let mut indices: Vec<u16> = Vec::with_capacity(nx * 6);
+        for i in 0..nx {
+            for k in [j, j + 1] {
+                let p = at(i, k);
+                let q = cam.to_screen(p.0, p.1);
+                vertices.push(Vertex::new(q.x, q.y, 0.0, 0.0, 0.0, ink(i, k)));
+            }
+            if i > 0 {
+                let v = i as u16 * 2;
+                indices.extend([v - 2, v - 1, v, v, v - 1, v + 1]);
+            }
+        }
+        draw_mesh(&Mesh { vertices, indices, texture: None });
+    }
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let g = grade(i, j);
+            let steep = ((g.0.hypot(g.1) - 0.05) / 0.15).clamp(0.0, 1.0);
+            let p = at(i, j);
+            if steep <= 0.0 || [(0.0, 0.0), (STEP, 0.0), (0.0, STEP), (STEP, STEP)].iter().any(|k| !world.terrain.is_land(p.0 + k.0, p.1 + k.1)) {
+                continue;
+            }
+            // (each square is two triangles: a level crosses each in one straight line)
+            let c = [(p.0, p.1, h(i, j)), (p.0 + STEP, p.1, h(i + 1, j)), (p.0 + STEP, p.1 + STEP, h(i + 1, j + 1)), (p.0, p.1 + STEP, h(i, j + 1))];
+            for t in [[c[0], c[1], c[2]], [c[0], c[2], c[3]]] {
+                let (lo, hi) = (t[0].2.min(t[1].2).min(t[2].2), t[0].2.max(t[1].2).max(t[2].2));
+                let mut l = (lo / RISE).ceil() * RISE;
+                while l < hi {
+                    let mut ends: Vec<Vec2> = Vec::with_capacity(3);
+                    for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        if (p.2 < l) != (q.2 < l) {
+                            let u = (l - p.2) / (q.2 - p.2);
+                            ends.push(cam.to_screen(p.0 + (q.0 - p.0) * u, p.1 + (q.1 - p.1) * u));
+                        }
+                    }
+                    if let [p, q] = ends[..] {
+                        // (a dark line with a pale one on its upper side shows on sand and on jungle alike)
+                        let l = g.0.hypot(g.1).max(0.001);
+                        let (ox, oy) = (g.0 / l * 1.5 * cam.zoom, g.1 / l * 1.5 * cam.zoom);
+                        draw_line(p.x + ox, p.y + oy, q.x + ox, q.y + oy, 1.5 * cam.zoom, Color::new(1.0, 0.95, 0.75, 0.30 * steep));
+                        draw_line(p.x, p.y, q.x, q.y, 1.7 * cam.zoom, Color::new(0.14, 0.09, 0.04, 0.50 * steep));
+                    }
+                    l += RISE;
+                }
+            }
         }
     }
-    for k in 0..rim.len() as u16 - 1 {
-        for j in 0..3 {
-            let (p, q) = (k * 4 + j, (k + 1) * 4 + j);
-            indices.extend([p, p + 1, q, q, p + 1, q + 1]);
-        }
-    }
-    draw_mesh(&Mesh { vertices, indices, texture: None });
 }
 
 /// What lies on the ground for him, the boat, and the man himself (called by `draw_world`, under the trees).
@@ -1474,13 +1610,10 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     let h = TALL * z;
     draw_ellipse(p.x, p.y + h * 0.30, h * 0.26, h * 0.12, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
     let climbing = s.kit.up.filter(|u| u.t < 1.0);
-    let row = if s.end.is_some() || s.kit.asleep { 3 } else if climbing.is_some() { 6 } else if s.swimming { 5 } else {
+    let still = if s.end.is_some() || s.kit.asleep { 3 } else if climbing.is_some() { 6 } else if s.swimming { 5 } else {
         match s.stance {
             Stance::Prone => 3,
-            _ if s.reload_t > 0.0 => 4,
-            Stance::Crouched => 2,
-            // (one still for each way he faces, so his stride is two of them by turns)
-            _ if s.moving && (s.sprinting || (t * 5.0).fract() < 0.5) => 1,
+            _ if s.reload_t > 0.0 && !s.moving => 4,
             _ => 0,
         }
     };
@@ -1498,13 +1631,44 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             }
         }
     }
-    let (cx, cy) = (s.aim.cos(), s.aim.sin());
-    let (col, flip) = if cx.abs() > cy.abs() * 0.8 { (1, cx < 0.0) } else { (if cy > 0.0 { 0 } else { 2 }, false) };
+    let mut g = GAIT.get();
+    let dt = (t - g.man_t).clamp(0.0, 0.1);
+    let went = dist(g.at.0, g.at.1, s.x, s.y);
+    let ahead = (s.x - g.at.0) * s.aim.cos() + (s.y - g.at.1) * s.aim.sin();
+    if went > 0.02 && went < 40.0 && dt > 0.0 {
+        // (two steps to a round of the frames, in time with the sound of them; walking backwards they run backwards)
+        let step = if s.sprinting { 30.0 } else if s.stance == Stance::Crouched { 15.0 } else { 20.0 } * (1.0 - 1.2 * g.climb.max(0.0)).max(0.6);
+        let rise = (world.terrain.height_at(s.x, s.y) - world.terrain.height_at(g.at.0, g.at.1)) / went;
+        g.climb += (rise.clamp(-0.4, 0.4) - g.climb) * (dt * 6.0).min(1.0);
+        g.stride = (g.stride + went / (2.0 * step) * if ahead < -went * 0.3 { -1.0 } else { 1.0 }).rem_euclid(1.0);
+    }
+    let speed = if dt > 0.0 && went < 40.0 { went / dt } else { 0.0 };
+    g.pace += (speed - g.pace) * (dt * 12.0).min(1.0);
+    (g.at, g.man_t) = ((s.x, s.y), t);
+    // which way he faces: right, down, left or up, and he keeps to it until he has clearly turned
+    let off = |k: usize| { let d = (s.aim - k as f32 * std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU); d.min(std::f32::consts::TAU - d) };
+    let wide = |k: usize| if k % 2 == 0 { 0.92 } else { 0.65 };
+    if off(g.faces) > wide(g.faces) + 0.14 {
+        g.faces = (0..4).min_by(|&a, &b| (off(a) - wide(a)).total_cmp(&(off(b) - wide(b)))).unwrap();
+    }
+    let (col, flip) = [(1, false), (0, false), (1, true), (2, false)][g.faces];
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
-    let src = Rect::new(col as f32 * 84.0, row as f32 * 68.0, 84.0, 68.0);
-    let bob = if s.moving && s.end.is_none() { (t * if s.sprinting { 17.0 } else { 11.0 }).sin() * h * 0.03 } else { 0.0 };
-    let (dh, dw) = (h * 1.28, h * 1.28 * 84.0 / 68.0);
-    let roll = if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
+    let col = col as usize;
+    let pose = if still == 0 { Pose { walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { walks: false, row: still, col, flip } };
+    if g.now != Some(pose) {
+        (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
+    }
+    g.fade = (g.fade + dt / 0.12).min(1.0);
+    GAIT.set(g);
+    let going = g.pace > 5.0;
+    // (standing he breathes; crawling and swimming he pulls himself along)
+    let pull = if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
+    let (dh, dw) = (h * 1.28 * (1.0 + pull), h * 1.28 * 84.0 / 68.0 * (1.0 - pull));
+    // (between the four ways he faces, he leans to where he aims)
+    let tilt = if still != 0 { 0.0 } else { let d = s.aim - g.faces as f32 * std::f32::consts::FRAC_PI_2; let d = (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d * if g.faces % 2 == 0 { 0.22 } else { 0.12 } };
+    // (into the hill he leans forward, and steps shorter)
+    let tilt = tilt + if still == 0 && going && g.faces % 2 == 0 { (g.climb * 0.9).clamp(-0.08, 0.26) * if flip { -1.0 } else { 1.0 } } else { 0.0 };
+    let roll = tilt + if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
     if s.kit.asleep {
         // his sleeping bag
         draw_ellipse(p.x, p.y + h * 0.12, h * 0.62, h * 0.26, 0.0, Color::from_rgba(70, 84, 60, 255));
@@ -1515,7 +1679,17 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         draw_arc(p.x, p.y, 16, h * 0.55, a, h * 0.22, 26.0, Color::new(0.92, 0.95, 0.98, 0.75));
     }
     let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
-    draw_texture_ex(&picture(false), p.x - dw * 0.5, p.y - dh * 0.5 + bob, tint, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: flip, ..Default::default() });
+    let show = |q: Pose, a: f32| {
+        let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
+        let (sheet, x, y) = if q.walks { (frames(), frame, q.row * 3 + q.col) } else { (picture(false), q.col, q.row) };
+        let src = Rect::new(x as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0);
+        draw_texture_ex(&sheet, p.x - dw * 0.5, p.y - dh * 0.5, Color { a, ..tint }, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+    };
+    // (one picture melts into the next)
+    if let Some(q) = g.was.filter(|_| g.fade < 1.0) {
+        show(q, (2.0 - 2.0 * g.fade).min(1.0));
+    }
+    show(pose, (2.0 * g.fade).min(1.0));
 }
 
 /// His fires, smoke, charger, things to gather, things in the air, barricades, and the helicopter.
@@ -1586,6 +1760,21 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
             }
         }
         draw_circle(p.x + 10.0 * z, p.y - 10.5 * z, 2.2 * z, if k.charge >= 1.0 { c(110, 230, 120) } else { c(232, 170, 60) });
+    }
+    // where a barricade would go: a pale one to see through, red if something is in the way, filling in as he builds
+    if let (Some((b, k, free, done)), Some(nav)) = (world.barricade_here(), world.nav.as_ref()) {
+        let h = &nav.ruins.buildings[b];
+        let o = &h.openings[k];
+        let at = |u: f32, v: f32| {
+            let q = if o.vertical { h.to_world(o.x + v, o.y + u) } else { h.to_world(o.x + u, o.y + v) };
+            cam.to_screen(q.0, q.1)
+        };
+        let w = o.width * 0.5;
+        let col = |r: f32, g: f32, b: f32| if free { Color::new(r, g, b, 0.6 + 0.12 * (t * 4.0).sin() + 0.28 * done) } else { Color::new(0.9, 0.3, 0.22, 0.5) };
+        for (u0, v0, u1, v1, c) in [(-w - 3.0, -3.0, w + 3.0, 3.5, col(0.75, 0.90, 0.80)), (-w - 3.0, 3.5, w + 3.0, -3.0, col(0.82, 0.95, 0.85)), (-w - 2.0, 0.0, w + 2.0, 0.0, col(0.70, 0.86, 0.76))] {
+            let (a, b) = (at(u0, v0), at(u1, v1));
+            draw_line(a.x, a.y, b.x, b.y, 4.0 * z, c);
+        }
     }
     // barricades, and doors made stronger or showing their blows
     if let Some(nav) = world.nav.as_ref() {

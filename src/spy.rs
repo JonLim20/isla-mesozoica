@@ -39,10 +39,18 @@ const WIND_UP: f32 = 0.42;
 const GRAZE: f32 = 35.0;
 /// How far he sees in front of him: by day, in the depth of night, and in a room. Half the angle of it, and how far he
 /// notices things all round.
-const SIGHT: f32 = 480.0;
+const SIGHT: f32 = 620.0;
 const SIGHT_NIGHT: f32 = 250.0;
 const SIGHT_ROOM: f32 = 170.0;
 const HALF_ANGLE: f32 = 0.62;
+/// Half the angle he sees by day.
+const HALF_ANGLE_DAY: f32 = 0.88;
+/// Uphill his speed is divided by 1 + this x the grade (animals: `UPHILL_SLOW`).
+const CLIMBS: f32 = 0.7;
+/// How close his middle comes to a wall.
+const GIRTH: f32 = 5.0;
+/// How long an animal he has seen stays in sight after it has left it*.
+pub const RECALLS: f32 = 5.0;
 pub const NEAR: f32 = 34.0;
 /// How far off he senses something moving outside his sight.
 const SENSED: f32 = 170.0;
@@ -200,6 +208,7 @@ pub struct Orders {
     pub bandage: bool,
     /// E tapped, and E held: held, he reinforces the door he faces, or goes through the room.
     pub interact: bool,
+    pub search: bool,
     pub hold: bool,
     /// Taking apart, or putting out.
     pub take_apart: bool,
@@ -305,6 +314,9 @@ pub struct Spy {
     pub ammo: Vec<Ammo>,
     #[serde(skip)]
     pub tracers: Vec<Tracer>,
+    /// Animals he has seen lately, and when he last did.
+    #[serde(skip)]
+    pub spotted: Vec<(u32, f32)>,
     /// Things moving outside his sight: which way, and how strongly he senses it (0-1).
     pub sensed: Vec<(f32, f32)>,
     /// Short lines for the player, with their age.
@@ -348,6 +360,10 @@ impl Boat {
 
 impl Spy {
     /// Looking through the binoculars.
+    /// Whether he saw this animal in the last few seconds: he can still place it.
+    pub fn recalls(&self, id: u32, now: f32) -> bool {
+        self.spotted.iter().any(|q| q.0 == id && now - q.1 < RECALLS)
+    }
     pub fn glassing(&self) -> bool {
         self.kit.glasses && self.tool == Tool::Binoculars
     }
@@ -495,7 +511,7 @@ impl World {
                 at = (t.1.x, t.1.y);
                 s.kit.up = Some(kit::Climb { tree: t.0, t: 1.0, down: false });
             }
-            "door" => {
+            "door" | "barricade" => {
                 // before a barricade, reinforced and battered
                 let nav = self.nav.clone().unwrap();
                 let find = nav.ruins.buildings.iter().enumerate().find_map(|(b, h)| h.openings.iter().position(|o| o.breach && o.b.is_none() && o.width <= 32.0).map(|k| (b, k, h.to_world(o_at(h, k).0, o_at(h, k).1), h.to_world(h.rooms[h.openings[k].a].mid().0, h.rooms[h.openings[k].a].mid().1))));
@@ -505,8 +521,10 @@ impl World {
                     at = (g.0 + (m.0 - g.0) / l * 26.0, g.1 + (m.1 - g.1) / l * 26.0);
                     s.aim = (g.1 - at.1).atan2(g.0 - at.0);
                     s.kit.twigs = 6;
-                    s.kit.doors.push(doors::Door { b, k, hits: 3, strong: true, barricade: true });
-                    self.set_door(b, k, false, false);
+                    if what == "door" {
+                        s.kit.doors.push(doors::Door { b, k, hits: 3, strong: true, barricade: true });
+                        self.set_door(b, k, false, false);
+                    }
                 }
             }
             _ => {}
@@ -638,6 +656,7 @@ impl World {
             search_t: 0.0,
             ammo,
             tracers: Vec::new(),
+            spotted: Vec::new(),
             sensed: Vec::new(),
             notes: Vec::new(),
             cues: Vec::new(),
@@ -721,7 +740,9 @@ impl World {
 
     /// Half the angle he sees ahead of him.
     pub fn spy_angle(&self) -> f32 {
-        HALF_ANGLE
+        let day = 1.0 - sleep::night_depth(self.time_of_day());
+        let free = self.spy.as_ref().map_or(true, |s| !s.aiming && !s.glassing());
+        (HALF_ANGLE + if free { (HALF_ANGLE_DAY - HALF_ANGLE) * day } else { 0.0 })
             * self.spy.as_ref().map_or(1.0, |s| {
                 if s.aiming {
                     0.7 - 0.35 * (s.aimed / STEADY).min(1.0)
@@ -934,7 +955,7 @@ impl World {
 
     /// Legs: stance, sprint, dodge and getting about.
     fn spy_body(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
-        if let Some((lx, ly)) = o.look.filter(|l| dist(l.0, l.1, c.x, c.y) > 4.0) {
+        if let Some((lx, ly)) = o.look.filter(|l| dist(l.0, l.1, c.x, c.y) > 10.0) {
             s.aim = (ly - c.y).atan2(lx - c.x);
         }
         let l = o.go.0.hypot(o.go.1);
@@ -989,7 +1010,7 @@ impl World {
         }
         let (h0, ahead) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + go.0 * 30.0, c.y + go.1 * 30.0));
         let grade = (ahead - h0) / 30.0;
-        let slope = if grade > 0.0 { 1.0 / (1.0 + UPHILL_SLOW * grade) } else { 1.0 };
+        let slope = if grade > 0.0 { 1.0 / (1.0 + CLIMBS * grade) } else { 1.0 };
         let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * self.paving(c);
         if c.fracture_t > 0.0 {
             v *= 0.5; // held down
@@ -1034,15 +1055,7 @@ impl World {
                     (nx, ny) = (nx + (nx - b.x) / d * push, ny + (ny - b.y) / d * push);
                 }
             }
-            if self.nav.is_some() {
-                let mut to = self.walls_stop(c, nx, ny);
-                // (along a wall it won't let him into)
-                if to == (c.x, c.y) {
-                    let along = [self.walls_stop(c, nx, c.y), self.walls_stop(c, c.x, ny)];
-                    to = *along.iter().max_by(|a, b| dist(a.0, a.1, c.x, c.y).total_cmp(&dist(b.0, b.1, c.x, c.y))).unwrap();
-                }
-                (nx, ny) = to;
-            }
+            (nx, ny) = self.slide_along(c.x, c.y, nx, ny, GIRTH);
             // (and along the shore: he can wade a step or two)
             let ok = |x: f32, y: f32| self.footing(x, y) && !(self.nav.is_some() && self.wall_between(c.x, c.y, x, y));
             if s.kit.up.is_some() || s.kit.asleep {
@@ -1256,7 +1269,7 @@ impl World {
             } else {
                 s.note("Nothing useful here.");
             }
-        } else if (o.interact || o.hold) && s.scan_t <= 0.0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && s.kit.job.is_none() {
+        } else if (o.interact || o.search) && s.scan_t <= 0.0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && s.kit.job.is_none() {
             if let Some(k) = s.ammo_at_hand(self).filter(|_| o.interact) {
                 o.interact = false;
                 let g = s.ammo[k].gun;
@@ -1265,14 +1278,20 @@ impl World {
                 }
                 return;
             }
-            // (holding E: a shut door he faces and could make stronger comes first)
-            let Some(at) = here.filter(|_| o.hold && !self.door_wants_twigs(s, c.x, c.y)) else { return };
-            o.hold = false;
+            if !o.search {
+                return;
+            }
+            let Some(at) = here else {
+                s.note("No room to search here.");
+                return;
+            };
             if s.searched.contains(&at) {
                 s.note("Already searched this room.");
             } else if !s.moving {
                 s.search_t = SEARCH_SECS;
                 s.cue("craft_item", 0.4);
+            } else {
+                s.note("Stand still to search.");
             }
         }
     }
@@ -1759,10 +1778,10 @@ impl World {
         }
         let first = self.door_prompt(s).or_else(|| self.kit_prompt(s));
         let here = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y));
-        let search = here.map_or(false, |h| s.search_t <= 0.0 && !s.searched.contains(&h)) && !self.door_wants_twigs(s, s.x, s.y) && s.kit.job.is_none();
+        let search = here.map_or(false, |h| s.search_t <= 0.0 && !s.searched.contains(&h)) && s.kit.job.is_none();
         match (first, search) {
-            (Some(p), true) => Some(format!("{p}    Hold [E] Search the room")),
-            (None, true) => Some("Hold [E] Search the room".into()),
+            (Some(p), true) => Some(format!("{p}    [H] Search the room")),
+            (None, true) => Some("[H] Search the room".into()),
             (p, false) => p,
         }
     }
@@ -1777,7 +1796,7 @@ impl World {
         let gone = 0.1 - s.look_t;
         s.look_t = 0.1;
         let s = self.spy.as_ref().unwrap();
-        let (mut sensed, mut aware, mut met) = (Vec::new(), false, Vec::new());
+        let (mut sensed, mut aware, mut met, mut seen) = (Vec::new(), false, Vec::new(), Vec::new());
         let mut near = Vec::new();
         let reach = SIGHT.max(self.spy_sight());
         self.creature_grid.query(s.x, s.y, reach, &mut near);
@@ -1789,7 +1808,8 @@ impl World {
             }
             let d = dist(s.x, s.y, q.x, q.y);
             let after = q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id));
-            if d < reach + 40.0 && (after || d < SENSED * 1.3 + q.radius()) && !s.kit.asleep && self.spy_sees(q.x, q.y, q.radius()) {
+            if d < reach + 40.0 && !s.kit.asleep && self.spy_sees(q.x, q.y, q.radius() * q.draw_scale()) {
+                seen.push(q.id);
                 aware |= after;
                 continue;
             }
@@ -1799,7 +1819,7 @@ impl World {
             // a stalker gives itself away only from close to, and barely; one lying still not at all
             let creeping = matches!(q.state, State::Sneaking | State::Stalking);
             let far = (SENSED + q.radius() * 2.0) * keen * if creeping { 0.34 } else { 1.0 };
-            if q.speed_now < 3.0 || d > far || self.wall_between(s.x, s.y, q.x, q.y) {
+            if q.speed_now < 3.0 || d > far || s.recalls(q.id, self.time) || self.wall_between(s.x, s.y, q.x, q.y) {
                 continue;
             }
             let k = (1.0 - d / far) * (0.5 + q.radius() / 30.0).min(1.2) * if creeping { 0.35 } else { 1.0 };
@@ -1807,6 +1827,9 @@ impl World {
         }
         let s = self.spy.as_mut().unwrap();
         (s.sensed, s.aware) = (sensed, aware);
+        let now = self.time;
+        s.spotted.retain(|q| now - q.1 < RECALLS && !seen.contains(&q.0));
+        s.spotted.extend(seen.into_iter().map(|id| (id, now)));
         for g in met {
             if s.used_to.len() < 400 {
                 *s.used_to.entry(g).or_insert(0.0) += gone / 3.0;

@@ -2628,8 +2628,12 @@ home" means: that is left open on purpose.
   it* (P, Save and leave, or closing the window; in the browser also once a minute, as a tab gives no warning), and the save is gone once it is taken up again or he dies.
 - **Moving** (WASD*): walk 45, with speed / how far seen / how far heard at sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%. A sprint lasts 10 s; getting up
   takes 1 s. Hungry hunters may come to see about footsteps within about 190 at a walk.
-- **Sight**: a cone 71 degrees wide, 480 long by day, 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills. Animals outside it aren't drawn,
+- **Sight**: a cone 100 degrees wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only a
+  little darker by day (`UNSEEN_DAY`). An animal he has seen stays in the picture, lit, for 5 s after it leaves his sight* (`RECALLS`). Other animals outside it aren't drawn,
   but are heard, from where he stands. Something moving within about 170 out of sight shows as ripples on that side; a stalker much fainter and from a third of the distance*.
+- **Slopes**: uphill his speed is divided by 1 + 0.7 x the grade (`CLIMBS`; animals 1 + 3 x). The ground is shaded by its slope and carries contour lines, 24 of height apart, where it is steep*; climbing,
+  he leans forward with shorter steps.
+- **His pictures**: `tools/walk_frames.py` builds 16 frames of walking, running and crouch-walking, each for three facings, out of Jon's own stills (`assets/sprites/spy_walk.png`). They run with the ground he covers.
 - **Blows** at him take 0.42 s to land, shown by a red arc. Space rolls him clear (0.38 s, at most every 1.4 s, 1.5 s of sprint). Clear of its reach he is
   unhurt; caught in the roll, a bite that would have killed costs 35 and bleeds*, a lesser one nothing. Every wound bleeds 0.5 a second for up to 60 s until bandaged (3 s; gives
   back 25). He starts with 3 bandages* and carries 5.
@@ -2644,10 +2648,10 @@ home" means: that is left open on purpose.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
-- **Rounds** are found by searching a room (hold E, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
+- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 20 a bandage) and lying about in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
-  mouse button (or V) swings the machete*. E tap uses, E hold searches or makes a door stronger, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
+  mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
   the shard shows*. He lands about 4500 to 12000 from it. The shard chirps every 9 s
   once he carries it, heard by hunters within 150.
@@ -2670,7 +2674,7 @@ home" means: that is left open on purpose.
 - **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone.
 - **Trees**: E climbs a big one by the grappling hook* in 4 s; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
-- **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*) and makes a door or barricade
+- **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*; a pale one shows where it would go*, red if something is in the way) and makes a door or barricade
   stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
   Openings wider than 32 can't be blocked. Cunning hunters may lie in wait outside instead.
 - **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
