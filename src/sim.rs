@@ -3037,14 +3037,11 @@ impl World {
         true
     }
 
-    /// Whether foliage (tree canopies, thick undergrowth) or a boulder stands between two points. Close
-    /// up nothing hides: animals within 70 smell and hear each other. Big animals (radius 18+) stand
+    /// Whether foliage (tree canopies, thick undergrowth) or a boulder stands between two points (for walls and
+    /// windows see `view_share` in indoors.rs). Close up nothing hides: animals within 70 smell and hear each other. Big animals (radius 18+) stand
     /// above the undergrowth, though trees and boulders still hide them.
     pub fn view_blocked(&self, ax: f32, ay: f32, bx: f32, by: f32, target_r: f32) -> bool {
         let d = dist(ax, ay, bx, by);
-        if self.wall_between(ax, ay, bx, by) {
-            return true;
-        }
         if d < 70.0 {
             return false;
         }
@@ -3081,16 +3078,20 @@ impl World {
     }
 
     /// Whether hunter `c` can see `o` right now: in range (half range into cover), not behind a hill,
-    /// foliage or a boulder; anything within 60 of it is smelled and heard anyway.
+    /// foliage, a boulder or a wall; anything within 60 of it is smelled and heard anyway, unless a wall is between
+    /// them. Through a window it sees less far.
     pub fn can_see(&self, c: &Creature, o: &Creature, vision: f32) -> bool {
         let d = dist(c.x, c.y, o.x, o.y);
-        if d < 60.0 + o.radius() {
-            return true;
-        }
+        let close = d < 60.0 + o.radius();
         // (beyond anything the best lookout gives)
-        if d > vision * 1.25 {
+        if !close && d > vision * 1.25 {
             return false;
         }
+        let share = self.view_of(c, o);
+        if share <= 0.0 || (close && share >= 1.0) {
+            return share > 0.0;
+        }
+        let vision = vision * share;
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };
@@ -3144,7 +3145,12 @@ impl World {
             State::Sentry => r *= 1.25 * self.vantage(prey.x, prey.y, pred.x, pred.y),
             _ => r *= self.vantage(prey.x, prey.y, pred.x, pred.y),
         }
-        if d < r && (!self.line_of_sight(prey.x, prey.y, pred.x, pred.y) || self.view_blocked(prey.x, prey.y, pred.x, pred.y, pred.radius())) {
+        let share = if d < r { self.view_of(prey, pred) } else { 1.0 };
+        if d < r && share > 0.0 {
+            // (through a window it sees less far)
+            r *= share;
+        }
+        if d < r && (share <= 0.0 || !self.line_of_sight(prey.x, prey.y, pred.x, pred.y) || self.view_blocked(prey.x, prey.y, pred.x, pred.y, pred.radius())) {
             // out of sight: only scent remains
             r *= 0.3 + 0.4 * downwind.max(0.0);
         }
@@ -4879,6 +4885,13 @@ impl World {
                     }
                 }
             }
+            // One that would stand and fight has nothing to face while a wall hides the hunter: it hears or smells it
+            // in there, and goes about its business
+            if let Some(p) = danger.and_then(|d| d.3).and_then(|id| self.get(id)).copied() {
+                if self.view_of(&c, &p) <= 0.0 && self.fight_or_flight(&c, Some(p.id), group) != Nerve::Flee {
+                    danger = None;
+                }
+            }
             // out of its hunter's reach indoors it needn't run (indoors.rs)
             if !frozen && !decided && (danger.is_some() || wary.is_some()) && self.hold_out(&mut c, true, dt, &mut frac) {
                 c.sleep_t = 0.0;
@@ -5178,7 +5191,7 @@ impl World {
             let feared = near
                 .iter()
                 .map(|&j| &self.creatures[j as usize])
-                .filter(|o| o.alive && c.is_phobic(o.sp) && dist(c.x, c.y, o.x, o.y) < vision * 0.6)
+                .filter(|o| o.alive && c.is_phobic(o.sp) && dist(c.x, c.y, o.x, o.y) < vision * 0.6 && self.view_of(&c, o) > 0.0)
                 .min_by(|a, b| dist(c.x, c.y, a.x, a.y).partial_cmp(&dist(c.x, c.y, b.x, b.y)).unwrap())
                 .map(|o| (o.x, o.y));
             if let Some((fx, fy)) = feared {
@@ -6651,7 +6664,7 @@ impl World {
         self.creature_grid.query(c.x, c.y, 160.0, &mut near);
         near.iter()
             .map(|&j| &self.creatures[j as usize])
-            .find(|o| o.alive && o.state == State::Vendetta && o.irate_at == Some(c.id) && dist(o.x, o.y, c.x, c.y) < c.radius() + o.radius() + 90.0)
+            .find(|o| o.alive && o.state == State::Vendetta && o.irate_at == Some(c.id) && dist(o.x, o.y, c.x, c.y) < c.radius() + o.radius() + 90.0 && !self.wall_between(c.x, c.y, o.x, o.y))
             .copied()
     }
 
@@ -6850,7 +6863,7 @@ impl World {
                 }
             }
             if c.flee_t <= 0.0 {
-                let attacker = self.creatures.iter().find(|o| o.alive && o.sp == TREX && o.state == State::Duelling && o.irate_at == Some(c.id) && dist(o.x, o.y, c.x, c.y) < 500.0).copied();
+                let attacker = self.creatures.iter().find(|o| o.alive && o.sp == TREX && o.state == State::Duelling && o.irate_at == Some(c.id) && dist(o.x, o.y, c.x, c.y) < 500.0 && self.view_of(c, o) > 0.0).copied();
                 if let Some(o) = attacker {
                     return self.rex_face_rival(c, o, frac, true);
                 }
@@ -6908,7 +6921,8 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, o.x, o.y);
-            if d < space && intruder.map_or(true, |b| d < b.1) {
+            // only with no wall between them: one in the next room, or on the other side of a window, is not in its space
+            if d < space && intruder.map_or(true, |b| d < b.1) && !self.wall_between(c.x, c.y, o.x, o.y) {
                 intruder = Some((j as usize, d));
             }
         }
