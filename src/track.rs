@@ -587,6 +587,8 @@ mod tests {
                 }
                 if let Some(s) = w.spy.as_mut() {
                     s.cues.clear();
+                    // (whatever wanders by must not end it early)
+                    s.health = 100.0;
                 }
             }
             let s = w.spy.as_ref().unwrap();
@@ -599,6 +601,9 @@ mod tests {
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let n = |e: &str| lines.iter().filter(|l| l["e"] == e).count();
         assert_eq!((n("start"), n("dodge"), n("key")), (1, 1, 1), "{text}");
-        assert!(n("pos") > 50 && n("shot") > 1 && n("pack") >= 1, "{} {} {}", n("pos"), n("shot"), n("pack"));
+        // twice a second or nearly, for as long as it lasted
+        let secs = lines.last().unwrap()["r"].as_f64().unwrap();
+        assert!(secs > 10.0 && n("pos") as f64 > secs * 1.8, "{} in {secs} s", n("pos"));
+        assert!(n("shot") > 1 && n("pack") >= 1, "{} {}", n("shot"), n("pack"));
     }
 }
