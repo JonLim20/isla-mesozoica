@@ -387,6 +387,8 @@ struct Game {
     cam: Cam,
     view: View,
     paused: bool,
+    /// Sounds of the controls to play this frame, by name (`Audio::cue`).
+    cues: Vec<&'static str>,
     speed: usize,
     acc: f32,
     ff_left: usize,
@@ -416,6 +418,7 @@ impl Game {
             speed: 0,
             acc: 0.0,
             ff_left: 0,
+            cues: Vec::new(),
             ff_total: 0,
             ff_to: render::SkipTo::Daytime,
             t: 0.0,
@@ -537,7 +540,10 @@ impl Game {
         let meta = SaveMeta { version: SAVE_VERSION, cam: (self.cam.x, self.cam.y, self.cam.target_zoom), selected: self.view.selected, speed: self.speed };
         let result = island_bytes(&meta, &self.world).and_then(|out| write_save_bytes(&out).map(|_| out.len()));
         let msg = match result {
-            Ok(n) => format!("Island saved (day {}, {} animals, {:.1} MB). F9 loads it.", self.world.day(), self.world.creatures.len(), n as f32 / 1_048_576.0),
+            Ok(n) => {
+                self.cues.push("ui_save");
+                format!("Island saved (day {}, {} animals, {:.1} MB). F9 loads it.", self.world.day(), self.world.creatures.len(), n as f32 / 1_048_576.0)
+            }
             Err(e) => format!("Could not save the island: {}", e),
         };
         self.edit(Edit::Log(msg, (200, 230, 255)));
@@ -830,6 +836,11 @@ impl Game {
     fn skip_ahead(&mut self, to: render::SkipTo) {
         if self.ff_left == 0 {
             self.ff_to = to;
+            match to {
+                render::SkipTo::Daytime => self.cues.push("skip_to_day"),
+                render::SkipTo::Nighttime => self.cues.push("skip_to_night"),
+                render::SkipTo::Hours(_) => {}
+            }
             self.ff_total = (to.seconds(self.world.time) / DT).round() as usize;
             self.ff_left = self.ff_total;
             #[cfg(not(target_arch = "wasm32"))]
@@ -1614,7 +1625,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
     splash(SPLASH_SOUNDS);
     let mut sound = if mode == Mode::Play { Some(audio::Audio::load().await) } else { None };
     if let Some(au) = &sound {
-        game.world.push_log(format!("Sound ready: {} dinosaur voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
+        game.world.push_log(format!("Sound ready: {} voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
     }
     let mut drag = DragState { down_at: None, last: Vec2::ZERO, dragging: false, pinch: None };
     let mut frame: u32 = 0;
@@ -2061,7 +2072,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
 
         let click = inp.click;
+        let before = (game.paused, game.view.selected);
         game.update(&inp, dt);
+        if game.paused != before.0 {
+            game.cues.push(if game.paused { "ui_pause" } else { "ui_resume" });
+        }
+        if game.view.selected.is_some() && game.view.selected != before.1 {
+            game.cues.push("ui_select");
+        }
         // F7 switches recolonisation from the sea on or off (off: true extinction runs)
         if is_key_pressed(KeyCode::F7) {
             let on = !game.world.immigration;
@@ -2079,6 +2097,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 au.muted = !au.muted;
                 let msg = if au.muted { "Sound off (X to turn it back on)" } else { "Sound on" };
                 game.world.push_log(msg.to_string(), (200, 220, 255));
+            }
+            for name in game.cues.drain(..) {
+                au.cue(name, 0.4);
             }
             let live = !game.paused && game.ff_left == 0;
             let cam = &game.cam;
@@ -2200,23 +2221,22 @@ async fn run(mode: Mode, out: String, prev: isize) {
             let killers = cs.iter().filter(|c| c.total_kills() > 0).count();
             let injured = cs.iter().filter(|c| c.is_injured()).count();
             let phobic = cs.iter().filter(|c| c.phobia != 0).count();
-            let (read, voiced, footfalls, ambient, bassy, eats) = audio::sound_check();
+            let (built, good, missing, idle, bassy) = audio::sound_check();
             steps.push(TestStep {
                 step: "experience",
-                passed: remembering > 0 && (killers > 0 || s.kills == 0) && read == 16 && voiced == 53 && footfalls == 16 && ambient == 7 && bassy && eats == 3,
+                passed: remembering > 0 && (killers > 0 || s.kills == 0) && good == built && missing.is_empty() && idle.is_empty() && bassy,
                 detail: format!(
-                    "{} creatures remember places they've fed, drunk, fished or hunted; {} hunters carry kill records; {} are injured, {} have a phobia; {} blood drops on the ground; {}/16 dinosaur recordings read, {}/53 pitched voices made, {}/16 footfall and stomp sounds made (4 body sizes x walk/run x dry/wet), {}/7 ambience loops made, giants' stomps much bassier than small footfalls: {}; {}/3 eating sounds (meat, plants, fish)",
+                    "{} creatures remember places they've fed, drunk, fished or hunted; {} hunters carry kill records; {} are injured, {} have a phobia; {} blood drops on the ground; {} of {} sounds decode, missing: {:?}, built in but never played: {:?}, giants' stomps bassier than small footfalls: {}",
                     remembering,
                     killers,
                     injured,
                     phobic,
                     game.world.blood.len(),
-                    read,
-                    voiced,
-                    footfalls,
-                    ambient,
-                    bassy,
-                    eats
+                    good,
+                    built,
+                    missing,
+                    idle,
+                    bassy
                 ),
             });
             // saving: the whole island goes through the save format and comes back the same

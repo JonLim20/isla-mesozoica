@@ -2,7 +2,7 @@
 
 For carrying on development in a new Claude project or from another account. Everything a new Claude session needs is
 in this repo: this file, `CLAUDE.md` (rules and commands, loaded automatically by Claude Code), `MECHANICS.md` (how
-everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mostly not built).
+everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from before the recordings).
 
 ## Where things are
 
@@ -40,9 +40,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
 
 ## Open items
 1. **Licences (most urgent: the repo and the game are public).** Jon to decide:
-   - The Riria / Ririsaurus voices say **"do not redistribute"**. The WAV files are in this repo and are built into
-     `isla.wasm`. Check `Ririsaurus_Asset_USAGE.txt`, or replace them (they are placeholders anyway). Files deleted
-     from the repo stay in its git history until that is cleaned too.
+   - The Riria / Ririsaurus voices ("do not redistribute") were replaced by Jon's own sounds on 24 Dec 2026 and are no longer in
+     the game, but stay in the repo's git history until that is cleaned.
    - The "Jurassic World Pixel Art Megapack" map sprites: no licence check is recorded.
    - README's first line still says the build "must not be shared or published".
 2. **Balance.** PRs #24 to #27 have not been run together for long (only two 40-day runs). To watch, from the last 1,000-day
@@ -61,9 +60,9 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design, mos
    (23 Dec 2026; "Raptor packs bite harder together"): no harm seen, Deinonychus lost on 4 of 24 (was 7, within chance). Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
-3. **Sound plan follow-ups.** T. rex closed-mouth booms or a dramatic roar is unanswered. The plan's four code fixes
-   are not done: hunters growl at random even while stalking, kills play the prey's voice, all 19 species share one alarm, and
-   plant-eaters' strikes are silent. Small game makes no sound.
+3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 347 clips wait in `assets/sounds/unused` for
+   distress cries, the pier and harbour, life stories, small game, music and the spy mode. 20 clips on the list are not made yet
+   (smoke bombs, stunned animals, arrow landings, shard recordings).
 4. **Phone performance check** before release, with 650-950 animals.
 5. **Suggested next, for Jon to decide:** play and other calm-time behaviour, and young learning from their mothers.
 6. **Tidying:** the branches of merged PRs, and `population-history` and `smoother-tails` (both already in main), can be
@@ -83,7 +82,7 @@ PR #14 (old soak notes) was closed on 22 Dec 2026: its results predate all three
    > PR and merge it without asking; merging to main publishes to GitHub Pages. If the game changed, also update the
    > shared Isla Mesozoica artifact. Species must survive on their own merits: no minimum/maximum populations or rescue
    > rules. When I ask to discuss or plan, don't implement until I say so. Never use Claude-drawn dinosaur art; use my
-   > sprite sheets. The Ririsaurus sounds are placeholders.
+   > sprite sheets. The sounds are my own too.
 4. **First message:** ask Claude to read the docs, confirm it can build and run a short soak, and list the open items.
    Don't have two threads change the simulation at the same time: PRs #26 and #27 clashed that way.
 
