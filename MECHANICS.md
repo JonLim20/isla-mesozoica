@@ -2590,21 +2590,27 @@ affects the animals.
 ### Judging distance by ear (24 Dec 2026; values estimated)
 Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
 It is only what the player hears: the animals' own hearing is untouched.
-- **The ears** hang above the middle of the view, 220 / zoom up (160 at least, 800 at most): zooming out moves everything further off. A player on
-  foot can later have them at their own place: only the `Listener` changes.
+- **The ears** hang above the middle of the view, 220 / zoom up (160 at least, 800 at most): zooming out moves everything further off. In The Spy's
+  Tale they are the spy's. They always face the top of the screen, wherever he looks.
 - **Loudness** falls 9 dB with every doubling of the distance, from 1 at 300 (1.15 at most, close by), and fades out over the last quarter of a sound's reach. Distances are
   on the island, not the screen, so a phone and a large screen sound alike.
-- **Side**: up to 95% to the left or right ear (the other is never silent). Up and down the screen sound alike.
+- **Left and right**: up to 95% to one ear (about 25 dB between them, 11 at the corners), and up to 0.6 ms later in the other. Only the way across the
+  ground counts, so near animals are as clearly to one side as far ones (closer than 40 to the spy it blurs).
+- **Up and down the screen** by tone: from the top thin and bright (high pitches 14 dB up against low ones), from the bottom dark and heavy (16 dB down),
+  from the sides as recorded. High and low part at each recording's own middle pitch (half its power above, half below), so a growl and a chirp
+  change alike; loudness is evened out, so tone doesn't pass for distance.
 - **Muffling**: high pitches go first, 18 kHz up to 300, 6.8 kHz at 600, 2.6 kHz at 1200, 500 Hz at the least.
-- **Echo** (0.9 s) fades half as fast as the sound, so near sounds are dry and far ones mostly echo.
+- **Echo** (0.9 s) fades half as fast as the sound, so near sounds are dry and far ones mostly echo. It comes from the sound's own side (in the browser it used to come from both alike,
+  which hid the side of far sounds).
 - **Walls**, in views closer than zoom 0.6: a wall in between leaves 55% of the loudness and little above 1.1 kHz.
 - **Reach**: voices 1600 + 2400 x loudness (about 2560-4000), giants 5000; footfalls 900 / 1200 / 2000 / 3200 by body class; eating 900; blows 1500 or 2600.
   Animals out of view are now heard. The nearest of a kind is heard first, a near voice (twice as loud) no longer waits for a far one of its species, and
   voices below 0.1 start at most every 0.6 s.
 - The first version (6 dB a doubling, 4.5 kHz at 1200) didn't have enough contrast between near and far for Jon; these are the stronger values.
-- Volume and side follow the view while a sound plays (in the browser muffling does too; on the desktop it stays as it was at the start).
+- Volume and side follow the view while a sound plays (in the browser tone does too; on the desktop it stays as it was at the start).
 - Surf and running water come from the side of the view they are on. Controls, news and the other ambience have no place.
-- `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels.
+- `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
+  `--spatial-demo out.wav round` a T. rex and a Deinonychus from eight ways round the spy, clockwise from the top.
 
 ### Pier and harbour (24 Dec 2026; values estimated)
 The port town of every new island has a pier and a harbour (`Maker::harbour` in `src/ruins.rs`). Islands saved before this load without them.

@@ -156,7 +156,7 @@ const RAISING = 'Raising Isla Mesozoica from the sea';
 miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function (o) {
   o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING); };
 }});
-// every sound of the game (src/spatial.rs): each playing sound has its own volume for either ear, its high pitches
+// every sound of the game (src/spatial.rs): each playing sound has its own volume and lag for either ear, a tone for up or down the screen, its high pitches
 // taken off with distance, and a share of a common echo; all of them can change while it plays
 const Ears = (() => {
   const RAMP = 0.03;   // seconds: volumes glide, so they don't click
@@ -195,35 +195,57 @@ const Ears = (() => {
     return id;
   }
   const ready = id => { const b = clips.get(id); return b ? b.duration : b === false ? -1 : 0; };
-  function play(clip, left, right, cutoff, wet, looped) {
+  // the pitch with half a recording's power below it (as `middle` in src/spatial.rs)
+  const middles = new Map();
+  function middle(clip) {
+    if (!middles.has(clip)) {
+      const b = clips.get(clip), s = b.getChannelData(0).subarray(0, Math.floor(b.sampleRate * 1.5));
+      let all = 0, lo = 150, hi = 5000;
+      for (let i = 0; i < s.length; i++) all += s[i] * s[i];
+      for (let n = 0; n < 6; n++) {
+        const f = Math.sqrt(lo * hi), k = 1 - Math.exp(-2 * Math.PI * f / b.sampleRate);
+        let low = 0, below = 0;
+        for (let i = 0; i < s.length; i++) { low += (s[i] - low) * k; below += low * low; }
+        if (below < all * 0.5) lo = f; else hi = f;
+      }
+      middles.set(clip, Math.sqrt(lo * hi));
+    }
+    return middles.get(clip);
+  }
+  function play(clip, left, right, cutoff, wet, lag, pivot, shelf, looped) {
     const buffer = clips.get(clip);
     if (!buffer) return 0;
-    const id = next++;
-    const source = ctx.createBufferSource(), dull = ctx.createBiquadFilter(), both = ctx.createChannelMerger(2);
-    const l = ctx.createGain(), r = ctx.createGain();
+    const id = next++, mid = middle(clip);
+    const source = ctx.createBufferSource(), dull = ctx.createBiquadFilter(), tone = ctx.createBiquadFilter(), both = ctx.createChannelMerger(2);
+    const l = ctx.createGain(), r = ctx.createGain(), lateL = ctx.createDelay(0.01), lateR = ctx.createDelay(0.01);
     source.buffer = buffer; source.loop = looped;
     dull.type = 'lowpass'; dull.Q.value = -3.01; dull.frequency.value = cutoff;
     l.gain.value = left; r.gain.value = right;
-    source.connect(dull);
-    dull.connect(l); dull.connect(r);
-    l.connect(both, 0, 0); r.connect(both, 0, 1);
+    tone.type = 'highshelf'; tone.frequency.value = Math.min(pivot, mid); tone.gain.value = shelf;
+    lateL.delayTime.value = Math.max(0, lag); lateR.delayTime.value = Math.max(0, -lag);
+    source.connect(dull); dull.connect(tone);
+    tone.connect(l); tone.connect(r);
+    l.connect(lateL); r.connect(lateR);
+    lateL.connect(both, 0, 0); lateR.connect(both, 0, 1);
     both.connect(ctx.destination);
-    const nodes = [source, dull, both, l, r];
+    const nodes = [source, dull, tone, both, l, r, lateL, lateR];
     let send = null;
     if (wet > 0) {   // (what has no echo when it starts never gets one: controls and ambience)
       send = ctx.createGain(); send.gain.value = wet;
-      dull.connect(send); send.connect(echo);
+      both.connect(send); send.connect(echo);   // (after the ears, so the echo comes from the same side)
       nodes.push(send);
     }
     source.onended = () => { nodes.forEach(n => n.disconnect()); playing.delete(id); };
     source.start();
-    playing.set(id, { dull, l, r, send });
+    playing.set(id, { mid, dull, tone, l, r, lateL, lateR, send });
     return id;
   }
-  function set(id, left, right, cutoff, wet) {
+  function set(id, left, right, cutoff, wet, lag, pivot, shelf) {
     const p = playing.get(id);
     if (!p) return;
     glide(p.l.gain, left); glide(p.r.gain, right); glide(p.dull.frequency, cutoff);
+    glide(p.tone.frequency, Math.min(pivot, p.mid)); glide(p.tone.gain, shelf);
+    glide(p.lateL.delayTime, Math.max(0, lag)); glide(p.lateR.delayTime, Math.max(0, -lag));
     if (p.send) glide(p.send.gain, wet);
   }
   return { start, add, ready, play, set };
@@ -231,7 +253,7 @@ const Ears = (() => {
 miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (o) {
   o.env.isla_ears_add = (ptr, len) => Ears.add(wasm_memory.buffer.slice(ptr, ptr + len));
   o.env.isla_ears_ready = Ears.ready;
-  o.env.isla_ears_play = (clip, l, r, cutoff, wet, looped) => Ears.play(clip, l, r, cutoff, wet, looped !== 0);
+  o.env.isla_ears_play = (clip, l, r, cutoff, wet, lag, pivot, shelf, looped) => Ears.play(clip, l, r, cutoff, wet, lag, pivot, shelf, looped !== 0);
   o.env.isla_ears_set = Ears.set;
 }});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
