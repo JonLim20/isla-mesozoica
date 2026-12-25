@@ -306,6 +306,18 @@ pub struct Cue {
 /// A bullet's path, for drawing: from, to, age.
 pub type Tracer = (f32, f32, f32, f32, f32);
 
+/// An animal he has killed: with what, where, from how far, and when.
+#[derive(Clone, Copy)]
+pub struct Slain {
+    pub id: u32,
+    pub sp: usize,
+    pub how: &'static str,
+    pub x: f32,
+    pub y: f32,
+    pub d: f32,
+    pub t: f32,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spy {
     pub id: u32,
@@ -386,6 +398,9 @@ pub struct Spy {
     pub landed: f32,
     pub shots: u32,
     pub kills: u32,
+    /// Those he has killed, for the end screen to pick up.
+    #[serde(skip)]
+    pub slain: Vec<Slain>,
     pub end: Option<End>,
     /// What became of him.
     pub fate: String,
@@ -514,13 +529,22 @@ impl World {
         s.notes.clear();
         let mut at = (s.x, s.y);
         match what {
-            "aim" | "dodge" | "dead" | "prone" | "play" => {
+            "aim" | "dodge" | "giant" | "dead" | "prone" | "play" => {
                 // near the biggest hunter on open ground
                 if let Some(q) = self.creatures.iter().filter(|q| q.sp == TREX && q.is_adult() && !self.indoors(q.x, q.y)).next().copied() {
-                    let d = if what == "dodge" { 48.0 } else { 260.0 };
+                    let d = if what == "dodge" { 48.0 } else if what == "giant" { 170.0 } else { 260.0 };
                     if let Some(k) = (0..24).map(|k| k as f32 * 0.26).find(|a| self.terrain.is_land(q.x + a.cos() * d, q.y + a.sin() * d) && self.line_of_sight(q.x, q.y, q.x + a.cos() * d, q.y + a.sin() * d)) {
                         at = (q.x + k.cos() * d, q.y + k.sin() * d);
                         s.aim = (q.y - at.1).atan2(q.x - at.0);
+                        if what == "giant" {
+                            let j = self.index[&q.id];
+                            let q = &mut self.creatures[j];
+                            (q.target_id, q.committed_to, q.state) = (Some(s.id), Some(s.id), State::Hunting);
+                            (q.last_seen_x, q.last_seen_y, q.search_t, q.hunt_rest) = (at.0, at.1, 15.0, 0.0);
+                            (q.hunger, q.thirst, q.heading) = (30.0, 100.0, (at.1 - q.y).atan2(at.0 - q.x));
+                            s.aware = true;
+                            s.spotted.push((q.id, self.time));
+                        }
                     }
                 }
                 s.tool = Tool::Rifle;
@@ -773,6 +797,7 @@ impl World {
             landed: self.time,
             shots: 0,
             kills: 0,
+            slain: Vec::new(),
             end: None,
             fate: String::new(),
             by: "",
@@ -958,6 +983,19 @@ impl World {
         let s = self.spy.as_ref().filter(|s| s.aware && s.end.is_none())?;
         let after = |q: &&Creature| q.alive && (q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id))) && s.recalls(q.id, self.time);
         self.creatures.iter().filter(after).map(|q| dist(q.x, q.y, s.x, s.y) - q.radius()).min_by(f32::total_cmp)
+    }
+
+    /// The nearest giant after him that he knows of and could still reach with a smoke bomb: where it is. (For the screen.)
+    pub fn giant_coming(&self) -> Option<(f32, f32)> {
+        let s = self.spy.as_ref().filter(|s| s.aware && s.end.is_none() && !s.swimming && !s.kit.asleep && s.kit.up.is_none())?;
+        let near = |q: &Creature| dist(q.x, q.y, s.x, s.y);
+        self.creatures
+            .iter()
+            .filter(|q| q.alive && q.is_carn() && q.target_id == Some(s.id) && s.recalls(q.id, self.time) && near(q) < kit::THROW + 40.0)
+            .filter(|q| crate::audio::weight_class(q.def().base_radius) == 3 && q.growth() > 0.8 && !s.dazed.iter().any(|d| d.0 == q.id))
+            .filter(|q| !self.wall_between(q.x, q.y, s.x, s.y) && !self.smoke_between(q.x, q.y, s.x, s.y))
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .map(|q| (q.x, q.y))
     }
 
     /// Whether he has seen that he is hunted.
@@ -1520,6 +1558,15 @@ impl World {
         self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
     }
 
+    /// Animal `j` falls to his rifle, whatever it was (for tests and pictures).
+    pub fn fell(&mut self, s: &mut Spy, c: &Creature, j: usize) {
+        for _ in 0..100 {
+            if self.creatures[j].alive {
+                self.shoot(s, c, j, 1e6, 0.0, false, Hit::Bullet);
+            }
+        }
+    }
+
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
     pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
@@ -1541,6 +1588,7 @@ impl World {
             q.alive = false;
             q.cause = how.cause();
             s.kills += 1;
+            s.slain.push(Slain { id: q.id, sp: q.sp, how: q.cause, x: q.x, y: q.y, d: dist(q.x, q.y, c.x, c.y), t: self.time });
             self.creatures[j] = q;
             return;
         }

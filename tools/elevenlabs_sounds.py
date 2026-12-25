@@ -1,0 +1,131 @@
+"""Makes sounds for the game with ElevenLabs: the voices on the radio, and sound effects from a line of text.
+
+    python3 tools/elevenlabs_sounds.py <output folder> [part of a name ...]
+    python3 tools/prepare_sounds.py <that folder> assets/sounds [name ...]
+
+Sounds already in the folder are not made (or paid for) again: delete one to have another go at it. The folder's `clean`
+subfolder keeps the voices as they came, before they are put through the radio. Needs ffmpeg, numpy and an ElevenLabs
+key, either in ELEVENLABS_API_KEY or added to the requests by the network it runs on.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+import numpy as np
+
+API = "https://api.elevenlabs.io/v1/"
+RATE = 44100
+
+# Whoever answers the radio: take 1 of every line is the first voice, take 2 the second, and the game picks a take at random.
+VOICES = ["IGRoDkfYV2Frq7Ly0PRu", "Nk0iUG137ZABNEQYgAMl"]
+RADIO = {
+    "radio_confirm_dock": "[annoyed, tense, low voice into a radio] Copy. Boat to the dock. [nervous] You'll have three hours. [annoyed] Don't. Be. Late.",
+    "radio_confirm_hill": "[annoyed, tense, low voice into a radio] Copy. Helicopter to the high ground. Stand on the flare. [nervous] Three hours... [annoyed] no more.",
+    "radio_arrived": "[tense, nervous, hushed and urgent] We're on station. [annoyed] MOVE!",
+    "radio_leaving": "[nervous, tense, hurried] We're leaving in one minute! [annoyed] Where ARE you?",
+    "radio_missed": "[annoyed, exhales sharply] You missed us. [tense] Call again. [annoyed] Next run is twelve hours out.",
+    "radio_too_early": "[annoyed, impatient] Not yet. [tense] Bring us all five.",
+}
+
+DRY = " Single isolated sound, close and dry, no background, no music."
+PROTO = "Stocky boar-sized horned-faced dinosaur with a parrot beak, deep gravelly throat like a warthog and a bellowing koala, reptilian, never a bleat: "
+BABY = "Baby of a stocky horned-faced dinosaur with a parrot beak, small raspy creaking voice like a baby crocodile and a piglet, never a bleat: "
+ONE = " One animal, close and dry, no background, no music."
+# name: (takes, seconds, prompt)
+EFFECTS = {
+    "protoceratops_call": (3, 1.2, PROTO + "two low rolling grunts and a click of the beak, relaxed, calling to its group." + ONE),
+    "protoceratops_alarm": (2, 0.7, PROTO + "two quick hard croaking barks, a sudden warning." + ONE),
+    "protoceratops_threat": (2, 1.2, PROTO + "a harsh rattling growl ending in a loud snap of the beak." + ONE),
+    "protoceratops_distress": (2, 1.6, PROTO + "hoarse frantic squealing grunts, terrified and in pain." + ONE),
+    "protoceratops_hurt": (2, 0.5, PROTO + "one short hoarse pained grunt." + ONE),
+    "protoceratops_death": (1, 1.6, PROTO + "a last weak croaking groan that fades into a long breath out." + ONE),
+    "protoceratops_courtship": (1, 1.6, PROTO + "a soft low purring rumble with gentle beak clicks." + ONE),
+    "protoceratops_young_call": (2, 0.8, BABY + "two tiny contented croaking chirps." + ONE),
+    "protoceratops_young_lost": (2, 1.3, BABY + "pleading creaky yelps, repeated, calling for its mother." + ONE),
+    # for when it charges at the spy, beside the roars it has
+    "trex_roar": (2, 4.0, "Enormous apex predator dinosaur, a terrifying guttural roar from deep in a huge chest: starts as a wet rattling throat growl, swells into a savage, ragged, bone-shaking roar with deep sub-bass, and ends in a long menacing snarl." + ONE),
+    "arrow_land_ground": (3, 0.5, "An arrow thuds into hard earth and its shaft quivers." + DRY),
+    "arrow_land_wall": (3, 0.8, "An arrow clatters off a concrete wall and drops, sharp and attention-grabbing." + DRY),
+    "grapple_throw": (2, 1.5, "A metal grappling hook is thrown on a rope, whirring briefly, then bites into a tree branch with a woody clunk as the rope pulls tight." + DRY),
+    "nest_dismantle": (2, 2.0, "Someone pulling apart a small nest of twigs and dry leaves by hand, snapping and rustling." + DRY),
+    "rifle_ready": (1, 0.6, "A small precise metal click of a rifle, then a faint clear ringing tone: the aimed shot is ready." + DRY),
+    "rock_land": (3, 0.8, "A fist-sized rock hits hard ground with a sharp knock, then bounces and rolls to a stop." + DRY),
+    "rock_throw": (2, 0.5, "A person throws a fist-sized rock, a short cloth rustle and a quick whoosh of the arm." + DRY),
+    "smoke_burst": (2, 1.5, "A smoke bomb bursts with a sharp muffled pop and a sudden rush of gas." + DRY),
+    "smoke_cloud_loop": (1, 9.0, "A smoke canister hissing steadily, soft pressurised gas. Close and dry, no background, no music."),
+    "smoke_throw": (2, 0.8, "A person pulls a pin and throws a small metal canister, cloth whoosh." + DRY),
+    "stunned_large": (2, 2.0, "A huge dinosaur startled by smoke, a confused choking grunt and heavy snorts." + DRY),
+    "stunned_small": (2, 1.5, "A small dinosaur startled by smoke, a choked squeak and quick snorting sneezes." + DRY),
+    "spy_climb_strain": (3, 4.0, "A man straining to haul himself up a tall tree, no words: effortful grunts with each pull, heavy breathing in between, a last gasp of relief at the top." + DRY),
+}
+
+
+def ask(path, body):
+    key = os.environ.get("ELEVENLABS_API_KEY", "set-by-the-network")
+    req = urllib.request.Request(API + path + "?output_format=mp3_44100_128", json.dumps(body).encode(), {"xi-api-key": key, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"ElevenLabs refused {path}: {e.code} {e.read().decode(errors='replace')[:600]}")
+
+
+def over_the_radio(src, out, seed):
+    """A voice through a small handheld set: a narrow band, pushed hard, static under it, a click at each end."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-ac", "1", "-ar", str(RATE), "-f", "f32le", "-"], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32).astype(np.float64)
+    loud = np.flatnonzero(np.abs(x) > np.abs(x).max() * 0.02)
+    x = x[max(loud[0] - RATE // 20, 0) : loud[-1] + RATE // 10]
+    rng = np.random.default_rng(seed)
+
+    def band(v, lo, hi):
+        f = np.maximum(np.fft.rfftfreq(len(v), 1 / RATE), 1e-3)
+        return np.fft.irfft(np.fft.rfft(v) / np.sqrt((1 + (lo / f) ** 8) * (1 + (f / hi) ** 8)), len(v))
+
+    lead, tail = int(0.12 * RATE), int(0.22 * RATE)
+    v = np.concatenate([np.zeros(lead), x, np.zeros(tail)])
+    v = band(v, 380, 3200)
+    v = np.tanh(2.2 * v / np.quantile(np.abs(v), 0.99)) * 0.6
+    hiss = band(rng.standard_normal(len(v)), 500, 4500)
+    hiss /= np.abs(hiss).max()
+    # the static swells where nobody is speaking
+    n = RATE // 20
+    env = np.convolve(np.abs(v), np.ones(n) / n, "same")
+    y = v + hiss * (0.05 + 0.17 * np.exp(-env * 14))
+    for at in (0, len(y) - int(0.04 * RATE)):
+        k = band(rng.standard_normal(int(0.04 * RATE)), 800, 5000) * np.exp(-np.arange(int(0.04 * RATE)) / RATE * 120)
+        y[at : at + len(k)] += 0.7 * k / np.abs(k).max()
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-", out], input=(y * 0.8).astype(np.float32).tobytes(), check=True)
+
+
+def main():
+    folder, only = sys.argv[1], sys.argv[2:]
+    clean = os.path.join(folder, "clean")
+    os.makedirs(clean, exist_ok=True)
+    wanted = lambda name: not only or any(o in name for o in only)
+    for line, text in RADIO.items():
+        for k, voice in enumerate(VOICES, 1):
+            name = f"{line}_{k}"
+            src = os.path.join(clean, name + ".mp3")
+            if not wanted(name):
+                continue
+            if not os.path.exists(src):
+                sound = ask("text-to-speech/" + voice, {"text": text, "model_id": "eleven_v4", "voice_settings": {"stability": 0.5}})
+                open(src, "wb").write(sound)
+                print("made", name, flush=True)
+            over_the_radio(src, os.path.join(folder, name + ".wav"), k)
+    for base, (takes, secs, prompt) in EFFECTS.items():
+        for take in range(1, takes + 1):
+            name = base if takes == 1 and base != "rifle_ready" else f"{base}_{take}"
+            path = os.path.join(folder, name + ".mp3")
+            if not wanted(name) or os.path.exists(path):
+                continue
+            body = {"text": prompt, "duration_seconds": secs, "prompt_influence": 0.5, "model_id": "eleven_text_to_sound_v3", "loop": base.endswith("_loop")}
+            open(path, "wb").write(ask("sound-generation", body))
+            print("made", name, flush=True)
+
+
+main()

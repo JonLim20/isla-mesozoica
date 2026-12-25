@@ -2587,8 +2587,9 @@ affects the animals.
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 175 more wait in `assets/sounds/unused`, 24 of them
-  stand-ins made by `tools/placeholder_sounds.py` (listed in `assets/sounds/PLACEHOLDERS.txt`).
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; the ones without a use yet wait in
+  `assets/sounds/unused`. The radio voices, the Protoceratops and what used to be stand-ins (25 Dec 2026)
+  come from ElevenLabs by `tools/elevenlabs_sounds.py`, which keeps every prompt.
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
 Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
@@ -2646,7 +2647,7 @@ to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eat
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
   He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
-  after 12 s on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
+  after 45 s untouched on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
 - **Saving**: one run is kept, written down on landing, every 20 s, on leaving (P, Save and leave) and as the window or tab closes or is hidden. Carry on, on the start screen, takes it up; it is gone when he dies
   or gives up, and starting another mission asks first. In the browser the run can also be saved to a file (P) and loaded from the start screen* (a stopgap until there is an app; a file can bring back
   a run lost to death). A run doesn't survive a change to what is saved: bump `SPY_MAGIC` in `src/spy_ui.rs` when `Spy` or `Kit` changes. The game then says so and leaves the old run alone until a new one starts.
@@ -2693,6 +2694,7 @@ home" means: that is left open on purpose.
   square. It comes 6 hours (7.5 minutes) after the call, but not before he has been on the island two full days* (an hour), wakes him if he is asleep, and stays 3 hours*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
+- **The voices on the radio***: two pilots, a man and a woman, annoyed and tense; either may answer, picked at random for every line.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
 - **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 stone*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
@@ -2735,8 +2737,13 @@ home" means: that is left open on purpose.
   Urgent ones (hunter, wound, empty gun, smoke bomb, smoke in a room) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
   One nobody takes up goes after 90 s, or when he walks away from what it is about, and comes back after 150 s or more, at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
-- **Play tracker** (temporary, asked for by Jon; off until F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
-  It only watches and changes nothing. F8 during play marks a moment. `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
+- **The end screen** (Jon's*, `src/spy_end.rs`; won or lost): his path on the map, drawn as he went, red where he was hunted and blue where he swam, with the shards, wounds, sleeps, kills and the call marked (point at a mark to read it);
+  the run in numbers (30 units count as a metre; a hunt is over when the hunter has left him alone for 20 s; "passed close by" is meat-eaters within 300 that never hunted him); and a page with the life story of every
+  animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow, blade or a room full of smoke count, not deaths later from bleeding. The record is kept in his save, so a run carried on has all of it. It only watches.
+  The island goes on by itself after 45 s in which nobody touches the mouse or keys (it was 12 s).
+- **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and a smoke bomb left, a ring marks it and "Point at it, hold G: SMOKE stuns it" shows beside him. Not in water, up a tree or with tips off.
+- **Play tracker** (Jon's*; on unless switched off with F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
+  It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
 - **To come**: the words and voices of the five recordings, which are Jon's to write.
 
 Tests: `--spy-test rules|kit|smoke|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
