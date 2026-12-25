@@ -13,7 +13,7 @@ const GIVES_OFF: f32 = 400.0;
 const DRAWS: f32 = 85.0;
 const SEEPS: f32 = 1.0 / 90.0;
 /// How thick it must be to be noticed, to choke (0-1), and to hide things.
-pub const HAZE: f32 = 0.2;
+pub const HAZE: f32 = 0.3;
 pub const CHOKES: f32 = 0.5;
 const HIDES: f32 = 0.6;
 /// The share of its health anything loses a second where it only just chokes, and where the smoke is thickest.
@@ -215,7 +215,6 @@ impl World {
             s.kit.air.cough_t -= dt;
             if s.kit.air.cough_t <= 0.0 {
                 s.kit.air.cough_t = COUGHS;
-                s.hurt = 0.0;
                 s.cue("spy_tired", 0.8);
             }
             if was < CHOKES {

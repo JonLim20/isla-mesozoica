@@ -2558,7 +2558,7 @@ fn draw_smoke(world: &World, s: &Spy, cam: &Cam, t: f32) {
         if [a, b, c, d].iter().all(|p| p.x < 0.0) || [a, b, c, d].iter().all(|p| p.x > w) || [a, b, c, d].iter().all(|p| p.y < 0.0) || [a, b, c, d].iter().all(|p| p.y > hi) {
             continue;
         }
-        let haze = grey(0.42, 0.62 * q.fill);
+        let haze = grey(0.44, 0.88 * q.fill.powf(0.8));
         draw_triangle(a, b, c, haze);
         draw_triangle(a, c, d, haze);
         // (puffs that turn over slowly and keep inside the walls)
@@ -2568,7 +2568,7 @@ fn draw_smoke(world: &World, s: &Spy, cam: &Cam, t: f32) {
             let (u, v) = ((j as f32 * 0.618).fract(), (j as f32 * 0.7548).fract());
             let (u, v) = (u + 0.05 * (t * 0.5 + j as f32 * 1.7).sin(), v + 0.05 * (t * 0.4 + j as f32 * 2.3).cos());
             let p = at(r.x0 + big + (r.w() - big * 2.0) * u.clamp(0.0, 1.0), r.y0 + big + (r.h() - big * 2.0) * v.clamp(0.0, 1.0));
-            draw_circle(p.x, p.y, big * z, grey(0.52 + 0.14 * (j % 3) as f32, 0.17 * q.fill));
+            draw_circle(p.x, p.y, big * z, grey(0.52 + 0.14 * (j % 3) as f32, 0.30 * q.fill));
         }
     }
     let (wx, wy) = world.wind_now;
@@ -2578,7 +2578,7 @@ fn draw_smoke(world: &World, s: &Spy, cam: &Cam, t: f32) {
             let u = (t * 0.28 + j as f32 / 8.0).fract();
             let sway = (t * 1.3 + j as f32 * 2.0).sin() * 5.0 * u;
             let p = cam.to_screen(x + wx / l * u * 85.0 - wy / l * sway, y + wy / l * u * 85.0 + wx / l * sway);
-            draw_circle(p.x, p.y, (4.0 + 17.0 * u) * z, grey(0.66, 0.5 * fill.min(0.8) * (1.0 - u) * (u * 8.0).min(1.0)));
+            draw_circle(p.x, p.y, (4.0 + 17.0 * u) * z, grey(0.66, 0.9 * fill.min(0.7) * (1.0 - u) * (u * 8.0).min(1.0)));
         }
     }
 }
