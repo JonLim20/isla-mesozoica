@@ -151,7 +151,7 @@ impl World {
                 if op.width > NARROW {
                     s.note("Too wide to barricade.");
                 } else if s.kit.twigs < TWIGS {
-                    s.note("A barricade takes 3 twigs.");
+                    s.note("A barricade takes 3 sticks.");
                 } else if let Err(why) = self.doorway_clear(c, b, k) {
                     s.note(why);
                 } else {
@@ -182,7 +182,7 @@ impl World {
             } else if known.map_or(false, |d| d.strong && d.hits == 0) {
                 s.note("Already reinforced.");
             } else if s.kit.twigs < TWIGS_MORE {
-                s.note("Reinforcing takes 2 twigs.");
+                s.note("Reinforcing takes 2 sticks.");
             } else {
                 s.kit.start(Work::Reinforce(b, k), REINFORCE_SECS);
             }
@@ -223,7 +223,7 @@ impl World {
                 }
                 s.kit.twigs = (s.kit.twigs + back).min(kit::MOST_TWIGS);
                 s.cue("pickup_twig", 0.6);
-                s.note(format!("{} {back} twig{} back.", if gone { "The barricade is down." } else { "An ordinary door again." }, if back == 1 { "" } else { "s" }));
+                s.note(format!("{} {back} stick{} back.", if gone { "The barricade is down." } else { "An ordinary door again." }, if back == 1 { "" } else { "s" }));
             }
         }
     }
@@ -237,15 +237,15 @@ impl World {
         let d = Self::door_known(s, b, k).map(|i| s.kit.doors[i]);
         let worn = d.filter(|d| d.hits > 0).map_or(String::new(), |d| format!("  ({} of {} blows)", d.hits, d.holds()));
         if op.breach {
-            return (op.width <= NARROW && s.kit.twigs >= TWIGS).then(|| format!("{BARRICADES} (3 twigs)"));
+            return (op.width <= NARROW && s.kit.twigs >= TWIGS).then(|| format!("{BARRICADES} (3 sticks)"));
         }
         if op.open {
             return Some("[E] Shut the door".into());
         }
         Some(match d {
             Some(d) if d.strong && d.hits == 0 => "[F] Undo the reinforcing".into(),
-            Some(d) if d.strong || d.barricade => format!("Hold [E] {} (2 twigs)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
-            _ if s.kit.twigs >= TWIGS_MORE => format!("[E] Open the door   Hold [E] Reinforce it (2 twigs){worn}"),
+            Some(d) if d.strong || d.barricade => format!("Hold [E] {} (2 sticks)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
+            _ if s.kit.twigs >= TWIGS_MORE => format!("[E] Open the door   Hold [E] Reinforce it (2 sticks){worn}"),
             _ => format!("[E] Open the door{worn}"),
         })
     }

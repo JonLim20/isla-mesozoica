@@ -1439,9 +1439,11 @@ impl World {
         let den = w.colonies.iter().position(|q| q.count > 0.0).unwrap();
         let q = w.colonies[den];
         w.set_down(q.x + 15.0, q.y);
+        { let k = &mut w.me().kit; (k.raw, k.rations, k.twigs) = (0, 0, 0); }
         w.tick(Orders { take_apart: true, ..none });
         w.ticks(5.3, none);
-        check("taking a nest apart", w.colonies[den].count == 0.0 && w.colonies[den].cap == 0.0, format!("{:.0} animals left", w.colonies[den].count));
+        let (food, twigs) = { let k = &w.me().kit; (k.raw + k.rations, k.twigs) };
+        check("taking a lair apart", w.colonies[den].count == 0.0 && w.colonies[den].cap == 0.0 && food == 0 && twigs == 3, format!("{:.0} animals left, {food} food, {twigs} twigs", w.colonies[den].count));
         // the stars: a perfect sighting is near, a poor one says so
         w.set_down(x0, y0);
         w.ticks(0.1, none);

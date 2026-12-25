@@ -1409,7 +1409,7 @@ impl World {
         }
         if let Some(t) = o.tool.filter(|&t| t != s.tool) {
             if t == Tool::Bow && !s.kit.bow {
-                s.note("No bow. Make one: 6 twigs and 2 river herbs.");
+                s.note("No bow. Make one: 6 sticks and 2 river herbs.");
                 s.cue("ui_error", 0.3);
                 return;
             }
