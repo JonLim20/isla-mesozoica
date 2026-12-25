@@ -394,6 +394,8 @@
 {"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day on the move, x0.6 standing still, x0.8 crouched; empty: slower, shaky, 3 / 5 health an hour; 7 h sleep (Jon), none left: eyes fall shut every 45 s; river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
+{"name": "spy smoke in rooms", "group": "spy", "value": "a fire fills 400 floor units a second in a shut room (Jon: the smaller the sooner); above half full it costs him and every animal there 4 to 14% of full health a second; an opening clears 85 x its width x the fill", "estimated": true},
+{"name": "spy smells from a room", "group": "spy", "value": "only by open doorways and windows he has opened (Jon); x0.7 per further room; his own body smell 0.4 of cooking's reach, by open windows only", "estimated": true},
 {"name": "spy seen through windows", "group": "spy", "value": "by hungry hunters of Deinonychus' size or more (Jon) within 340: up to 0.12 a second, x0.3 crouched, never lying down", "estimated": true},
 {"name": "rubble stones", "group": "spy", "value": "1-2 beside 12% of buildings", "estimated": true},
 {"name": "spy shards", "group": "spy", "value": "5, one after another (Jon); buildings of 2, 3, 3-5, 5-8, 6+ rooms; next one 3000 to 11000 away; chirp heard 150, +25 for each further one", "estimated": true},

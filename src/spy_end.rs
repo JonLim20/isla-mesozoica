@@ -281,7 +281,7 @@ impl Journey {
             }
             let o = w.obituary(k.id).unwrap_or_default();
             let d = k.d / METRE;
-            let how = format!("You killed it {}{}.", match k.how { "gunshot" => "with a bullet", "arrow" => "with an arrow", _ => "with the machete" }, if d < 3.0 { String::new() } else { format!(" from {d:.0} metres") });
+            let how = format!("You killed it {}{}.", match k.how { "gunshot" => "with a bullet", "arrow" => "with an arrow", "smoke" => "with the smoke of your fire", _ => "with the machete" }, if d < 3.0 { String::new() } else { format!(" from {d:.0} metres") });
             self.killed.push(Killed { sp: k.sp as u8, name: w.name_of(k.id, k.sp), sort: o.sort, how, life: o.life, left: o.left, lines: o.lines });
         }
         self.slain = wait;

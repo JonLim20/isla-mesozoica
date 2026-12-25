@@ -73,7 +73,9 @@ impl World {
                 }
             }
         }
-        best.map(|q| (q.1, q.2))
+        // (a window he faces that is nearer comes first)
+        let window = best.and_then(|_| self.window_faced(s, x, y));
+        best.filter(|q| window.map_or(true, |w| q.0 <= w.2)).map(|q| (q.1, q.2))
     }
 
     /// The doorway a barricade would go in if he pressed E now, or is going in: which, whether nothing is in the way, and how

@@ -147,7 +147,7 @@ pub struct End {
 
 /// (the spy's own ways of killing come after "other", so that the places of the older ones hold in old saves)
 const OTHER: usize = 8;
-const ENDS: [&str; 12] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other", "gunshot", "arrow", "machete"];
+const ENDS: [&str; 13] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other", "gunshot", "arrow", "machete", "smoke"];
 
 /// What was last seen of an animal, to notice what has changed.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -885,6 +885,7 @@ impl World {
                     ("gunshot", _) => "was shot by the spy".into(),
                     ("arrow", _) => "was killed by the spy with an arrow".into(),
                     ("machete", _) => "was killed by the spy with a machete".into(),
+                    ("smoke", _) => "suffocated in the smoke of the spy's fire".into(),
                     ("wounds", Some(b)) => format!("died of the wounds {} gave {}", b, him),
                     ("wounds", None) => format!("died of {} wounds", his),
                     ("killed by its prey", Some(b)) => format!("was killed by {} own prey, {}", his, b),
@@ -1014,7 +1015,7 @@ impl World {
     /// The life of an animal the spy has killed, told to him.
     pub fn obituary(&self, id: u32) -> Option<Obituary> {
         let l = self.stories.lives.get(&id)?;
-        let you = |s: String| s.replace("the spy", "you");
+        let you = |s: String| s.replace("the spy's", "your").replace("the spy", "you");
         let end = l.end.map_or(self.time, |e| e.t);
         let left: Vec<String> = self.heirs(id).into_iter().take(4).map(|(o, what)| format!("{} {} {}", pronouns(l.male).2, what, self.get(o).map_or(String::new(), |c| self.name_of(o, c.sp)))).collect();
         Some(Obituary {

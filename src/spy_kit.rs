@@ -294,6 +294,9 @@ pub struct Kit {
     /// Seconds since he last swung the machete.
     pub swung: f32,
     pub(super) bow_cd: f32,
+    /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
+    #[serde(skip)]
+    pub air: smoke::Air,
 }
 
 impl Kit {
@@ -339,6 +342,7 @@ impl Kit {
             blade_cd: 0.0,
             swung: 100.0,
             bow_cd: 0.0,
+            air: smoke::Air::default(),
         }
     }
 
@@ -541,7 +545,7 @@ impl World {
                 let (dx, dy) = (bx - ax, by - ay);
                 let t = (((q.x - ax) * dx + (q.y - ay) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
                 dist(ax + dx * t, ay + dy * t, q.x, q.y) < SMOKE_R * 0.9
-            })
+            }) || self.thick_between(s, ax, ay, bx, by)
         })
     }
 
@@ -917,10 +921,13 @@ impl World {
             k.trail.push((c.x, c.y, 0.0));
         }
         k.smell_t -= dt;
-        if k.smell_t > 0.0 || (strong <= 0.0 && k.trail.is_empty()) {
+        if k.smell_t > 0.0 || (strong <= 0.0 && k.trail.is_empty() && k.air.open.is_empty()) {
             return;
         }
         k.smell_t = 2.0;
+        // (from a room it only gets out by a door or an open window, and an open window lets out his own smell as well)
+        let room = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
+        let out = room.map_or(Vec::new(), |r| self.smell_from(s, r, strong));
         let (wx, wy) = self.wind_now;
         for j in 0..self.creatures.len() {
             let q = self.creatures[j];
@@ -929,14 +936,23 @@ impl World {
                 continue;
             }
             let d = dist(q.x, q.y, c.x, c.y).max(1.0);
-            let downwind = ((q.x - c.x) * wx + (q.y - c.y) * wy) / d;
-            let on_wind = strong > 0.0 && d < REEK_REACH * strong * (1.0 + 0.7 * downwind) * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(c.x, c.y, q.x, q.y);
-            let to = if on_wind {
-                Some((c.x, c.y))
+            let reaches = |&((x, y), strong): &((f32, f32), f32)| {
+                let d = dist(q.x, q.y, x, y).max(1.0);
+                let downwind = ((q.x - x) * wx + (q.y - y) * wy) / d;
+                strong > 0.0 && d < REEK_REACH * strong * (1.0 + 0.7 * downwind) * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y)
+            };
+            let shut_off = room.map_or(false, |r| self.nav.as_ref().and_then(|n| n.room_at(q.x, q.y)).map(|k| k.0) != Some(r.0));
+            let on_wind = if shut_off {
+                out.iter().filter(|p| reaches(p)).min_by(|a, b| dist(a.0 .0, a.0 .1, q.x, q.y).total_cmp(&dist(b.0 .0, b.0 .1, q.x, q.y))).map(|p| p.0)
+            } else {
+                Some(((c.x, c.y), strong)).filter(reaches).map(|p| p.0)
+            };
+            let to = if on_wind.is_some() {
+                on_wind
             } else {
                 // (a trail it has crossed: on along it, towards the fresher end)
                 let t = &s.kit.trail;
-                t.iter().rposition(|p| dist(p.0, p.1, q.x, q.y) < TRAIL_NEAR).map(|i| { let p = t[(i + 8).min(t.len() - 1)]; (p.0, p.1) })
+                t.iter().rposition(|p| dist(p.0, p.1, q.x, q.y) < TRAIL_NEAR && !self.wall_between(p.0, p.1, q.x, q.y)).map(|i| { let p = t[(i + 8).min(t.len() - 1)]; (p.0, p.1) })
             };
             if let Some(at) = to.filter(|_| self.rng.chance(0.5)) {
                 if q.heed == Heed::None && d < 700.0 {
@@ -1198,6 +1214,18 @@ impl World {
             hit
         });
         tree.filter(|_| !s.swimming).map(Hand::Climb)
+    }
+
+    /// Where the thing is that E would act on, and whether it lies at his feet.
+    pub(super) fn at_hand_place(&self, s: &Spy, x: f32, y: f32) -> Option<((f32, f32), bool)> {
+        let k = &s.kit;
+        Some(match self.at_hand(s, x, y)? {
+            Hand::Pick(i) => ((k.loot[i].x, k.loot[i].y), true),
+            Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => ((k.fires[i].x, k.fires[i].y), false),
+            Hand::Swap | Hand::TakeCharger => (k.charger?, false),
+            Hand::Climb(i) => ((self.trees[i].x, self.trees[i].y), false),
+            Hand::Fill => return None,
+        })
     }
 
     fn lend_hand(&mut self, s: &mut Spy, c: &mut Creature, h: Hand) {
