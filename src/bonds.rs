@@ -435,6 +435,12 @@ impl World {
                 }
                 None => "Hungry, and looking for prey".into(),
             },
+            _ if self.under_tree(c.id) => match c.state {
+                State::LyingInWait | State::Sneaking => "Hiding until the man comes down from his tree".into(),
+                State::Fleeing => "Hurt from up in the tree: getting out of range".into(),
+                State::Searching => "Walking off from the tree".into(),
+                _ => "Its prey is up a tree and it can't get at him".into(),
+            },
             State::Besieging => match named(c.target_id.unwrap_or(0)) {
                 Some(n) => format!("{} is in there and it can't get in", n),
                 None => "Its prey is in there and it can't get in".into(),

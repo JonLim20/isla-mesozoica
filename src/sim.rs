@@ -5326,6 +5326,11 @@ impl World {
             decided = self.go_to_young(&mut c, &mut frac);
         }
 
+        // ---------------- the player shot it from a tree: not there again (spy_tree.rs)
+        if !decided && c.is_carn() {
+            decided = self.keeps_clear(&mut c, &mut frac);
+        }
+
         // ---------------- phobias: keep well away from a kind of dinosaur it has learned to fear
         if !decided && c.phobia != 0 {
             let mut near = Vec::new();
@@ -5511,7 +5516,7 @@ impl World {
                         c.hunt_rest = c.hunt_rest.max(1.0);
                         c.target_id = None;
                     }
-                    if !decided && !worn_out && !gives_up && (pack_call || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || self.under_tree(c.id) || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -6065,6 +6070,12 @@ impl World {
         let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
         if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut | State::Answering) {
             self.detour_round_predators(&mut c);
+        }
+        // (shut in a room and wanting out, it goes for the door: only where the spy is, see spy_doors.rs)
+        let mut frac = frac;
+        if let Some(at) = self.breaks_out(&c) {
+            (c.tx, c.ty) = at;
+            frac = frac.max(0.5);
         }
         self.move_creature(&mut c, frac, dt);
         c.tx = goal_x;
@@ -8145,7 +8156,7 @@ impl World {
                 }
                 // hills, foliage and rocks hide prey (close up it is smelled and heard anyway)
                 // (and one in a room too narrow for the hunter is no use to it)
-                if !self.can_see(c, &o, vision) || !self.can_get_to(c, o.x, o.y) {
+                if !self.can_see(c, &o, vision) || !self.can_get_to(c, o.x, o.y) || self.shuns_tree(c, &o) {
                     continue;
                 }
                 let mut opp = self.opportunity(&o);
@@ -8475,6 +8486,10 @@ impl World {
             c.target_id = None;
             c.hunt_rest = 6.0;
             return false;
+        }
+        // the player up a tree: it rages, watches, and leaves or makes as if to (spy_tree.rs)
+        if let Some(stays) = self.at_the_tree(c, &prey, vision, group, dt, frac) {
+            return stays;
         }
         // a quarry gone where the hunter can't squeeze in: it roars and circles, lies in wait, or leaves it
         if let Some(stays) = self.besiege(c, &prey, vision, group, dt, frac) {

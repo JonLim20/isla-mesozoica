@@ -24,6 +24,13 @@ const RUBBLE: f32 = 0.12;
 /// Only a tree this big can be climbed: every jungle tree, about two in three on the plains, no palm or bush.
 pub const CLIMBABLE: f32 = 24.0;
 const HERBS: usize = 1000;
+/// Taking a nest apart: how long, what it gives (food and twigs*), and from how far its mother sees it.
+const NEST_SECS: f32 = 5.0;
+const NEST_FOOD: u32 = 1;
+const NEST_TWIGS: u32 = 3;
+const NEST_WATCHED: f32 = 400.0;
+/// Butchering, how often the machete is heard.
+const CUT_EVERY: f32 = 0.75;
 /// The bow: how far, how hard, how long to draw, and how far off an arrow's landing is heard. On anything bigger than small
 /// game it only stings.
 pub const BOW_RANGE: f32 = 300.0;
@@ -154,6 +161,24 @@ pub struct Fire {
     draws_t: f32,
 }
 
+impl Spy {
+    /// What a nest taken apart gives: twigs, and from a dinosaur's (`eggs`) food too.
+    fn nest_gives(&mut self, eggs: bool) {
+        let k = &mut self.kit;
+        let room = MOST_FOOD.saturating_sub(k.raw + k.rations).min(if eggs { NEST_FOOD } else { 0 });
+        k.rations += room;
+        k.twigs = (k.twigs + NEST_TWIGS).min(MOST_TWIGS);
+        self.cue("nest_dismantle", 0.7);
+        self.note(if room > 0 {
+            "The nest is gone: 1 food and 3 sticks from it."
+        } else if eggs {
+            "The nest is gone: 3 sticks. You can't carry more food."
+        } else {
+            "The lair is gone: 3 sticks from it."
+        });
+    }
+}
+
 impl Fire {
     pub fn lit(x: f32, y: f32) -> Fire {
         Fire { x, y, left: FIRE_LASTS, cook: 0.0, draws_t: 2.0 }
@@ -207,6 +232,8 @@ pub enum Work {
     Eat,
     Drink,
     Fill,
+    /// A dinosaur's nest. (Last, so that older runs still load.)
+    Eggs(u32),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -226,7 +253,8 @@ impl Job {
             Work::Barricade(..) => "Building a barricade",
             Work::Reinforce(..) => "Reinforcing",
             Work::Dismantle(..) => "Taking it down",
-            Work::Den(_) => "Taking the nest apart",
+            Work::Den(_) => "Taking the lair apart",
+            Work::Eggs(_) => "Taking the nest apart",
             Work::Butcher => "Butchering",
             Work::Eat => "Eating",
             Work::Drink => "Drinking",
@@ -398,8 +426,8 @@ impl Kit {
 
     fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {
         match what {
-            Find::Twig => (&mut self.twigs, MOST_TWIGS, "twig", "pickup_twig"),
-            Find::Stone => (&mut self.stones, MOST_STONES, "stone", "pickup_stone"),
+            Find::Twig => (&mut self.twigs, MOST_TWIGS, "stick", "pickup_twig"),
+            Find::Stone => (&mut self.stones, MOST_STONES, "flint", "pickup_stone"),
             Find::Herb => (&mut self.herbs, MOST_HERBS, "river herb", "pickup_herb"),
             Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
         }
@@ -445,6 +473,8 @@ enum Undo {
     Douse(usize),
     Stones(usize),
     Den(usize),
+    /// A dinosaur's nest, by its number.
+    Eggs(u32),
 }
 
 impl World {
@@ -608,7 +638,7 @@ impl World {
         self.smell(s, c, dt);
         self.work(s, c, o, dt);
         self.arms(s, c, o, dt);
-        if s.kit.job.is_some() || s.kit.asleep || s.bandage_t > 0.0 || s.search_t > 0.0 {
+        if s.kit.job.is_some() || s.kit.asleep || s.bandage_t > 0.0 {
             return;
         }
         if o.eat {
@@ -661,8 +691,12 @@ impl World {
                     s.kit.stones = (s.kit.stones + 3).min(MOST_STONES);
                     s.cue("pickup_stone", 0.6);
                 }
+                Some(Undo::Eggs(id)) => {
+                    s.kit.start(Work::Eggs(id), NEST_SECS);
+                    s.cue("nest_dismantle", 0.7);
+                }
                 Some(Undo::Den(i)) => {
-                    s.kit.start(Work::Den(i), 5.0);
+                    s.kit.start(Work::Den(i), NEST_SECS);
                     s.cue("nest_dismantle", 0.7);
                 }
                 None => {}
@@ -976,18 +1010,25 @@ impl World {
             s.kit.job = None;
             return;
         }
+        // (cut after cut, for as long as it takes)
+        if j.work == Work::Butcher && j.left > CUT_EVERY * 0.5 && (j.left / CUT_EVERY).ceil() != ((j.left - dt) / CUT_EVERY).ceil() {
+            s.cue("machete_butcher", 0.6);
+        }
         j.left -= dt;
         j.noise_t -= dt;
         if j.noise_t <= 0.0 {
             j.noise_t = 1.5;
             let loud = match j.work {
                 Work::Barricade(..) | Work::Reinforce(..) => 300.0,
-                Work::Dismantle(..) | Work::Den(_) => 220.0,
+                Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
                 Work::Butcher => 120.0,
                 _ => 0.0,
             };
             if loud > 0.0 {
                 self.hunters_hear(c.x, c.y, loud);
+            }
+            if let Work::Eggs(id) = j.work {
+                self.robbed(s, c, id);
             }
         }
         if j.left > 0.0 {
@@ -1028,9 +1069,14 @@ impl World {
                 if let Some(d) = self.colonies.get_mut(k) {
                     // (the list is known by number, so the den stays in it, empty and out of the way)
                     (d.count, d.cap, d.x, d.y) = (0.0, 0.0, -9.0e5, -9.0e5);
-                    s.kit.twigs = (s.kit.twigs + 3).min(MOST_TWIGS);
-                    s.cue("nest_dismantle", 0.7);
-                    s.note("The nest is gone: 3 twigs from it.");
+                    s.nest_gives(false);
+                }
+            }
+            Work::Eggs(id) => {
+                if let Some(n) = self.nests.iter().position(|n| n.id == id) {
+                    // (its mother finds it gone, as when the eggs are eaten)
+                    self.nests.remove(n);
+                    s.nest_gives(true);
                 }
             }
             Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) => self.door_done(s, c, j.work, b, k),
@@ -1094,7 +1140,7 @@ impl World {
     /// Lets an arrow go, with this chance of being critical if it hits.
     pub(super) fn loose(&mut self, s: &mut Spy, c: &Creature, o: &Orders, crit: f32) {
         if s.kit.arrows == 0 {
-            s.note("No arrows. One takes a twig and a stone.");
+            s.note("No arrows. One takes a stick and a flint.");
             s.cue("ui_error", 0.3);
             s.kit.bow_cd = 0.4;
             return;
@@ -1127,7 +1173,7 @@ impl World {
         if (o.rock || o.smoke) && !s.swimming && s.kit.job.is_none() {
             let left = if o.smoke { s.kit.smoke } else { s.kit.stones };
             if left == 0 {
-                s.note(if o.smoke { "No smoke bombs left." } else { "No stones to throw." });
+                s.note(if o.smoke { "No smoke bombs left." } else { "No flint to throw." });
                 s.cue("ui_error", 0.3);
             } else {
                 let far = o.look.map_or(THROW, |l| dist(l.0, l.1, c.x, c.y)).clamp(20.0, THROW);
@@ -1143,7 +1189,6 @@ impl World {
         if o.machete && s.kit.blade_cd <= 0.0 && s.kit.job.is_none() {
             s.kit.blade_cd = if s.swimming { BLADE_GAP_WET } else { BLADE_GAP };
             s.kit.swung = 0.0;
-            s.search_t = 0.0;
             let mut near = Vec::new();
             self.creature_grid.query(c.x, c.y, BLADE_REACH + 60.0, &mut near);
             let hit = near.iter().map(|&j| j as usize).filter(|&j| {
@@ -1166,6 +1211,29 @@ impl World {
             } else {
                 s.cue("machete_swing", 0.6);
             }
+        }
+    }
+
+    /// While he is at a nest: its mother goes for him if she is near and sees him, and so does any other grown one of a kind that
+    /// can hurt him. Asleep she may wake.
+    fn robbed(&mut self, s: &Spy, c: &Creature, id: u32) {
+        let Some((sp, mother)) = self.nests.iter().find(|n| n.id == id).map(|n| (n.sp, n.mother)) else { return };
+        for j in 0..self.creatures.len() {
+            let mut q = self.creatures[j];
+            let hers = q.id == mother;
+            if !q.alive || q.id == s.id || q.sp != sp || !(hers || ((q.is_carn() || armoured(&q)) && q.growth() >= 0.7)) || dist(q.x, q.y, c.x, c.y) > if hers { NEST_WATCHED } else { NEST_WATCHED * 0.5 } || q.irate_at == Some(s.id) {
+                continue;
+            }
+            if q.state == State::Sleeping {
+                if !hers || !self.rng.chance(0.1 + 0.04 * q.stat(ALE)) {
+                    continue;
+                }
+            } else if self.view_of(&q, c) <= 0.0 {
+                continue;
+            }
+            self.startled(&mut q);
+            self.enrage(&mut q, c);
+            self.creatures[j] = q;
         }
     }
 
@@ -1205,18 +1273,19 @@ impl World {
         if k.flask < FLASK && (self.drinkable_at(x, y) || water(24.0)) {
             return Some(Hand::Fill);
         }
-        let mut tree = None;
+        // (a big enough one that he is looking at, from just outside its crown inwards: the one most in front of him)
+        let mut tree: Option<(f32, usize)> = None;
         self.tree_grid.any(x, y, 90.0, |i| {
             let t = &self.trees[i];
             let d = dist(t.x, t.y, x, y);
-            // (one big enough, that he is looking at)
-            let hit = t.r >= CLIMBABLE && d < t.r * 0.4 + REACH * 0.6 && (d < 6.0 || turn_between((t.y - y).atan2(t.x - x), s.aim).abs() < 0.9) && !self.wall_between(t.x, t.y, x, y);
-            if hit {
-                tree = Some(i);
+            let off = if d < 8.0 { 0.0 } else { turn_between((t.y - y).atan2(t.x - x), s.aim).abs() };
+            let score = off + d / 60.0;
+            if t.r >= CLIMBABLE && d < t.r + 12.0 && off < if d < t.r { 1.2 } else { 0.8 } && tree.map_or(true, |b| score < b.0) && !self.wall_between(t.x, t.y, x, y) {
+                tree = Some((score, i));
             }
-            hit
+            false
         });
-        tree.filter(|_| !s.swimming).map(Hand::Climb)
+        tree.filter(|_| !s.swimming).map(|t| Hand::Climb(t.1))
     }
 
     /// Where the thing is that E would act on, and whether it lies at his feet.
@@ -1305,6 +1374,9 @@ impl World {
         if let Some(i) = s.kit.fires.iter().position(|f| dist(f.x, f.y, x, y) < FIRE_NEAR && !self.wall_between(f.x, f.y, x, y)) {
             return Some(if s.kit.fires[i].left > 0.0 { Undo::Douse(i) } else { Undo::Stones(i) });
         }
+        if let Some(n) = self.nests.iter().find(|n| dist(n.x, n.y, x, y) < 48.0 && !self.wall_between(n.x, n.y, x, y)) {
+            return Some(Undo::Eggs(n.id));
+        }
         self.colonies.iter().position(|k| dist(k.x, k.y, x, y) < 48.0 && !self.wall_between(k.x, k.y, x, y)).map(Undo::Den)
     }
 
@@ -1319,10 +1391,10 @@ impl World {
                 // (everything of the kind within reach comes along)
                 let what = k.loot[i].what;
                 let all = k.loot.iter().filter(|l| l.what == what && dist(l.x, l.y, s.x, s.y) < REACH).map(|l| (l.x, l.y, 9.0)).collect();
-                (all, match what { Find::Twig => "Twigs", Find::Stone => "Stones", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
+                (all, match what { Find::Twig => "Sticks", Find::Stone => "Flint", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
             }
             Hand::Cook(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Cook"),
-            Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a twig"),
+            Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a stick"),
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
             Hand::Swap | Hand::TakeCharger => (vec![{ let p = k.charger?; (p.0, p.1, 17.0) }], "Charger"),
             Hand::Fill => return None,
@@ -1339,14 +1411,14 @@ impl World {
             return s.kit.aloft().then(|| "[E] Climb down".into());
         }
         let e = self.at_hand(s, s.x, s.y).map(|h| match h {
-            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "twigs", Find::Stone => "stones", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
+            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "sticks", Find::Stone => "flint", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
             Hand::Cook(_) => match (s.kit.raw > 0, s.kit.dirty && s.kit.flask > 0) {
                 (true, true) => "[E] Cook the meat and boil the water".into(),
                 (true, false) => "[E] Cook the meat".into(),
                 _ => "[E] Boil the water".into(),
             },
-            Hand::Feed(_) => "[E] Add a twig".into(),
-            Hand::Relight(_) => "[E] Relight it (3 twigs)".into(),
+            Hand::Feed(_) => "[E] Add a stick".into(),
+            Hand::Relight(_) => "[E] Relight it (3 sticks)".into(),
             Hand::Swap => "[E] Take the charged battery".into(),
             Hand::TakeCharger => format!("[E] Pack the charger ({:.0}% charged)", s.kit.charge * 100.0),
             Hand::Fill => "[E] Fill the flask".into(),
@@ -1354,8 +1426,9 @@ impl World {
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
             Undo::Douse(_) => "[F] Put the fire out",
-            Undo::Stones(_) => "[F] Take the stones back",
-            Undo::Den(_) => "[F] Take the nest apart",
+            Undo::Stones(_) => "[F] Take the flint back",
+            Undo::Den(_) => "[F] Take the lair apart (sticks)",
+            Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",
         });
         let meat = (self.meat_at(s.x, s.y).is_some()).then_some("[Middle click] Cut meat");
         let all: Vec<String> = e.into_iter().chain(f.map(String::from)).chain(meat.map(String::from)).collect();

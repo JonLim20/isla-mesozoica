@@ -1,0 +1,30 @@
+[
+  {
+    "id": "example-1",
+    "from": "Placeholder sender",
+    "title": "Placeholder title one",
+    "text": "Placeholder text, only for tests and pictures. A key in square brackets, such as [M], is drawn as a key.\n\nA line break starts a new paragraph.",
+    "when": { "landed": 60 }
+  },
+  {
+    "id": "example-2",
+    "from": "Placeholder sender",
+    "title": "Placeholder title two",
+    "text": "Placeholder text, only for tests and pictures.",
+    "when": { "shards": 1 }
+  },
+  {
+    "id": "example-3",
+    "from": "Placeholder sender",
+    "title": "Placeholder title three",
+    "text": "Placeholder text for one that comes when a lesson of src/spy_tips.rs would be wanted.",
+    "when": { "lesson": "hunger" }
+  },
+  {
+    "id": "example-4",
+    "from": "Placeholder sender",
+    "title": "Placeholder title four",
+    "text": "Placeholder text for one that comes only when the code sends it.",
+    "when": "sent"
+  }
+]

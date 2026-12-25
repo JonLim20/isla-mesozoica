@@ -29,6 +29,8 @@ const TELLS: f32 = 20.0;
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Screens {
     pub paused: bool,
+    /// A transmission is open (the game is paused for it).
+    pub reading: bool,
     pub map: bool,
     pub craft: bool,
     pub stars: bool,
@@ -184,7 +186,7 @@ impl Recorder {
         for k in &f.keys {
             self.put(t, "key", json!({ "k": k }));
         }
-        for (name, was, is) in [("pause", last.screens.paused, f.screens.paused), ("map", last.screens.map, f.screens.map), ("craft", last.screens.craft, f.screens.craft), ("stars", last.screens.stars, f.screens.stars)] {
+        for (name, was, is) in [("pause", last.screens.paused, f.screens.paused), ("transmission", last.screens.reading, f.screens.reading), ("map", last.screens.map, f.screens.map), ("craft", last.screens.craft, f.screens.craft), ("stars", last.screens.stars, f.screens.stars)] {
             if was != is {
                 self.put(t, "screen", json!({ "what": name, "on": is }));
             }
@@ -333,7 +335,7 @@ impl Recorder {
                 "food": (k.food as f64 * 100.0).round() / 100.0, "water": (k.wet as f64 * 100.0).round() / 100.0, "owed": r1(k.owed), "ill": k.ill > 0.0, "bleeding": s.bleeding > 0.0,
                 "revolver": [s.loaded[0], s.spare[0]], "rifle": [s.loaded[1], s.spare[1]], "bandages": s.bandages, "rations": k.rations, "raw": k.raw,
                 "flask": k.flask, "dirty": k.dirty, "twigs": k.twigs, "stones": k.stones, "herbs": k.herbs, "bow": k.bow, "arrows": k.arrows, "smoke": k.smoke,
-                "lamp": (k.lamp as f64 * 100.0).round() / 100.0, "lamp_on": k.lamp_on, "rooms_searched": s.searched.len(), "rooms_scanned": s.scanned.len(),
+                "lamp": (k.lamp as f64 * 100.0).round() / 100.0, "lamp_on": k.lamp_on, "rooms_scanned": s.scanned.len(),
             });
             if v != self.pack {
                 self.put(t, "pack", v.clone());
@@ -476,6 +478,9 @@ impl Tracker {
             1 => self.word = ("The recording is saved to a file.", 8.0),
             2 => self.word = ("The file wasn't saved.", 8.0),
             _ => {}
+        }
+        if screens.reading {
+            return; // (its page has the whole screen)
         }
         let sw = screen_width();
         let key = live && is_key_pressed(KeyCode::F8);
