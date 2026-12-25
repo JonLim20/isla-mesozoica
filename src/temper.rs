@@ -162,7 +162,7 @@ impl World {
         for &j in &near {
             let o = &self.creatures[j as usize];
             // (another kind, not one it has reason to fear, or that it would hunt)
-            if o.alive && o.sp != c.sp && o.is_carn() == c.is_carn() && !self.fears(c, o) && o.might() < c.might() * 3.0 && self.view_of(c, o) > 0.0 {
+            if o.alive && o.sp != c.sp && o.is_carn() == c.is_carn() && !self.fears(c, o) && o.might() < c.might() * 3.0 && dist(cx, cy, o.x, o.y) < CURIO_R * self.noticed(c, o) && self.view_of(c, o) > 0.0 {
                 offer(o.x, o.y, Lure::Animal);
             }
         }

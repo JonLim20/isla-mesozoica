@@ -83,7 +83,7 @@ longer load.
 **Wave 2** adds Triceratops (horned plains herds that gore their attackers; T. rex's chief quarry),
 Protoceratops (coastal-dune and dry-scrub herds that stand their ground), Struthiomimus (the fastest runner,
 plains flocks living on plants, seeds and small game) and Deinosuchus (a giant crocodylian, keeping well apart from its own kind outside mating, lying in wait in the
-rivers for animals that come to drink). They are drawn from Jon's sheet (`assets/sprites/source/`), cut into
+rivers for animals that come to drink, very faint to the player and hard for other animals to notice while in the water). They are drawn from Jon's sheet (`assets/sprites/source/`), cut into
 `assets/sprites/dino_parts_new.png` by `tools/cut_new_parts.py`. Jon's rule: aggressive herd plant-eaters
 (Aggression 7+) tend to break away from their herds with a few followers; soak reports print a FISSION line.
 `ISLA_SPECIES=<0-15>` (0-18 since wave 3) with `ISLA_PICK=<n>` picks the n-th adult of a species for a screenshot; `ISLA_CARCASS=1`
