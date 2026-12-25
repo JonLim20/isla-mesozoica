@@ -452,10 +452,11 @@ impl World {
         let s = w.me();
         check("eating and drinking", s.kit.rations == 2 && s.kit.flask == 3 && s.kit.food > 1.1 && (0.6..0.75).contains(&s.kit.wet), format!("food {:.2}, water {:.2}", s.kit.food, s.kit.wet));
         (s.kit.food, s.kit.wet, s.stamina) = (-1.0, -0.9, STAMINA);
+        s.kit.owed = 0.0;
         let (legs, wind, shake) = (s.kit.legs(), s.kit.wind(), s.kit.shake());
-        check("going without", wind < 0.5 && shake > 2.5 && legs == 1.0, format!("sprint x{wind:.2}, shake x{shake:.2}"));
+        check("going without", wind < 0.5 && shake > 2.5 && (0.7..0.8).contains(&legs), format!("sprint x{wind:.2}, shake x{shake:.2}"));
         let mut w = World::alone(seed);
-        w.me().kit.owed = 5.0;
+        w.me().kit.owed = 7.0;
         w.tick(Orders { bag: true, ..none });
         let t0 = w.time;
         let slept = w.me().kit.asleep;
@@ -470,10 +471,10 @@ impl World {
         let i = w.index[&id];
         w.creatures[i].health -= 5.0;
         w.ticks(0.2, none);
-        check("sleep", slept && (4.8..5.2).contains(&hours) && !w.me().kit.asleep, format!("{hours:.1} h until rested; a wound wakes him"));
+        check("sleep", slept && (6.8..7.2).contains(&hours) && !w.me().kit.asleep, format!("{hours:.1} h until rested; a wound wakes him"));
         // the same in the game's own frames, where the press of B is there for the whole frame
         let mut w = World::alone(seed);
-        w.me().kit.owed = 5.0;
+        w.me().kit.owed = 7.0;
         w.spy_frame(&Orders { bag: true, ..none }, STEP, || true);
         let (slept, t0) = (w.me().kit.asleep, w.time);
         let mut frames = 1;
@@ -481,7 +482,20 @@ impl World {
             w.spy_frame(&none, STEP, || true);
             frames += 1;
         }
-        check("sleep, frame by frame", slept && w.time - t0 > 350.0, format!("{:.1} h in {:.0} s of play", (w.time - t0) / 75.0, frames as f32 * STEP));
+        check("sleep, frame by frame", slept && w.time - t0 > 500.0, format!("{:.1} h in {:.0} s of play", (w.time - t0) / 75.0, frames as f32 * STEP));
+        // walking wears him out faster than creeping, and that faster than standing
+        let mut wore = [0.0; 3];
+        for (j, stance) in [Stance::Standing, Stance::Crouched, Stance::Standing].into_iter().enumerate() {
+            let mut w = World::alone(seed);
+            w.me().stance = stance;
+            for t in 0..900 {
+                let a = t as f32 * 0.03;
+                w.tick(if j < 2 { Orders { go: (a.cos(), a.sin()), ..none } } else { none });
+            }
+            let k = &w.me().kit;
+            wore[j] = (1.0 - k.food) + (1.0 - k.wet) + k.owed;
+        }
+        check("taking it easy", (0.75..0.85).contains(&(wore[1] / wore[0])) && (0.55..0.65).contains(&(wore[2] / wore[0])), format!("crouched x{:.2}, standing still x{:.2}", wore[1] / wore[0], wore[2] / wore[0]));
         // how long he lasts on nothing
         let mut w = World::alone(seed);
         let (mut dry, mut hungry) = (0.0, 0.0);
@@ -503,7 +517,7 @@ impl World {
             }
             *(if only_food { &mut hungry } else { &mut dry }) = (w.time - t0) / 75.0;
         }
-        check("lasting on nothing", (22.0..27.0).contains(&dry) && (28.0..33.0).contains(&hungry), format!("health goes after {dry:.0} h without water, {hungry:.0} h without food"));
+        check("lasting on nothing", (19.0..22.0).contains(&dry) && (19.0..22.0).contains(&hungry), format!("health goes after {dry:.0} h without water, {hungry:.0} h without food"));
         // lamp and charger
         let mut w = World::alone(seed);
         w.tick(Orders { lamp: true, ..none });
@@ -540,6 +554,29 @@ impl World {
             if k % 2 == 0 { lost += d } else { giant += d }
         }
         check("bow", shot >= 6 && lost > 60.0 && giant < lost * 0.6 && giant > 0.0, format!("{shot} arrows; {lost:.0} lost by Dryosaurus, {giant:.0} by T. rex"));
+        // held back for two seconds and let go it is critical, at twice the damage; let go sooner nothing flies
+        let (mut keen, mut plain, mut early, mut n) = (Vec::new(), Vec::new(), 0, 0);
+        for k in 0..16 {
+            let mut w = World::alone(seed);
+            w.rng = Rng::new(k as u64 * 91 + 7);
+            let Some(q) = w.put_near(BRACH, k as f32 * 0.4, 90.0) else { continue };
+            (w.me().kit.bow, w.me().kit.arrows) = (true, 5);
+            n += 1;
+            for t in 0..160 {
+                let look = w.get(q).map(|c| (c.x, c.y));
+                let was = w.get(q).unwrap().health;
+                // (one full draw, one let go too soon, one plain shot)
+                w.tick(Orders { tool: (t == 0).then_some(Tool::Bow), look, aim: (15..80).contains(&t) || (110..125).contains(&t), fire: t == 145, ..none });
+                early += (t == 140 && w.me().kit.arrows != 4) as i32;
+                let lost = was - w.get(q).unwrap().health;
+                if lost > 5.0 {
+                    if t < 105 { keen.push(lost) } else { plain.push(lost) }
+                }
+            }
+        }
+        let mid = |v: &mut Vec<f32>| { v.sort_by(f32::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) };
+        let (hits, a, b) = (keen.len(), mid(&mut keen), mid(&mut plain));
+        check("bow drawn and held", early == 0 && hits * 10 >= n * 8 && (1.8..2.2).contains(&(a / b.max(0.1))), format!("{hits} of {n} hit, for {a:.0} against {b:.0}"));
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(PSIT, a as f32 * 0.26, 18.0)).unwrap();
         let at = w.get(q).map(|c| (c.x, c.y));
@@ -622,9 +659,13 @@ impl World {
         }
         // up a tree and down
         let mut w = World::alone(seed);
-        let t = *w.trees.iter().filter(|t| !w.indoors(t.x, t.y) && w.terrain.is_land(t.x, t.y)).next().unwrap();
-        w.set_down(t.x + 6.0, t.y);
+        let t = *w.trees.iter().filter(|t| t.r >= kit::CLIMBABLE && !w.indoors(t.x, t.y) && w.terrain.is_land(t.x, t.y)).next().unwrap();
+        w.set_down(t.x + 12.0, t.y);
         w.me().kit.loot.clear();
+        w.me().aim = 0.0;
+        let behind = w.spy_prompt();
+        w.me().aim = std::f32::consts::PI;
+        check("trees to climb", behind.is_none() && w.spy_prompt().map_or(false, |p| p.contains("Climb")) && w.spy_focus().map_or(false, |f| f.1 == "Climb") && w.trees.iter().any(|t| t.r < kit::CLIMBABLE), format!("with his back to it {behind:?}"));
         let low = w.spy_sight();
         let before = (w.me().kit.food, w.me().kit.wet);
         w.tick(tap);
@@ -655,7 +696,21 @@ impl World {
                 w.set_down(p.0, p.1);
                 w.me().kit.reek = 200.0;
                 w.ticks(11.0, none);
-                check("swimming washes him", w.me().kit.reek == 0.0, format!("scent left for {:.0} s", w.me().kit.reek));
+                let clean = w.me().kit.reek == 0.0;
+                check("machete swimming", w.me().swimming && {
+                    let b = (0..16).map(|k| k as f32 * 0.4).find(|b| w.terrain.is_land(p.0 + b.cos() * 14.0, p.1 + b.sin() * 14.0)).unwrap_or(0.0);
+                    let q = w.spawn(DEINO, p.0 + b.cos() * 14.0, p.1 + b.sin() * 14.0, 1.0, true, None);
+                    w.rebuild_index();
+                    let was = w.get(q).unwrap().health;
+                    let look = w.get(q).map(|c| (c.x, c.y));
+                    w.tick(Orders { look, machete: true, fire: true, ..none });
+                    let cut = w.get(q).map_or(true, |c| c.health < was - 20.0);
+                    let shots = w.me().shots;
+                    w.creatures.retain(|c| c.id != q);
+                    w.rebuild_index();
+                    cut && shots == 0 && w.me().notes.iter().any(|n| n.0.contains("swimming"))
+                }, "a cut, no shot, and told why".into());
+                check("swimming washes him", clean, format!("scent gone {clean}"));
             }
             None => println!("     (no deep water to swim in)"),
         }
@@ -717,6 +772,53 @@ impl World {
         let s = w.me();
         let d = s.kit.doors.first().copied();
         check("barricade", clear && walled && s.kit.twigs == 6 && d.map_or(false, |d| d.strong && d.barricade), format!("open before {clear}, shut after {walled}, {} twigs left, {d:?}", s.kit.twigs));
+        // at a window: standing he is noticed, the more so with a small hunter's bigger cousins; low down he isn't
+        let nav = w.nav.clone().unwrap();
+        let mut found = None;
+        'all: for (hb, h) in nav.ruins.buildings.iter().enumerate() {
+            for r in 0..h.rooms.len() {
+                let m = h.to_world(h.rooms[r].mid().0, h.rooms[r].mid().1);
+                for a in 0..48 {
+                    let a = a as f32 * 0.131;
+                    let p = (m.0 + a.cos() * 130.0, m.1 + a.sin() * 130.0);
+                    let v = nav.view_share(p.0, p.1, m.0, m.1);
+                    if v > 0.0 && v < 1.0 && nav.room_at(p.0, p.1).is_none() && w.terrain.is_land(p.0, p.1) && w.terrain.depth_at(p.0, p.1) < 0.1 {
+                        found = Some((hb, m, p));
+                        break 'all;
+                    }
+                }
+            }
+        }
+        if let Some((hb, m, p)) = found {
+            let mut seen = [0; 4];
+            for (j, (sp, stance)) in [(DEINO, Stance::Standing), (DEINO, Stance::Crouched), (DEINO, Stance::Prone), (VELO, Stance::Standing)].into_iter().enumerate() {
+                for i in 0..20 {
+                    let mut w2 = World::alone(seed);
+                    w2.rng = Rng::new(i * 77 + 9);
+                    let shut: Vec<(usize, usize)> = nav.ruins.buildings[hb].openings.iter().enumerate().filter(|(_, o)| o.b.is_none()).map(|(k, _)| (hb, k)).collect();
+                    w2.set_doors(&shut, false, false);
+                    w2.set_down(m.0, m.1);
+                    w2.time = (w2.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.25;
+                    w2.me().stance = stance;
+                    let q = w2.spawn(sp, p.0, p.1, 1.0, true, None);
+                    let me = w2.me().id;
+                    w2.rebuild_index();
+                    for _ in 0..(20.0 / STEP) as usize {
+                        // (it stands and looks about)
+                        let i = w2.index[&q];
+                        (w2.creatures[i].x, w2.creatures[i].y, w2.creatures[i].hunger) = (p.0, p.1, 50.0);
+                        w2.tick(none);
+                        if w2.get(q).map_or(false, |c| c.target_id == Some(me)) {
+                            seen[j] += 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            check("noticed through a window", seen[0] >= 8 && seen[1] < seen[0] && seen[2] == 0 && seen[3] == 0, format!("of 20 in 20 s: standing {}, crouched {}, lying {}, by a Velociraptor {}", seen[0], seen[1], seen[2], seen[3]));
+        } else {
+            println!("     (no window to stand at)");
+        }
         // hunters shut out batter it: a plain one takes four blows, a reinforced one eight
         for strong in [false, true] {
             let mut w2 = World::alone(seed);
@@ -1133,6 +1235,9 @@ impl World {
             let put = |w: &mut World, x: f32, y: f32| {
                 let i = w.index[&w.spy.as_ref().unwrap().id];
                 (w.creatures[i].x, w.creatures[i].y, w.creatures[i].vx, w.creatures[i].vy) = (x, y, 0.0, 0.0);
+                // (hunger and want of sleep would slow him)
+                let k = &mut w.spy.as_mut().unwrap().kit;
+                (k.food, k.wet, k.owed) = (1.0, 1.0, 0.0);
             };
             let r = &h.rooms[0];
             for k in 0..8 {

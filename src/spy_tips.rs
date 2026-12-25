@@ -255,7 +255,7 @@ const LESSONS: &[Lesson] = &[
         holds: ALWAYS,
         knows: BED | SHUT,
         steps: &[
-            step(|_| "You need about 5 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
+            step(|_| "You need about 7 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
             step(|_| "Close the ways in. [E] shuts a door, or with 3 twigs fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 3 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
             step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
         ],
@@ -695,7 +695,7 @@ impl Tips {
             "reload" => (s.tool, s.loaded[0]) = (Tool::Revolver, 0),
             "thirst" => s.kit.wet = 0.2,
             "hunger" => s.kit.food = 0.0,
-            "sleep" => s.kit.owed = 5.0,
+            "sleep" => s.kit.owed = 5.5,
             "fire" => (s.kit.dirty, s.kit.twigs) = (true, 1),
             "flask" => s.kit.flask = 1,
             "forage" => (s.kit.rations, s.kit.food) = (0, 0.2),

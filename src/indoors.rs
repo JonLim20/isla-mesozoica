@@ -156,7 +156,7 @@ pub struct Routes {
 pub type Dens = Vec<(u32, (f32, f32), u8)>;
 
 /// A hunter hungrier than this doesn't wait about for a quarry it can't get at.
-const TOO_HUNGRY: f32 = 30.0;
+pub(super) const TOO_HUNGRY: f32 = 30.0;
 /// How long a hunter stays at a door it has broken down but can't get through, before its aggression adds to it.
 const VIGIL: f32 = 25.0;
 
