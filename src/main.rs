@@ -2017,6 +2017,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
     } else {
         ((macroquad::miniquad::date::now() * 1000.0) as u64 % 1_000_000) as u32
     };
+    // (every letter in the usual sizes is made ready before anything is drawn: a letter that is new in the middle of a frame
+    // makes the font's picture grow, and what is still to be drawn in that frame then uses one that is gone)
+    let letters: String = (' '..='~').collect();
+    for size in [10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28] {
+        measure_text(&letters, None, size, 1.0);
+    }
     let mut game = Game::new(seed);
     if mode == Mode::SelfTest {
         // the self-test checks that every panel draws
