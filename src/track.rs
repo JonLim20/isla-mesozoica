@@ -16,6 +16,8 @@ use std::collections::HashMap;
 /// Seconds between two notes of where he is, and of what he carries.
 const EVERY: f32 = 0.5;
 const PACK_EVERY: f32 = 10.0;
+/// And between two notes of what the hunter killers are about.
+const KILLERS_EVERY: f32 = 1.0;
 /// Seconds between handing over what has been written.
 const HAND_OVER: f32 = 15.0;
 /// How far off an animal is put down as near him.
@@ -84,6 +86,9 @@ pub struct Recorder {
     last: Option<Last>,
     hunters: HashMap<u32, Hunter>,
     blows: Vec<u32>,
+    /// The hunter killers: when they are next noted, and how many of the things that came of them have been.
+    kill_t: f32,
+    scenes: usize,
     pos_t: f32,
     pack_t: f32,
     pack: Value,
@@ -150,7 +155,8 @@ impl Recorder {
         self.blows.clear();
         self.pack = Value::Null;
         self.prompt.clear();
-        (self.pos_t, self.pack_t) = (0.0, 0.0);
+        (self.pos_t, self.pack_t, self.kill_t) = (0.0, 0.0, 0.0);
+        self.scenes = w.hunt.as_ref().map_or(0, |h| h.tally.scenes.len());
         self.from = (s.x, s.y);
         self.last = None;
         let sites: Vec<Value> = w.nav.as_ref().map_or(Vec::new(), |n| n.ruins.settlements.iter().map(|q| json!([format!("{:?}", q.site), r1(q.x), r1(q.y), r1(q.hw.max(q.hh))])).collect());
@@ -245,6 +251,23 @@ impl Recorder {
             let dead = q.map_or(true, |q| !q.alive);
             let d = q.map(|q| r1(dist(q.x, q.y, s.x, s.y)));
             self.put(t, "hunter_off", json!({ "id": id, "sp": SPECIES[h.sp].name, "secs": r1(h.last - h.since), "nearest": r1(h.near), "d": d, "seen": h.seen, "dead": dead }));
+        }
+
+        // the hunter killers: where each is, what it is about, and whether it has him in sight
+        if let Some(h) = &w.hunt {
+            for (at, what) in h.tally.scenes.iter().skip(self.scenes) {
+                self.put(*at, "scene", json!({ "what": what }));
+            }
+            self.scenes = h.tally.scenes.len();
+            self.kill_t -= f.dt;
+            if self.kill_t <= 0.0 && !f.screens.paused {
+                self.kill_t = KILLERS_EVERY;
+                let all: Vec<Value> = h.killers.iter().filter_map(|k| w.get(k.id).map(|c| (k, c))).filter(|(_, c)| c.alive).map(|(k, c)| {
+                    let plan = format!("{:?}", k.plan);
+                    json!({ "id": k.id, "x": r1(c.x), "y": r1(c.y), "hp": r1(c.health), "plan": plan.split('(').next(), "sees": k.sees, "aims": k.arms.beam.is_some(), "keeps_off": t < k.lull, "d": r1(dist(c.x, c.y, s.x, s.y)) })
+                }).collect();
+                self.put(t, "killers", json!({ "all": all }));
+            }
         }
 
         // blows, dodges and wounds
@@ -342,6 +365,13 @@ impl Recorder {
         }
         if let Some(end) = s.end {
             self.ended = true;
+            if let Some(h) = &w.hunt {
+                let y = &h.tally;
+                self.put(t, "hunt", json!({
+                    "killers": h.killers.len(), "first": y.first.map(|v| r1(v - s.landed)), "met": y.met, "in_sight": r1(y.watched), "pulses": y.pulses, "hits": y.pulse_hits, "bites": y.bites,
+                    "harm": r1(y.harm), "broke_off": y.broke_off, "lost_him": y.lost, "grenades": y.grenades, "flares": y.flares, "traps": y.traps, "zapped": y.zapped, "cams": y.cams, "cams_off": y.cams_off, "died": y.died,
+                }));
+            }
             self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len() }));
         }
         self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep });

@@ -141,6 +141,20 @@ def report(run, k, timeline):
     for h in of['hurt']:
         print(f'  {clock(h["r"] - r0)}  hurt: {h["lost"]:.0f} by {h["by"] or "?"}, {h["hp"]:.0f} left')
 
+    if of['killers']:
+        print('\nHunter killers')
+        ids = sorted({k['id'] for l in of['killers'] for k in l['all']})
+        for n, i in enumerate(ids, 1):
+            ks = [(l['r'], k) for l in of['killers'] for k in l['all'] if k['id'] == i]
+            plans = Counter(k['plan'] for _, k in ks)
+            sight = [r for r, k in ks if k['sees']]
+            print(f'  {n}: ' + ', '.join(f'{p} {pct(c, len(ks))}' for p, c in plans.most_common()))
+            print(f'     nearest {min(k["d"] for _, k in ks):.0f}; had him in sight {len(sight)} s' + (f', first at {clock(sight[0] - r0)}' if sight else '') + f'; health at worst {min(k["hp"] for _, k in ks):.0f}' + ('' if ks[-1][0] > of['killers'][-1]['r'] - 3 else f'; dead by {clock(ks[-1][0] - r0)}'))
+        for l in of['hunt'][-1:]:
+            print('  in all: ' + ', '.join(f'{k} {v}' for k, v in l.items() if k not in ('r', 't', 'e')))
+        for l in of['scene']:
+            print(f'  {clock(l["r"] - r0)}  {l["what"]}')
+
     print('\nGuns')
     shots = sum(s['n'] for s in of['shot'])
     heard = Counter(n for s in of['sound'] for n in s['names'])
@@ -198,7 +212,7 @@ def report(run, k, timeline):
     print(f'  Frames over 50 ms: in {len(bad)} of {len(pos)} half seconds' + ('; worst ' + ', '.join(f'{p["worst_ms"]:.0f} ms at {clock(p["r"] - r0)}' for p in sorted(bad, key=lambda p: -p['worst_ms'])[:5]) if bad else ''))
 
     for m in of['mark']:
-        near = [l for l in run if abs(l['r'] - m['r']) < 10 and l['e'] not in ('pos', 'pack', 'mark')]
+        near = [l for l in run if abs(l['r'] - m['r']) < 10 and l['e'] not in ('pos', 'pack', 'mark', 'killers')]
         at = min(pos, key=lambda p: abs(p['r'] - m['r']))
         print(f'\nMARKED by the player at {clock(m["r"] - r0)}, {at["x"]:.0f},{at["y"]:.0f}, {at["how"]}, {at["hp"]:.0f} health, {at["hunters"]} hunters')
         for l in near:
@@ -206,7 +220,7 @@ def report(run, k, timeline):
     if timeline:
         print('\nTimeline')
         for l in run:
-            if l['e'] not in ('pos', 'pack', 'prompt', 'start'):
+            if l['e'] not in ('pos', 'pack', 'prompt', 'start', 'killers'):
                 line(l, r0)
 
 

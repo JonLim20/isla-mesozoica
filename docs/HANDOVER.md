@@ -104,7 +104,7 @@ What the end screen shows (path, numbers, lives of the killed) doesn't come from
 - **Claude's copy (claude.ai), for its owner:** the recording also goes by itself, every 15 seconds, to the page's own store, collection `plays`,
   which only the page's owner can read or write. Save what `db_query` gives to a file for the reader. Keep `db` and `downloads` in the page's declaration.
 - **Desktop:** `isla_spy_track.jsonl` beside the save (it is only ever added to: delete it when it gets large).
-- **How much is kept:** in a browser the last 8 million letters, about 5 hours of play; the oldest pieces go first. Each piece is stored under its own key.
+- **How much is kept:** in a browser the last 8 million letters, about 3 hours of play with hunter killers (5 without); the oldest pieces go first. Each piece is stored under its own key.
 - **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
 
 From The Living Island (where a lost run ends up) the "Save the play recording" button beside the time skips hands over the same file, if this browser holds one.
