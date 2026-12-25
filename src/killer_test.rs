@@ -486,23 +486,35 @@ impl World {
             check(at.len() == 2 && a > 5000.0 && b > 5000.0 && c > 3000.0, format!("two of them start far off: {a:.0} and {b:.0} from him, {c:.0} apart"));
             check(w.count(DEINO) == 2 && w.head_counts()[DEINO] == 0, "they aren't counted among the island's animals".into());
 
-            // they know nothing of him they haven't been told: his being somewhere else changes nothing
-            let go = |move_him: bool| {
-                let mut w = World::alone(seed);
-                w.land_killers();
-                if move_him {
-                    let p = w.clearing(150.0);
-                    w.set_down(p.0, p.1);
-                }
-                // (the weather is rolled with the dice of the whole island, which fall differently when he is elsewhere)
-                for _ in 0..(240.0 / STEP) as usize {
-                    w.weather = Weather::Mild;
-                    w.tick(Orders::default());
-                }
-                (w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>(), w.hunt.as_ref().unwrap().tally.clues.clone())
-            };
-            let (p, q) = (go(false), go(true));
-            check(p.0 == q.0 && p.1.is_empty() && q.1.is_empty(), format!("without a clue they go the same way wherever he is ({:.0},{:.0} and {:.0},{:.0})", p.0[0].0, p.0[0].1, q.0[0].0, q.0[0].1));
+            // they know nothing of him they haven't been told: until there is a clue, his being somewhere else changes nothing
+            // (hungry too: a man is no prey that they sense)
+            for hungry in [false, true] {
+                let go = |move_him: bool| {
+                    let mut w = World::alone(seed);
+                    w.land_killers();
+                    if move_him {
+                        let p = w.clearing(150.0);
+                        w.set_down(p.0, p.1);
+                    }
+                    if hungry {
+                        w.hunt.as_mut().unwrap().killers.iter_mut().for_each(|k| k.hunger = 8.0);
+                    }
+                    let mut way = Vec::new();
+                    for _ in 0..(240.0 / STEP) as usize {
+                        // (the weather is rolled with the dice of the whole island, which fall differently when he is elsewhere)
+                        w.weather = Weather::Mild;
+                        w.tick(Orders::default());
+                        if !w.hunt.as_ref().unwrap().tally.clues.is_empty() {
+                            break;
+                        }
+                        way.push(w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>());
+                    }
+                    way
+                };
+                let (p, q) = (go(false), go(true));
+                let n = p.len().min(q.len());
+                check(n > 400 && p[..n - 1] == q[..n - 1], format!("{}without a clue they go the same way wherever he is ({:.0} s of it)", if hungry { "hungry, and " } else { "" }, n as f32 * STEP));
+            }
 
             // tracks
             let mut w = World::arena(seed);

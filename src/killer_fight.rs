@@ -872,7 +872,7 @@ impl World {
         let mut best: Option<(f32, u32)> = None;
         for &j in &near {
             let q = &self.creatures[j as usize];
-            if !q.alive || matches!(q.sp, DEINO | DSUC) || self.is_spy(q.id) || (fit < 0.7 && self.too_much(q)) || self.indoors(q.x, q.y) || q.depth > 0.4 {
+            if !q.alive || matches!(q.sp, DEINO | DSUC) || q.id == h.him || self.is_spy(q.id) || (fit < 0.7 && self.too_much(q)) || self.indoors(q.x, q.y) || q.depth > 0.4 {
                 continue;
             }
             let v = dist(q.x, q.y, c.x, c.y) + q.health * if q.is_carn() || armoured(q) { 2.5 } else { 0.8 } - q.def().max_health.min(150.0) * 2.0 + h.rng.range(0.0, 120.0);

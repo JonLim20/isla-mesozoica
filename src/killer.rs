@@ -294,6 +294,8 @@ pub struct Tally {
 pub struct Hunt {
     /// When one of them last hurt him.
     pub struck: f32,
+    /// His id. (They think with him taken off the world, but his body is still among the animals: it is no prey to be sensed.)
+    pub him: u32,
     pub killers: Vec<Killer>,
     pub prints: Vec<Print>,
     next_print: u32,
@@ -510,7 +512,7 @@ impl World {
             killers.push(k);
         }
         self.rebuild_index();
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
     }
 
     /// Takes up a hunt from a saved run again.
@@ -600,6 +602,7 @@ impl World {
         self.hunt_senses(&mut h, dt);
         // (he is off the world while they think)
         let him = self.spy.take();
+        h.him = him.as_ref().map_or(0, |s| s.id);
         self.hunt_thinks(&mut h, dt);
         self.spy = him;
         self.hunt_acts(&mut h, dt);
