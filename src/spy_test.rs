@@ -2085,6 +2085,34 @@ impl World {
             n[if q.eyes_lost > 0 { 3 } else if q.broken_leg > 0.0 { 2 } else if q.wound_serious > 0.0 { 1 } else { 0 }] += 1;
         }
         check("critical injuries", (2900..3100).contains(&n[0]) && n[3] > 100 && n[2] > 180, format!("of 4000: {} minor, {} serious, {} broken legs, {} lost eyes", n[0], n[1], n[2], n[3]));
+        // a pack after him calls in those near him, and not one far across the island
+        let mut w = World::alone(seed);
+        let me = w.me().id;
+        let (x, y) = (w.me().x, w.me().y);
+        let near = (0..400).map(|k| { let (a, d) = (k as f32 * 0.7, 200.0 + k as f32 * 0.5); (x + a.cos() * d, y + a.sin() * d) }).find(|p| w.terrain.is_land(p.0, p.1) && !w.indoors(p.0, p.1) && !w.wall_between(p.0, p.1, x, y)).unwrap();
+        let far = (0..400).map(|k| { let (a, d) = (k as f32 * 0.7, 2000.0 + k as f32 * 2.0); (x + a.cos() * d, y + a.sin() * d) }).find(|p| w.terrain.is_land(p.0, p.1)).unwrap();
+        let g = w.new_group(VELO, x, y);
+        w.groups.last_mut().unwrap().count = 4;
+        // (three near him, so that the middle of the pack is not far off)
+        let pack = [near, near, near, far].map(|(x, y)| {
+            let id = w.spawn(VELO, x, y, 1.0, true, Some(g));
+            let c = w.creatures.last_mut().unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            (c.hunger, c.thirst, c.fatigue, c.sleep_need) = (50.0, 80.0, 10.0, 0.0);
+            id
+        });
+        w.rebuild_index();
+        let mut came = [0; 4];
+        for _ in 0..120 {
+            if let Some(q) = w.groups.iter_mut().find(|q| q.id == g) {
+                q.hunt_target = Some(me);
+            }
+            w.tick(none);
+            for (n, id) in came.iter_mut().zip(pack) {
+                *n += w.get(id).map_or(false, |q| q.target_id == Some(me)) as u32;
+            }
+        }
+        check("a pack's call", came[0] > 0 && came[3] == 0, format!("a near one after him for {} steps of 120, the far one for {}", came[0], came[3]));
         // knocked into deep water, he gets out
         let mut w = World::alone(seed);
         let berth = w.berth().unwrap();
