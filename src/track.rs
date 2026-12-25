@@ -334,8 +334,8 @@ impl Recorder {
             let v = json!({
                 "food": (k.food as f64 * 100.0).round() / 100.0, "water": (k.wet as f64 * 100.0).round() / 100.0, "owed": r1(k.owed), "ill": k.ill > 0.0, "bleeding": s.bleeding > 0.0,
                 "revolver": [s.loaded[0], s.spare[0]], "rifle": [s.loaded[1], s.spare[1]], "bandages": s.bandages, "rations": k.rations, "raw": k.raw,
-                "flask": k.flask, "dirty": k.dirty, "twigs": k.twigs, "stones": k.stones, "herbs": k.herbs, "bow": k.bow, "arrows": k.arrows, "smoke": k.smoke,
-                "lamp": (k.lamp as f64 * 100.0).round() / 100.0, "lamp_on": k.lamp_on, "rooms_scanned": s.scanned.len(),
+                "flask": k.flask, "dirty": k.dirty, "twigs": k.twigs, "stones": k.stones, "herbs": k.herbs, "bow": k.bow, "arrows": k.arrows, "smoke": k.smoke_ready() as u8,
+                "lamp": (k.lamp as f64 * 100.0).round() / 100.0, "lamp_on": k.lamp_on, "batteries": k.spare, "rooms_scanned": s.scanned.len(),
             });
             if v != self.pack {
                 self.put(t, "pack", v.clone());

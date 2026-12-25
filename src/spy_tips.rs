@@ -41,7 +41,7 @@ const SCAN: u32 = 1 << 13;
 const PICK: u32 = 1 << 15;
 const SMOKE: u32 = 1 << 16;
 const SHUT: u32 = 1 << 17;
-const CHARGER: u32 = 1 << 18;
+const WIND: u32 = 1 << 18;
 const CLIMB: u32 = 1 << 19;
 const AIM: u32 = 1 << 20;
 const CUT: u32 = 1 << 21;
@@ -158,10 +158,10 @@ const LESSONS: &[Lesson] = &[
         id: "smoke",
         title: "Smoke can save you",
         urgent: true,
-        when: |v| v.s.kit.smoke > 0 && v.hunter.map_or(false, |d| d < 170.0),
-        holds: |v| v.s.kit.smoke > 0 && v.hunter.is_some(),
+        when: |v| v.s.kit.smoke_ready() && v.hunter.map_or(false, |d| d < 170.0),
+        holds: |v| v.s.kit.smoke_ready() && v.hunter.is_some(),
         knows: SMOKE,
-        steps: &[step(|_| "Point at the hunter and hold [G] to throw a smoke bomb. It stuns everything in the cloud for 2 seconds, and nothing can see you through it.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
+        steps: &[step(|_| "Let the hunter come close, then dodge with [Space]. That lets off a smoke bomb where you stand: it stuns everything in the cloud for 2 seconds, and nothing can see you through it. The next one is ready 6 hours later.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
     },
     Lesson {
         id: "treed",
@@ -381,13 +381,13 @@ const LESSONS: &[Lesson] = &[
         )],
     },
     Lesson {
-        id: "charger",
-        title: "Charge your headlamp",
+        id: "crank",
+        title: "Wind your headlamp",
         urgent: false,
-        when: |v| (v.s.kit.lamp < 0.25 || v.s.kit.flat > 0) && v.night < 0.2 && !v.inside && v.s.kit.charger.is_none(),
-        holds: |v| v.night < 0.5,
-        knows: CHARGER,
-        steps: &[step(|_| "[Tab] and set down the solar charger, out in the open. It needs 12 hours of sun to fill a battery. [E] packs it up again.".into(), |v| v.did & CHARGER != 0, Point::Nothing)],
+        when: |v| v.s.kit.lamp < 0.4 && v.hunter.is_none(),
+        holds: |v| v.s.kit.lamp < 0.9,
+        knows: WIND,
+        steps: &[step(|_| "Stand still and hold [L] to wind it: 10 seconds give an hour of light. Hunters hear the whirr, so do it in a room with the doors and windows shut.".into(), |v| v.did & WIND != 0, Point::Nothing)],
     },
     Lesson {
         id: "gather",
@@ -415,7 +415,7 @@ struct Was {
     crouched: bool,
     flask: u32,
     things: u32,
-    smoke: u32,
+    smoke: f32,
     shut: usize,
     fix: Option<(f32, f32)>,
     lamp: bool,
@@ -542,7 +542,7 @@ impl Tips {
         use kit::Work;
         let k = &s.kit;
         let shut = w.nav.as_ref().map_or(0, |n| k.doors.iter().filter(|d| { let o = &n.ruins.buildings[d.b].openings[d.k]; !o.open && !o.breach }).count());
-        let now = Was { crouched: s.stance == Stance::Crouched, flask: k.flask, things: k.twigs + k.stones + k.herbs, smoke: k.smoke, shut, fix: k.fixes.last().map(|f| (f.x, f.y)), lamp: k.lamp_on };
+        let now = Was { crouched: s.stance == Stance::Crouched, flask: k.flask, things: k.twigs + k.stones + k.herbs, smoke: k.smoke_t, shut, fix: k.fixes.last().map(|f| (f.x, f.y)), lamp: k.lamp_on };
         let was = self.was.replace(now).unwrap_or(now);
         let job = k.job.map(|j| j.work);
         let mut did = 0;
@@ -562,9 +562,9 @@ impl Tips {
             (now.fix != was.fix, STARS),
             (s.scan_t > 0.0, SCAN),
             (now.things > was.things, PICK),
-            (now.smoke < was.smoke, SMOKE),
+            (now.smoke > was.smoke, SMOKE),
             (now.shut > was.shut || matches!(job, Some(Work::Barricade(..) | Work::Reinforce(..))), SHUT),
-            (k.charger.is_some(), CHARGER),
+            (k.winding, WIND),
             (k.up.is_some(), CLIMB),
             (s.aimed > 0.7 || s.fan_t > 0.3 || s.fanning, AIM),
             (job == Some(Work::Butcher), CUT),
@@ -731,7 +731,7 @@ impl Tips {
             "forage" => (s.kit.rations, s.kit.food) = (0, 0.2),
             "bandages" => s.bandages = 0,
             "noise" | "aim" => (s.shots, s.tool) = (1, Tool::Rifle),
-            "charger" => s.kit.flat = 1,
+            "crank" => s.kit.lamp = 0.1,
             "radio" => s.shard.taken = true,
             _ => {}
         }

@@ -50,6 +50,7 @@ EFFECTS = {
     "trex_roar_2": (1, 4.0, "Terrifying monster-sized theropod charging: explosive angry roar with heavy gurgling saliva rattle, deep sub-bass and a harsh screaming top, relentless and hateful, ending in heavy enraged snorts." + ONE),
     "arrow_land_ground": (3, 0.5, "An arrow thuds into hard earth and its shaft quivers." + DRY),
     "arrow_land_wall": (3, 0.8, "An arrow clatters off a concrete wall and drops, sharp and attention-grabbing." + DRY),
+    "crank_loop": (1, 5.0, "A small hand-crank dynamo torch being wound steadily and quickly: whirring plastic gears, a rising and falling electric whine, light ratchet clicks at an even pace. Close and dry, no background, no music."),
     "grapple_throw": (2, 1.5, "A metal grappling hook is thrown on a rope, whirring briefly, then bites into a tree branch with a woody clunk as the rope pulls tight." + DRY),
     "nest_dismantle": (2, 2.0, "Someone pulling apart a small nest of twigs and dry leaves by hand, snapping and rustling." + DRY),
     "rifle_ready": (1, 0.6, "A small precise metal click of a rifle, then a faint clear ringing tone: the aimed shot is ready." + DRY),

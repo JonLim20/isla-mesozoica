@@ -69,6 +69,9 @@ const GLASSES: f32 = 2.2;
 /// The same up a tree, where he sees far already.
 const GLASSES_ALOFT: f32 = 1.5;
 const TREETOP: f32 = 1.6;
+/// How far he sees through a window, as a share of his sight where he stands: out from a room he sees further than across it, and
+/// he leans to look along the wall. (Animals keep to `LOOK_OUT` and the others in indoors.rs.)
+const LOOKS: indoors::Looks = indoors::Looks { out: 1.3, inwards: 0.5, across: 0.65, jamb: 0.4 };
 /// An open wound, until bandaged.
 const BLEED_SECS: f32 = 60.0;
 const BLEED_RATE: f32 = 0.5;
@@ -77,6 +80,8 @@ const BANDAGE_HEALS: f32 = 25.0;
 /// What lies about indoors: how many rooms have a few rounds, and how many a bandage.
 const FINDS_AMMO: f32 = 1.0 / 6.0;
 const FINDS_BANDAGE: f32 = 1.0 / 12.0;
+/// And a fresh battery for the headlamp.
+const FINDS_BATTERY: f32 = 1.0 / 25.0;
 /// How many rounds a find gives: for the revolver, or for the rifle (one or the other, as likely).
 const FOUND_ROUNDS: [u32; 2] = [1, 2];
 /// Rounds lying about: finds in and around a town, and how often there is one at an outpost or a lone shack (a village has
@@ -86,6 +91,8 @@ const AMMO_IN_OUTPOST: f32 = 1.0 / 3.0;
 const MOST_BANDAGES: u32 = 5;
 /// Among the finds, a bandage stands where the gun would.
 pub const WRAP: usize = GUNS.len();
+/// And here a battery.
+pub const CELL: usize = WRAP + 1;
 /// Scanning a room; reach of his hands.
 pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
@@ -283,10 +290,11 @@ pub struct Orders {
     pub take_apart: bool,
     pub machete: bool,
     pub rock: bool,
-    pub smoke: bool,
     pub eat: bool,
     pub drink: bool,
     pub lamp: bool,
+    /// Winding the headlamp's crank, for as long as it is held.
+    pub wind: bool,
     pub bag: bool,
     pub craft: Option<Craft>,
 }
@@ -300,7 +308,7 @@ pub struct Shard {
     pub taken: bool,
 }
 
-/// Rounds lying about, for one gun or the other, or a bandage (`WRAP`).
+/// Rounds lying about, for one gun or the other, a bandage (`WRAP`) or a battery (`CELL`).
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Ammo {
     pub x: f32,
@@ -637,7 +645,6 @@ impl World {
                 self.weather = Weather::Mild;
                 let k = &mut s.kit;
                 k.fires.push(kit::Fire::lit(at.0 + 30.0, at.1 - 12.0));
-                k.charger = Some((at.0 + 40.0, at.1 + 40.0));
                 k.clouds.push(kit::Cloud { x: at.0 + 190.0, y: at.1 - 60.0, age: 2.0 });
                 for (i, w) in [kit::Find::Twig, kit::Find::Stone, kit::Find::Herb, kit::Find::Arrow].into_iter().enumerate() {
                     k.loot.push(kit::Loot { x: at.0 + 70.0 + i as f32 * 22.0, y: at.1 + 12.0, what: w });
@@ -911,10 +918,10 @@ impl World {
         for (b, h) in nav.ruins.buildings.iter().enumerate() {
             for (r, room) in h.rooms.iter().enumerate().filter(|r| nav.fits[b][r.0] >= 9.0) {
                 let luck = self.rng.range(0.0, 1.0);
-                if luck >= FINDS_BANDAGE + FINDS_AMMO {
+                if luck >= FINDS_BANDAGE + FINDS_AMMO + FINDS_BATTERY {
                     continue;
                 }
-                let gun = if luck < FINDS_BANDAGE { WRAP } else { self.rng.below(2) };
+                let gun = if luck < FINDS_BANDAGE { WRAP } else if luck >= FINDS_BANDAGE + FINDS_AMMO { CELL } else { self.rng.below(2) };
                 for _ in 0..40 {
                     let (x, y) = h.to_world(self.rng.range(room.x0, room.x1), self.rng.range(room.y0, room.y1));
                     let clear = [(12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0)].iter().all(|q| !nav.wall_between(x, y, x + q.0, y + q.1));
@@ -933,10 +940,10 @@ impl World {
         let Some(s) = &self.spy else { return 0.0 };
         let own = s.kit.eyes() * if !s.glassing() { 1.0 } else if s.kit.aloft() { GLASSES_ALOFT } else { GLASSES };
         if self.indoors(s.x, s.y) {
-            return if s.kit.lamp_on { SIGHT_ROOM * 1.5 } else { SIGHT_ROOM } * own * (1.0 - 0.6 * s.kit.air.here);
+            return SIGHT_ROOM * (1.0 + 0.5 * s.kit.beam(self.time)) * own * (1.0 - 0.6 * s.kit.air.here);
         }
         // (his headlamp, or a fire close by, holds off half the dark or so)
-        let lit = if s.kit.lamp_on { 0.4 } else if s.kit.by_fire(s.x, s.y, 130.0) { 0.6 } else { 1.0 };
+        let lit = (1.0 - 0.6 * s.kit.beam(self.time)).min(if s.kit.by_fire(s.x, s.y, 130.0) { 0.6 } else { 1.0 });
         let dark = sleep::night_depth(self.time_of_day()) * lit;
         let own = own * if s.kit.aloft() { TREETOP } else { 1.0 };
         let rain = if self.weather == Weather::Monsoon { 0.85 } else { 1.0 };
@@ -971,24 +978,37 @@ impl World {
         let sight = self.spy_sight();
         // (the near edge of a big animal is enough)
         let off = turn_between((y - s.y).atan2(x - s.x), s.aim).abs();
-        if d - r > sight || off > self.spy_angle() + (r / d).min(1.0).asin() * 0.7 {
+        if d - r > sight * LOOKS.out || off > self.spy_angle() + (r / d).min(1.0).asin() * 0.7 {
             return false;
         }
         if self.smoke_between(s.x, s.y, x, y) {
             return false;
         }
         // (from a treetop he sees over everything but walls)
-        d - r <= sight * self.view_share(s.x, s.y, x, y) && (s.kit.aloft() || self.line_of_sight(s.x, s.y, x, y) && !self.view_blocked(s.x, s.y, x, y, r))
+        d - r <= sight * self.spy_share(x, y) && (s.kit.aloft() || self.line_of_sight(s.x, s.y, x, y) && !self.view_blocked(s.x, s.y, x, y, r))
     }
 
-    /// How far he sees in one direction before a wall stops his eye.
+    /// How far he sees towards a place past the buildings, as a share of his sight.
+    fn spy_share(&self, x: f32, y: f32) -> f32 {
+        let (Some(s), Some(n)) = (&self.spy, &self.nav) else { return 1.0 };
+        n.view_share_of(s.x, s.y, x, y, &LOOKS)
+    }
+
+    /// How far he sees in one direction before a wall stops his eye: out of a window further than `reach`.
     pub fn spy_ray(&self, a: f32, reach: f32) -> f32 {
         let Some(s) = &self.spy else { return 0.0 };
-        let clear = |d: f32| self.view_share(s.x, s.y, s.x + a.cos() * d, s.y + a.sin() * d) > 0.0;
-        if clear(reach) {
-            return reach;
-        }
+        let share = |d: f32| self.spy_share(s.x + a.cos() * d, s.y + a.sin() * d);
+        let clear = |d: f32| share(d) > 0.0;
         let (mut lo, mut hi) = (0.0, reach);
+        if clear(reach) {
+            if share(reach) <= 1.0 {
+                return reach;
+            }
+            (lo, hi) = (reach, reach * LOOKS.out);
+            if clear(hi) {
+                return hi;
+            }
+        }
         for _ in 0..8 {
             let m = (lo + hi) * 0.5;
             if clear(m) {
@@ -998,7 +1018,7 @@ impl World {
             }
         }
         // (the wall itself is seen)
-        (lo + indoors::WALL * 2.0).min(reach)
+        (lo + indoors::WALL * 2.0).min(hi.max(reach))
     }
 
     /// Whether `by`'s blow at `id` is still on its way. Between animals blows land at once; the spy sees them coming.
@@ -1096,8 +1116,9 @@ impl World {
         self.creatures.iter().filter(after).map(|q| dist(q.x, q.y, s.x, s.y) - q.radius()).min_by(f32::total_cmp)
     }
 
-    /// The nearest giant after him that he knows of and could still reach with a smoke bomb: where it is. (For the screen.)
-    pub fn giant_coming(&self) -> Option<(f32, f32)> {
+    /// The nearest giant after him that he knows of and near enough to think of his smoke: where it is, and whether smoke let off
+    /// now would stun it. (For the screen.)
+    pub fn giant_coming(&self) -> Option<(f32, f32, bool)> {
         let s = self.spy.as_ref().filter(|s| s.aware && s.end.is_none() && !s.swimming && !s.kit.asleep && s.kit.up.is_none())?;
         let near = |q: &Creature| dist(q.x, q.y, s.x, s.y);
         self.creatures
@@ -1106,7 +1127,7 @@ impl World {
             .filter(|q| crate::audio::weight_class(q.def().base_radius) == 3 && q.growth() > 0.8 && !s.dazed.iter().any(|d| d.0 == q.id))
             .filter(|q| !self.wall_between(q.x, q.y, s.x, s.y) && !self.smoke_between(q.x, q.y, s.x, s.y))
             .min_by(|a, b| near(a).total_cmp(&near(b)))
-            .map(|q| (q.x, q.y))
+            .map(|q| (q.x, q.y, near(q) - q.radius() < kit::SMOKE_R))
     }
 
     /// Whether he has seen that he is hunted.
@@ -1285,6 +1306,7 @@ impl World {
             s.dodge_cd = DODGE_GAP;
             s.stamina -= 1.5;
             s.cue("spy_dodge", 0.5);
+            self.smoke_dodge(s, c);
             // (standing still, he springs back from what he faces)
             s.dodge_to = if s.moving { go } else { (-s.aim.cos(), -s.aim.sin()) };
         }
@@ -1551,7 +1573,15 @@ impl World {
         let Some(k) = s.ammo_at_hand(self) else { return };
         o.interact = false;
         let g = s.ammo[k].gun;
-        let took = if g != WRAP {
+        let took = if g == CELL {
+            let room = s.kit.spare < kit::MOST_BATTERIES;
+            if room {
+                s.kit.spare += 1;
+                s.cue("battery_swap", 0.6);
+            }
+            s.note(if room { "A fresh battery: 3 hours of light, when the lamp is dead." } else { "Found a battery, but can't carry any more." });
+            room
+        } else if g != WRAP {
             s.takes_rounds(g)
         } else if s.bandages < MOST_BANDAGES {
             s.bandages += 1;
@@ -2104,7 +2134,7 @@ impl World {
         }
         if let Some(k) = s.ammo_at_hand(self) {
             let g = s.ammo[k].gun;
-            return Some(if g == WRAP { "[E] Take the bandage".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
+            return Some(if g == WRAP { "[E] Take the bandage".into() } else if g == CELL { "[E] Take the battery".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
         }
         match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
             // (at a door or window too he can put out a fire in reach)
@@ -2130,7 +2160,7 @@ impl World {
             }
         }
         if let Some(k) = s.ammo_at_hand(self) {
-            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], if s.ammo[k].gun == WRAP { "Bandage" } else { "Rounds" }));
+            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], match s.ammo[k].gun { WRAP => "Bandage", CELL => "Battery", _ => "Rounds" }));
         }
         if self.door_prompt(s).is_some() {
             let (b, k) = self.door_faced(s, s.x, s.y)?;
@@ -2208,7 +2238,7 @@ impl World {
         let s = self.spy.as_ref().unwrap();
         let (mut sensed, mut aware, mut met, mut seen) = (Vec::new(), false, Vec::new(), Vec::new());
         let mut near = Vec::new();
-        let reach = SIGHT.max(self.spy_sight());
+        let reach = SIGHT.max(self.spy_sight() * LOOKS.out);
         self.creature_grid.query(s.x, s.y, reach, &mut near);
         let keen = if s.sprinting { 0.4 } else if s.stance != Stance::Standing || !s.moving { 1.3 } else { 1.0 } * if s.kit.asleep { 0.0 } else { 1.0 };
         for &j in &near {
