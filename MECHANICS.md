@@ -2675,7 +2675,7 @@ home" means: that is left open on purpose.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
-- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 4 gives rounds, 1 in 12 a bandage) and lying about in and around
+- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 12 a bandage) and lying about in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
   mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
@@ -2706,6 +2706,7 @@ home" means: that is left open on purpose.
 - **Dark without a light**: at night with the lamp off and no fire within 130, nothing about him is lit: the ground at his feet is as dark as the rest of the night, and where he looks is only 12% less so* (`UNLIT` in `src/spy_ui.rs`). Only the picture: what he can see is as above.
 - **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone, 1.5 times up a tree (`GLASSES_ALOFT`).
 - **Trees**: E climbs one of radius 24 or more* (`CLIMBABLE`: every jungle tree, two in three on the plains, no palms) that he is looking at, by the grappling hook* in 4 s, which costs 0.15 of his food and 0.25 of his water, half a drink (coming down is free; that it costs more is Jon's*, the amounts are not); he strains audibly on the way up*; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
+- **A giant's tread**: a hunter as big as a T. rex creeping up on him is heard at its full weight from 450 off (`LOOMS` in `src/audio.rs`), over all other footsteps*. Smaller stalkers stay as quiet as they were.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
 - **At windows** (Jon's*; the numbers are not): awake in a room, he may be noticed through its windows by a hungry hunter of Deinonychus' size or more* within 340 outside, the sooner the nearer, the more alert and the more he shows (a lit lamp). Lying down he is below the sill and never
   seen, crouched at 0.3 of the chance, and out of line with the window not at all. It then comes for him, door or no door, and he is told. Standing 130 from one he was noticed in 16 of 20 tries of 20 s, crouched in 7 (`seen_through_windows`).

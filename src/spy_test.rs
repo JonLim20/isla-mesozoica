@@ -868,7 +868,7 @@ impl World {
             c.age = c.def().growth_s() * 1.5;
             c.health = c.max_health();
             (c.hunger, c.target_id, c.committed_to, c.state) = (45.0, Some(me), Some(me), State::Hunting);
-            c.stats[INT] = 2.0;
+            (c.stats[INT], c.stats[AGG]) = (2.0, 7.0);
             w2.rebuild_index();
             let (mut t, mut broke, mut stayed, mut far, mut roars, mut cd) = (0.0, None, 0.0, 0.0f32, 0, 0.0f32);
             while t < 120.0 && w2.me().end.is_none() {
@@ -1201,7 +1201,7 @@ impl World {
         }
         gaps.sort();
         check("five shards", fine && rooms.windows(2).all(|r| r[1] > r[0] - 0.6) && gaps[gaps.len() / 2] > 3000, format!("rooms in their buildings {rooms:.1?}; next one {} to {} away, {} in the middle", gaps[0], gaps[gaps.len() - 1], gaps[gaps.len() / 2]));
-        // rooms searched: a quarter or so give a few rounds, a twelfth a bandage, and each only once
+        // rooms searched: a sixth or so give a few rounds, a twelfth a bandage, and each only once
         let mut w = World::alone(seed);
         let nav = w.nav.clone().unwrap();
         let (mut rooms, mut rounds, mut wraps) = (0, 0, 0);
@@ -1223,7 +1223,7 @@ impl World {
             wraps += s.bandages as i32;
         }
         let once = w.spy.as_ref().unwrap().searched.len() as i32 == rooms;
-        check("searching rooms", once && rooms > 60 && (rooms / 8..rooms * 2 / 5).contains(&rounds) && (1..rooms / 5).contains(&wraps), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}"));
+        check("searching rooms", once && rooms > 60 && (rooms / 12..rooms / 3).contains(&rounds) && (1..rooms / 5).contains(&wraps), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}"));
         // indoors: he slides along walls without catching on them, and goes through a door he doesn't meet square
         let mut w = World::alone(seed);
         // (at a fast screen's pace, as short steps catch where long ones don't)

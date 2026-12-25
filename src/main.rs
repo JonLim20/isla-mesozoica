@@ -1133,6 +1133,13 @@ impl Game {
         if h.load_game {
             self.load_game();
         }
+        // TRACKER
+        if h.save_track {
+            track::save_file();
+        }
+        if let Some(said) = track::saved() {
+            self.world.push_log(said.into(), (200, 230, 255));
+        }
         if let Some(k) = h.toggle {
             self.toggle_overlay(k);
         }

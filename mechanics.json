@@ -381,7 +381,7 @@
 {"name": "revolver fan fire", "group": "spy", "value": "1 s wind-up, then every round at 0.11 s a shot; 2 in 5 true, 30% critical; 3 shots or more daze all within 260 for 0.8 s", "source": "Jon, 24 Dec 2026"},
 {"name": "gunshot heard", "group": "spy", "value": "scares small animals within 950 / 1150, draws bigger hunters from 2300 / 2800, angers big plant-eaters within 420", "unit": "units", "estimated": true},
 {"name": "rounds in a find", "group": "spy", "value": "1 revolver or 2 rifle", "estimated": true},
-{"name": "room search", "group": "spy", "value": "H, 5 s, once a room; rounds 1 in 4, a bandage 1 in 12", "estimated": true},
+{"name": "room search", "group": "spy", "value": "H, 5 s, once a room; rounds 1 in 6, a bandage 1 in 12", "estimated": true},
 {"name": "rounds lying about", "group": "spy", "value": "5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks", "estimated": true},
 {"name": "spy toolbar", "group": "spy", "value": "1 revolver, 2 bow, 3 rifle (Jon), 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; can be changed", "estimated": true},
 {"name": "panic from gunfire", "group": "spy", "value": "hit 2 x % health lost x nerve + 10, near miss (45) 10; a hunter breaks off at 70", "estimated": true},
