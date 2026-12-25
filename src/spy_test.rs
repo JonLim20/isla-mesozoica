@@ -1093,11 +1093,12 @@ impl World {
             }
             check("standing over a broken door", broke.is_some() && stayed > 30.0 && stayed < 60.0 && far < 160.0 && roars >= 3 && w2.me().end.is_none(), format!("broken after {broke:.0?} s; at hunger {hunger:.0} it stayed {stayed:.0} s, within {far:.0} of the door, and roared {roars} times"));
         }
+        let base = World::alone(seed);
         // shut in: one with somewhere to be breaks out, one asleep or at rest stays
         for (what, sp) in [("thirsty", DRYO), ("off somewhere", DRYO), ("running", DRYO), ("hunting outside", DEINO), ("resting", DRYO)] {
             let (mut out, mut doors_down, mut slowest) = (0, 0, 0.0f32);
             for i in 0..10 {
-                let mut w2 = World::alone(seed);
+                let mut w2 = base.clone();
                 w2.rng = Rng::new(i * 91 + 5);
                 w2.set_down(outside.0 + (outside.0 - mid.0) / l * 250.0, outside.1 + (outside.1 - mid.1) / l * 250.0);
                 let shut: Vec<(usize, usize)> = w2.nav.as_ref().unwrap().ruins.buildings[b].openings.iter().enumerate().filter(|(_, o)| o.b.is_none()).map(|(k, _)| (b, k)).collect();
@@ -1162,7 +1163,7 @@ impl World {
         let mut angry = [0; 2];
         for (j, far) in [80.0, 900.0].into_iter().enumerate() {
             for i in 0..10 {
-                let mut w2 = World::alone(seed);
+                let mut w2 = base.clone();
                 w2.rng = Rng::new(i * 13 + 3);
                 let (x, y) = (w2.me().x, w2.me().y);
                 let mother = w2.spawn(PROTO, x + far, y, 1.0, false, None);
@@ -1202,7 +1203,7 @@ impl World {
         for sp in [DRYO, PARA, STEG, TRIC, VELO] {
             let (mut off, mut mad) = (0, 0);
             for i in 0..40 {
-                let mut w2 = World::alone(seed);
+                let mut w2 = base.clone();
                 w2.rng = Rng::new(i * 31 + 7);
                 let (x, y) = open;
                 w2.set_down(x, y);
