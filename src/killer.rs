@@ -1429,7 +1429,7 @@ impl World {
         // open ground
         let mut rng = Rng::new(8);
         let clear = |w: &World, x: f32, y: f32| (0..12).all(|k| { let a = k as f32 * 0.5236; [70.0, 150.0].iter().all(|r| { let p = (x + a.cos() * r, y + a.sin() * r); w.terrain.is_land(p.0, p.1) && w.takes_prints(p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1) }) });
-        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && clear(self, p.0, p.1)).unwrap_or((s.1, s.2));
+        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && !self.view_blocked(p.0, p.1, p.0 + 150.0, p.1 - 35.0, 10.0) && clear(self, p.0, p.1)).unwrap_or((s.1, s.2));
         let i = self.index[&s.0];
         (self.creatures[i].x, self.creatures[i].y) = at;
         let j = self.index[&self.killer_ids[0]];

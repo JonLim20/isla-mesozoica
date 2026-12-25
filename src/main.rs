@@ -2474,7 +2474,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 }
             }
             frame += 1;
-            if mode == Mode::Screenshot && frame >= 40 {
+            // (ISLA_FRAME=<n> takes the picture sooner or later: a pulse charges for only 1.5 seconds)
+            if mode == Mode::Screenshot && frame >= std::env::var("ISLA_FRAME").ok().and_then(|v| v.parse().ok()).unwrap_or(40) {
                 save_screenshot(&out);
                 break;
             }
