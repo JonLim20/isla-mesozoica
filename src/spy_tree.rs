@@ -139,9 +139,12 @@ pub fn reaches_up(sp: usize) -> bool {
     SPECIES[sp].base_radius >= SPECIES[CARN].base_radius
 }
 
-/// How likely it is to come back and hide.
-fn cunning(int: f32) -> f32 {
-    ((int - 2.0) * 0.11).clamp(0.0, 0.65)
+/// One on its own bluffs this much less often than the same wits would in a pack: about one time in four*.
+const ALONE: f32 = 0.625;
+
+/// How likely hunters are to come back and hide, by the wits of the cleverest and how many they are.
+pub fn cunning(int: f32, n: usize) -> f32 {
+    ((int - 2.0) * 0.11).clamp(0.0, 0.65) * if n > 1 { 1.0 } else { ALONE }
 }
 
 impl Spy {
@@ -396,7 +399,7 @@ impl World {
         match w.phase {
             Phase::Rage if t > w.lasts || (needy && t > 6.0) => w.to(Phase::Watch, now, WATCHES.0 + WATCHES.1 * w.int + if n > 1 { GUARD * n.min(3) as f32 } else { 0.0 }),
             Phase::Watch if t > w.lasts || (needy && t > 4.0) => {
-                w.feint = !needy && self.rng.chance(cunning(w.int));
+                w.feint = !needy && self.rng.chance(cunning(w.int, n));
                 self.set_off(w, c);
             }
             Phase::Leave if t > LEAVE_SECS || w.members[i].settled && (t > 14.0 || d_tree > w.far - 40.0) => {
@@ -632,7 +635,7 @@ impl World {
         let now = self.time;
         let k = s.watches.iter().position(|w| w.has(q.id));
         let mates: Vec<u32> = k.map_or(vec![q.id], |k| s.watches[k].members.iter().map(|m| m.id).collect());
-        let back = k.map_or(false, |k| (!s.watches[k].shot || s.watches[k].since > now) && q.health > q.max_health() * COMES_BACK && self.rng.chance(cunning(s.watches[k].int)));
+        let back = k.map_or(false, |k| (!s.watches[k].shot || s.watches[k].since > now) && q.health > q.max_health() * COMES_BACK && self.rng.chance(cunning(s.watches[k].int, mates.len())));
         let run = |q: &mut Creature| {
             q.state = State::Fleeing;
             q.flee_t = RUNS;
