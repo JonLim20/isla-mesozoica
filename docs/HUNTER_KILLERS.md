@@ -3,6 +3,9 @@
 Asked for by Jon on 25 Dec 2026. **On the branch `claude/project-thread-8snunl` only: Jon said not to put it on `main` yet.** Don't
 merge it, and don't publish it over the shared build, until he says so. Everything needed to carry on from another account is here.
 
+The branch started from `788e01a`. `main` has since had six more pull requests (#81, #83 to #87, the last of them the airport town). Bringing them together needs a merge with
+conflicts in `mechanics.json`, `src/spy.rs`, `src/spy_kit.rs`, `src/spy_tips.rs` and `src/spy_ui.rs`, and then all the checks below again.
+
 Numbers marked * are Jon's. All others are first values, tuned with the simulations below, for him to change after playing.
 
 ## What they are
