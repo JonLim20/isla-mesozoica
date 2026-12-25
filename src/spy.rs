@@ -71,10 +71,7 @@ const BLEED_SECS: f32 = 60.0;
 const BLEED_RATE: f32 = 0.5;
 const BANDAGE_SECS: f32 = 3.0;
 const BANDAGE_HEALS: f32 = 25.0;
-/// Searching a room for something to use: how long it takes, how far it is heard, and how often it turns up a few
-/// rounds or a bandage. Each room can be searched once.
-pub const SEARCH_SECS: f32 = 5.0;
-const SEARCH_HEARD: f32 = 150.0;
+/// What lies about indoors: how many rooms have a few rounds, and how many a bandage.
 const FINDS_AMMO: f32 = 1.0 / 6.0;
 const FINDS_BANDAGE: f32 = 1.0 / 12.0;
 /// How many rounds a find gives: for the revolver, or for the rifle (one or the other, as likely).
@@ -84,6 +81,8 @@ const FOUND_ROUNDS: [u32; 2] = [1, 2];
 const AMMO_IN_TOWN: usize = 5;
 const AMMO_IN_OUTPOST: f32 = 1.0 / 3.0;
 const MOST_BANDAGES: u32 = 5;
+/// Among the finds, a bandage stands where the gun would.
+pub const WRAP: usize = GUNS.len();
 /// Scanning a room; reach of his hands.
 pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
@@ -98,6 +97,12 @@ pub const SHARDS: usize = 5;
 const HOUSES: [(usize, usize); SHARDS] = [(2, 2), (3, 3), (3, 5), (5, 8), (6, 99)];
 /// How far off the next one turns up, at least and at most.
 const NEXT_SHARD: (f32, f32) = (3000.0, 11000.0);
+/// How much less often it lies back the way he came than onward, and how near one of the earlier ones counts as going back*. How
+/// quickly a building that isn't what its turn asks for (each room too few or too many counts one) loses out.
+const BACKWARD: f32 = 0.08;
+const BEEN_THERE: f32 = 2500.0;
+const RETURNS: f32 = 0.12;
+const ILL_FITTING: f32 = 1.1;
 /// What each has on it, when it is recorded (assets/sounds; the words are in assets/shard_recordings.json).
 const RECORDINGS: [&str; SHARDS] = ["shard_recording_1", "shard_recording_2", "shard_recording_3", "shard_recording_4", "shard_recording_5"];
 /// The shards he carries chirp this often, and one is heard from this far, each further one from this much more.
@@ -129,8 +134,9 @@ const CRIT_DAMAGE: f32 = 3.0;
 const CRIT_HURTS: [f32; 3] = [0.75, 0.15, 0.06];
 /// How long the rifle must be held steady for a shot that is sure to be critical if it hits.
 pub const STEADY: f32 = 2.0;
-/// Fanning the revolver: how long before it goes off, the time between shots, and how many go more or less where he points it.
-pub const FAN_READY: f32 = 1.0;
+/// Fanning the revolver: how long before it goes off*, how much faster the winding up is lost when the button slips, the time between shots, and how many go more or less where he points it.
+pub const FAN_READY: f32 = 0.8;
+const FAN_SLIPS: f32 = 2.0;
 const FAN_GAP: f32 = 0.11;
 const FAN_TRUE: f32 = 0.4;
 /// Panic from guns: what a hit adds for each share of its health it costs (times its nerves), what the bang of a hit or of a
@@ -146,6 +152,15 @@ const DAZED: f32 = 0.8;
 const SCARED_PREY: f32 = SPECIES[PARA].base_radius;
 const SCARED_HUNTER: f32 = SPECIES[VELO].base_radius;
 const ANGERS: f32 = 420.0;
+/// How near a man may come before a plant- or egg-eater draws off: the small ones, and the big ones that are not bold (counted from their skin).
+const SHY: f32 = 165.0;
+const SHY_BIG: f32 = 105.0;
+const BOLD: f32 = 6.0;
+/// A fed hunter no bigger than a Deinonychus slips away from him this near. Any grown animal of some size that is bolder than
+/// `BOLD` may turn on him this close to its skin: so often a second for each point over it.
+const GIVES_ROOM: f32 = 95.0;
+const TOO_CLOSE: f32 = 50.0;
+const TURNS_ON_HIM: f32 = 0.03;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hit {
@@ -258,7 +273,6 @@ pub struct Orders {
     pub bandage: bool,
     /// E tapped, and E held: held, he reinforces the door he faces, or goes through the room.
     pub interact: bool,
-    pub search: bool,
     pub hold: bool,
     /// Taking apart, or putting out.
     pub take_apart: bool,
@@ -281,7 +295,7 @@ pub struct Shard {
     pub taken: bool,
 }
 
-/// Rounds lying about, for one gun or the other.
+/// Rounds lying about, for one gun or the other, or a bandage (`WRAP`).
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Ammo {
     pub x: f32,
@@ -376,8 +390,9 @@ pub struct Spy {
     pub boat: Option<Boat>,
     missed: u32,
     /// Rooms he has been through for things to use, and how much longer the one he is at takes.
-    pub searched: Vec<(usize, usize)>,
-    pub search_t: f32,
+    /// (From when rooms were searched; kept so that older runs still load.)
+    searched: Vec<(usize, usize)>,
+    search_t: f32,
     pub ammo: Vec<Ammo>,
     #[serde(skip)]
     pub tracers: Vec<Tracer>,
@@ -673,8 +688,9 @@ impl World {
     }
 
     /// Where the next data shard is: in a room that something as broad as `wide` can walk to, of a building he has had none
-    /// from yet, with about as many rooms as its turn asks for, and some way from `from`.
-    fn next_shard(&mut self, had: &[usize], wide: f32, from: Option<(f32, f32)>) -> Option<Shard> {
+    /// from yet, with about as many rooms as its turn asks for, and some way from `from`. More
+    /// often than not it lies onward, so that the five make a journey; back the way he came it can be, but seldom.
+    pub(super) fn next_shard(&mut self, had: &[usize], wide: f32, from: Option<(f32, f32)>) -> Option<Shard> {
         let nav = self.nav.clone()?;
         let (least, most) = HOUSES[had.len().min(SHARDS - 1)];
         // (each building with its rooms, and how far it is from what is asked for)
@@ -689,15 +705,24 @@ impl World {
             }
             let n = rooms.len();
             let d = from.map_or(NEXT_SHARD.0, |p| dist(p.0, p.1, h.x, h.y));
-            let off = (least.saturating_sub(n) + n.saturating_sub(most)) as f32 + ((NEXT_SHARD.0 - d).max(0.0) + (d - NEXT_SHARD.1).max(0.0)) / 1500.0;
+            let off = (least.saturating_sub(n) + n.saturating_sub(most)) as f32 + ((NEXT_SHARD.0 - d).max(0.0) + (d - NEXT_SHARD.1).max(0.0)) / 750.0;
             homes.push((off, b, rooms));
         }
         let best = homes.iter().map(|h| h.0).fold(f32::MAX, f32::min);
-        homes.retain(|h| h.0 <= best);
         if homes.is_empty() {
             return None;
         }
-        let (_, b, rooms) = &homes[self.rng.below(homes.len())];
+        let been: Vec<(f32, f32)> = had.iter().map(|&b| (nav.ruins.buildings[b].x, nav.ruins.buildings[b].y)).collect();
+        let odds: Vec<f32> = homes.iter().map(|(off, b, _)| {
+            let [.., before, last] = been[..] else { return (*off <= best) as u32 as f32 };
+            let h = &nav.ruins.buildings[*b];
+            let ahead = 0.5 + 0.5 * turn_between((h.y - last.1).atan2(h.x - last.0), (last.1 - before.1).atan2(last.0 - before.0)).cos();
+            let again = been[..been.len() - 1].iter().any(|p| dist(p.0, p.1, h.x, h.y) < BEEN_THERE);
+            (-(off - best) * ILL_FITTING).exp() * (BACKWARD + (1.0 - BACKWARD) * ahead) * if again { RETURNS } else { 1.0 }
+        }).collect();
+        let mut luck = self.rng.range(0.0, odds.iter().sum::<f32>());
+        let k = odds.iter().position(|o| { luck -= o; luck < 0.0 }).unwrap_or_else(|| odds.iter().rposition(|o| *o > 0.0).unwrap_or(0));
+        let (_, b, rooms) = &homes[k];
         let (b, r) = (*b, rooms[self.rng.below(rooms.len())]);
         let q = nav.ruins.buildings[b].rooms[r];
         let (x, y) = nav.ruins.buildings[b].to_world(self.rng.range(q.x0 + 18.0, q.x1 - 18.0), self.rng.range(q.y0 + 18.0, q.y1 - 18.0));
@@ -857,6 +882,24 @@ impl World {
                 }
             }
         }
+        // and in the rooms, anywhere on the floor
+        for (b, h) in nav.ruins.buildings.iter().enumerate() {
+            for (r, room) in h.rooms.iter().enumerate().filter(|r| nav.fits[b][r.0] >= 9.0) {
+                let luck = self.rng.range(0.0, 1.0);
+                if luck >= FINDS_BANDAGE + FINDS_AMMO {
+                    continue;
+                }
+                let gun = if luck < FINDS_BANDAGE { WRAP } else { self.rng.below(2) };
+                for _ in 0..40 {
+                    let (x, y) = h.to_world(self.rng.range(room.x0, room.x1), self.rng.range(room.y0, room.y1));
+                    let clear = [(12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0)].iter().all(|q| !nav.wall_between(x, y, x + q.0, y + q.1));
+                    if clear && nav.room_at(x, y) == Some((b, r)) && self.terrain.depth_at(x, y) < 0.05 {
+                        ammo.push(Ammo { x, y, gun });
+                        break;
+                    }
+                }
+            }
+        }
         ammo
     }
 
@@ -971,19 +1014,54 @@ impl World {
         }
     }
 
-    /// A shy little plant- or egg-eater keeps its distance from a man, the less the longer its herd has known him.
+    /// How well this animal's herd has come to know him, 0 to 1.
+    fn at_ease_with(s: &Spy, c: &Creature) -> f32 {
+        (c.group.and_then(|g| s.used_to.get(&g)).copied().unwrap_or(0.0) / 45.0).min(1.0)
+    }
+
+    /// A plant- or egg-eater keeps its distance from a man, the less the longer its herd has known him. The small ones do it from
+    /// further off; the bold among the big ones stand their ground. The small ones keep clear of his fires too.
     pub(super) fn shies_from_spy(&self, c: &Creature) -> Option<(f32, f32, f32)> {
         let s = self.spy.as_ref()?;
-        if c.id == s.id || c.is_carn() || c.def().base_radius > SCARED_PREY || s.end.is_some() {
+        let small = c.def().base_radius <= SCARED_PREY;
+        if c.id == s.id || c.is_carn() || s.end.is_some() || (!small && c.stat(AGG) >= BOLD) {
             return None;
         }
-        if let Some(f) = s.kit.fires.iter().find(|f| f.left > 0.0 && dist(f.x, f.y, c.x, c.y) < kit::FIRE_KEEPS_OFF && !self.wall_between(c.x, c.y, f.x, f.y)) {
+        if let Some(f) = s.kit.fires.iter().find(|f| small && f.left > 0.0 && dist(f.x, f.y, c.x, c.y) < kit::FIRE_KEEPS_OFF && !self.wall_between(c.x, c.y, f.x, f.y)) {
             return Some((f.x, f.y, dist(f.x, f.y, c.x, c.y)));
         }
-        let calm = c.group.and_then(|g| s.used_to.get(&g)).copied().unwrap_or(0.0);
         let d = dist(c.x, c.y, s.x, s.y);
-        let far = 130.0 * s.seen() * (1.0 - 0.65 * (calm / 45.0).min(1.0));
+        let far = if small { SHY } else { SHY_BIG + c.radius() } * s.seen() * (1.0 - 0.65 * Self::at_ease_with(s, c));
         (d < far && self.view_of(c, self.get(s.id)?) > 0.0).then_some((s.x, s.y, d))
+    }
+
+    /// What animals he comes too close to make of it: fed little hunters slip away, and now and then a bold one turns on him.
+    fn crowded_by_spy(&mut self, dt: f32) {
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep && s.kit.up.is_none()) else { return };
+        let Some(me) = self.get(s.id).copied() else { return };
+        let shows = s.seen();
+        let mut near = Vec::new();
+        self.creature_grid.query(me.x, me.y, GIVES_ROOM + 30.0, &mut near);
+        for j in near {
+            let q = self.creatures[j as usize];
+            let busy = matches!(q.state, State::Sleeping | State::Vendetta | State::Duelling | State::Fleeing | State::Courting | State::Hunting | State::Stalking | State::Sneaking);
+            if !q.alive || q.id == me.id || busy || matches!(q.sp, TROO | DSUC) || q.target_id == Some(me.id) || q.committed_to == Some(me.id) || self.view_of(&q, &me) <= 0.0 || self.wall_between(q.x, q.y, me.x, me.y) {
+                continue;
+            }
+            let d = dist(q.x, q.y, me.x, me.y);
+            let calm = self.spy.as_ref().map_or(0.0, |s| Self::at_ease_with(s, &q));
+            let fights = (q.is_carn() || q.def().base_radius >= SPECIES[PACH].base_radius) && q.growth() >= 0.7;
+            let over = (q.stat(AGG) - BOLD).max(0.0);
+            if fights && d - q.radius() < TOO_CLOSE * shows && self.rng.chance(TURNS_ON_HIM * over * (1.0 - calm) * dt) {
+                let mut q = q;
+                self.startled(&mut q);
+                self.enrage(&mut q, &me);
+                self.creatures[j as usize] = q;
+            } else if q.is_carn() && q.def().base_radius <= SPECIES[DEINO].base_radius && q.hunger > 60.0 && q.stat(AGG) < BRAVEST && d < GIVES_ROOM * shows {
+                let q = &mut self.creatures[j as usize];
+                (q.state, q.flee_t, q.fx, q.fy) = (State::Fleeing, 2.5, me.x, me.y);
+            }
+        }
     }
 
     /// How far off the nearest hunter is that is after him and that he has seen. (For the tips; it changes nothing.)
@@ -1102,7 +1180,7 @@ impl World {
         self.spy_hands(&mut s, &mut c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
         self.spy_boat(&mut s, &c, o);
-        self.spy_search(&mut s, &c, o, dt);
+        self.spy_finds(&mut s, o);
         self.spy_doors(&mut s, &c, o, dt);
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
@@ -1126,6 +1204,7 @@ impl World {
         self.litter(dt);
         self.spy_senses(dt);
         self.seen_through_windows(dt);
+        self.crowded_by_spy(dt);
     }
 
     /// Legs: stance, sprint, dodge and getting about.
@@ -1388,7 +1467,7 @@ impl World {
                     let wide = if self.rng.chance(FAN_TRUE) { 0.0 } else { self.rng.range(0.3, 0.9) * if self.rng.chance(0.5) { 1.0 } else { -1.0 } };
                     self.spy_fires(s, c, g, wide, CRIT_FANNED);
                 }
-            } else if g == 0 && o.aim && s.dodge_t <= 0.0 && s.up_t <= 0.0 && !s.swimming && s.loaded[g] > 0 {
+            } else if g == 0 && o.aim && !o.fire && s.dodge_t <= 0.0 && s.up_t <= 0.0 && !s.swimming && s.loaded[g] > 0 {
                 if s.fan_t <= 0.0 {
                     s.cue("revolver_close", 0.4);
                 }
@@ -1412,6 +1491,7 @@ impl World {
                     s.loaded[g] -= 1;
                     s.shot_cd = gun.gap;
                     s.aimed = 0.0;
+                    s.fan_t = 0.0;
                     self.spy_fires(s, c, g, 0.0, CRIT);
                 }
             }
@@ -1420,8 +1500,11 @@ impl World {
             // (the bow the same)
             self.loose(s, c, o, 1.0);
         }
-        if !o.aim || s.gun() != Some(0) || s.dodge_t > 0.0 || s.fanning || s.reload_t > 0.0 {
+        if s.gun() != Some(0) || s.dodge_t > 0.0 || s.swimming || s.fanning || s.reload_t > 0.0 {
             s.fan_t = 0.0;
+        } else if !o.aim {
+            // (a slip of the finger costs him a little, not all of it)
+            s.fan_t = (s.fan_t - dt * FAN_SLIPS).max(0.0);
         }
         if s.gun() != Some(0) {
             s.fanning = false;
@@ -1434,62 +1517,27 @@ impl World {
         }
     }
 
-    /// Going through a room's cupboards. It stops if he does anything else.
-    fn spy_search(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
-        let here = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
-        if s.search_t > 0.0 {
-            if s.moving || o.fire || o.dodge || s.bandage_t > 0.0 || s.hurt < 0.1 {
-                s.search_t = 0.0;
-                s.note("Search broken off.");
-                return;
-            }
-            let was = s.search_t;
-            s.search_t -= dt;
-            if was.ceil() != s.search_t.ceil() {
-                s.cue("craft_item", 0.4);
-                self.hunters_hear(c.x, c.y, SEARCH_HEARD);
-            }
-            let Some(at) = here.filter(|_| s.search_t <= 0.0) else { return };
-            s.searched.push(at);
-            let luck = self.rng.range(0.0, 1.0);
-            if luck < FINDS_BANDAGE {
-                if s.bandages < MOST_BANDAGES {
-                    s.bandages += 1;
-                    s.cue("ammo_pickup", 0.6);
-                    s.note("Found a bandage.");
-                } else {
-                    s.note("Found a bandage, but can't carry any more.");
-                }
-            } else if luck < FINDS_BANDAGE + FINDS_AMMO {
-                let g = self.rng.below(2);
-                s.takes_rounds(g);
-            } else {
-                s.note("Nothing useful here.");
-            }
-        } else if (o.interact || o.search) && s.scan_t <= 0.0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && s.kit.job.is_none() {
-            if let Some(k) = s.ammo_at_hand(self).filter(|_| o.interact) {
-                o.interact = false;
-                let g = s.ammo[k].gun;
-                if s.takes_rounds(g) {
-                    s.ammo.remove(k);
-                }
-                return;
-            }
-            if !o.search {
-                return;
-            }
-            let Some(at) = here else {
-                s.note("No room to search here.");
-                return;
-            };
-            if s.searched.contains(&at) {
-                s.note("Already searched this room.");
-            } else if !s.moving {
-                s.search_t = SEARCH_SECS;
-                s.cue("craft_item", 0.4);
-            } else {
-                s.note("Stand still to search.");
-            }
+    /// Picking up rounds and bandages.
+    fn spy_finds(&mut self, s: &mut Spy, o: &mut Orders) {
+        if !o.interact || s.scan_t > 0.0 || s.bandage_t > 0.0 || s.reload_t > 0.0 || s.kit.job.is_some() {
+            return;
+        }
+        let Some(k) = s.ammo_at_hand(self) else { return };
+        o.interact = false;
+        let g = s.ammo[k].gun;
+        let took = if g != WRAP {
+            s.takes_rounds(g)
+        } else if s.bandages < MOST_BANDAGES {
+            s.bandages += 1;
+            s.cue("ammo_pickup", 0.6);
+            s.note(format!("1 bandage ({} of {MOST_BANDAGES})", s.bandages));
+            true
+        } else {
+            s.note("Found a bandage, but can't carry any more.");
+            false
+        };
+        if took {
+            s.ammo.remove(k);
         }
     }
 
@@ -2017,16 +2065,10 @@ impl World {
             }
         }
         if let Some(k) = s.ammo_at_hand(self) {
-            return Some(format!("[E] Take the {} rounds", GUNS[s.ammo[k].gun].name.to_lowercase()));
+            let g = s.ammo[k].gun;
+            return Some(if g == WRAP { "[E] Take the bandage".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
         }
-        let first = self.door_prompt(s).or_else(|| self.window_prompt(s)).or_else(|| self.kit_prompt(s));
-        let here = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y));
-        let search = here.map_or(false, |h| s.search_t <= 0.0 && !s.searched.contains(&h)) && s.kit.job.is_none();
-        match (first, search) {
-            (Some(p), true) => Some(format!("{p}    [H] Search the room")),
-            (None, true) => Some("[H] Search the room".into()),
-            (p, false) => p,
-        }
+        self.door_prompt(s).or_else(|| self.window_prompt(s)).or_else(|| self.kit_prompt(s))
     }
 
     /// What E would act on now, in the order of `spy_prompt`: the things, each with how wide it is, and what to call them.
@@ -2041,7 +2083,7 @@ impl World {
             }
         }
         if let Some(k) = s.ammo_at_hand(self) {
-            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], "Rounds"));
+            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], if s.ammo[k].gun == WRAP { "Bandage" } else { "Rounds" }));
         }
         if self.door_prompt(s).is_some() {
             let (b, k) = self.door_faced(s, s.x, s.y)?;

@@ -10,10 +10,16 @@ const HOLDS_MORE: u32 = 8;
 /// How often each animal strikes it before giving up*, and how long between blows.
 const GIVES_UP: u32 = 4;
 const BLOW_GAP: f32 = 1.6;
-/// Twigs for a barricade, and for making a door or barricade stronger.*
+/// How near a battered door has to be to wake him and be told of.
+const HEARS_BLOWS: f32 = 900.0;
+/// How long one shut in rests before it tries the door again.
+const TRIES_AGAIN: f32 = 20.0;
+/// Twigs for a barricade, for making a door or barricade stronger, and what each of the two gives back taken down.*
 const TWIGS: u32 = 3;
+const TWIGS_MORE: u32 = 2;
+const TWIGS_BACK: u32 = 1;
 const BARRICADES: &str = "[E] Barricade the doorway";
-const BUILD_SECS: f32 = 10.0;
+const BUILD_SECS: f32 = 5.0;
 const REINFORCE_SECS: f32 = 5.0;
 const UNDO_SECS: [f32; 2] = [10.0, 15.0];
 /// The widest doorway a barricade fits: an ordinary one, not a hall's or a dry dock's.
@@ -127,7 +133,7 @@ impl World {
     /// E, held E and F at a door, and whatever is battering one.
     pub(super) fn spy_doors(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
         self.battered(s, c, dt);
-        if !(o.interact || o.hold || o.take_apart) || s.kit.job.is_some() || s.kit.asleep || s.search_t > 0.0 || s.bandage_t > 0.0 {
+        if !(o.interact || o.hold || o.take_apart) || s.kit.job.is_some() || s.kit.asleep || s.bandage_t > 0.0 {
             return;
         }
         let Some((b, k)) = self.door_faced(s, c.x, c.y) else { return };
@@ -175,8 +181,8 @@ impl World {
                 s.note(if op.breach { "No door here. Tap E to barricade it." } else { "Shut it first." });
             } else if known.map_or(false, |d| d.strong && d.hits == 0) {
                 s.note("Already reinforced.");
-            } else if s.kit.twigs < TWIGS {
-                s.note("Reinforcing takes 3 twigs.");
+            } else if s.kit.twigs < TWIGS_MORE {
+                s.note("Reinforcing takes 2 twigs.");
             } else {
                 s.kit.start(Work::Reinforce(b, k), REINFORCE_SECS);
             }
@@ -199,10 +205,10 @@ impl World {
                 s.note("Barricaded. Hold E to make it stronger.");
             }
             Work::Reinforce(..) => {
-                if s.kit.twigs < TWIGS {
+                if s.kit.twigs < TWIGS_MORE {
                     return;
                 }
-                s.kit.twigs -= TWIGS;
+                s.kit.twigs -= TWIGS_MORE;
                 let d = Self::know_door(s, b, k);
                 (d.strong, d.hits) = (true, 0);
                 s.note("Reinforced.");
@@ -210,17 +216,20 @@ impl World {
             _ => {
                 let d = Self::know_door(s, b, k);
                 let gone = d.barricade;
+                let back = TWIGS_BACK * (d.barricade as u32 + d.strong as u32);
                 *d = Door { b, k, hits: 0, strong: false, barricade: false };
                 if gone {
                     self.set_door(b, k, false, true);
                 }
-                s.note(if gone { "The barricade is down." } else { "An ordinary door again." });
+                s.kit.twigs = (s.kit.twigs + back).min(kit::MOST_TWIGS);
+                s.cue("pickup_twig", 0.6);
+                s.note(format!("{} {back} twig{} back.", if gone { "The barricade is down." } else { "An ordinary door again." }, if back == 1 { "" } else { "s" }));
             }
         }
     }
 
     pub(super) fn door_prompt(&self, s: &Spy) -> Option<String> {
-        if s.kit.job.is_some() || s.kit.asleep || s.kit.up.is_some() || s.search_t > 0.0 {
+        if s.kit.job.is_some() || s.kit.asleep || s.kit.up.is_some() {
             return None;
         }
         let (b, k) = self.door_faced(s, s.x, s.y)?;
@@ -235,8 +244,8 @@ impl World {
         }
         Some(match d {
             Some(d) if d.strong && d.hits == 0 => "[F] Undo the reinforcing".into(),
-            Some(d) if d.strong || d.barricade => format!("Hold [E] {} (3 twigs)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
-            _ if s.kit.twigs >= TWIGS => format!("[E] Open the door   Hold [E] Reinforce it (3 twigs){worn}"),
+            Some(d) if d.strong || d.barricade => format!("Hold [E] {} (2 twigs)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
+            _ if s.kit.twigs >= TWIGS_MORE => format!("[E] Open the door   Hold [E] Reinforce it (2 twigs){worn}"),
             _ => format!("[E] Open the door{worn}"),
         })
     }
@@ -244,6 +253,25 @@ impl World {
     /// Where an animal is going to batter a door, if it is.
     pub(in crate::sim) fn batters_at(&self, id: u32) -> Option<(f32, f32)> {
         self.spy.as_ref()?.kit.batters.iter().find(|q| q.id == id && q.n < GIVES_UP).map(|q| q.at)
+    }
+
+    /// Whether an animal shut in a room has somewhere else to be: it is running from something, hungry or thirsty, or on its way
+    /// to a place (or after an animal) outside. One at rest stays where it is, door or no door.
+    fn wants_out(nav: &indoors::Nav, q: &Creature, own: (usize, usize)) -> bool {
+        match q.state {
+            State::Fleeing => true,
+            State::Sleeping | State::Resting | State::Roused | State::Sheltering | State::HoldingOut | State::GuardingNest | State::Feeding | State::Besieging => false,
+            State::Hunting | State::Stalking | State::Sneaking | State::Vendetta | State::Defending | State::Duelling => nav.room_at(q.tx, q.ty) != Some(own),
+            _ => q.thirst < 50.0 || q.hunger < 45.0 || (dist(q.tx, q.ty, q.x, q.y) > 30.0 && nav.room_at(q.tx, q.ty) != Some(own)),
+        }
+    }
+
+    /// The door an animal shut in is making for, to break it down.
+    pub(in crate::sim) fn breaks_out(&self, c: &Creature) -> Option<(f32, f32)> {
+        if c.state == State::Besieging {
+            return None;
+        }
+        self.batters_at(c.id)
     }
 
     /// Hunters shut out from him, plant-eaters he has angered, and animals he has shut in, all go for the nearest door in
@@ -254,24 +282,33 @@ impl World {
         let mut blows: Vec<(usize, usize, usize, (f32, f32))> = Vec::new();
         let mut now: Vec<Batter> = Vec::new();
         for (j, q) in self.creatures.iter().enumerate() {
-            if !q.alive || q.id == s.id || (q.x - c.x).abs() > 1200.0 || (q.y - c.y).abs() > 1200.0 {
+            if !q.alive || q.id == s.id || (((q.x - c.x).abs() > 1200.0 || (q.y - c.y).abs() > 1200.0) && !(q.state == State::Fleeing && s.kit.air.fill(nav.room_at(q.x, q.y).unwrap_or((usize::MAX, 0))) >= smoke::CHOKES)) {
                 continue;
             }
             let own = nav.room_at(q.x, q.y);
             let after = here.filter(|_| (q.siege.left > 0.0 && !q.siege.hidden && !q.siege.vigil && q.target_id == Some(s.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id))).filter(|_| !nav.can_get_to(q, c.x, c.y)).map(|h| h.0);
-            // (shut in by him)
-            let trapped = own.filter(|h| q.state != State::Sleeping && s.kit.doors.iter().any(|d| d.b == h.0) && nav.fits[h.0][h.1] < indoors::shoulder(q)).map(|h| h.0);
+            // (shut in, and wanting out)
+            let trapped = own.filter(|&h| Self::wants_out(nav, q, h) && nav.way_out(q).is_none()).map(|h| h.0);
+            let leaving = after.is_none();
             let Some(b) = after.or(trapped) else { continue };
             let h = &nav.ruins.buildings[b];
             let inside = own.filter(|o| o.0 == b);
             let door = h.openings.iter().enumerate().filter(|(_, o)| !o.open && !o.breach && match inside {
                 Some((_, r)) => o.a == r || o.b == Some(r),
                 None => o.b.is_none(),
-            }).map(|(k, o)| (k, h.to_world(o.x, o.y))).min_by(|p, r| dist(p.1 .0, p.1 .1, q.x, q.y).total_cmp(&dist(r.1 .0, r.1 .1, q.x, q.y)));
-            let Some((k, at)) = door else { continue };
+            } && (!leaving || o.width * 0.5 - 2.0 >= indoors::shoulder(q))).map(|(k, o)| {
+                let (x, y) = h.to_world(o.x, o.y);
+                // (rather one to the open air, if it wants out)
+                (k, (x, y), dist(x, y, q.x, q.y) + if leaving && o.b.is_some() { 150.0 } else { 0.0 })
+            }).min_by(|p, r| p.2.total_cmp(&r.2));
+            let Some((k, at, _)) = door else { continue };
             let mut m = s.kit.batters.iter().find(|m| m.id == q.id).copied().unwrap_or(Batter { id: q.id, at, n: 0, cd: 0.6 });
             m.at = at;
             m.cd -= dt;
+            // (shut in, it tries again when it has got its breath back, and in a panic it doesn't stop)
+            if leaving && m.n >= GIVES_UP && (q.state == State::Fleeing || m.cd < -TRIES_AGAIN) {
+                m.n = 0;
+            }
             if m.n < GIVES_UP && m.cd <= 0.0 && dist(q.x, q.y, at.0, at.1) < q.radius() + 34.0 && !s.dazed.iter().any(|d| d.0 == q.id) {
                 m.cd = BLOW_GAP;
                 m.n += 1;
@@ -290,14 +327,17 @@ impl World {
             self.creatures[j].lunge_t = 0.35;
             self.creatures[j].heading = (at.1 - self.creatures[j].y).atan2(at.0 - self.creatures[j].x);
             s.cue_at(if big { "door_hit_large" } else if small { "door_scratch" } else { "door_hit_small" }, 1.0, at.0, at.1, 1600.0);
-            s.kit.alarm = true;
+            let near = dist(at.0, at.1, c.x, c.y) < HEARS_BLOWS;
+            s.kit.alarm |= near;
             let d = Self::know_door(s, b, k);
             d.hits += 1;
             if d.hits >= d.holds() {
                 *d = Door { b, k, hits: 0, strong: false, barricade: false };
                 self.set_door(b, k, false, true);
                 s.cue_at("door_break", 1.0, at.0, at.1, 2200.0);
-                s.note("The door is down!");
+                if near {
+                    s.note("The door is down!");
+                }
                 // those that wanted in can come in now; one too big for the doorway, or tired of doors, stands over it
                 let nav = self.nav.clone().unwrap();
                 let half = nav.ruins.buildings[b].openings[k].width * 0.5 - 2.0;
