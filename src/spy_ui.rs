@@ -382,7 +382,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -1183,7 +1183,7 @@ impl Front {
         let bx = x + 102.0;
         gauge(bx, y + 14.0, 174.0, 16.0, s.health / HEALTH, if s.health < 30.0 { RED } else { Color::new(0.45, 0.78, 0.42, 1.0) });
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
-        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / STAMINA, Color::new(0.85, 0.75, 0.35, 1.0));
+        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / (STAMINA * k.snug.lifts(kit::FRESH_WIND)), Color::new(0.85, 0.75, 0.35, 1.0));
         let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
         let climb = GAIT.get().climb;
         text(&if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() }, bx, y + 65.0, 18.0, CREAM);
@@ -1197,6 +1197,13 @@ impl Front {
         if s.bleeding <= 0.0 && k.ill <= 0.0 {
             let worst: Vec<&str> = ["STARVING", "PARCHED", "WORN OUT"].into_iter().zip(wants).filter(|q| q.1 > 0.0).map(|q| q.0).collect();
             text(&worst.join(" "), bx, y + 86.0, if worst.len() > 2 { 13.0 } else { 17.0 }, if blink { RED } else { DIM });
+            let time = |t: f32| format!("{}:{:02}", (t / crate::sleep::HOUR) as i32, (t / crate::sleep::HOUR * 60.0) as i32 % 60);
+            if !worst.is_empty() {
+            } else if k.snug.left > 0.0 {
+                text(&format!("Well rested {}", time(k.snug.left)), bx, y + 86.0, 17.0, Color::new(0.55, 0.85, 0.5, 1.0));
+            } else if k.snug.now && k.snug.rest > 5.0 {
+                text(&format!("By the fire {}/3:00", time(k.snug.rest)), bx, y + 86.0, 17.0, Color::new(0.95, 0.72, 0.4, 1.0));
+            }
         }
         for (j, (name, f, col)) in [("Food", k.food, Color::new(0.82, 0.58, 0.32, 1.0)), ("Water", k.wet, Color::new(0.38, 0.66, 0.86, 1.0)), ("Rest", 1.0 - k.owed / kit::OWES, Color::new(0.68, 0.60, 0.84, 1.0))].into_iter().enumerate() {
             let gx = x + 12.0 + j as f32 * 91.0;
@@ -2685,11 +2692,12 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
     let mut tail = b.get(end..)?;
     let (mut spy, marks): (Spy, Vec<(f32, f32)>) = bincode::deserialize_from(&mut tail).ok()?;
     // (a run from before there was smoke ends here, one from before 25 Dec 2026's end screen after the smoke, and one from
-    // before the transmissions after that; the animals he hurt came last)
+    // before the transmissions after that; then came the animals he hurt, and last how rested he is)
     spy.kit.air = bincode::deserialize_from(&mut tail).unwrap_or_default();
     let mut journey: ending::Journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
     let mail = bincode::deserialize_from(&mut tail).unwrap_or_default();
     journey.hurt = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    spy.kit.snug = bincode::deserialize_from(&mut tail).unwrap_or_default();
     Some((spy, marks, journey, mail, island_from(b.get(16..end)?).ok()?))
 }
 
@@ -2753,6 +2761,12 @@ mod tests {
         assert!(spy.kit.air.open.is_empty());
         out.extend(bincode::serialize(&s.kit.air).unwrap());
         assert_eq!(run_from(&out).unwrap().0.kit.air.open, vec![(2, 1)]);
+        // (and how rested he is, at the very end)
+        let (none, mut snug) = (ending::Journey::default(), s.kit.snug);
+        snug.left = 77.0;
+        let mut full = out.clone();
+        full.extend(bincode::serialize(&(&none, &mail::Kept::default(), &none.hurt, &snug)).unwrap());
+        assert_eq!((run_from(&full).unwrap().0.kit.snug.left, run_from(&out).unwrap().0.kit.snug.left), (77.0, 0.0));
         let doors = |w: &World| w.nav.as_ref().unwrap().ruins.buildings.iter().flat_map(|b| b.openings.iter().map(|o| (o.open, o.breach))).collect::<Vec<_>>();
         assert_eq!(doors(&w), doors(&back));
         back.spy = Some(Box::new(spy));

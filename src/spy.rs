@@ -1266,7 +1266,7 @@ impl World {
                 s.cue("spy_tired", 0.5);
             }
         } else {
-            s.stamina = (s.stamina + dt * if s.moving { 0.45 } else { 0.9 }).min(STAMINA * s.kit.wind());
+            s.stamina = (s.stamina + dt * s.kit.snug.lifts(kit::FRESH_WIND) * if s.moving { 0.45 } else { 0.9 }).min(STAMINA * s.kit.wind());
             if s.stamina > 3.0 {
                 s.winded = false;
             }
@@ -2097,7 +2097,16 @@ impl World {
             let g = s.ammo[k].gun;
             return Some(if g == WRAP { "[E] Take the bandage".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
         }
-        self.door_prompt(s).or_else(|| self.window_prompt(s)).or_else(|| self.kit_prompt(s))
+        match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
+            // (at a door or window too he can put out a fire in reach)
+            Some(p) if self.can_douse(s, s.x, s.y) => Some(match p.contains("[F]") {
+                false => format!("{p}    {}", kit::DOUSES),
+                true if s.kit.air.here > smoke::HAZE => kit::DOUSES.into(),
+                true => p,
+            }),
+            Some(p) => Some(p),
+            None => self.kit_prompt(s),
+        }
     }
 
     /// What E would act on now, in the order of `spy_prompt`: the things, each with how wide it is, and what to call them.

@@ -81,7 +81,11 @@ impl World {
         }
         // (a window he faces that is nearer comes first)
         let window = best.and_then(|_| self.window_faced(s, x, y));
-        best.filter(|q| window.map_or(true, |w| q.0 <= w.2)).map(|q| (q.1, q.2))
+        let door = best.filter(|q| window.map_or(true, |w| q.0 <= w.2)).map(|q| (q.1, q.2))?;
+        let o = &nav.ruins.buildings[door.0].openings[door.1];
+        let at = nav.ruins.buildings[door.0].to_world(o.x, o.y);
+        // (and a fire he faces more squarely)
+        (!self.faces_fire(s, x, y, at)).then_some(door)
     }
 
     /// The doorway a barricade would go in if he pressed E now, or is going in: which, whether nothing is in the way, and how
@@ -186,7 +190,8 @@ impl World {
             } else {
                 s.kit.start(Work::Reinforce(b, k), REINFORCE_SECS);
             }
-        } else if let Some(d) = built {
+        } else if let Some(d) = built.filter(|_| !(s.kit.air.here > smoke::HAZE && self.can_douse(s, c.x, c.y))) {
+            // (in the smoke of his fire, F is for the fire)
             o.take_apart = false;
             s.kit.start(Work::Dismantle(b, k), UNDO_SECS[d.strong as usize]);
         }
