@@ -1,0 +1,892 @@
+// Checks of the hunter killers (killer.rs, killer_fight.rs), without a window:
+//   --spy-test hunters        what each part of them must and must not do (ISLA_SEED)
+//   --spy-test hunt-sim       a whole mission played by a stand-in (ISLA_PLAYER=careful|ordinary|fighter|oblivious, ISLA_KILLERS=off
+//                             to leave them out); one line of JSON at the end. tools/hunt_sims.py plays many and sums them up.
+//   --spy-test hunt-replay    a player's recorded steps (ISLA_PATH=file of `t x y` lines) with the hunters after him
+//
+// The stand-in knows of a hunter only what the game shows a player: whether it is in his sight (`Spy::recalls`), and the sound of
+// the rifle charging. He reacts after a moment, and not always rightly; how quickly and how well is the style's.
+use super::*;
+use crate::sim::spy::killer::fight::*;
+use crate::sim::spy::killer::*;
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Style {
+    /// Keeps to roads, creeps when one is about, runs from a fight and shoots only when he must.
+    Careful,
+    /// Goes straight for the shards; shoots back, dodges now and then.
+    Ordinary,
+    /// Goes for them.
+    Fighter,
+    /// Does nothing about them at all.
+    Oblivious,
+}
+
+struct Pilot {
+    style: Style,
+    rng: Rng,
+    /// When he will roll: worked out as he hears the rifle charge.
+    roll_at: f32,
+    heard: f32,
+    seen_at: f32,
+    blow_at: f32,
+    side: f32,
+    side_t: f32,
+    hide: Option<(f32, f32)>,
+    until: f32,
+    fights: u32,
+    shots0: u32,
+    near: f32,
+}
+
+thread_local!(static PILOT: RefCell<Option<Pilot>> = RefCell::new(None));
+
+fn pilot(style: Style, seed: u32, until: f32) {
+    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9 }));
+}
+
+pub(super) fn overdue(w: &World) -> bool {
+    PILOT.with(|p| p.borrow().as_ref().map_or(false, |p| w.time > p.until))
+}
+
+/// How dear a step here is to him: a careful man takes the road.
+pub(super) fn prefers(w: &World, x: f32, y: f32) -> f32 {
+    PILOT.with(|p| match p.borrow().as_ref() {
+        Some(p) if p.style == Style::Careful && w.takes_prints(x, y) > 0.0 => 1.6,
+        _ => 1.0,
+    })
+}
+
+/// After each step, before the sounds are cleared: did he hear the rifle charge?
+pub(super) fn listens(w: &mut World) {
+    PILOT.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(p) = p.as_mut() else { return };
+        let Some(s) = w.spy.as_ref() else { return };
+        for c in &s.cues {
+            if let ("killer_charge", Some((x, y, reach))) = (c.name, c.at) {
+                if dist(x, y, s.x, s.y) < reach * 0.8 {
+                    p.heard = w.time;
+                    // (when to roll is a matter of practice; one who is new to it often doesn't)
+                    let (does, sd) = match p.style {
+                        Style::Careful => (0.8, 0.2),
+                        Style::Ordinary => (if p.fights < 2 { 0.45 } else { 0.7 }, 0.26),
+                        Style::Fighter => (0.85, 0.17),
+                        Style::Oblivious => (0.0, 1.0),
+                    };
+                    p.fights += 1;
+                    p.roll_at = if p.rng.chance(does) { w.time + normal(&mut p.rng, 1.28, sd) } else { -1.0 };
+                }
+            }
+        }
+        if let Some(h) = &w.hunt {
+            for k in &h.killers {
+                if let Some(c) = w.get(k.id) {
+                    p.near = p.near.min(dist(c.x, c.y, s.x, s.y));
+                }
+            }
+        }
+    });
+}
+
+/// What he does about a hunter he knows of. True if it takes up his hands and feet.
+pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
+    PILOT.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(p) = p.as_mut() else { return false };
+        if p.style == Style::Oblivious {
+            return false;
+        }
+        let now = w.time;
+        let seen = w.killer_seen();
+        let s = w.spy.as_ref().unwrap();
+        let (x, y) = (s.x, s.y);
+        let teeth = s.strikes.iter().any(|k| w.is_killer(k.0));
+        // the roll out of a pulse he has heard coming
+        if p.roll_at > 0.0 && now >= p.roll_at {
+            p.roll_at = -1.0;
+            if let Some((id, _)) = seen {
+                let c = w.get(id).unwrap();
+                let a = (c.y - y).atan2(c.x - x) + std::f32::consts::FRAC_PI_2 * p.side;
+                o.go = (a.cos(), a.sin());
+            }
+            o.dodge = true;
+            return true;
+        }
+        if teeth && p.blow_at < 0.0 {
+            p.blow_at = now + normal(&mut p.rng, 0.27, 0.07).max(0.12);
+        }
+        if p.blow_at > 0.0 && now >= p.blow_at {
+            p.blow_at = -1.0;
+            if p.rng.chance(match p.style { Style::Careful => 0.7, Style::Ordinary => 0.6, _ => 0.8 }) {
+                o.dodge = true;
+            }
+        }
+        let Some((id, d)) = seen else {
+            // out of sight: hands to the wound, then on with it
+            if s.bleeding > 0.0 && s.bandages > 0 && s.bandage_t <= 0.0 && now - p.heard > 2.0 {
+                o.bandage = true;
+                o.go = (0.0, 0.0);
+                return true;
+            }
+            if s.bandage_t > 0.0 {
+                o.go = (0.0, 0.0);
+                return true;
+            }
+            if now - p.seen_at < 9.0 && p.style != Style::Fighter {
+                // (he keeps moving away from where it was)
+                o.sprint = true;
+                if let Some(h) = p.hide {
+                    if dist(h.0, h.1, x, y) > 20.0 {
+                        o.go = (h.0 - x, h.1 - y);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        if now - p.seen_at > 8.0 {
+            p.hide = None;
+        }
+        p.seen_at = now;
+        let c = *w.get(id).unwrap();
+        if now > p.side_t {
+            p.side_t = now + p.rng.range(0.7, 1.8);
+            p.side = if p.rng.chance(0.5) { 1.0 } else { -1.0 };
+        }
+        let charging = now - p.heard < 1.5;
+        // (a wound kills as surely: he sees to it between two pulses, if it keeps off)
+        if (s.bandage_t > 0.0 || (s.bleeding > 0.0 && s.bandages > 0 && s.health < 70.0)) && !teeth && !charging && d > 130.0 {
+            o.bandage = s.bandage_t <= 0.0;
+            o.go = (0.0, 0.0);
+            return true;
+        }
+        let has = s.ammo_for(0) + s.ammo_for(1) > 0;
+        let bold = match p.style {
+            Style::Careful => d < 160.0,
+            Style::Ordinary => d < 420.0,
+            _ => d < 560.0,
+        };
+        let toward = (c.y - y).atan2(c.x - x);
+        // aim: a hand's breadth or more off, the more the less practised
+        let miss = normal(&mut p.rng, 0.0, match p.style { Style::Fighter => 0.03, Style::Ordinary => 0.055, _ => 0.05 });
+        o.look = Some((x + (toward + miss).cos() * d, y + (toward + miss).sin() * d));
+        let gun = if s.ammo_for(0) > 0 && d < 220.0 { 0 } else if s.ammo_for(1) > 0 { 1 } else { 0 };
+        o.tool = Some(if gun == 0 { Tool::Revolver } else { Tool::Rifle });
+        if has && bold {
+            o.fire = true;
+            o.reload = s.loaded[gun] == 0;
+        }
+        let strafe = toward + std::f32::consts::FRAC_PI_2 * p.side;
+        o.go = match p.style {
+            Style::Fighter if d > 200.0 && !charging => (toward.cos() + strafe.cos() * 0.6, toward.sin() + strafe.sin() * 0.6),
+            Style::Careful => {
+                // behind the nearest wall or rock, away from it
+                if p.hide.map_or(true, |h| dist(h.0, h.1, x, y) < 15.0) {
+                    let mut best = (f32::MAX, None);
+                    for k in 0..24 {
+                        for r in [70.0f32, 140.0, 240.0, 360.0] {
+                            let a = k as f32 * 0.2618;
+                            let q = (x + a.cos() * r, y + a.sin() * r);
+                            if w.terrain.is_land(q.0, q.1) && !w.wall_between(x, y, q.0, q.1) && (w.view_share(c.x, c.y, q.0, q.1) <= 0.0 || !w.line_of_sight(c.x, c.y, q.0, q.1)) {
+                                let v = r + if dist(q.0, q.1, c.x, c.y) < d { 200.0 } else { 0.0 };
+                                if v < best.0 {
+                                    best = (v, Some(q));
+                                }
+                            }
+                        }
+                    }
+                    p.hide = best.1.or(Some((x - toward.cos() * 200.0, y - toward.sin() * 200.0)));
+                }
+                o.sprint = !o.fire;
+                let h = p.hide.unwrap();
+                (h.0 - x, h.1 - y)
+            }
+            _ => (strafe.cos() - toward.cos() * 0.3, strafe.sin() - toward.sin() * 0.3),
+        };
+        true
+    })
+}
+
+impl World {
+    /// A stand-in lingers as Jon does: looks through a few rooms round about.
+    fn lingers(&mut self, secs: f32) {
+        let t1 = self.time + secs;
+        let nav = self.nav.clone().unwrap();
+        while self.time < t1 && self.spy.as_ref().unwrap().end.is_none() && !overdue(self) {
+            let s = self.spy.as_ref().unwrap();
+            let at = (s.x, s.y);
+            let near: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| dist(nav.ruins.buildings[b].x, nav.ruins.buildings[b].y, at.0, at.1) < 800.0).collect();
+            let mut went = false;
+            if !near.is_empty() {
+                let b = near[self.rng.below(near.len())];
+                let h = &nav.ruins.buildings[b];
+                let r = self.rng.below(h.rooms.len());
+                if nav.fits[b][r] >= 7.0 {
+                    let m = h.rooms[r].mid();
+                    let to = h.to_world(m.0, m.1);
+                    if self.footpath(at, to, 7.0, 300.0).is_some() {
+                        went = self.walk_spy(to, 14.0, true);
+                    }
+                }
+            }
+            for _ in 0..((if went { 22.0 } else { 2.0 }) / STEP) as usize {
+                let mut o = Orders { tool: Some(Tool::Scanner), ..Default::default() };
+                self.spy_reflexes(&mut o);
+                self.tick(o);
+                if self.spy.as_ref().unwrap().end.is_some() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn sim(seed: u32) {
+        let style = match std::env::var("ISLA_PLAYER").as_deref() {
+            Ok("careful") => Style::Careful,
+            Ok("fighter") => Style::Fighter,
+            Ok("oblivious") => Style::Oblivious,
+            _ => Style::Ordinary,
+        };
+        let linger: f32 = std::env::var("ISLA_LINGER").ok().and_then(|v| v.parse().ok()).unwrap_or(300.0);
+        let clock = std::time::Instant::now();
+        let mut w = World::new(seed);
+        if !w.land_spy() {
+            return;
+        }
+        w.land_killers();
+        let t0 = w.time;
+        pilot(style, seed, t0 + 95.0 * 60.0);
+        let mut left = "";
+        let mut at = Vec::new();
+        while !w.spy.as_ref().unwrap().shard.taken && w.spy.as_ref().unwrap().end.is_none() {
+            w.lingers(linger);
+            // (an attack may have broken his search off: he tries again)
+            let mut why = None;
+            for _ in 0..5 {
+                let had = w.spy.as_ref().unwrap().secured.len();
+                why = w.fetch_shard(false, t0).err();
+                if why.is_none() || w.spy.as_ref().unwrap().secured.len() > had || w.spy.as_ref().unwrap().end.is_some() || overdue(&w) {
+                    why = None.or(why.filter(|_| w.spy.as_ref().unwrap().secured.len() == had));
+                    break;
+                }
+            }
+            if let Some(q) = why {
+                left = q;
+                break;
+            }
+            at.push(((w.time - t0) / 60.0 * 10.0).round() / 10.0);
+        }
+        if left.is_empty() && w.spy.as_ref().unwrap().end.is_none() {
+            left = w.whole_run(false);
+        }
+        w.report(seed, &format!("{style:?}"), t0, left, &at, clock.elapsed().as_secs_f32());
+    }
+
+    fn report(&self, seed: u32, style: &str, t0: f32, left: &str, at: &[f32], secs: f32) {
+        let s = self.spy.as_ref().unwrap();
+        let t = self.hunt.as_ref().map(|h| h.tally.clone()).unwrap_or_default();
+        let near = PILOT.with(|p| p.borrow().as_ref().map_or(0.0, |p| p.near));
+        let time: Vec<i32> = t.time.iter().map(|v| *v as i32).collect();
+        let clues: Vec<String> = t.clues.iter().map(|c| format!("\"{:?}\": {}", c.0, c.1)).collect();
+        println!(
+            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
+            std::env::var("ISLA_KILLERS").map_or(2, |v| v.parse().unwrap_or(0)),
+            s.end,
+            s.fate,
+            (self.time - t0) / 60.0,
+            s.secured.len(),
+            s.health,
+            s.shots,
+            s.ammo_for(0) + s.ammo_for(1),
+            t.first.map_or("null".into(), |f| format!("{:.1}", (f - t0) / 60.0)),
+            t.met, t.watched, t.pulses, t.pulse_hits, t.bites, t.harm, t.broke_off, t.fed, t.kills, t.yells, t.grenades, t.flares, t.cams, t.traps, t.zapped, t.told, t.lost, t.doors, t.stuck,
+            t.died.iter().map(|d| format!("{:.0} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
+            t.led,
+            t.rivals,
+            t.scenes.iter().map(|d| format!("{:.1} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
+            clues.join(", "),
+        );
+    }
+
+    /// A player's own steps, with the hunters after him.
+    fn replay(seed: u32) {
+        let path = std::env::var("ISLA_PATH").expect("ISLA_PATH");
+        let pts: Vec<(f32, f32, f32)> = std::fs::read_to_string(path).unwrap().lines().filter_map(|l| {
+            let v: Vec<f32> = l.split_whitespace().filter_map(|q| q.parse().ok()).collect();
+            (v.len() >= 3).then(|| (v[0], v[1], v[2]))
+        }).collect();
+        let clock = std::time::Instant::now();
+        let mut w = World::new(seed);
+        assert!(w.land_spy());
+        w.set_down(pts[0].1, pts[0].2);
+        w.land_killers();
+        // (which hunters, and what they roll, differ from try to try)
+        let tries: u64 = std::env::var("ISLA_TRY").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        w.rng = Rng::new(seed as u64 * 1000 + tries);
+        if let Some(h) = w.hunt.as_mut() {
+            h.reroll(tries);
+        }
+        let style = match std::env::var("ISLA_PLAYER").as_deref() { Ok("ordinary") => Style::Ordinary, Ok("fighter") => Style::Fighter, Ok("careful") => Style::Careful, _ => Style::Oblivious };
+        pilot(style, seed + tries as u32 * 100, f32::MAX);
+        let t0 = w.time;
+        let shards: Vec<f32> = std::env::var("ISLA_SHARDS").unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
+        let mut taken = 0;
+        // (time stands still for his path while he is busy with a hunter)
+        let (mut k, mut t) = (0, pts[0].0);
+        while k + 1 < pts.len() && w.spy.as_ref().unwrap().end.is_none() {
+            w.spare_him();
+            while k + 1 < pts.len() && pts[k + 1].0 <= t {
+                k += 1;
+            }
+            let s = w.spy.as_ref().unwrap();
+            let p = pts[k];
+            let d = dist(s.x, s.y, p.1, p.2);
+            let mut o = Orders { go: if d > 6.0 { (p.1 - s.x, p.2 - s.y) } else { (0.0, 0.0) }, sprint: d > 60.0, ..Default::default() };
+            let busy = minds_killers(&mut w, &mut o);
+            if !busy {
+                t += STEP;
+                // (walls and beasts he met then aren't quite where they are now)
+                if d > 140.0 {
+                    w.set_down(p.1, p.2);
+                }
+            }
+            w.tick(o);
+            // (he got through these animals in his own way that day: here only the hunters can harm him)
+            let me = w.spy.as_ref().unwrap().id;
+            let ids = w.killer_ids.clone();
+            for q in w.creatures.iter_mut().filter(|q| (q.target_id == Some(me) || q.irate_at == Some(me)) && !ids.contains(&q.id)) {
+                (q.target_id, q.committed_to, q.irate_at, q.irate) = (None, None, None, 0.0);
+                q.state = State::Wandering;
+            }
+            let harm = w.hunt.as_ref().map_or(0.0, |h| h.tally.harm);
+            if let Some(&i) = w.index.get(&me).filter(|_| harm < 100.0) {
+                w.creatures[i].health = 100.0 - harm;
+                let s = w.spy.as_mut().unwrap();
+                (s.health, s.bleeding) = (100.0 - harm, 0.0);
+            }
+            while taken < shards.len() && t >= shards[taken] {
+                taken += 1;
+                let s = w.spy.as_ref().unwrap();
+                let at = (s.x, s.y);
+                w.hunt_shard(at.0, at.1);
+            }
+        }
+        w.report(seed, &format!("Replay-{style:?}"), t0, if w.spy.as_ref().unwrap().end.is_none() { "path done" } else { "" }, &[], clock.elapsed().as_secs_f32());
+    }
+
+    // ---------------------------------------------------------------- the rules
+
+    /// One hunter `d` away at angle `a` from him on open ground, the other out of the way.
+    fn one_hunter(&mut self, a: f32, d: f32) -> u32 {
+        self.land_killers();
+        let s = self.spy.as_ref().unwrap();
+        let at = (s.x + a.cos() * d, s.y + a.sin() * d);
+        let ids = self.killer_ids.clone();
+        let h = self.hunt.as_mut().unwrap();
+        h.killers.truncate(1);
+        self.killer_ids.truncate(1);
+        self.creatures.retain(|c| c.id != ids[1]);
+        self.rebuild_index();
+        self.put_killer(ids[0], at);
+        ids[0]
+    }
+
+    fn put_killer(&mut self, id: u32, at: (f32, f32)) {
+        let i = self.index[&id];
+        (self.creatures[i].x, self.creatures[i].y) = at;
+        let s = self.spy.as_ref().map(|s| (s.x, s.y)).unwrap_or(at);
+        self.creatures[i].heading = (s.1 - at.1).atan2(s.0 - at.0);
+        self.rebuild_index();
+        let k = self.hunter(id);
+        k.goal = at;
+        k.owed = 0.0;
+    }
+
+    fn hunter(&mut self, id: u32) -> &mut Killer {
+        self.hunt.as_mut().unwrap().killers.iter_mut().find(|k| k.id == id).unwrap()
+    }
+
+    /// Open level ground, `r` clear all round, for a test.
+    fn clearing(&self, r: f32) -> (f32, f32) {
+        let mut rng = Rng::new(99);
+        for _ in 0..40000 {
+            let (x, y) = (rng.range(2000.0, WORLD_W - 2000.0), rng.range(2000.0, WORLD_H - 2000.0));
+            let ok = (0..12).all(|k| (1..=5).all(|q| { let (a, d) = (k as f32 * 0.5236, r * q as f32 / 5.0); let p = (x + a.cos() * d, y + a.sin() * d); self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) <= 0.0 && self.takes_prints(p.0, p.1) > 0.0 && self.line_of_sight(x, y, p.0, p.1) && !self.view_blocked(x, y, p.0, p.1, 8.0) && !self.wall_between(x, y, p.0, p.1) }))
+                && !self.rock_grid.any(x, y, r, |i| dist(self.rocks[i].x, self.rocks[i].y, x, y) < r);
+            if ok {
+                return (x, y);
+            }
+        }
+        panic!("no clearing");
+    }
+
+    fn arena(seed: u32) -> World {
+        let mut w = World::alone(seed);
+        let p = w.clearing(420.0);
+        w.set_down(p.0, p.1);
+        w
+    }
+
+    /// An animal of kind `sp` at a place, grown, awake and hungry.
+    fn beast(&mut self, sp: usize, at: (f32, f32)) -> u32 {
+        let mut c = self.new_creature(sp, at.0, at.1, 1.0, true, false);
+        c.age = c.def().growth_s() * 1.3;
+        c.health = c.max_health();
+        c.hunger = 30.0;
+        c.stats = [6.0; 6];
+        c.health = c.max_health();
+        let id = c.id;
+        self.creatures.push(c);
+        self.rebuild_index();
+        id
+    }
+
+    fn hunters_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |ok: bool, what: String| {
+            println!("{} {what}", if ok { "ok  " } else { bad += 1; "FAIL" });
+        };
+        let part: usize = std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+        let on = |n: usize| part == 9 || part == n;
+        if on(0) {
+            // where they start
+            let mut w = World::alone(seed);
+            w.land_killers();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let at: Vec<(f32, f32)> = w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect();
+            let (a, b, c) = (dist(at[0].0, at[0].1, s.0, s.1), dist(at[1].0, at[1].1, s.0, s.1), dist(at[0].0, at[0].1, at[1].0, at[1].1));
+            check(at.len() == 2 && a > 5000.0 && b > 5000.0 && c > 3000.0, format!("two of them start far off: {a:.0} and {b:.0} from him, {c:.0} apart"));
+            check(w.count(DEINO) == 2 && w.head_counts()[DEINO] == 0, "they aren't counted among the island's animals".into());
+
+            // they know nothing of him they haven't been told: his being somewhere else changes nothing
+            let go = |move_him: bool| {
+                let mut w = World::alone(seed);
+                w.land_killers();
+                if move_him {
+                    let p = w.clearing(150.0);
+                    w.set_down(p.0, p.1);
+                }
+                w.ticks(240.0, Orders::default());
+                (w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>(), w.hunt.as_ref().unwrap().tally.clues.len())
+            };
+            let (p, q) = (go(false), go(true));
+            check(p.0 == q.0 && p.1 + q.1 == 0, format!("without a clue they go the same way wherever he is ({:.0},{:.0} and {:.0},{:.0})", p.0[0].0, p.0[0].1, q.0[0].0, q.0[0].1));
+
+            // tracks
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let start = (w.spy.as_ref().unwrap().x, w.spy.as_ref().unwrap().y);
+            w.ticks(8.0, Orders { go: (1.0, 0.0), ..Default::default() });
+            let n = w.hunt.as_ref().unwrap().prints.len();
+            let life = w.hunt.as_ref().unwrap().prints[0].life;
+            w.tick(Orders { crouch: true, ..Default::default() });
+            w.ticks(8.0, Orders { go: (-1.0, 0.0), ..Default::default() });
+            let low = w.hunt.as_ref().unwrap().prints.last().unwrap().life;
+            check(n >= 5 && low < life, format!("he leaves prints on soft ground: {n} in 8 s, which last {life:.0} s, or {low:.0} s if he creeps"));
+            let _ = start;
+            let nav = w.nav.clone().unwrap();
+            let mut kinds = (0, 0);
+            for r in nav.ruins.roads.iter().filter(|r| !r.bridge) {
+                for q in r.pts.windows(2) {
+                    let m = ((q[0].0 + q[1].0) * 0.5, (q[0].1 + q[1].1) * 0.5);
+                    if w.terrain.is_land(m.0, m.1) {
+                        kinds.0 += 1;
+                        kinds.1 += (w.takes_prints(m.0, m.1) > 0.0) as i32;
+                    }
+                }
+            }
+            check(kinds.0 > 10 && kinds.1 == 0, format!("none on roads ({} places on them tried)", kinds.0));
+        }
+        if on(1) {
+            // a trail is followed to its end
+            let mut got = Vec::new();
+            for k in 0..4u32 {
+                let mut w = World::alone(seed + k);
+                let p = w.clearing(420.0);
+                w.set_down(p.0, p.1);
+                w.land_killers();
+                w.ticks(0.5, Orders::default());
+                w.ticks(14.0, Orders { go: (1.0, 0.0), ..Default::default() });
+                let end = (w.spy.as_ref().unwrap().x, w.spy.as_ref().unwrap().y);
+                let len = dist(end.0, end.1, p.0, p.1);
+                let away = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                w.spy.as_mut().unwrap().kit.up = None;
+                let _ = away;
+                let far = (0..16).map(|q| { let a = q as f32 * 0.3927; (p.0 + a.cos() * 4000.0, p.1 + a.sin() * 4000.0) }).find(|q| q.0 > 500.0 && q.1 > 500.0 && q.0 < WORLD_W - 500.0 && q.1 < WORLD_H - 500.0 && w.terrain.is_land(q.0, q.1)).unwrap();
+                // (him gone from its end, so that only the tracks can lead there)
+                w.set_down(far.0, far.1);
+                let id = w.killer_ids[0];
+                w.put_killer(id, (p.0 + 40.0, p.1 + 30.0));
+                let t0 = w.time;
+                let mut near = 1e9f32;
+                while w.time - t0 < 60.0 {
+                    w.ticks(0.5, Orders::default());
+                    let c = *w.get(id).unwrap();
+                    near = near.min(dist(c.x, c.y, end.0, end.1));
+                }
+                if near > 130.0 && std::env::var("ISLA_SHOW").is_ok() {
+                    let h = w.hunt.as_ref().unwrap();
+                    println!("  prints {:?} plan {:?} goal {:?} lead {:?} at {:?} end {end:?} from {p:?}", h.prints.iter().map(|p| (p.n, p.x as i32, p.y as i32)).collect::<Vec<_>>(), h.killers[0].plan, h.killers[0].goal, h.killers[0].lead, w.get(id).map(|c| (c.x, c.y)));
+                }
+                got.push((len as i32, near as i32));
+            }
+            check(got.iter().filter(|g| g.1 < 130).count() >= 3, format!("a trail leads one to its end (length, nearest it came): {got:?}"));
+
+            // a shard taken, and a shot fired far off, bring them
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let ds = |w: &World| w.killer_ids.iter().map(|i| w.get(*i).map_or(0.0, |c| dist(c.x, c.y, s.0, s.1))).collect::<Vec<_>>();
+            let d0 = ds(&w);
+            w.hunt_shard(s.0, s.1);
+            w.ticks(40.0, Orders::default());
+            let d1 = ds(&w);
+            check(d1.iter().zip(&d0).all(|q| *q.0 < q.1 - 1000.0), format!("a shard taken brings both: {:.0} and {:.0} away, 40 s later {:.0} and {:.0}", d0[0], d0[1], d1[0], d1[1]));
+        }
+        if on(2) {
+            // the pulse
+            for (how, name) in [(0, "stands still"), (1, "walks straight on"), (2, "turns about as it locks"), (3, "rolls as it locks")] {
+                let (mut hits, mut shots) = (0, 0);
+                for k in 0..30u32 {
+                    let mut w = World::alone(seed);
+                    let p = w.clearing(420.0);
+                    w.set_down(p.0, p.1);
+                    let a = k as f32 * 0.9;
+                    // (standing still in the half light of the start he isn't noticed from much further)
+                    let id = w.one_hunter(a, if how == 0 { 170.0 } else { 260.0 });
+                    w.hunt.as_mut().unwrap().reroll(k as u64);
+                    w.hunter(id).arms.grenades = 0;
+                    let mut charge = None;
+                    for _ in 0..(12.0 / STEP) as usize {
+                        w.hunter(id).arms.bite_t = 5.0;
+                        let b = w.hunt.as_ref().unwrap().killers[0].arms.beam;
+                        if let Some(b) = b {
+                            charge = Some(b.t);
+                        }
+                        let u = a + 1.57;
+                        let mut o = Orders::default();
+                        let t = charge.unwrap_or(0.0);
+                        match how {
+                            1 => o.go = (u.cos(), u.sin()),
+                            2 => o.go = if t > LOCKED { (-u.cos(), -u.sin()) } else { (u.cos(), u.sin()) },
+                            3 => { o.go = (u.cos(), u.sin()); o.dodge = t > LOCKED + 0.05; }
+                            _ => {}
+                        }
+                        w.tick(o);
+                        if w.hunt.as_ref().unwrap().tally.pulses > 0 {
+                            break;
+                        }
+                    }
+                    if std::env::var("ISLA_SHOW").is_ok() && w.hunt.as_ref().unwrap().tally.pulses == 0 {
+                        let k = &w.hunt.as_ref().unwrap().killers[0];
+                        println!("  no pulse: plan {:?} notice {} sees {} shoot {} spot {} goal {:?} seen {:?} at {:?}", k.plan, k.notice, k.sees, k.arms.shoot_t, k.arms.spot_t, k.goal, k.seen, w.get(id).map(|c| (c.x, c.y, c.heading)));
+                    }
+                    let t = &w.hunt.as_ref().unwrap().tally;
+                    shots += t.pulses;
+                    hits += t.pulse_hits;
+                }
+                let share = hits as f32 / shots.max(1) as f32;
+                let right = match how { 0 => share > 0.75, 1 => share > 0.5, 2 => share < 0.4, _ => share < 0.12 };
+                check(shots > 20 && right, format!("pulse on one who {name}: {hits} of {shots} hit"));
+            }
+            // T. rex: held for good
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.one_hunter(0.0, 100.0);
+            w.set_down(s.0 - 3000.0, s.1);
+            let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+            let rex = w.beast(TREX, (at.0 + 330.0, at.1));
+            w.hunter(id).plan = Plan::Prey(rex);
+            let hp = w.get(rex).unwrap().health;
+            let (mut stood, mut all, mut first) = (0.0, 0.0, false);
+            let t0 = w.time;
+            while w.get(rex).is_some() && w.get(id).is_some() && w.time - t0 < 90.0 {
+                w.hunter(id).plan = Plan::Prey(rex);
+                w.tick(Orders::default());
+                first |= w.is_dazed(rex);
+                if first {
+                    all += STEP;
+                    stood += w.is_dazed(rex) as i32 as f32 * STEP;
+                }
+            }
+            check(w.get(rex).is_none() && w.get(id).map_or(false, |c| c.health > 250.0) && stood > all * 0.9, format!("the rifle holds a T. rex where it stands until it is dead ({hp:.0} health): {:.0} s, stunned {:.0}% of it, its own health {:.0}", w.time - t0, stood / all.max(0.1) * 100.0, w.get(id).map_or(0.0, |c| c.health)));
+        }
+        if on(3) {
+            // teeth alone
+            for (sp, wins) in [(CARN, true), (UTAH, true), (TREX, false), (BRACH, false)] {
+                let (mut won, mut left, mut long) = (0, 0.0, 0.0);
+                let tries = 16;
+                for k in 0..tries {
+                    let mut w = World::arena(seed);
+                    w.rng = Rng::new(k as u64 * 31 + 7);
+                    let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                    let id = w.one_hunter(0.0, 100.0);
+                    w.set_down(s.0 - 3000.0, s.1);
+                    let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+                    let foe = w.beast(sp, (at.0 + 90.0, at.1));
+                    let t0 = w.time;
+                    while w.get(foe).is_some() && w.get(id).is_some() && w.time - t0 < 90.0 {
+                        let c = *w.get(id).unwrap();
+                        let q = w.index[&foe];
+                        let mut f = w.creatures[q];
+                        w.enrage(&mut f, &c);
+                        w.creatures[q] = f;
+                        let h = w.hunter(id);
+                        h.plan = Plan::Prey(foe);
+                        h.arms.shoot_t = 9.0;
+                        h.arms.melee_only = true;
+                        w.tick(Orders::default());
+                    }
+                    if w.get(foe).is_none() && w.get(id).is_some() {
+                        won += 1;
+                        left += w.get(id).unwrap().health;
+                    }
+                    long += w.time - t0;
+                }
+                let right = if wins { won * 10 >= tries * 9 } else { won * 10 <= tries };
+                check(right, format!("teeth against a {}: won {won} of {tries}, {:.0} health left, {:.0} s each", SPECIES[sp].name, left / won.max(1) as f32, long / tries as f32));
+            }
+            // what it eats heals it
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.one_hunter(0.0, 100.0);
+            w.set_down(s.0 - 3000.0, s.1);
+            let c = *w.get(id).unwrap();
+            let max = SPECIES[CARN].max_health * 0.8;
+            w.carcasses.push(Carcass { x: c.x + 60.0, y: c.y, meat: max, max, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+            let i = w.index[&id];
+            w.creatures[i].health = 60.0;
+            w.creatures[i].wound_serious = 200.0;
+            w.creatures[i].broken_leg = 500.0;
+            w.hunter(id).arms.last = 60.0;
+            let t0 = w.time;
+            while w.time - t0 < 60.0 && w.get(id).unwrap().health < VIGOUR {
+                w.tick(Orders::default());
+            }
+            w.ticks(0.2, Orders::default());
+            let c = w.get(id).unwrap();
+            check(c.health >= VIGOUR - 1.0 && !c.is_injured(), format!("a Carnotaurus eaten heals it from 60 to {:.0} in {:.0} s, wounds and broken leg too ({:.0} of {max:.0} meat left)", c.health, w.time - t0, w.carcasses.last().map_or(0.0, |b| b.meat)));
+        }
+        if on(4) {
+            // what it takes to kill
+            let mut out = Vec::new();
+            for (gun, dmg) in [("revolver", 120.0), ("rifle", 45.0), ("arrow", 6.0)] {
+                for (side, name) in [(0.0f32, "front"), (std::f32::consts::PI, "behind")] {
+                    let mut w = World::arena(seed);
+                    let id = w.one_hunter(0.0, 200.0);
+                    let me = *w.get(w.spy.as_ref().unwrap().id).unwrap();
+                    let mut n = 0;
+                    while n < 200 && w.creatures[w.index[&id]].alive {
+                        n += 1;
+                        let j = w.index[&id];
+                        w.creatures[j].heading = std::f32::consts::PI + side;
+                        let mut s = w.spy.take().unwrap();
+                        w.shoot(&mut s, &me, j, dmg, 0.0, false, Hit::Bullet);
+                        w.spy = Some(s);
+                    }
+                    out.push(format!("{gun} {name} {n}"));
+                }
+            }
+            check(true, format!("shots to kill one: {}", out.join(", ")));
+
+            // the yell
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.one_hunter(0.0, 60.0);
+            let near = |w: &World, r: f32, a: f32| { let mut r = r; loop { let p = (s.0 + a.cos() * r, s.1 + a.sin() * r); if w.terrain.is_land(p.0, p.1) { return p; } r -= 30.0; } };
+            let ids: Vec<(usize, u32)> = [DRYO, PARA, UTAH, VELO, CARN, TREX, DEINO, TRIC].iter().enumerate().map(|(k, &sp)| { let p = near(&w, 1200.0, k as f32 * 0.78); (sp, w.beast(sp, p)) }).collect();
+            let mut k = w.hunt.as_mut().unwrap().killers[0].clone();
+            let mut h = w.hunt.take().unwrap();
+            let c = *w.get(id).unwrap();
+            w.yells(&mut h, &mut k, &c);
+            w.hunt = Some(h);
+            let ran: Vec<(&str, bool)> = ids.iter().map(|&(sp, i)| (SPECIES[sp].name, w.get(i).unwrap().state == State::Fleeing)).collect();
+            check(ran.iter().map(|r| r.1).collect::<Vec<_>>() == [true, true, true, true, false, false, false, false], format!("the yell, heard to {:.0}, sends off: {:?}", yell_reach(), ran.iter().filter(|r| r.1).map(|r| r.0).collect::<Vec<_>>()));
+
+            // peace with the Deinonychus, and what they tell
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let d = w.beast(DEINO, (s.0 + 150.0, s.1));
+            let i = w.index[&d];
+            w.creatures[i].hunger = 95.0;
+            w.creatures[i].heading = std::f32::consts::PI;
+            w.land_killers();
+            w.ticks(3.0, Orders::default());
+            w.set_down(s.0 - 3500.0, s.1);
+            let id = w.killer_ids[0];
+            let q = *w.get(d).unwrap();
+            w.put_killer(id, (q.x + 200.0, q.y));
+            let mut line = false;
+            for _ in 0..600 {
+                w.tick(Orders::default());
+                line |= !w.hunt.as_ref().unwrap().show.lasers.is_empty();
+            }
+            let told = w.hunter(id).lead.map(|l| (l.what, dist(l.x, l.y, s.0, s.1)));
+            check(line && w.hunt.as_ref().unwrap().tally.told == 1, format!("a Deinonychus that saw him tells it where (blue laser {line}): {told:?}"));
+            for _ in 0..3 {
+                w.beast(DEINO, (q.x + 60.0, q.y + 60.0));
+            }
+            w.ticks(90.0, Orders::default());
+            check(w.creatures.iter().filter(|c| c.sp == DEINO && c.alive).count() == 6 && w.killer_ids.iter().all(|i| w.get(*i).unwrap().health >= VIGOUR), "and neither harms the other in a minute and a half together".into());
+        }
+        if on(5) {
+            // trail cams
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.killer_ids[0];
+            let cam = TrailCam { x: s.0 + 120.0, y: s.1, a: 0.0, owner: id, off: false, alert: 0.0 };
+            w.hunt.as_mut().unwrap().cams.push(cam);
+            w.ticks(3.0, Orders::default());
+            let early = w.hunt.as_ref().unwrap().tally.clues.len();
+            w.ticks(18.0, Orders::default());
+            check(early == 0 && w.hunter(id).lead.map(|l| l.what) == Some(Sign::Cam), "a trail cam reports him when it has turned his way, not before".into());
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let id = w.killer_ids[0];
+            w.hunt.as_mut().unwrap().cams.push(TrailCam { x: s.0 + 18.0, y: s.1, a: 0.0, owner: id, off: false, alert: 0.0 });
+            w.tick(Orders { interact: true, ..Default::default() });
+            let busy = w.spy.as_ref().unwrap().kit.job.map(|j| (j.name(), j.total));
+            w.ticks(1.8, Orders::default());
+            let still = !w.hunt.as_ref().unwrap().cams[0].off;
+            w.ticks(0.4, Orders::default());
+            check(still && w.hunt.as_ref().unwrap().cams[0].off && w.hunter(id).lead.map(|l| l.what) == Some(Sign::CamOff), format!("E takes one out in 2 s ({busy:?}), and its hunter knows"));
+
+            // shock trap
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            w.hunt.as_mut().unwrap().show.traps.push(Trap { x: s.0 + 60.0, y: s.1, t: 5.0 });
+            let hp = w.spy.as_ref().unwrap().health;
+            w.ticks(1.2, Orders { go: (1.0, 0.0), ..Default::default() });
+            let a = w.spy.as_ref().map(|s| (s.x, s.shocked)).unwrap();
+            w.ticks(0.6, Orders { go: (1.0, 0.0), ..Default::default() });
+            let b = w.spy.as_ref().unwrap();
+            check(a.1 > 0.0 && (b.x - a.0).abs() < 6.0 && b.health < hp - 5.0 && b.health > hp - 20.0, format!("a shock trap holds his legs ({:.1} s) and costs {:.0} health", TRAP_HOLDS, hp - b.health));
+            w.hunt.as_mut().unwrap().show.traps = vec![Trap { x: s.0 + 200.0, y: s.1, t: 5.0 }];
+            w.trap_struck(s.0 + 195.0, s.1);
+            check(w.hunt.as_ref().unwrap().show.traps.is_empty(), "a stone sets one off".into());
+
+            // a grenade in a room
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let nav = w.nav.clone().unwrap();
+            let (b, r) = (0..nav.ruins.buildings.len()).flat_map(|b| (0..nav.ruins.buildings[b].rooms.len()).map(move |r| (b, r))).find(|&(b, r)| nav.fits[b][r] > 12.0 && nav.ruins.buildings[b].rooms[r].w() > 80.0).unwrap();
+            let h = &nav.ruins.buildings[b];
+            let m = h.to_world(h.rooms[r].mid().0, h.rooms[r].mid().1);
+            w.set_down(m.0, m.1);
+            let mut q = w.hunt.take().unwrap();
+            w.bursts(&mut q, m.0 + 10.0, m.1);
+            w.hunt = Some(q);
+            let hp = w.get(w.spy.as_ref().unwrap().id).map_or(0.0, |c| c.health);
+            w.set_down(m.0 + 600.0, m.1);
+            check(hp < 70.0 && hp > 40.0, format!("a grenade at his feet costs {:.0} of 100", 100.0 - hp));
+            let mut k = w.hunt.as_mut().unwrap().killers[0].clone();
+            k.arms.grenades = 0;
+            let id = k.id;
+            *w.hunter(id) = k;
+            let mut w2 = World::alone(seed);
+            w2.land_killers();
+            let id2 = w2.killer_ids[0];
+            w2.hunter(id2).arms.grenades = 0;
+            w2.ticks(440.0, Orders::default());
+            let early = w2.hunter(id2).arms.grenades;
+            w2.ticks(20.0, Orders::default());
+            let _ = id;
+            check(early == 0 && w2.hunter(id2).arms.grenades == 1, "a used grenade is back after 6 hours".into());
+        }
+        if on(7) {
+            // with everything it has, against one that comes for it
+            for (sp, d) in [(TREX, 260.0), (TREX, 120.0), (CARN, 260.0), (CARN, 120.0), (TRIC, 150.0)] {
+                let (mut lived, mut left, mut felled) = (0, 0.0, 0);
+                let tries = 12;
+                for k in 0..tries {
+                    let mut w = World::arena(seed);
+                    w.rng = Rng::new(k as u64 * 31 + 7);
+                    let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                    let id = w.one_hunter(0.0, 100.0);
+                    w.set_down(s.0 - 3000.0, s.1);
+                    let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+                    let foe = w.beast(sp, (at.0 + d, at.1));
+                    let q = w.index[&foe];
+                    let mut f = w.creatures[q];
+                    let c = *w.get(id).unwrap();
+                    w.enrage(&mut f, &c);
+                    w.creatures[q] = f;
+                    let t0 = w.time;
+                    let show = std::env::var("ISLA_SHOW").is_ok() && k < 2;
+                    let mut last = 0.0;
+                    while w.get(foe).is_some() && w.get(id).is_some() && w.time - t0 < 60.0 {
+                        w.tick(Orders::default());
+                        if show && w.time - last > 0.5 && w.time - t0 < 14.0 {
+                            last = w.time;
+                            if let (Some(c), Some(f)) = (w.get(id).copied(), w.get(foe).copied()) {
+                                let now = w.time;
+                                let k = w.hunter(id);
+                                println!("   {:.1} plan {:?} hp {:.0} v {:.0} gap {:.0} beam {:?} shoot {:.1} threat {:?} aside {:?} | foe {:?} hp {:.0} v {:.0}", now - t0, k.plan, c.health, c.speed_now, dist(c.x, c.y, f.x, f.y) - c.radius() - f.radius(), k.arms.beam.map(|b| b.t), k.arms.shoot_t, k.arms.threat, k.aside.is_some(), f.state, f.health, f.speed_now);
+                            }
+                        }
+                    }
+                    felled += w.get(foe).is_none() as i32;
+                    if let Some(c) = w.get(id) {
+                        lived += 1;
+                        left += c.health;
+                    }
+                }
+                check(lived >= tries * 3 / 4, format!("a {} that comes for it from {d:.0}: it lives through {lived} of {tries}, {:.0} health left, kills {felled}", SPECIES[sp].name, left / lived.max(1) as f32));
+            }
+        }
+        if on(6) {
+            // sleep: three hours in the day
+            let mut w = World::alone(seed);
+            w.land_killers();
+            w.ticks(DAY_SECONDS, Orders::default());
+            w.spare_him();
+            let h = w.hunt.as_ref().unwrap();
+            let hours = h.tally.time[7] / 2.0 / (DAY_SECONDS / 24.0);
+            check((2.0..4.0).contains(&hours), format!("each sleeps {hours:.1} hours in a day; time at each plan {:?}, stuck {} times", h.tally.time.iter().map(|t| *t as i32).collect::<Vec<_>>(), h.tally.stuck));
+            // saved and taken up again
+            let bytes = bincode::serialize(&w.hunt).unwrap();
+            let back: Option<Hunt> = bincode::deserialize(&bytes).unwrap();
+            let same = back.as_ref().map(|b| b.killers.iter().map(|k| (k.id, k.guesses.len(), k.hunger)).collect::<Vec<_>>()) == Some(h.killers.iter().map(|k| (k.id, k.guesses.len(), k.hunger)).collect());
+            w.resume_hunt(back);
+            w.ticks(1.0, Orders::default());
+            check(same && w.killer_ids.len() == 2, format!("the hunt is saved with the mission ({} KB)", bytes.len() / 1024));
+        }
+        println!("{}", if bad == 0 { "ALL HUNTER RULES HOLD".into() } else { format!("{bad} FAILED") });
+    }
+}
+
+pub(super) fn main(seed: u32, what: &str) {
+    match what {
+        "hunters" => World::hunters_test(seed),
+        "hunt-sim" => World::sim(seed),
+        "hunt-replay" => World::replay(seed),
+        "hunt-decoy" => {
+            let mut w = World::new(seed);
+            assert!(w.start_decoy());
+            let t0 = w.time;
+            let clock = std::time::Instant::now();
+            let mins: f32 = std::env::var("ISLA_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
+            let (mut near, mut others) = (0.0f32, 0);
+            while w.time - t0 < mins * 60.0 {
+                w.go_on(STEP);
+                let me = w.spy.as_ref().unwrap().id;
+                others += w.creatures.iter().filter(|q| q.target_id == Some(me) && !w.is_killer(q.id)).count();
+                near = near.max(w.get(me).map_or(-1.0, |c| c.health));
+            }
+            let d = w.decoy.as_ref().unwrap();
+            let h = w.hunt.as_ref().unwrap();
+            println!("decoy on island {seed}: {mins} min in {:.0} s; walked {:.0}, caught {} times, last after {:?} s; other animals after him {others}; health {near}; alive {}", clock.elapsed().as_secs_f32(), d.walked, d.caught, d.took, w.get(w.spy.as_ref().unwrap().id).is_some());
+            println!("{:?}", h.tally);
+        }
+        "hunt-sites" => {
+            for s in &World::new(seed).nav.unwrap().ruins.settlements {
+                println!("SITE {} {}", s.x, s.y);
+            }
+        }
+        _ => println!("hunters, hunt-sim or hunt-replay"),
+    }
+}

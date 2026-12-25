@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::ruins::Site;
+use crate::sim::spy::killer::Hunt;
 use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
 use crate::sim::spy::*;
 use crate::spy_tips::{Point, Tips};
@@ -239,6 +240,8 @@ pub enum Next {
     Leave,
     /// A new island first, then a landing on it, or the choice of modes.
     NewIsland { land: bool },
+    /// To the Tracking Test, on the island at hand.
+    Track,
 }
 
 /// Something that would lose the mission left off earlier.
@@ -329,6 +332,7 @@ impl Front {
             self.go(Stage::Menu);
             return;
         }
+        game.world.land_killers();
         self.paused = false;
         self.map = false;
         self.marks.clear();
@@ -370,7 +374,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &game.world.hunt));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -440,11 +444,12 @@ impl Front {
 
     /// Back into a run left off earlier, in whatever trouble it was.
     fn carry_on(&mut self, game: &mut Game, b: &[u8]) -> bool {
-        let Some((spy, marks, journey, island)) = run_from(b) else { return false };
+        let Some((spy, marks, journey, hunt, island)) = run_from(b) else { return false };
         if !game.load_from(island) {
             return false;
         }
         game.world.spy = Some(Box::new(spy));
+        game.world.resume_hunt(hunt);
         self.marks = marks;
         self.journey = journey;
         self.settle(game);
@@ -672,6 +677,25 @@ impl Front {
                     file_in();
                     return Next::Stay;
                 }
+            }
+        }
+        // the Tracking Test, and how many hunters there are, for Jon to compare
+        {
+            let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
+            let w = ((sw - 44.0) * 0.5).min(300.0);
+            let left = Rect::new(sw * 0.5 - w - 6.0, y, w, 36.0);
+            let right = Rect::new(sw * 0.5 + 6.0, y, w, 36.0);
+            self.button(left, "Tracking Test", GOLD);
+            let n = game.world.killers_wanted;
+            self.button(right, &format!("Hunter killers: {}", ["none", "one", "two"][n.min(2)]), GOLD);
+            if free && self.t > 0.25 && ((over(left) && self.click()) || self.key(KeyCode::Key4)) {
+                game.cues.push("ui_click");
+                return Next::Track;
+            }
+            if free && self.t > 0.25 && over(right) && self.click() {
+                game.cues.push("ui_click");
+                game.world.killers_wanted = [2, 0, 1][n.min(2)];
+                return Next::Stay;
             }
         }
         self.say_word(game, y0 - 2.0);
@@ -1061,6 +1085,7 @@ impl Front {
         if s.end.is_none() {
             draw_smoke(&g.world, s, &g.cam, g.t);
             shade(&g.world, &g.cam, s, g.t);
+            crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
         }
         for &(x0, y0, x1, y1, age) in &s.tracers {
@@ -2599,7 +2624,7 @@ fn draw_helicopter(p: Vec2, z: f32, t: f32, out: f32) {
 // ---------------------------------------------------------------- his save and his toolbar, kept apart from the island's
 
 /// A run from its bytes: him, his marks on the map, where he has been, and his island.
-fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, (SaveMeta, World))> {
+fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, Option<Hunt>, (SaveMeta, World))> {
     if b.get(..8)? != SPY_MAGIC {
         return None;
     }
@@ -2610,7 +2635,9 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, (SaveMet
     // (a run from before there was smoke ends here, and one from before 25 Dec 2026's end screen after the smoke)
     spy.kit.air = bincode::deserialize_from(&mut tail).unwrap_or_default();
     let journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
-    Some((spy, marks, journey, island_from(b.get(16..end)?).ok()?))
+    // (and a mission from before the hunter killers has none)
+    let hunt = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    Some((spy, marks, journey, hunt, island_from(b.get(16..end)?).ok()?))
 }
 
 /// Said of a run that can't be read.
@@ -2666,7 +2693,7 @@ mod tests {
         out.extend_from_slice(&island);
         out.extend_from_slice(&bincode::serialize(&(&**s, &vec![(5.0f32, 6.0f32)])).unwrap());
         println!("{} KB in {:.0} ms", out.len() / 1024, t.elapsed().as_secs_f32() * 1000.0);
-        let (spy, marks, _, (_, mut back)) = run_from(&out).unwrap();
+        let (spy, marks, _, _, (_, mut back)) = run_from(&out).unwrap();
         assert_eq!((spy.kit.twigs, spy.x, spy.y, spy.health, marks.len()), (7, s.x, s.y, s.health, 1));
         assert_eq!(spy.kit.loot.len(), s.kit.loot.len());
         // (a run from before there was smoke has no open windows; one from now keeps them)

@@ -9,6 +9,9 @@
 use super::spy::kit::Craft;
 use super::spy::*;
 use super::*;
+#[path = "killer_test.rs"]
+mod killer_test;
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -22,6 +25,7 @@ impl World {
         self.step(STEP);
         self.after_spy_step();
         crate::track::stand_in(self, STEP, o.go != (0.0, 0.0));
+        killer_test::listens(self);
         self.spy.as_mut().unwrap().cues.clear();
     }
 
@@ -64,7 +68,7 @@ impl World {
                 if cell < 20.0 && [(6.5, 0.0), (-6.5, 0.0), (0.0, 6.5), (0.0, -6.5)].iter().any(|q| self.wall_between(x, y, x + q.0, y + q.1)) {
                     continue;
                 }
-                let c = cost[k(p)] + (dx as f32).hypot(dy as f32) * (1.0 + 2.5 * self.terrain.depth_at(x, y));
+                let c = cost[k(p)] + (dx as f32).hypot(dy as f32) * (1.0 + 2.5 * self.terrain.depth_at(x, y)) * killer_test::prefers(self, x, y);
                 if c < cost[k(n)] {
                     cost[k(n)] = c;
                     from[k(n)] = k(p) as i32;
@@ -130,6 +134,9 @@ impl World {
             }
             if brave {
                 self.spy_reflexes(&mut o);
+                if killer_test::overdue(self) {
+                    return false;
+                }
             }
             self.tick(o);
             // (ISLA_SHOW=1: where he is every minute, and what is after him)
@@ -188,6 +195,9 @@ impl World {
 
     /// What a beginner does about something with teeth: shoots it while it comes, dodges at the last moment, bandages after.
     fn spy_reflexes(&mut self, o: &mut Orders) {
+        if killer_test::minds_killers(self, o) {
+            return;
+        }
         let threat = self.after_him();
         let s = self.spy.as_ref().unwrap();
         match threat.filter(|t| t.2 < 420.0) {
@@ -303,6 +313,9 @@ impl World {
     }
 
     pub fn spy_test(seed: u32, what: &str) {
+        if what.starts_with("hunt") {
+            return killer_test::main(seed, what);
+        }
         let mut w = World::new(seed);
         assert!(w.land_spy(), "no landing");
         match what {

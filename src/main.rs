@@ -11,6 +11,7 @@ mod smallgame;
 mod spatial;
 mod species;
 mod spy_tips;
+mod killer_ui;
 mod spy_ui;
 mod track;
 mod audio;
@@ -487,6 +488,9 @@ struct Game {
     cam: Cam,
     view: View,
     paused: bool,
+    /// The Tracking Test: whether what the hunters know is drawn, and whom the view stays with.
+    minds: bool,
+    with: Option<u32>,
     /// Sounds of the controls to play this frame, by name (`Audio::cue`).
     cues: Vec<&'static str>,
     speed: usize,
@@ -529,6 +533,8 @@ impl Game {
             art,
             cam,
             view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false, night_panel: false, night_light: NIGHT_LIGHT, night_hold: false, night_slider: None, night_drag: false, life: None, page: 0.0, page_max: 0.0, notice: None },
+            minds: true,
+            with: None,
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -769,6 +775,10 @@ impl Game {
     /// Save the whole island (every animal, plant, nest, carcass, name, bookmark, the log, time and
     /// weather) plus the camera and selection to SAVE_FILE.
     fn save_game(&mut self) {
+        if self.world.decoy.is_some() {
+            self.world.push_log("The Tracking Test isn't saved".to_string(), (230, 200, 140));
+            return;
+        }
         let meta = SaveMeta { version: SAVE_VERSION, cam: (self.cam.x, self.cam.y, self.cam.target_zoom), selected: self.view.selected, speed: self.speed };
         let result = island_bytes(&meta, &self.world).and_then(|out| write_save_bytes(&out).map(|_| out.len()));
         let msg = match result {
@@ -803,7 +813,7 @@ impl Game {
                 if sh.stop.load(Ordering::Relaxed) {
                     break;
                 }
-                w.step(DT);
+                w.go_on(DT);
                 sh.steps.store(k + 1, Ordering::Relaxed);
                 if last.elapsed().as_secs_f32() > 0.1 {
                     last = crate::clock::Instant::now();
@@ -936,6 +946,7 @@ impl Game {
         cam.y += cam.vy * dt;
         if inp.pan.length() > 0.0 || (inp.drag.length() > 0.0 && !window_open) {
             self.view.follow = false;
+            self.with = None;
         }
         if !window_open {
             cam.x -= inp.drag.x / cam.zoom;
@@ -1032,7 +1043,7 @@ impl Game {
             let (world, left) = (&mut self.world, self.ff_left);
             with_cores(|| {
                 while n < STEPS_PER_CHUNK.min(left) && (n == 0 || t0.elapsed().as_secs_f32() < 0.045) {
-                    world.step(DT);
+                    world.go_on(DT);
                     n += 1;
                 }
             });
@@ -1046,13 +1057,18 @@ impl Game {
             with_cores(|| {
                 while *acc > 0.0 {
                     let step = acc.min(DT);
-                    world.step(step);
+                    world.go_on(step);
                     *acc -= step;
                 }
             });
         }
         self.art.update(&self.world, dt);
 
+        if let Some(c) = self.with.filter(|_| self.world.watching() && !self.view.follow).and_then(|id| self.world.get(id)) {
+            let k = (5.0 * dt).min(1.0);
+            self.cam.x += (c.x - self.cam.x) * k;
+            self.cam.y += (c.y - self.cam.y) * k;
+        }
         if self.view.follow {
             if let Some(c) = self.view.selected.and_then(|id| self.world.get(id)) {
                 let k = (5.0 * dt).min(1.0);
@@ -1083,11 +1099,59 @@ impl Game {
 
     fn draw(&mut self, click: Option<Vec2>) -> HudOut {
         draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
+        let click = if self.world.watching() { self.draw_track_test(click) } else { click };
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
         let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_to)) } else { None };
         let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * 24 * forecast_runs() as u32));
         let fc = ForecastView { running, runs: &self.runs, days: self.run_days, n_runs: forecast_runs() };
         draw_hud(&self.world, &self.art, &self.cam, &mut self.view, &speed, self.paused, ff, click, &fc)
+    }
+
+    /// The Tracking Test: a decoy on the island, and the hunter killers after him.
+    fn track_test(&mut self) {
+        if self.world.killers_wanted == 0 {
+            self.world.killers_wanted = 2;
+        }
+        if !self.world.start_decoy() {
+            self.world.push_log("There is nowhere to land a decoy on this island".to_string(), (230, 200, 140));
+            return;
+        }
+        self.minds = true;
+        self.look_at(self.world.spy.as_ref().map_or(0, |s| s.id));
+    }
+
+    fn look_at(&mut self, id: u32) {
+        if let Some(c) = self.world.get(id) {
+            (self.cam.x, self.cam.y) = (c.x, c.y);
+            self.cam.target_zoom = self.cam.target_zoom.max(0.5);
+            self.view.selected = None;
+            self.view.follow = false;
+            self.with = Some(id);
+        }
+    }
+
+    /// The Tracking Test's own drawing over the island. What is left of the click is for the rest of the screen.
+    fn draw_track_test(&mut self, click: Option<Vec2>) -> Option<Vec2> {
+        killer_ui::draw_lights(&self.world, &self.cam, self.t);
+        if self.minds {
+            killer_ui::draw_minds(&self.world, &self.cam, self.t);
+        }
+        let press = killer_ui::draw_panel(&self.world, self.minds, click);
+        // (while the island skips ahead on its own thread, what is done to this copy of it would be lost)
+        let busy = self.ff_left > 0;
+        match press {
+            None => return click,
+            Some(killer_ui::Press::Minds) => self.minds = !self.minds,
+            Some(killer_ui::Press::Look(id)) => self.look_at(id),
+            Some(_) if busy => {}
+            Some(killer_ui::Press::Shard) => self.world.decoy_shard(),
+            Some(killer_ui::Press::Sleep(h)) => self.world.decoy_sleeps(h),
+            Some(killer_ui::Press::Wake) => self.world.decoy_sleeps(0.0),
+            Some(killer_ui::Press::Away) => self.world.decoy_moves(),
+            Some(killer_ui::Press::Hunters(n)) => self.world.decoy_hunters(n),
+            Some(killer_ui::Press::Nothing) => {}
+        }
+        None
     }
 
     /// Leave a skip under way where it has got to, and carry on from there.
@@ -2368,11 +2432,18 @@ async fn run(mode: Mode, out: String, prev: isize) {
             match f.frame(&mut game, &mut sound, dt) {
                 spy_ui::Next::Stay => {}
                 spy_ui::Next::Leave => front = None,
+                spy_ui::Next::Track => {
+                    show_mouse(true);
+                    game.track_test();
+                    front = None;
+                }
                 spy_ui::Next::NewIsland { land } => {
                     show_mouse(true);
                     loading_frame().await;
                     let phone = game.view.phone;
+                    let hunters = game.world.killers_wanted;
                     game = Game::new((game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761));
+                    game.world.killers_wanted = hunters;
                     game.view.phone = phone;
                     splash_up = true;
                     if land {

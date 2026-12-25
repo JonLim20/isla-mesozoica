@@ -1,0 +1,383 @@
+// How the hunter killers and what they carry look. PLACEHOLDERS, all drawn here with simple shapes until Jon's own art is in (the list
+// is in docs/HUNTER_KILLERS.md): the animal itself is his Deinonychus with the metal drawn over it. Also the Tracking Test's
+// screen: what each hunter knows and wants, and the buttons. Nothing here changes the simulation.
+
+use super::*;
+use crate::sim::spy::decoy::Decoy;
+use crate::sim::spy::killer::fight::*;
+use crate::sim::spy::killer::*;
+
+const STEEL: Color = Color::new(0.30, 0.33, 0.37, 1.0);
+const PALE: Color = Color::new(0.62, 0.67, 0.72, 1.0);
+const PULSE: Color = Color::new(1.0, 0.24, 0.30, 1.0);
+const PEACE: Color = Color::new(0.35, 0.65, 1.0, 1.0);
+/// One colour for each hunter on the Tracking Test's screen.
+const OWN: [Color; 2] = [Color::new(1.0, 0.45, 0.35, 1.0), Color::new(0.75, 0.55, 1.0, 1.0)];
+const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
+const CREAM: Color = Color::new(0.95, 0.91, 0.80, 1.0);
+
+fn with(c: Color, a: f32) -> Color {
+    Color::new(c.r, c.g, c.b, a)
+}
+
+/// What lies on the ground: footprints, trail cams, traps. (Under the animals.)
+pub fn draw_ground(world: &World, cam: &Cam, t: f32) {
+    let Some(h) = &world.hunt else { return };
+    let z = cam.zoom;
+    let on = |x: f32, y: f32| { let p = cam.to_screen(x, y); p.x > -60.0 && p.y > -60.0 && p.x < screen_width() + 60.0 && p.y < screen_height() + 60.0 };
+    for p in h.prints.iter().filter(|p| on(p.x, p.y) && world.spy_sees(p.x, p.y, 4.0)) {
+        let s = cam.to_screen(p.x, p.y);
+        let a = 0.45 * (1.0 - p.age / p.life);
+        let col = if p.blood { Color::new(0.5, 0.05, 0.03, a + 0.15) } else { Color::new(0.10, 0.07, 0.04, a) };
+        if world.watching() && z < 0.8 {
+            draw_circle(s.x, s.y, 1.8, with(GOLD, a + 0.25));
+            continue;
+        }
+        // (left and right by turns, heel and sole)
+        let (ux, uy) = (p.a.cos(), p.a.sin());
+        for (along, side) in [(-11.0, 4.0), (11.0, -4.0)] {
+            let c = vec2(s.x + (ux * along - uy * side) * z, s.y + (uy * along + ux * side) * z);
+            draw_ellipse(c.x + ux * 2.0 * z, c.y + uy * 2.0 * z, 3.4 * z, 1.8 * z, p.a.to_degrees(), col);
+            draw_circle(c.x - ux * 2.6 * z, c.y - uy * 2.6 * z, 1.4 * z, col);
+        }
+    }
+    for q in h.cams.iter().filter(|q| on(q.x, q.y) && world.spy_sees(q.x, q.y, 6.0)) {
+        draw_cam(cam, q, t);
+    }
+    for q in h.show.traps.iter().filter(|q| on(q.x, q.y) && world.spy_sees(q.x, q.y, 6.0)) {
+        draw_trap(cam.to_screen(q.x, q.y), z, q.t, t);
+    }
+}
+
+fn draw_cam(cam: &Cam, q: &TrailCam, t: f32) {
+    let (s, z) = (cam.to_screen(q.x, q.y), cam.zoom);
+    let live = if q.off { Color::new(0.25, 0.25, 0.25, 1.0) } else if q.alert > 0.0 { PULSE } else { Color::new(0.3, 1.0, 0.45, 1.0) };
+    if !q.off {
+        // (what it sees, as a cone that turns)
+        let r = CAM_SEES * z;
+        let n = 12;
+        for k in 0..n {
+            let (a, b) = (q.a - CAM_HALF + 2.0 * CAM_HALF * k as f32 / n as f32, q.a - CAM_HALF + 2.0 * CAM_HALF * (k + 1) as f32 / n as f32);
+            draw_triangle(s, vec2(s.x + a.cos() * r, s.y + a.sin() * r), vec2(s.x + b.cos() * r, s.y + b.sin() * r), with(live, 0.09));
+        }
+    }
+    // three legs, a box, a lens
+    for k in 0..3 {
+        let a = k as f32 * 2.094 + 0.5;
+        draw_line(s.x, s.y, s.x + a.cos() * 9.0 * z, s.y + a.sin() * 9.0 * z, 2.0 * z, STEEL);
+    }
+    let (ux, uy) = (q.a.cos(), q.a.sin());
+    draw_rectangle_ex(s.x, s.y, 13.0 * z, 9.0 * z, DrawRectangleParams { rotation: q.a, offset: vec2(0.5, 0.5), color: Color::new(0.16, 0.19, 0.17, 1.0) });
+    draw_circle(s.x + ux * 6.5 * z, s.y + uy * 6.5 * z, 3.0 * z, Color::new(0.05, 0.05, 0.08, 1.0));
+    let blink = q.off || (t * 2.0).fract() < 0.6;
+    draw_circle(s.x - ux * 3.0 * z, s.y - uy * 3.0 * z, 1.7 * z, if blink { live } else { STEEL });
+}
+
+fn draw_trap(s: Vec2, z: f32, age: f32, t: f32) {
+    let armed = age > TRAP_ARMS;
+    let on = armed && (t * 3.0).fract() < 0.5;
+    if armed {
+        draw_circle_lines(s.x, s.y, TRAP_R * z, 1.5, with(PEACE, if on { 0.5 } else { 0.2 }));
+    }
+    draw_circle(s.x, s.y, 8.0 * z, STEEL);
+    draw_circle(s.x, s.y, 5.5 * z, Color::new(0.12, 0.13, 0.16, 1.0));
+    for k in 0..4 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.785;
+        draw_line(s.x + a.cos() * 7.0 * z, s.y + a.sin() * 7.0 * z, s.x + a.cos() * 11.0 * z, s.y + a.sin() * 11.0 * z, 2.0 * z, PALE);
+    }
+    draw_circle(s.x, s.y, 3.0 * z, if on { PEACE } else { Color::new(0.1, 0.2, 0.35, 1.0) });
+}
+
+/// The metal on them, over the animal: plates along the back, the rifle on it, a red eye. (Over the animals.)
+pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
+    let Some(h) = &world.hunt else { return };
+    for k in &h.killers {
+        let Some(c) = world.get(k.id) else { continue };
+        let seen = world.watching() || world.spy_sees(c.x, c.y, c.radius());
+        if seen {
+            metal(cam.to_screen(c.x, c.y), cam.zoom * c.radius() * c.draw_scale() * 0.86, c.heading, k.arms.beam.map(|b| b.t / CHARGING), t);
+        }
+        if seen && k.plan == Plan::Sleep {
+            let s = cam.to_screen(c.x, c.y);
+            draw_text("z z z", s.x + 12.0, s.y - 18.0 - 3.0 * (t * 2.0).sin(), 18.0, CREAM);
+        }
+        // one stunned (by his smoke)
+    }
+    for &(id, _) in &world.stunned {
+        let Some(c) = world.get(id).filter(|c| world.spy_sees(c.x, c.y, c.radius())) else { continue };
+        let (s, r) = (cam.to_screen(c.x, c.y), c.radius() * c.draw_scale() * cam.zoom);
+        for k in 0..3 {
+            sparks(s, r * 1.2, t * 9.0 + k as f32 * 2.1, PULSE);
+        }
+    }
+}
+
+fn metal(s: Vec2, r: f32, a: f32, charge: Option<f32>, t: f32) {
+    if r < 2.0 {
+        draw_circle(s.x, s.y, 3.0, PULSE);
+        return;
+    }
+    let (f, n) = (vec2(a.cos(), a.sin()), vec2(-a.sin(), a.cos()));
+    let p = |x: f32, y: f32| s + f * x * r + n * y * r;
+    // plates down the spine
+    for (k, w) in [(-0.95f32, 0.24f32), (-0.55, 0.34), (-0.12, 0.40), (0.32, 0.34)] {
+        let (q0, q1, q2, q3) = (p(k, -w), p(k + 0.32, -w * 0.8), p(k + 0.32, w * 0.8), p(k, w));
+        draw_triangle(q0, q1, q2, STEEL);
+        draw_triangle(q0, q2, q3, STEEL);
+        draw_line(q1.x, q1.y, q2.x, q2.y, (r * 0.06).max(1.0), PALE);
+    }
+    // hips
+    for side in [-1.0, 1.0] {
+        let q = p(-0.35, 0.55 * side);
+        draw_circle(q.x, q.y, r * 0.17, STEEL);
+        draw_circle(q.x, q.y, r * 0.08, PALE);
+    }
+    // the rifle on its mount
+    let (b0, b1) = (p(-0.55, 0.20), p(1.25, 0.20));
+    draw_line(b0.x, b0.y, b1.x, b1.y, r * 0.24, Color::new(0.10, 0.11, 0.14, 1.0));
+    draw_line(b0.x, b0.y, b1.x, b1.y, r * 0.09, charge.map_or(PALE, |c| Color::new(0.6 + 0.4 * c, 0.35 * (1.0 - c), 0.35, 1.0)));
+    if let Some(c) = charge {
+        let g = 0.8 + 0.2 * (t * 40.0).sin();
+        draw_circle(b1.x, b1.y, r * (0.2 + 0.55 * c) * g, with(PULSE, 0.35));
+        draw_circle(b1.x, b1.y, r * (0.1 + 0.25 * c), Color::new(1.0, 0.8, 0.8, 0.95));
+    }
+    // eyes
+    let hd = p(1.62, 0.0);
+    for side in [-1.0, 1.0] {
+        let e = hd + n * r * 0.17 * side;
+        draw_circle(e.x, e.y, (r * 0.13).max(1.6), with(PULSE, 0.4));
+        draw_circle(e.x, e.y, (r * 0.07).max(1.0), PULSE);
+    }
+}
+
+fn sparks(s: Vec2, r: f32, seed: f32, col: Color) {
+    let mut q = s + vec2(seed.sin(), (seed * 1.7).cos()) * r;
+    for k in 0..4 {
+        let k = seed.floor() * 3.1 + k as f32 * 1.9;
+        let n = s + vec2(k.sin(), (k * 2.3).cos()) * r;
+        draw_line(q.x, q.y, n.x, n.y, 1.6, with(col, 0.7));
+        q = n;
+    }
+}
+
+/// What shines, and is seen in the dark and from afar: the aim, pulses, the blue laser, grenades, flares, yells. (Over the shade.)
+pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
+    let Some(h) = &world.hunt else { return };
+    let z = cam.zoom;
+    let at = |x: f32, y: f32| cam.to_screen(x, y);
+    for f in &h.show.flares {
+        let s = at(f.x, f.y);
+        let a = (f.t / 0.4).min(1.0) * ((FLARE_SECS - f.t) / 3.0).clamp(0.0, 1.0);
+        for k in 0..7 {
+            draw_circle(s.x, s.y, FLARE_R * z * (1.0 - k as f32 * 0.14), Color::new(1.0, 0.72, 0.45, 0.045 * a));
+        }
+        let up = s.y - 60.0 * z * (1.0 - f.t / FLARE_SECS);
+        draw_line(s.x, up, s.x + (t * 3.0).sin() * 4.0, up - 22.0 * z, 2.0 * z, Color::new(0.8, 0.8, 0.8, 0.4 * a));
+        draw_circle(s.x, up, (8.0 + 2.0 * (t * 31.0).sin()) * z, Color::new(1.0, 0.5, 0.35, 0.6 * a));
+        draw_circle(s.x, up, 4.0 * z, Color::new(1.0, 0.95, 0.85, a));
+    }
+    for k in &h.killers {
+        let (Some(c), Some(b)) = (world.get(k.id), k.arms.beam) else { continue };
+        // the line it will fire along: thin while it follows, bright once it is set
+        let far = 640.0;
+        let (p, q) = (at(c.x + b.a.cos() * 20.0, c.y + b.a.sin() * 20.0), at(c.x + b.a.cos() * far, c.y + b.a.sin() * far));
+        let set = b.t >= LOCKED;
+        draw_line(p.x, p.y, q.x, q.y, if set { 3.0 } else { 1.4 }, with(PULSE, if set { 0.85 } else { 0.22 + 0.25 * b.t / CHARGING }));
+        let g = b.t / CHARGING;
+        draw_circle(p.x, p.y, (4.0 + 14.0 * g) * z * (0.85 + 0.15 * (t * 43.0).sin()), with(PULSE, 0.45));
+    }
+    for &(x0, y0, x1, y1, age) in &h.show.bolts {
+        let (p, q) = (at(x0, y0), at(x1, y1));
+        let a = 1.0 - age / 0.35;
+        draw_line(p.x, p.y, q.x, q.y, 11.0 * a * z.max(0.4), with(PULSE, 0.35 * a));
+        draw_line(p.x, p.y, q.x, q.y, 4.0 * a * z.max(0.4), Color::new(1.0, 0.85, 0.85, a));
+        draw_circle(q.x, q.y, 20.0 * z * (1.0 - a * 0.5), with(PULSE, 0.5 * a));
+    }
+    for &(a, b, age) in &h.show.lasers {
+        let (Some(p), Some(q)) = (world.get(a), world.get(b)) else { continue };
+        let (p, q) = (at(p.x, p.y), at(q.x, q.y));
+        let on = (1.0 - age / 2.6) * (0.75 + 0.25 * (t * 20.0).sin());
+        draw_line(p.x, p.y, q.x, q.y, 6.0, with(PEACE, 0.25 * on));
+        draw_line(p.x, p.y, q.x, q.y, 2.0, with(PEACE, on));
+        draw_circle(q.x, q.y, 9.0 * z, with(PEACE, 0.5 * on));
+    }
+    for n in &h.show.nades {
+        let k = (n.t / 0.6).min(1.0);
+        let (x, y) = (n.from.0 + (n.x - n.from.0) * k, n.from.1 + (n.y - n.from.1) * k);
+        let s = at(x, y);
+        let lift = (k * std::f32::consts::PI).sin() * 40.0 * z;
+        let hot = (n.t * (2.0 + n.t * 3.0)).fract() < 0.5;
+        if k >= 1.0 {
+            draw_circle_lines(s.x, s.y, BLAST * z, 2.0, with(PULSE, 0.25 + 0.35 * n.t / FUSE));
+        }
+        draw_circle(s.x, s.y - lift, 5.5 * z, STEEL);
+        draw_circle(s.x, s.y - lift, 2.6 * z, if hot { PULSE } else { Color::new(0.3, 0.05, 0.05, 1.0) });
+    }
+    for &(x, y, age) in &h.show.blasts {
+        let (s, k) = (at(x, y), age / 0.8);
+        draw_circle(s.x, s.y, BLAST * z * (0.4 + 0.6 * k.sqrt()), Color::new(1.0, 0.6 - 0.4 * k, 0.2, 0.7 * (1.0 - k)));
+        draw_circle(s.x, s.y, BLAST * 0.5 * z * (1.0 - k), Color::new(1.0, 0.95, 0.8, 0.9 * (1.0 - k)));
+        draw_circle_lines(s.x, s.y, BLAST * z * (0.6 + 0.9 * k), 3.0, Color::new(0.9, 0.85, 0.8, 0.5 * (1.0 - k)));
+    }
+    for &(x, y, age) in &h.show.yells {
+        let s = at(x, y);
+        for k in 0..4 {
+            let f = age / 2.0 - k as f32 * 0.09;
+            if f > 0.0 {
+                draw_circle_lines(s.x, s.y, yell_reach() * f * z, 4.0, Color::new(1.0, 0.9, 0.75, 0.45 * (1.0 - f)));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the Tracking Test
+
+fn plan_words(k: &Killer) -> &'static str {
+    match k.plan {
+        Plan::Search if k.pause > 0.0 => "looking about",
+        Plan::Search if k.lead.is_some() => "going where he should be by now",
+        Plan::Search => "searching, with nothing to go on",
+        Plan::Trail(_, true) => "following his footprints",
+        Plan::Trail(_, false) => "following his footprints, the wrong way",
+        Plan::House(_) if k.pause > 0.0 => "listening outside a building",
+        Plan::House(_) => "going through a building",
+        Plan::Fight => "attacking",
+        Plan::Break => "getting away, hurt",
+        Plan::Feed => "going to a body to eat",
+        Plan::Prey(_) => "hunting for food",
+        Plan::Sleep => "asleep",
+    }
+}
+
+/// What each knows: where it thinks he may be (dots), what it goes by (ring), and where it is going (line).
+pub fn draw_minds(world: &World, cam: &Cam, t: f32) {
+    let Some((d, h)) = world.watched() else { return };
+    let at = |x: f32, y: f32| cam.to_screen(x, y);
+    for w in d.route(world).windows(2) {
+        let (p, q) = (at(w[0].0, w[0].1), at(w[1].0, w[1].1));
+        draw_line(p.x, p.y, q.x, q.y, 1.0, with(GOLD, 0.35));
+    }
+    for (i, k) in h.killers.iter().enumerate() {
+        let col = OWN[i % 2];
+        for g in &k.guesses {
+            let s = at(g.x, g.y);
+            draw_circle(s.x, s.y, 2.4, with(col, 0.6));
+        }
+        if let Some(l) = k.lead {
+            let s = at(l.x, l.y);
+            draw_circle_lines(s.x, s.y, (l.err * cam.zoom).max(7.0) + 1.5 * (t * 4.0).sin(), 2.0, col);
+            draw_text(l.what.words(), s.x + 10.0, s.y - 8.0, 17.0, col);
+        }
+        if let Some(c) = world.get(k.id) {
+            let (s, q) = (at(c.x, c.y), at(k.goal.0, k.goal.1));
+            draw_line(s.x, s.y, q.x, q.y, 1.6, with(col, 0.8));
+            draw_circle_lines(q.x, q.y, 6.0, 2.0, col);
+            draw_circle_lines(s.x, s.y, (c.radius() * 2.2 * cam.zoom).max(9.0), 2.5, col);
+            draw_text(&format!("Hunter {}", i + 1), s.x + 12.0, s.y + 20.0, 18.0, col);
+        }
+    }
+    if let Some(s) = &world.spy {
+        let p = at(s.x, s.y);
+        draw_circle_lines(p.x, p.y, 13.0 + 2.0 * (t * 3.0).sin(), 2.5, GOLD);
+        draw_text(if d.sleep > 0.0 { "Decoy (asleep)" } else { "Decoy" }, p.x + 15.0, p.y - 10.0, 18.0, GOLD);
+    }
+}
+
+/// What a press on the Tracking Test's panel asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    Shard,
+    Sleep(f32),
+    Wake,
+    Away,
+    Hunters(usize),
+    Minds,
+    Look(u32),
+    /// On the panel, but on nothing.
+    Nothing,
+}
+
+fn ago(secs: f32) -> String {
+    if secs < 90.0 { format!("{secs:.0} s") } else { format!("{:.0} min", secs / 60.0) }
+}
+
+/// The panel. `click` is this frame's click, if there was one.
+pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Press> {
+    let (d, h): (&Decoy, &Hunt) = match (world.decoy.as_deref(), world.hunt.as_deref()) {
+        (Some(d), Some(h)) => (d, h),
+        _ => return None,
+    };
+    let (sw, sh) = (screen_width(), screen_height());
+    let w = 330.0f32.min(sw - 16.0);
+    let scenes: Vec<&(f32, String)> = h.tally.scenes.iter().rev().take(if sh > 760.0 { 6 } else { 3 }).collect();
+    let high = 232.0 + h.killers.len() as f32 * 62.0 + scenes.len() as f32 * 17.0;
+    let (x, y0) = ((sw - w) * 0.5, 58.0);
+    // (out of the way of the island's own panels: in the middle at the top)
+    let all = Rect::new(x, y0, w, high);
+    draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
+    draw_rectangle_lines(all.x, all.y, all.w, all.h, 2.0, with(GOLD, 0.5));
+    let mut y = y0 + 22.0;
+    draw_text("Tracking Test", x + 12.0, y, 22.0, GOLD);
+    let now = world.time;
+    draw_text(&format!("on the hunt for {}", ago(now - d.since)), x + 150.0, y, 16.0, CREAM);
+    y += 19.0;
+    let took = d.took.map_or(String::new(), |t| format!(", last after {}", ago(t)));
+    draw_text(&format!("Would have killed him {} time{}{took}", d.caught, if d.caught == 1 { "" } else { "s" }), x + 12.0, y, 16.0, CREAM);
+    y += 10.0;
+    let mut press = None;
+    let m = vec2(mouse_position().0, mouse_position().1);
+    let mut button = |r: Rect, label: &str, on: bool, what: Press| {
+        let hot = r.contains(m);
+        draw_rectangle(r.x, r.y, r.w, r.h, if on { Color::new(0.30, 0.26, 0.14, 1.0) } else if hot { Color::new(0.18, 0.24, 0.21, 1.0) } else { Color::new(0.10, 0.14, 0.14, 1.0) });
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, if hot || on { GOLD } else { with(GOLD, 0.4) });
+        let s = measure_text(label, None, 16, 1.0);
+        draw_text(label, (r.x + (r.w - s.width) * 0.5).round(), r.y + r.h * 0.5 + 5.0, 16.0, CREAM);
+        if click.map_or(false, |c| r.contains(c)) {
+            press = Some(what);
+        }
+    };
+    let (g, bw) = (6.0, w - 24.0);
+    button(Rect::new(x + 12.0, y, bw * 0.5 - g * 0.5, 28.0), "He finds a shard", false, Press::Shard);
+    button(Rect::new(x + 12.0 + bw * 0.5 + g * 0.5, y, bw * 0.5 - g * 0.5, 28.0), "Move him far away", false, Press::Away);
+    y += 34.0;
+    let q = (bw - 4.0 * g) / 5.0;
+    for (k, hours) in [1.0f32, 3.0, 5.0, 7.0].iter().enumerate() {
+        button(Rect::new(x + 12.0 + k as f32 * (q + g), y, q, 28.0), &if k == 0 { format!("Sleep {hours:.0} h") } else { format!("{hours:.0} h") }, false, Press::Sleep(*hours));
+    }
+    button(Rect::new(x + 12.0 + 4.0 * (q + g), y, q, 28.0), "Wake", d.sleep > 0.0, Press::Wake);
+    y += 34.0;
+    let q = (bw - 2.0 * g) / 3.0;
+    for n in 1..=2usize {
+        button(Rect::new(x + 12.0 + (n - 1) as f32 * (q + g), y, q, 28.0), if n == 1 { "1 hunter" } else { "2 hunters" }, world.killers_wanted == n, Press::Hunters(n));
+    }
+    button(Rect::new(x + 12.0 + 2.0 * (q + g), y, q, 28.0), "What they know", minds, Press::Minds);
+    y += 48.0;
+    if d.sleep > 0.0 {
+        draw_text(&format!("Asleep for {:.1} hours more", d.sleep / 75.0), x + 12.0, y - 2.0, 16.0, GOLD);
+    }
+    button(Rect::new(x + w - 102.0, y - 14.0, 90.0, 22.0), "Show him", false, Press::Look(world.spy.as_ref().map_or(0, |s| s.id)));
+    y += 20.0;
+    for (i, k) in h.killers.iter().enumerate() {
+        let col = OWN[i % 2];
+        let hp = world.get(k.id).map_or(0.0, |c| c.health / VIGOUR);
+        draw_text(&format!("Hunter {}: {}", i + 1, plan_words(k)), x + 12.0, y, 16.0, col);
+        y += 17.0;
+        let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
+        draw_text(&news, x + 12.0, y, 15.0, CREAM);
+        y += 17.0;
+        draw_text(&format!("health {:.0}%, fed {:.0}%, grenades {}, cams left {}", hp * 100.0, k.hunger, k.arms.grenades, k.cams), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
+        button(Rect::new(x + w - 62.0, y - 13.0, 50.0, 20.0), "Show", false, Press::Look(k.id));
+        y += 28.0;
+    }
+    if h.killers.is_empty() {
+        draw_text("Both are dead. Choose 1 or 2 hunters for new ones.", x + 12.0, y, 15.0, CREAM);
+        y += 18.0;
+    }
+    for s in scenes {
+        let line = format!("{} ago: {}", ago(now - s.0), s.1);
+        let short: String = line.chars().take(((w - 24.0) / 6.3) as usize).collect();
+        draw_text(&short, x + 12.0, y, 14.0, Color::new(0.80, 0.80, 0.74, 1.0));
+        y += 17.0;
+    }
+    press.or_else(|| click.filter(|c| all.contains(*c)).map(|_| Press::Nothing))
+}

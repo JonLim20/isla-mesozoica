@@ -1,0 +1,1422 @@
+// The hunter killers of The Spy's Tale (Jon, 25 Dec 2026): two Deinonychus rebuilt for one purpose, to find the spy and kill
+// him. This file is what they know, how they work out where he is, and how they get there; killer_fight.rs is what they do to him
+// and to the animals in their way.
+//
+// Like the spy, each stands on the island as an animal (a Deinonychus to the others' eyes) that `update_creature` leaves alone.
+//
+// They never look up where he is. `hunt_senses` is the only part that may see the spy, and all it may do with that is hand a
+// hunter a `Clue`: a place, how far out it may be, and when it was true. `hunt_thinks` works from the clues alone, and is called
+// with the spy taken off the world, so that it can't read him by mistake (`--spy-test hunters` checks it as well).
+// Each keeps a few hundred guesses of where he may be, which walk on as a man would, go when it looks and he isn't there, and
+// gather where a clue puts him. It heads for where most of them will be by the time it gets there.
+//
+// Without them (The Living Island, or ISLA_KILLERS=off) none of this runs and no random number is drawn. They have dice of their own.
+
+use super::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+#[path = "killer_fight.rs"]
+pub mod fight;
+use fight::*;
+
+/// How many there are.* (`World::killers_wanted` says how many a mission has: Jon is comparing one with two.)
+pub const HOW_MANY: usize = 2;
+/// Health.* (What a bullet does to it: see `armour` in killer_fight.rs.)
+pub const VIGOUR: f32 = 300.0;
+/// Paces: crossing the island, with fresh news of him, on a trail (he walks at 45), and in a fight.
+const CRUISE: f32 = 58.0;
+const HASTE: f32 = 74.0;
+const TRAILING: f32 = 55.0;
+pub(super) const CHARGE: f32 = 94.0;
+/// How far it sees by day, what the dark leaves of that, and half the angle.
+const EYES: f32 = 430.0;
+const IN_THE_DARK: f32 = 0.55;
+const HALF_VIEW: f32 = 2.0;
+/// How far a gunshot carries to it*, and how much better than an animal's its ears are otherwise.
+const HEARS_GUNS: f32 = 7000.0;
+const KEEN: f32 = 1.5;
+/// Tracks: how long they last on mud and sand and on grass and leaves. None on roads*, floors, rock or in water. A print every so far.
+const PRINT_SOFT: f32 = 600.0;
+const PRINT_GRASS: f32 = 240.0;
+const PRINT_GAP: f32 = 45.0;
+/// How near it must come to one to notice it, how often it reads the direction right, and over how wide a gap it can pick them up again.
+const PRINT_NEAR: f32 = 60.0;
+const READS_RIGHT: f32 = 0.8;
+const PRINT_ACROSS: f32 = 260.0;
+/// Guesses each keeps of where he is, and how fast he is thought to walk.
+const GUESSES: usize = 240;
+const HIS_WALK: f32 = 42.0;
+/// Trail cams: at most so many each*, never sooner than this after the last, how far one sees and hears, half its angle, once round.
+const CAMS: u32 = 5;
+const CAM_GAP: f32 = 420.0;
+pub const CAM_SEES: f32 = 200.0;
+const CAM_HEARS: f32 = 80.0;
+pub const CAM_HALF: f32 = 0.52;
+const CAM_ROUND: f32 = 20.0;
+pub const CAM_SECS: f32 = 2.0;
+/// Deinonychus: how far off it speaks to them, how long before it does again, and how long they remember seeing him (6 hours).
+const SPEAKS: f32 = 320.0;
+const SPEAKS_AGAIN: f32 = 150.0;
+const DEINO_KNOWS: f32 = DAY_SECONDS * 0.25;
+/// It sleeps 3 hours a day.*
+const SLEEPS: f32 = DAY_SECONDS * 3.0 / 24.0;
+/// It grows hungry as any Deinonychus does.* Under this it goes for food when it has no fresh news of him; under the second, at once.
+const HUNGRY: f32 = 45.0;
+const STARVED: f32 = 12.0;
+/// News this old no longer hurries it.
+const FRESH: f32 = 90.0;
+/// What wounds leave of its pace at worst: its legs are half machine.
+const WOUNDED: f32 = 0.75;
+/// The squares of the map it plans its way on.
+const SQUARE: f32 = 120.0;
+
+/// What a clue came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Sign {
+    Seen,
+    Shard,
+    Shot,
+    Noise,
+    Print,
+    Blood,
+    Wound,
+    Body,
+    Deino,
+    Cam,
+    CamOff,
+    Fire,
+    Barricade,
+    Called,
+}
+
+impl Sign {
+    /// The share of its guesses it stakes on one.
+    fn trust(self) -> f32 {
+        match self {
+            Sign::Seen | Sign::Shard => 1.0,
+            Sign::Cam | Sign::Called => 0.95,
+            Sign::Shot => 0.9,
+            Sign::Deino | Sign::Print | Sign::Blood => 0.8,
+            Sign::CamOff | Sign::Fire => 0.75,
+            Sign::Noise => 0.6,
+            Sign::Body | Sign::Barricade => 0.5,
+            Sign::Wound => 0.3,
+        }
+    }
+    pub fn words(self) -> &'static str {
+        match self {
+            Sign::Seen => "saw you",
+            Sign::Shard => "a shard was taken",
+            Sign::Shot => "a gunshot",
+            Sign::Noise => "a noise",
+            Sign::Print => "footprints",
+            Sign::Blood => "your blood",
+            Sign::Wound => "a wounded animal",
+            Sign::Body => "something you shot",
+            Sign::Deino => "a Deinonychus told it",
+            Sign::Cam => "a trail cam",
+            Sign::CamOff => "a trail cam went dark",
+            Sign::Fire => "a fire",
+            Sign::Barricade => "a barricade",
+            Sign::Called => "the other one called",
+        }
+    }
+}
+
+/// Something that says he was at a place, give or take `err`, at time `at`, perhaps heading `head`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Clue {
+    pub what: Sign,
+    pub x: f32,
+    pub y: f32,
+    pub err: f32,
+    pub at: f32,
+    pub head: Option<f32>,
+}
+
+/// One place he may be, and the way he may be going: on, about, or nowhere.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Guess {
+    pub x: f32,
+    pub y: f32,
+    a: f32,
+    pace: f32,
+}
+
+/// What it saw of him last.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Glimpse {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub aim: f32,
+    pub at: f32,
+    /// He was busy with his hands, or looked badly hurt.
+    pub open: bool,
+    pub weak: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Plan {
+    /// To where he most likely is, or will be.
+    Search,
+    /// Along his tracks: the print it is making for, and whether the right way.
+    Trail(u32, bool),
+    /// Through a building.
+    House(usize),
+    Fight,
+    /// Away from him, to live.
+    Break,
+    Feed,
+    Prey(u32),
+    Sleep,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Killer {
+    pub id: u32,
+    pub hunger: f32,
+    pub plan: Plan,
+    pub guesses: Vec<Guess>,
+    pub lead: Option<Clue>,
+    pub seen: Option<Glimpse>,
+    /// How sure it is of what it has half seen (1: that is him).
+    pub notice: f32,
+    /// Whether it had him in sight a moment ago.
+    pub sees: bool,
+    pub goal: (f32, f32),
+    pub pace: f32,
+    pub since: f32,
+    pub think_t: f32,
+    pub look_t: f32,
+    pub way: Vec<(f32, f32)>,
+    pub way_to: (f32, f32),
+    pub way_t: f32,
+    pub stuck: f32,
+    pub aside: Option<(f32, f32)>,
+    /// Where it stands watching, and for how much longer.
+    pub pause: f32,
+    pub rooms: Vec<usize>,
+    pub combed: Vec<(usize, f32)>,
+    /// Times it has lately misjudged a trail: seen the prints get older.
+    pub back: u32,
+    pub lost_trail: f32,
+    pub owed: f32,
+    pub nap: f32,
+    pub cams: u32,
+    pub cam_t: f32,
+    pub called: f32,
+    pub arms: Arms,
+}
+
+/// A footprint: when it was made, how long it lasts, which way it points, and whether there is blood in it.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Print {
+    pub n: u32,
+    pub x: f32,
+    pub y: f32,
+    pub t: f32,
+    pub age: f32,
+    pub life: f32,
+    pub a: f32,
+    pub blood: bool,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct TrailCam {
+    pub x: f32,
+    pub y: f32,
+    pub a: f32,
+    pub owner: u32,
+    pub off: bool,
+    pub alert: f32,
+}
+
+/// Something heard: where, how far an ordinary ear hears it, and what it was.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Noise {
+    x: f32,
+    y: f32,
+    reach: f32,
+    what: Sign,
+}
+
+/// What happened, for the tests and the end of a run.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Tally {
+    /// When one first had him in sight, how often one came upon him, and for how long he was in their sight.
+    pub first: Option<f32>,
+    pub met: u32,
+    /// What it had to go on when it first came upon him.
+    pub led: String,
+    pub watched: f32,
+    pub pulses: u32,
+    pub pulse_hits: u32,
+    pub bites: u32,
+    pub harm: f32,
+    pub broke_off: u32,
+    pub fed: f32,
+    pub kills: u32,
+    pub yells: u32,
+    pub grenades: u32,
+    pub flares: u32,
+    pub cams: u32,
+    pub cams_off: u32,
+    pub told: u32,
+    pub lost: u32,
+    pub doors: u32,
+    pub stuck: u32,
+    pub traps: u32,
+    pub zapped: u32,
+    /// Those that died: when, and of what.
+    pub died: Vec<(f32, String)>,
+    /// T. rexes and Carnotauruses that took one on because they saw it fight.
+    pub rivals: u32,
+    /// What else came of it all: when, and what happened.
+    pub scenes: Vec<(f32, String)>,
+    /// Seconds spent at each plan.
+    pub time: [f32; 8],
+    pub clues: Vec<(Sign, u32)>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Hunt {
+    pub killers: Vec<Killer>,
+    pub prints: Vec<Print>,
+    next_print: u32,
+    last_print: (f32, f32),
+    pub cams: Vec<TrailCam>,
+    noises: Vec<Noise>,
+    /// Where he shot something dead, and animals that carry his bullets: which, where they were hit, when.
+    bodies: Vec<(f32, f32, f32)>,
+    wounds: Vec<(u32, f32, f32, f32)>,
+    /// Deinonychus that have seen him: which, where, when.
+    witnesses: Vec<(u32, f32, f32, f32)>,
+    /// Those it has made its peace with, and when.
+    truce: Vec<(u32, f32)>,
+    /// Rivals it has just measured up: which animal, and when, so that each makes up its mind once in a while.
+    rivals: Vec<(u32, f32)>,
+    pub show: Show,
+    rng: Rng,
+    second_t: f32,
+    pub tally: Tally,
+    #[serde(skip)]
+    land: Option<std::sync::Arc<Land>>,
+}
+
+/// The island as squares to plan a way over: what each costs to cross (0: it can't be).
+struct Land {
+    w: i32,
+    h: i32,
+    cost: Vec<f32>,
+}
+
+impl Land {
+    fn survey(w: &World) -> Land {
+        let (gw, gh) = ((WORLD_W / SQUARE).ceil() as i32, (WORLD_H / SQUARE).ceil() as i32);
+        let mut cost = vec![0.0; (gw * gh) as usize];
+        for j in 0..gh {
+            for i in 0..gw {
+                let (x, y) = ((i as f32 + 0.5) * SQUARE, (j as f32 + 0.5) * SQUARE);
+                let q = SQUARE * 0.3;
+                let dry = [(0.0, 0.0), (q, 0.0), (-q, 0.0), (0.0, q), (0.0, -q)].iter().filter(|p| w.terrain.is_land(x + p.0, y + p.1)).count();
+                if dry < 4 {
+                    continue;
+                }
+                let steep = (w.terrain.height_at(x + q, y) - w.terrain.height_at(x - q, y)).hypot(w.terrain.height_at(x, y + q) - w.terrain.height_at(x, y - q)) / (2.0 * q);
+                cost[(j * gw + i) as usize] = 1.0 + 2.0 * w.terrain.depth_at(x, y) + steep * 0.7 + if w.indoors(x, y) { 2.5 } else { 0.0 };
+            }
+        }
+        Land { w: gw, h: gh, cost }
+    }
+
+    fn at(&self, x: f32, y: f32) -> (i32, i32) {
+        (((x / SQUARE) as i32).clamp(0, self.w - 1), ((y / SQUARE) as i32).clamp(0, self.h - 1))
+    }
+
+    fn near(&self, p: (i32, i32)) -> Option<(i32, i32)> {
+        (0..6i32).flat_map(|r| (-r..=r).flat_map(move |i| (-r..=r).map(move |j| (i, j))).filter(move |q| q.0.abs().max(q.1.abs()) == r)).map(|q| (p.0 + q.0, p.1 + q.1)).find(|q| self.free(*q))
+    }
+
+    fn free(&self, p: (i32, i32)) -> bool {
+        p.0 >= 0 && p.1 >= 0 && p.0 < self.w && p.1 < self.h && self.cost[(p.1 * self.w + p.0) as usize] > 0.0
+    }
+
+    fn way(&self, a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
+        let (s, g) = (self.near(self.at(a.0, a.1))?, self.near(self.at(b.0, b.1))?);
+        let k = |p: (i32, i32)| (p.1 * self.w + p.0) as usize;
+        let mut far = vec![f32::MAX; self.cost.len()];
+        let mut from = vec![u32::MAX; self.cost.len()];
+        let mut open = BinaryHeap::new();
+        far[k(s)] = 0.0;
+        open.push((Reverse(0u32), s));
+        while let Some((_, p)) = open.pop() {
+            if p == g {
+                let mut way = vec![b];
+                let mut q = from[k(g)];
+                while q != u32::MAX && q as usize != k(s) {
+                    way.push(((q as i32 % self.w) as f32 * SQUARE + SQUARE * 0.5, (q as i32 / self.w) as f32 * SQUARE + SQUARE * 0.5));
+                    q = from[q as usize];
+                }
+                way.reverse();
+                return Some(way);
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let n = (p.0 + dx, p.1 + dy);
+                if !self.free(n) || (dx != 0 && dy != 0 && !(self.free((p.0 + dx, p.1)) && self.free((p.0, p.1 + dy)))) {
+                    continue;
+                }
+                let c = far[k(p)] + (dx as f32).hypot(dy as f32) * (self.cost[k(p)] + self.cost[k(n)]) * 0.5;
+                if c < far[k(n)] {
+                    far[k(n)] = c;
+                    from[k(n)] = k(p) as u32;
+                    let left = ((n.0 - g.0) as f32).hypot((n.1 - g.1) as f32);
+                    open.push((Reverse(((c + left) * 256.0) as u32), n));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// How many to land, if that is set from outside (ISLA_KILLERS=off, 1 or 2: a check option, to compare them).
+fn told_how_many() -> Option<usize> {
+    let v = std::env::var("ISLA_KILLERS").ok()?;
+    if v == "off" { Some(0) } else { v.parse().ok() }
+}
+
+pub fn how_many() -> usize {
+    HOW_MANY
+}
+
+fn gauss(r: &mut Rng) -> f32 {
+    normal(r, 0.0, 1.0)
+}
+
+impl Hunt {
+    /// Puts something down for the end of the run, unless it is what was put down last.
+    pub(super) fn scene(&mut self, now: f32, what: String) {
+        if self.tally.scenes.len() < 60 && self.tally.scenes.iter().rev().take(3).all(|s| s.1 != what || now - s.0 > 40.0) {
+            self.tally.scenes.push((now, what));
+        }
+    }
+
+    /// Other dice. (For the checks.)
+    pub fn reroll(&mut self, n: u64) {
+        self.rng = Rng::new(n.wrapping_mul(7919) + 3);
+    }
+
+    pub(super) fn count(&mut self, what: Sign) {
+        match self.tally.clues.iter_mut().find(|c| c.0 == what) {
+            Some(c) => c.1 += 1,
+            None => self.tally.clues.push((what, 1)),
+        }
+    }
+}
+
+impl World {
+    /// Whether this is one of the hunter killers.
+    pub fn is_killer(&self, id: u32) -> bool {
+        self.killer_ids.contains(&id)
+    }
+
+    /// Puts them down, as far from him and from each other as may be.
+    pub fn land_killers(&mut self) {
+        let many = told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY);
+        if many == 0 {
+            return;
+        }
+        let Some(s) = &self.spy else { return };
+        let him = (s.x, s.y);
+        let mut rng = Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572);
+        let mut down: Vec<(f32, f32)> = Vec::new();
+        let mut killers = Vec::new();
+        for n in 0..many {
+            let mut best = (f32::MIN, 0.0, 0.0);
+            for _ in 0..400 {
+                let (x, y) = (rng.range(700.0, WORLD_W - 700.0), rng.range(700.0, WORLD_H - 700.0));
+                if !self.terrain.is_land(x, y) || self.terrain.depth_at(x, y) > 0.0 || self.indoors(x, y) || self.rock_grid.any(x, y, 90.0, |i| dist(x, y, self.rocks[i].x, self.rocks[i].y) < self.rocks[i].r + 30.0) {
+                    continue;
+                }
+                let apart = down.iter().map(|p| dist(p.0, p.1, x, y)).fold(9000.0, f32::min);
+                let score = dist(x, y, him.0, him.1).min(13000.0) + apart * 0.8 + rng.range(0.0, 1500.0);
+                if score > best.0 {
+                    best = (score, x, y);
+                }
+            }
+            let mut c = self.new_creature(DEINO, best.1, best.2, 1.16, true, false);
+            c.age = c.def().growth_s() * 1.3;
+            c.breed_cd = f32::MAX;
+            c.stats = [10.0; 6];
+            c.temper = [5.0; 3];
+            c.health = VIGOUR;
+            c.group = None;
+            down.push((best.1, best.2));
+            self.names.insert(c.id, format!("Hunter killer {}", n + 1));
+            self.killer_ids.push(c.id);
+            let mut k = Killer {
+                id: c.id,
+                hunger: rng.range(65.0, 95.0),
+                plan: Plan::Search,
+                guesses: Vec::new(),
+                lead: None,
+                seen: None,
+                notice: 0.0,
+                sees: false,
+                goal: (best.1, best.2),
+                pace: CRUISE,
+                since: 0.0,
+                think_t: 0.25 * n as f32,
+                look_t: 0.1 * n as f32,
+                way: Vec::new(),
+                way_to: (0.0, 0.0),
+                way_t: 0.0,
+                stuck: 0.0,
+                aside: None,
+                pause: 0.0,
+                rooms: Vec::new(),
+                combed: Vec::new(),
+                back: 0,
+                lost_trail: -1e9,
+                owed: SLEEPS * (0.15 + 0.45 * n as f32),
+                nap: 0.0,
+                cams: CAMS,
+                cam_t: self.time + rng.range(60.0, 240.0),
+                called: -1e9,
+                arms: Arms::default(),
+            };
+            k.guesses = (0..GUESSES).map(|_| self.anywhere(&mut rng)).collect();
+            self.creatures.push(c);
+            killers.push(k);
+        }
+        self.rebuild_index();
+        self.hunt = Some(Box::new(Hunt { killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
+    }
+
+    /// Takes up a hunt from a saved run again.
+    pub fn resume_hunt(&mut self, h: Option<Hunt>) {
+        self.killer_ids = h.iter().flat_map(|h| h.killers.iter().map(|k| k.id)).collect();
+        self.hunt = h.map(Box::new);
+    }
+
+    /// Off the island, with the mission.
+    pub(in crate::sim) fn killers_leave(&mut self) {
+        self.hunt = None;
+        self.stunned.clear();
+        let ids = std::mem::take(&mut self.killer_ids);
+        self.creatures.retain(|c| !ids.contains(&c.id));
+        self.rebuild_index();
+    }
+
+    /// A guess with nothing to go on: he came for something in the buildings, so more likely near one.
+    fn anywhere(&self, rng: &mut Rng) -> Guess {
+        let a = rng.range(0.0, std::f32::consts::TAU);
+        if let Some(n) = self.nav.as_ref().filter(|n| !n.ruins.buildings.is_empty() && rng.chance(0.55)) {
+            let b = &n.ruins.buildings[rng.below(n.ruins.buildings.len())];
+            return Guess { x: b.x, y: b.y, a, pace: 0.3 };
+        }
+        for _ in 0..40 {
+            let (x, y) = (rng.range(400.0, WORLD_W - 400.0), rng.range(400.0, WORLD_H - 400.0));
+            if self.terrain.is_land(x, y) {
+                return Guess { x, y, a, pace: 0.7 };
+            }
+        }
+        Guess { x: self.stage_x, y: self.stage_y, a, pace: 0.7 }
+    }
+
+    /// A long way over land from a to b, as they would plan it. (For the decoy.)
+    pub(super) fn long_way(&mut self, a: (f32, f32), b: (f32, f32)) -> Option<Vec<(f32, f32)>> {
+        let had = self.hunt.as_ref().and_then(|h| h.land.clone());
+        let land = had.unwrap_or_else(|| std::sync::Arc::new(Land::survey(self)));
+        if let Some(h) = self.hunt.as_mut() {
+            h.land = Some(land.clone());
+        }
+        land.way(a, b)
+    }
+
+    // ---------------------------------------------------------------- what others tell the hunt
+
+    /// Something he did can be heard at (x, y): by an ordinary ear from as far as `reach`.
+    pub(super) fn hunt_hears(&mut self, x: f32, y: f32, reach: f32, what: Sign) {
+        if let Some(h) = self.hunt.as_mut() {
+            h.noises.push(Noise { x, y, reach, what });
+        }
+    }
+
+    /// He has taken a shard: they all know where.*
+    pub(in crate::sim) fn hunt_shard(&mut self, x: f32, y: f32) {
+        self.hunt_hears(x, y, f32::MAX, Sign::Shard);
+    }
+
+    /// He has shot animal `j`.
+    pub(super) fn hunt_shot(&mut self, j: usize) {
+        let (q, now) = (self.creatures[j], self.time);
+        let Some(h) = self.hunt.as_mut() else { return };
+        if !q.alive {
+            h.bodies.push((q.x, q.y, now));
+        } else if h.wounds.iter().all(|w| w.0 != q.id || now - w.3 > 20.0) {
+            h.wounds.retain(|w| w.0 != q.id);
+            h.wounds.push((q.id, q.x, q.y, now));
+        }
+    }
+
+    // ---------------------------------------------------------------- a step
+
+    pub(in super::super) fn hunt_step(&mut self, dt: f32) {
+        if self.hunt.is_none() {
+            return;
+        }
+        // (the island goes on without him: they have no more business on it. While his end is on the screen they stand still)
+        match &self.spy {
+            None => return self.killers_leave(),
+            Some(s) if s.end.is_some() => return,
+            _ => {}
+        }
+        let mut h = self.hunt.take().unwrap();
+        if h.land.is_none() {
+            h.land = Some(std::sync::Arc::new(Land::survey(self)));
+        }
+        self.leave_prints(&mut h, dt);
+        self.hunt_senses(&mut h, dt);
+        // (he is off the world while they think)
+        let him = self.spy.take();
+        self.hunt_thinks(&mut h, dt);
+        self.spy = him;
+        self.hunt_acts(&mut h, dt);
+        self.hunt = Some(h);
+    }
+
+    /// His footprints, and what the weather leaves of them.
+    fn leave_prints(&mut self, h: &mut Hunt, dt: f32) {
+        let wash = if self.weather == Weather::Monsoon { 3.0 } else { 1.0 };
+        for p in &mut h.prints {
+            p.age += dt * wash;
+        }
+        h.prints.retain(|p| p.age < p.life);
+        let s = self.spy.as_ref().unwrap();
+        let gone = dist(s.x, s.y, h.last_print.0, h.last_print.1);
+        if gone < PRINT_GAP {
+            return;
+        }
+        let a = (s.y - h.last_print.1).atan2(s.x - h.last_print.0);
+        h.last_print = (s.x, s.y);
+        let life = self.takes_prints(s.x, s.y) * if s.sprinting { 2.0 } else if s.stance != Stance::Standing { 0.5 } else { 1.0 };
+        // (the number goes on, so a gap in the trail is a gap in the numbers)
+        h.next_print += 1;
+        if life > 0.0 && s.kit.up.is_none() {
+            h.prints.push(Print { n: h.next_print, x: s.x, y: s.y, t: self.time, age: 0.0, life, a, blood: s.bleeding > 0.0 });
+        }
+    }
+
+    /// How long a footprint lasts here. None on a road*, a floor, rock, or in water.
+    pub fn takes_prints(&self, x: f32, y: f32) -> f32 {
+        if self.hard_ground(x, y) || self.terrain.on_deck(x, y) || self.terrain.depth_at(x, y) > 0.08 || self.on_a_road(x, y) {
+            return 0.0;
+        }
+        match self.terrain.biome_at(x, y) {
+            Biome::Coast | Biome::River => PRINT_SOFT,
+            Biome::Highlands => 0.0,
+            _ => PRINT_GRASS,
+        }
+    }
+
+    fn on_a_road(&self, x: f32, y: f32) -> bool {
+        self.nav.as_ref().map_or(false, |n| {
+            n.ruins.roads.iter().any(|r| {
+                r.pts.windows(2).any(|q| {
+                    let ((ax, ay), (bx, by)) = (q[0], q[1]);
+                    if (x < ax.min(bx) - 40.0) || (x > ax.max(bx) + 40.0) || (y < ay.min(by) - 40.0) || (y > ay.max(by) + 40.0) {
+                        return false;
+                    }
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+                    dist(ax + dx * t, ay + dy * t, x, y) < r.width * 0.5 + 3.0
+                })
+            })
+        })
+    }
+
+    // ---------------------------------------------------------------- the senses: the only part that may look at him
+
+    fn hunt_senses(&mut self, h: &mut Hunt, dt: f32) {
+        let now = self.time;
+        let noises = std::mem::take(&mut h.noises);
+        h.second_t -= dt;
+        let second = h.second_t <= 0.0;
+        if second {
+            h.second_t += 1.0;
+        }
+        let (id, him, aim, lit, busy, weak, sleeping) = {
+            let s = self.spy.as_ref().unwrap();
+            let Some(c) = self.get(s.id).copied() else { return };
+            (s.id, c, s.aim, h.show.flares.iter().any(|f| f.lights(s.x, s.y)), s.reload_t > 0.0 || s.bandage_t > 0.0 || s.kit.job.is_some() || s.search_t > 0.0, s.health < 45.0, s.kit.asleep)
+        };
+        let dark = sleep::night_depth(self.time_of_day());
+        if second {
+            // Deinonychus that see him remember it
+            let mut near = Vec::new();
+            self.creature_grid.query(him.x, him.y, 520.0, &mut near);
+            for &j in &near {
+                let q = self.creatures[j as usize];
+                if q.sp == DEINO && q.alive && !self.is_killer(q.id) && q.state != State::Sleeping && self.can_see(&q, &him, q.vision() * self.vision_mult()) {
+                    h.witnesses.retain(|w| w.0 != q.id);
+                    h.witnesses.push((q.id, him.x, him.y, now));
+                }
+            }
+            h.witnesses.retain(|w| now - w.3 < DEINO_KNOWS);
+            h.bodies.retain(|b| now - b.2 < 600.0);
+            h.wounds.retain(|b| now - b.3 < 600.0);
+        }
+        // trail cams
+        let mut spotted = Vec::new();
+        for q in &mut h.cams {
+            if q.off {
+                continue;
+            }
+            q.a = (q.a + std::f32::consts::TAU / CAM_ROUND * dt) % std::f32::consts::TAU;
+            q.alert = (q.alert - dt).max(0.0);
+            let d = dist(q.x, q.y, him.x, him.y);
+            if q.alert > 0.0 || d > CAM_SEES {
+                continue;
+            }
+            let s = self.spy.as_ref().unwrap();
+            let sees = d < CAM_SEES * s.seen().min(1.0) && turn_between((him.y - q.y).atan2(him.x - q.x), q.a).abs() < CAM_HALF && self.view_share(q.x, q.y, him.x, him.y) > 0.0 && !self.smoke_between(q.x, q.y, him.x, him.y);
+            let hears = him.speed_now > 4.0 && d < CAM_HEARS * s.gait().heard && s.stance == Stance::Standing;
+            if sees || hears {
+                q.alert = 5.0;
+                spotted.push((q.owner, q.x, q.y, sees));
+            }
+        }
+        for &(owner, x, y, sees) in &spotted {
+            self.spy.as_mut().unwrap().cue_at("cam_alert", 0.8, x, y, 700.0);
+            if let Some(k) = h.killers.iter().position(|k| k.id == owner) {
+                let clue = Clue { what: Sign::Cam, x: if sees { him.x } else { x }, y: if sees { him.y } else { y }, err: if sees { 20.0 } else { 70.0 }, at: now, head: None };
+                self.learn(h, k, clue);
+            }
+        }
+        for k in 0..h.killers.len() {
+            let Some(c) = self.get(h.killers[k].id).copied() else { continue };
+            let asleep = h.killers[k].plan == Plan::Sleep && h.killers[k].nap > 0.0;
+            // ears
+            for n in &noises {
+                let d = dist(c.x, c.y, n.x, n.y);
+                let (far, err) = match n.what {
+                    Sign::Shard => (f32::MAX, 15.0),
+                    Sign::Shot => (HEARS_GUNS, 50.0 + d * 0.07),
+                    Sign::CamOff => (if self.cam_of(h, n.x, n.y) == Some(c.id) { f32::MAX } else { 0.0 }, 30.0),
+                    Sign::Fire => (n.reach * 1.2, 60.0),
+                    _ => (n.reach * KEEN * self.muffled(n.x, n.y, c.x, c.y), 15.0 + d * 0.25),
+                };
+                if d > far * if asleep && far < f32::MAX { 0.45 } else { 1.0 } {
+                    continue;
+                }
+                if n.what == Sign::Fire && self.wall_between(c.x, c.y, n.x, n.y) {
+                    continue;
+                }
+                let (ex, ey) = (gauss(&mut h.rng) * err * 0.5, gauss(&mut h.rng) * err * 0.5);
+                self.learn(h, k, Clue { what: n.what, x: n.x + ex, y: n.y + ey, err, at: now, head: None });
+            }
+            if asleep {
+                h.killers[k].sees = false;
+                // (it wakes to someone at its side)
+                if dist(c.x, c.y, him.x, him.y) < 55.0 && him.speed_now > 12.0 {
+                    h.killers[k].nap = 0.0;
+                }
+                continue;
+            }
+            // eyes, a few times a second
+            h.killers[k].look_t -= dt;
+            if h.killers[k].look_t > 0.0 {
+                continue;
+            }
+            h.killers[k].look_t += 0.1;
+            let sight = self.killer_sight(dark, lit);
+            let d = dist(c.x, c.y, him.x, him.y);
+            let dazed = self.is_dazed(c.id);
+            let ahead = turn_between((him.y - c.y).atan2(him.x - c.x), c.heading).abs() < HALF_VIEW;
+            let shows = d < 700.0 && (ahead || d < 50.0) && !dazed && self.can_see(&c, &him, sight * if lit { 1.25 } else { 1.0 });
+            let q = &mut h.killers[k];
+            let led = q.lead;
+            if shows {
+                // (it takes a moment to be sure, longer the further off; hardly any if it had him just now)
+                let quick = if q.seen.map_or(false, |g| now - g.at < 6.0) { 4.0 } else { 1.0 };
+                q.notice = (q.notice + 0.1 * quick / (0.25 + 1.3 * d / sight.max(1.0))).min(1.0);
+            } else {
+                q.notice = (q.notice - 0.05).max(0.0);
+            }
+            let sees = shows && q.notice >= 1.0;
+            if sees {
+                let new = q.seen.map_or(true, |g| now - g.at > 20.0);
+                q.seen = Some(Glimpse { x: him.x, y: him.y, vx: him.vx, vy: him.vy, aim, at: now, open: busy || sleeping, weak });
+                h.tally.watched += 0.1;
+                if new {
+                    h.tally.met += 1;
+                    if h.tally.first.is_none() {
+                        h.tally.first = Some(now);
+                        h.tally.led = led.map_or("chance".into(), |l| format!("{} {:.0} s before", l.what.words(), now - l.at));
+                    }
+                }
+                let went = him.vx.hypot(him.vy) > 5.0;
+                self.learn(h, k, Clue { what: Sign::Seen, x: him.x, y: him.y, err: 5.0, at: now, head: went.then(|| him.vy.atan2(him.vx)) });
+                self.calls_out(h, k, &c, new);
+            }
+            h.killers[k].sees = sees;
+            if !second {
+                continue;
+            }
+            // what he has left lying about: animals he has shot, barricades
+            let body = h.bodies.iter().filter(|b| dist(b.0, b.1, c.x, c.y) < 240.0 && !self.wall_between(b.0, b.1, c.x, c.y)).copied().max_by(|a, b| a.2.total_cmp(&b.2));
+            if let Some(b) = body {
+                self.learn(h, k, Clue { what: Sign::Body, x: b.0, y: b.1, err: 180.0, at: b.2, head: None });
+            }
+            let hurt = h.wounds.iter().filter_map(|w| self.get(w.0).map(|q| (q.x, q.y, w))).filter(|q| dist(q.0, q.1, c.x, c.y) < 260.0).map(|q| (q.0, q.1, dist(q.0, q.1, q.2 .1, q.2 .2), q.2 .3)).max_by(|a, b| a.3.total_cmp(&b.3));
+            if let Some(w) = hurt {
+                self.learn(h, k, Clue { what: Sign::Wound, x: w.0, y: w.1, err: 200.0 + w.2, at: w.3, head: None });
+            }
+            let shut: Vec<(usize, usize)> = self.spy.as_ref().unwrap().kit.doors.iter().filter(|d| d.barricade || d.strong).map(|d| (d.b, d.k)).collect();
+            for (b, o) in shut {
+                let p = &self.nav.as_ref().unwrap().ruins.buildings[b];
+                let at = p.to_world(p.openings[o].x, p.openings[o].y);
+                if dist(at.0, at.1, c.x, c.y) < 260.0 && h.killers[k].combed.iter().all(|q| q.0 != b) {
+                    let mid = (p.x, p.y);
+                    self.learn(h, k, Clue { what: Sign::Barricade, x: mid.0, y: mid.1, err: 60.0, at: now - 20.0, head: None });
+                }
+            }
+        }
+        let _ = id;
+    }
+
+    fn cam_of(&self, h: &Hunt, x: f32, y: f32) -> Option<u32> {
+        h.cams.iter().find(|q| dist(q.x, q.y, x, y) < 2.0).map(|q| q.owner)
+    }
+
+    /// How far one sees.
+    pub(super) fn killer_sight(&self, dark: f32, lit: bool) -> f32 {
+        EYES * self.vision_mult() * if lit { 1.0 } else { 1.0 - (1.0 - IN_THE_DARK) * dark }
+    }
+
+    /// Hunter `k` takes a clue in: it stakes so many of its guesses on it, each walked on for as long as the clue is old.
+    fn learn(&mut self, h: &mut Hunt, k: usize, clue: Clue) {
+        let now = self.time;
+        let Hunt { killers, rng, .. } = h;
+        let q = &mut killers[k];
+        // (what is older than the last it heard of him tells it nothing)
+        if q.lead.map_or(false, |l| clue.at < l.at - 2.0 || (clue.at < l.at + 2.0 && clue.what.trust() < l.what.trust() && clue.err > l.err * 0.5)) {
+            return;
+        }
+        let news = q.lead.map_or(true, |l| l.what != clue.what || clue.at - l.at > 3.0);
+        q.lead = Some(clue);
+        let age = (now - clue.at).max(0.0);
+        for g in &mut q.guesses {
+            if !rng.chance(clue.what.trust()) {
+                continue;
+            }
+            let pace = if rng.chance(0.55) { 1.0 } else if rng.chance(0.5) { 0.45 } else { 0.08 };
+            let a = match clue.head {
+                Some(a) if rng.chance(0.85) => a + gauss(rng) * 0.45,
+                _ => rng.range(0.0, std::f32::consts::TAU),
+            };
+            let (mut x, mut y) = (clue.x + gauss(rng) * clue.err * 0.6, clue.y + gauss(rng) * clue.err * 0.6);
+            if !self.terrain.is_land(x, y) {
+                (x, y) = (clue.x, clue.y);
+            }
+            let mut go = age * HIS_WALK * pace * rng.range(0.5, 1.0);
+            while go > 60.0 && !self.terrain.is_land(x + a.cos() * go, y + a.sin() * go) {
+                go *= 0.5;
+            }
+            if go > 5.0 && self.terrain.is_land(x + a.cos() * go, y + a.sin() * go) {
+                (x, y) = (x + a.cos() * go, y + a.sin() * go);
+            }
+            *g = Guess { x, y, a, pace };
+        }
+        if clue.what != Sign::Seen {
+            // (a loud noise, a shard or a call has it on its feet and thinking again at once)
+            if news {
+                q.think_t = q.think_t.min(rng.range(0.15, 0.6));
+                if matches!(q.plan, Plan::Search | Plan::House(_)) && clue.what.trust() > 0.7 {
+                    q.pause = 0.0;
+                    q.since = 1e3;
+                }
+            }
+            if q.plan == Plan::Sleep && clue.what.trust() > 0.5 {
+                q.nap = 0.0;
+            }
+        }
+        if news {
+            h.count(clue.what);
+        }
+    }
+
+    /// It has come upon him: it calls, he hears it, and the other knows what it knows.*
+    fn calls_out(&mut self, h: &mut Hunt, k: usize, c: &Creature, new: bool) {
+        let now = self.time;
+        let gap = now - h.killers[k].called;
+        if !(gap > 3.2 || (new && gap > 2.0)) {
+            return;
+        }
+        h.killers[k].called = now;
+        let Some(g) = h.killers[k].seen else { return };
+        if let Some(s) = self.spy.as_mut() {
+            s.cue_at(if new { "killer_contact" } else { "killer_chatter" }, if new { 1.0 } else { 0.7 }, c.x, c.y, if new { 3000.0 } else { 1400.0 });
+            if new && !s.kit.asleep {
+                s.note("A hunter killer has found you. The other one knows it too.");
+            }
+        }
+        for j in (0..h.killers.len()).filter(|&j| j != k) {
+            self.learn(h, j, Clue { what: Sign::Called, x: g.x, y: g.y, err: 40.0, at: g.at, head: None });
+        }
+    }
+
+    // ---------------------------------------------------------------- the mind: works from clues alone
+
+    fn hunt_thinks(&mut self, h: &mut Hunt, dt: f32) {
+        debug_assert!(self.spy.is_none());
+        let places: Vec<(u32, f32, f32)> = h.killers.iter().filter_map(|k| self.get(k.id)).map(|c| (c.id, c.x, c.y)).collect();
+        for i in 0..h.killers.len() {
+            let Some(c) = self.get(h.killers[i].id).copied() else { continue };
+            let mut k = h.killers[i].clone_out();
+            let effort = 1.0 + 2.0 * c.def().move_cost_mult * c.speed_now / c.def().max_speed;
+            let rest = if k.plan == Plan::Sleep { sleep::SLEEP_BURN } else { 1.0 };
+            k.hunger = (k.hunger - HUNGER_MULT * c.def().hunger_burn * c.calorie_mult() * rest * effort * dt).max(0.0);
+            k.since += dt;
+            if k.plan != Plan::Sleep {
+                k.owed = (k.owed + dt * SLEEPS / (DAY_SECONDS - SLEEPS)).min(SLEEPS);
+            }
+            k.think_t -= dt;
+            if k.think_t <= 0.0 {
+                k.think_t = 0.5;
+                self.guess_on(h, &mut k, 0.5);
+                self.crosses_off(h, &mut k, &c);
+                let other = places.iter().find(|p| p.0 != k.id).map(|p| (p.1, p.2));
+                self.decide(h, &mut k, &c, other);
+            }
+            h.killers[i] = k;
+        }
+    }
+
+    /// Where he may be, `dt` seconds later.
+    fn guess_on(&self, h: &mut Hunt, k: &mut Killer, dt: f32) {
+        let stale = k.lead.map_or(1e9, |l| self.time - l.at);
+        for g in &mut k.guesses {
+            if stale > 240.0 && h.rng.chance(0.002) {
+                *g = self.anywhere(&mut h.rng);
+                continue;
+            }
+            g.a += gauss(&mut h.rng) * 0.10;
+            let go = HIS_WALK * g.pace * dt;
+            let (x, y) = (g.x + g.a.cos() * go, g.y + g.a.sin() * go);
+            if self.terrain.is_land(x, y) {
+                (g.x, g.y) = (x, y);
+            } else {
+                g.a += h.rng.range(1.0, 5.0);
+            }
+        }
+    }
+
+    /// It looks about, and he isn't there: those guesses go to join the others.
+    fn crosses_off(&self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        if k.sees || matches!(k.plan, Plan::Sleep | Plan::Feed) || self.is_dazed(c.id) {
+            return;
+        }
+        let far = self.killer_sight(sleep::night_depth(self.time_of_day()), false) * 0.75;
+        let gone: Vec<bool> = k.guesses.iter().map(|g| {
+            let d = dist(g.x, g.y, c.x, c.y);
+            d < far && (d < 45.0 || turn_between((g.y - c.y).atan2(g.x - c.x), c.heading).abs() < HALF_VIEW) && self.view_share(c.x, c.y, g.x, g.y) > 0.5 && self.line_of_sight(c.x, c.y, g.x, g.y) && !self.view_blocked(c.x, c.y, g.x, g.y, 8.0)
+        }).collect();
+        let left: Vec<Guess> = k.guesses.iter().zip(&gone).filter(|g| !g.1).map(|g| *g.0).collect();
+        let age = k.lead.map_or(1e9, |l| self.time - l.at);
+        for (g, _) in k.guesses.iter_mut().zip(&gone).filter(|g| *g.1) {
+            if left.len() > 6 {
+                *g = left[h.rng.below(left.len())];
+                g.a += gauss(&mut h.rng) * 0.6;
+            } else if let Some(l) = k.lead.filter(|_| age < 240.0) {
+                // (nowhere it thought of: anywhere he can have got to by now)
+                let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(0.2, 1.0) * (age * HIS_WALK + 150.0));
+                let (x, y) = (l.x + a.cos() * r, l.y + a.sin() * r);
+                *g = if self.terrain.is_land(x, y) { Guess { x, y, a, pace: 0.8 } } else { self.anywhere(&mut h.rng) };
+            } else {
+                *g = self.anywhere(&mut h.rng);
+            }
+        }
+    }
+
+    /// What to do next.
+    fn decide(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, other: Option<(f32, f32)>) {
+        let now = self.time;
+        let since = k.seen.map_or(1e9, |g| now - g.at);
+        let news = k.lead.map_or(1e9, |l| now - l.at);
+        let set = |k: &mut Killer, p: Plan| {
+            if k.plan != p {
+                k.plan = p;
+                k.since = 0.0;
+                k.pause = 0.0;
+            }
+        };
+        let fit = c.health / VIGOUR;
+        // getting away comes first, then him, then food, then sleep, then looking for him
+        if k.plan == Plan::Break {
+            if k.since < 9.0 || (since < 5.0 && k.since < 30.0) {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 {
+                    k.goal = self.way_off(h, k, c);
+                }
+                return;
+            }
+            set(k, Plan::Search);
+        }
+        if since < 5.0 && (fit > 0.5 || since < 1.5) {
+            set(k, Plan::Fight);
+            return;
+        }
+        if k.plan == Plan::Fight {
+            h.tally.lost += 1;
+            k.arms.beam = None;
+            set(k, Plan::Search);
+        }
+        let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 85.0));
+        if wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED) {
+            if let Some(m) = self.meat_for(c, k) {
+                k.goal = m;
+                k.pace = if fit < 0.62 { HASTE } else { CRUISE };
+                set(k, Plan::Feed);
+                return;
+            }
+            if let Plan::Prey(id) = k.plan {
+                if k.since < 40.0 && self.get(id).map_or(false, |q| dist(q.x, q.y, c.x, c.y) < 1500.0) {
+                    return;
+                }
+            }
+            if let Some(id) = self.quarry_for(h, c) {
+                k.plan = Plan::Prey(id);
+                k.since = 0.0;
+                return;
+            }
+        }
+        if let Plan::Prey(_) | Plan::Feed = k.plan {
+            set(k, Plan::Search);
+        }
+        if k.plan == Plan::Sleep {
+            if k.nap > 0.0 {
+                return;
+            }
+            set(k, Plan::Search);
+        } else if k.owed >= SLEEPS * 0.98 && news > 150.0 && !self.creatures.iter().any(|q| q.alive && q.is_carn() && q.radius() > 12.0 && dist(q.x, q.y, c.x, c.y) < 500.0) {
+            set(k, Plan::Sleep);
+            k.nap = SLEEPS;
+            return;
+        }
+        k.pace = if news < FRESH { HASTE } else { CRUISE };
+        // tracks
+        if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > 6.0 && self.finds_trail(h, k, c) {
+            return;
+        }
+        if let Plan::Trail(..) = k.plan {
+            if self.follows(h, k, c) {
+                return;
+            }
+            k.lost_trail = now;
+            set(k, Plan::Search);
+        }
+        // a building he may well be in, close by
+        if let Plan::House(b) = k.plan {
+            if self.goes_through(h, k, c, b) {
+                return;
+            }
+            k.combed.retain(|q| q.0 != b);
+            k.combed.push((b, now));
+            set(k, Plan::Search);
+        }
+        k.combed.retain(|q| now - q.1 < 150.0);
+        if let Some(b) = self.likely_house(k, c) {
+            set(k, Plan::House(b));
+            k.rooms.clear();
+            k.pause = 4.0; // (it stands and listens first)
+            k.goal = self.before_door(c, b);
+            return;
+        }
+        // now and then a trail cam, by a settlement or where it lost him
+        if k.cams > 0 && now > k.cam_t && self.terrain.depth_at(c.x, c.y) < 0.05 && !self.indoors(c.x, c.y) && (now - k.lost_trail < 8.0 || self.nav.as_ref().map_or(false, |n| n.ruins.settlements.iter().any(|s| dist(s.x, s.y, c.x, c.y) < s.hw.max(s.hh) + 120.0))) {
+            k.cam_t = now + CAM_GAP * h.rng.range(0.8, 1.6);
+            if h.rng.chance(0.6) {
+                k.cams -= 1;
+                h.tally.cams += 1;
+                h.cams.push(TrailCam { x: c.x, y: c.y, a: h.rng.range(0.0, 6.2), owner: k.id, off: false, alert: 0.0 });
+            }
+        }
+        // on to where he is likeliest to be when it gets there
+        let there = dist(c.x, c.y, k.goal.0, k.goal.1) < 80.0;
+        if there && k.pause <= 0.0 && k.since > 3.0 {
+            k.pause = h.rng.range(1.0, 2.5);
+            k.since = 0.0;
+        }
+        if k.pause > 0.0 || (!there && k.since < 5.0) {
+            return;
+        }
+        let keep = if there { 0.0 } else { self.worth(k, c, k.goal, other, news) * 1.35 };
+        let mut best = (keep, k.goal);
+        for _ in 0..24 {
+            let g = k.guesses[h.rng.below(k.guesses.len())];
+            let t = [0.0, 25.0, 60.0, 120.0][h.rng.below(4)];
+            let p = (g.x + g.a.cos() * HIS_WALK * g.pace * t, g.y + g.a.sin() * HIS_WALK * g.pace * t);
+            if self.terrain.is_land(p.0, p.1) {
+                let v = self.worth(k, c, p, other, news);
+                if v > best.0 {
+                    best = (v, p);
+                }
+            }
+        }
+        if best.1 != k.goal {
+            k.goal = best.1;
+        }
+        k.since = 0.0;
+    }
+
+    /// How good a place `p` is to go to: how many of its guesses will be round there when it arrives, for the time it takes.
+    /// It leaves the ground round the other hunter to that one, unless it has fresh news.*
+    fn worth(&self, k: &Killer, c: &Creature, p: (f32, f32), other: Option<(f32, f32)>, news: f32) -> f32 {
+        let t = dist(c.x, c.y, p.0, p.1) * 1.2 / k.pace.max(30.0);
+        let ahead = t.min(150.0);
+        let n = k.guesses.iter().step_by(3).filter(|g| dist(g.x + g.a.cos() * HIS_WALK * g.pace * ahead, g.y + g.a.sin() * HIS_WALK * g.pace * ahead, p.0, p.1) < 320.0).count() as f32;
+        let his = other.map_or(false, |o| dist(o.0, o.1, p.0, p.1) < 2600.0 && dist(o.0, o.1, p.0, p.1) < dist(c.x, c.y, p.0, p.1)) && news > 45.0;
+        (n + 0.05) / (35.0 + t) * if his { 0.3 } else { 1.0 }
+    }
+
+    /// Prints under its nose: it sets off along them, one time in five the wrong way.
+    fn finds_trail(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) -> bool {
+        // (not those it has better news than)
+        let old = k.lead.map_or(f32::MIN, |l| l.at - 2.0);
+        let near = h.prints.iter().filter(|p| dist(p.x, p.y, c.x, c.y) < PRINT_NEAR && p.t > old && !self.wall_between(p.x, p.y, c.x, c.y)).max_by_key(|p| p.n).copied();
+        let Some(p) = near else { return false };
+        let right = h.rng.chance(READS_RIGHT);
+        k.plan = Plan::Trail(p.n, right);
+        k.since = 0.0;
+        k.back = 0;
+        k.goal = (p.x, p.y);
+        true
+    }
+
+    /// Along the prints, each a little fresher than the last. False when they give out.
+    fn follows(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) -> bool {
+        let Plan::Trail(n, right) = k.plan else { return false };
+        k.pace = TRAILING;
+        if dist(c.x, c.y, k.goal.0, k.goal.1) > 40.0 && k.since < 9.0 {
+            return true;
+        }
+        let here = h.prints.iter().find(|p| p.n == n).copied();
+        if let (Some(p), true) = (here, right) {
+            let i = Clue { what: if p.blood { Sign::Blood } else { Sign::Print }, x: p.x, y: p.y, err: 30.0, at: p.t, head: Some(p.a) };
+            if k.lead.map_or(true, |l| i.at > l.at) {
+                // (as `learn`, but it is this one's own find)
+                let j = h.killers.iter().position(|q| q.id == k.id).unwrap();
+                std::mem::swap(&mut h.killers[j], k);
+                self.learn(h, j, i);
+                std::mem::swap(&mut h.killers[j], k);
+            }
+        }
+        let at = here.map_or(k.goal, |p| (p.x, p.y));
+        let next = if right {
+            // (over a gap it casts about for the next)
+            h.prints.iter().filter(|p| p.n > n && dist(p.x, p.y, at.0, at.1) < if p.n <= n + 2 { 150.0 } else { PRINT_ACROSS }).min_by_key(|p| p.n)
+        } else {
+            h.prints.iter().rev().filter(|p| p.n < n && p.n + 3 > n).max_by_key(|p| p.n)
+        };
+        match next {
+            Some(p) => {
+                let (m, to) = (p.n, (p.x, p.y));
+                if !right {
+                    // (they are getting older: it turns round)
+                    k.back += 1;
+                    if k.back >= 7 {
+                        k.plan = Plan::Trail(n, true);
+                        k.since = 0.0;
+                        return true;
+                    }
+                }
+                k.plan = Plan::Trail(m, right);
+                k.goal = to;
+                k.since = 0.0;
+                true
+            }
+            None if !right => {
+                k.plan = Plan::Trail(n, true);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The building near by that holds the most of its guesses, if that is enough of them.
+    fn likely_house(&self, k: &Killer, c: &Creature) -> Option<usize> {
+        let nav = self.nav.as_ref()?;
+        let mut in_it: HashMap<usize, usize> = HashMap::new();
+        for g in k.guesses.iter().filter(|g| dist(g.x, g.y, c.x, c.y) < 700.0) {
+            if let Some((b, _)) = nav.room_at(g.x, g.y) {
+                *in_it.entry(b).or_default() += 1;
+            }
+        }
+        in_it.into_iter().filter(|q| q.1 >= 7 && k.combed.iter().all(|w| w.0 != q.0) && nav.fits[q.0].iter().any(|&w| w >= indoors::shoulder(c) || w <= 0.0)).max_by_key(|q| (q.1, q.0)).map(|q| q.0)
+    }
+
+    /// Before its nearest street door.
+    fn before_door(&self, c: &Creature, b: usize) -> (f32, f32) {
+        let nav = self.nav.as_ref().unwrap();
+        let p = &nav.ruins.buildings[b];
+        let door = p.openings.iter().filter(|o| o.b.is_none()).map(|o| (p.to_world(o.x, o.y), p.to_world(p.rooms[o.a].mid().0, p.rooms[o.a].mid().1))).min_by(|q, r| dist(q.0 .0, q.0 .1, c.x, c.y).total_cmp(&dist(r.0 .0, r.0 .1, c.x, c.y)));
+        let Some((d, m)) = door else { return (p.x, p.y) };
+        let l = dist(d.0, d.1, m.0, m.1).max(1.0);
+        [110.0, 70.0, 40.0].iter().map(|r| (d.0 + (d.0 - m.0) / l * r, d.1 + (d.1 - m.1) / l * r)).find(|q| self.terrain.is_land(q.0, q.1) && !self.wall_between(q.0, q.1, d.0 + (d.0 - m.0) / l * 14.0, d.1 + (d.1 - m.1) / l * 14.0)).unwrap_or(d)
+    }
+
+    /// Room by room, the likeliest first, breaking what is shut. False when it is done with the place.
+    fn goes_through(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize) -> bool {
+        let Some(nav) = self.nav.clone() else { return false };
+        if k.since > 75.0 {
+            return false;
+        }
+        let p = &nav.ruins.buildings[b];
+        let news = k.lead.map_or(1e9, |l| self.time - l.at);
+        let own = nav.room_at(c.x, c.y);
+        // getting there, and listening
+        if own.map(|r| r.0) != Some(b) && k.pause > 0.0 {
+            return true;
+        }
+        let mut held = vec![0usize; p.rooms.len()];
+        for g in &k.guesses {
+            if let Some((_, r)) = nav.room_at(g.x, g.y).filter(|r| r.0 == b) {
+                held[r] += 1;
+            }
+        }
+        // where it stands and can see, he isn't
+        for (r, q) in p.rooms.iter().enumerate() {
+            let m = p.to_world(q.mid().0, q.mid().1);
+            if own == Some((b, r)) && dist(m.0, m.1, c.x, c.y) < q.w().max(q.h()) * 0.35 + 25.0 && !k.rooms.contains(&r) {
+                k.rooms.push(r);
+                for g in &mut k.guesses {
+                    if nav.room_at(g.x, g.y) == Some((b, r)) {
+                        *g = Guess { x: g.x + gauss(&mut h.rng) * 160.0, y: g.y + gauss(&mut h.rng) * 160.0, a: g.a, pace: 1.0 };
+                    }
+                }
+            }
+        }
+        let todo = (0..p.rooms.len()).filter(|r| !k.rooms.contains(r) && p.rooms[*r].kind != Use::Basin && p.rooms[*r].w().min(p.rooms[*r].h()) > 34.0).max_by(|&x, &y| {
+            let far = |r: usize| { let m = p.to_world(p.rooms[r].mid().0, p.rooms[r].mid().1); held[r] as f32 * 6.0 - dist(m.0, m.1, c.x, c.y) * 0.1 };
+            far(x).total_cmp(&far(y))
+        });
+        let Some(r) = todo else { return false };
+        if held.iter().sum::<usize>() < 3 && news > 60.0 && k.since > 15.0 {
+            return false;
+        }
+        let m = p.to_world(p.rooms[r].mid().0, p.rooms[r].mid().1);
+        k.pace = HASTE;
+        // fresh news that he is in here: a grenade first
+        if news < 30.0 && held[r] >= 5 && own.map_or(true, |o| o != (b, r)) && self.lobs(h, k, c, m) {
+            k.pause = FUSE + 0.4;
+            k.goal = (c.x, c.y);
+            return true;
+        }
+        if self.can_get_to(c, m.0, m.1) {
+            k.goal = m;
+        } else if !self.breaks_in(h, k, c, b, r) {
+            k.rooms.push(r);
+        }
+        true
+    }
+
+    /// To the shut door between it and room `r`, and through it. False if there is none it could get through.
+    fn breaks_in(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, r: usize) -> bool {
+        let nav = self.nav.clone().unwrap();
+        let p = &nav.ruins.buildings[b];
+        let own = nav.room_at(c.x, c.y).filter(|q| q.0 == b).map(|q| q.1);
+        let wide = indoors::shoulder(c) * 2.0;
+        let door = p.openings.iter().enumerate().filter(|(_, o)| !o.open && !o.breach && o.width > wide && match own { Some(w) => o.a == w || o.b == Some(w), None => o.b.is_none() }).map(|(i, o)| {
+            let at = p.to_world(o.x, o.y);
+            (i, at, dist(at.0, at.1, c.x, c.y) + if o.a == r || o.b == Some(r) { 0.0 } else { 120.0 })
+        }).min_by(|x, y| x.2.total_cmp(&y.2));
+        let Some((i, at, _)) = door else { return false };
+        // (on its own side of it)
+        let l = dist(at.0, at.1, c.x, c.y).max(1.0);
+        k.goal = if l > 60.0 && own.is_none() { let o = self.before_that(b, i); o } else { at };
+        if l < c.radius() + 30.0 && k.arms.door_cd <= 0.0 {
+            k.arms.door_cd = 1.1;
+            h.show.blows.push((b, i, c.id));
+        }
+        true
+    }
+
+    fn before_that(&self, b: usize, i: usize) -> (f32, f32) {
+        let nav = self.nav.as_ref().unwrap();
+        let p = &nav.ruins.buildings[b];
+        let o = &p.openings[i];
+        let (d, m) = (p.to_world(o.x, o.y), p.to_world(p.rooms[o.a].mid().0, p.rooms[o.a].mid().1));
+        let l = dist(d.0, d.1, m.0, m.1).max(1.0);
+        (d.0 + (d.0 - m.0) / l * 24.0, d.1 + (d.1 - m.1) / l * 24.0)
+    }
+
+    // ---------------------------------------------------------------- legs
+
+    /// One of them moves towards its goal at its pace, round walls, rocks, water and giants.
+    pub(super) fn killer_walks(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) {
+        let goal = k.aside.unwrap_or(k.goal);
+        let left = dist(c.x, c.y, goal.0, goal.1);
+        let mut want = if left < 10.0 || k.pause > 0.0 && k.plan != Plan::Fight || k.pace <= 0.0 { 0.0 } else { k.pace };
+        k.pause = (k.pause - dt).max(0.0);
+        // across country by the map, the last of it by eye
+        let mut to = goal;
+        if want > 0.0 && left > 420.0 {
+            k.way_t -= dt;
+            if k.way_t <= 0.0 || dist(k.way_to.0, k.way_to.1, goal.0, goal.1) > 200.0 + left * 0.1 {
+                k.way = h.land.as_ref().and_then(|l| l.way((c.x, c.y), goal)).unwrap_or_default();
+                (k.way_to, k.way_t) = (goal, 25.0);
+            }
+            while k.way.len() > 1 && dist(k.way[0].0, k.way[0].1, c.x, c.y) < SQUARE * 1.1 {
+                k.way.remove(0);
+            }
+            if let Some(&p) = k.way.first() {
+                to = p;
+            }
+        }
+        (c.tx, c.ty) = to;
+        if want > 0.0 {
+            if let Some(p) = self.way_round(c) {
+                to = p;
+            }
+        }
+        let l = dist(c.x, c.y, to.0, to.1).max(0.01);
+        let (mut ux, mut uy) = ((to.0 - c.x) / l, (to.1 - c.y) / l);
+        // (it gives the giants a berth)
+        if want > 0.0 {
+            let mut near = Vec::new();
+            self.creature_grid.query(c.x, c.y, 200.0, &mut near);
+            for &j in &near {
+                let q = &self.creatures[j as usize];
+                if q.id == c.id || !q.alive || self.is_spy(q.id) || k.plan == Plan::Prey(q.id) {
+                    continue;
+                }
+                let berth = q.radius() + c.radius() + if q.radius() > 14.0 && !self.is_dazed(q.id) { 95.0 } else { 6.0 };
+                let d = dist(q.x, q.y, c.x, c.y).max(1.0);
+                let toward = ((q.x - c.x) * ux + (q.y - c.y) * uy) / d;
+                if d < berth && toward > 0.1 && left > 60.0 {
+                    let side = if (q.x - c.x) * uy - (q.y - c.y) * ux > 0.0 { 1.0 } else { -1.0 };
+                    let f = (1.0 - d / berth) * 1.8;
+                    (ux, uy) = (ux - uy * side * f, uy + ux * side * f);
+                }
+            }
+            let n = ux.hypot(uy).max(0.01);
+            (ux, uy) = (ux / n, uy / n);
+        }
+        let (h0, h1) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + ux * 30.0, c.y + uy * 30.0));
+        let up = ((h1 - h0) / 30.0).max(0.0);
+        want *= c.injury_speed().max(WOUNDED) * self.water_factor(c).max(0.4) / (1.0 + 0.8 * up);
+        if k.aside.is_none() && l < 30.0 && to == goal {
+            want = want.min(l * 4.0);
+        }
+        let g = (7.0 * dt).min(1.0);
+        c.vx += (ux * want - c.vx) * g;
+        c.vy += (uy * want - c.vy) * g;
+        let n = ((c.vx.hypot(c.vy) * dt / 4.0).ceil() as usize).clamp(1, 12);
+        let (x0, y0) = (c.x, c.y);
+        for _ in 0..n {
+            let (mut nx, mut ny) = (c.x + c.vx * dt / n as f32, c.y + c.vy * dt / n as f32);
+            let mut near = Vec::new();
+            self.rock_grid.query(nx, ny, 90.0, &mut near);
+            for &j in &near {
+                let rk = self.rocks[j as usize];
+                let (min, d) = (rk.r + c.radius() * 0.6, dist(nx, ny, rk.x, rk.y));
+                if d < min && d > 0.01 {
+                    // (out of it, and a little along it, or it would stand against it for ever)
+                    let (rx, ry) = ((nx - rk.x) / d, (ny - rk.y) / d);
+                    let side = if rx * uy - ry * ux > 0.0 { 1.0 } else { -1.0 };
+                    let slip = want * dt / n as f32 * 0.7 * side;
+                    (nx, ny) = (rk.x + rx * min - ry * slip, rk.y + ry * min + rx * slip);
+                }
+            }
+            (nx, ny) = self.walls_stop(c, nx, ny);
+            if self.terrain.is_land(nx, ny) {
+                (c.x, c.y) = (nx, ny);
+            } else {
+                let (dx, dy) = (nx - c.x, ny - c.y);
+                if let Some(p) = [0.6f32, -0.6, 1.2, -1.2, 1.5, -1.5].iter().map(|a| (c.x + dx * a.cos() - dy * a.sin(), c.y + dx * a.sin() + dy * a.cos())).find(|p| self.terrain.is_land(p.0, p.1) && !self.wall_between(c.x, c.y, p.0, p.1)) {
+                    (c.x, c.y) = p;
+                }
+            }
+        }
+        (c.x, c.y) = (c.x.clamp(10.0, WORLD_W - 10.0), c.y.clamp(10.0, WORLD_H - 10.0));
+        let went = dist(x0, y0, c.x, c.y);
+        c.speed_now = if dt > 0.0 { went / dt } else { 0.0 };
+        c.depth = self.terrain.depth_at(c.x, c.y);
+        c.travelled += went;
+        c.walk_phase += went / (c.radius() * 0.9).max(3.0);
+        if c.speed_now > 4.0 && k.arms.beam.is_none() {
+            let off = turn_between(c.vy.atan2(c.vx), c.heading);
+            c.heading += off.clamp(-7.0 * dt, 7.0 * dt);
+        } else if k.pause > 0.0 && k.arms.beam.is_none() {
+            // (standing, it looks about)
+            c.heading += (self.time * 1.3 + c.id as f32).sin() * 1.6 * dt;
+        }
+        // held up by something: a step aside, and a new way
+        if want > 12.0 && c.speed_now < want * 0.2 {
+            k.stuck += dt;
+        } else {
+            k.stuck = (k.stuck - dt * 2.0).max(0.0);
+        }
+        if k.stuck > 1.2 {
+            h.tally.stuck += 1;
+            k.stuck = 0.0;
+            k.way_t = 0.0;
+            let a = h.rng.range(0.0, std::f32::consts::TAU);
+            let r = h.rng.range(30.0, 90.0);
+            k.aside = Some((c.x + a.cos() * r, c.y + a.sin() * r));
+            k.arms.aside_t = 0.9;
+        }
+        k.arms.aside_t -= dt;
+        if k.arms.aside_t <= 0.0 {
+            k.aside = None;
+        }
+    }
+
+    // ---------------------------------------------------------------- his hands on a trail cam
+
+    /// The trail cam within his reach.
+    pub fn cam_at_hand(&self, s: &Spy) -> Option<usize> {
+        self.hunt.as_ref()?.cams.iter().position(|q| !q.off && dist(q.x, q.y, s.x, s.y) < REACH && !self.wall_between(q.x, q.y, s.x, s.y))
+    }
+
+    pub(super) fn cam_done(&mut self, s: &mut Spy, i: usize) {
+        let Some(h) = self.hunt.as_mut() else { return };
+        let Some(q) = h.cams.get_mut(i).filter(|q| !q.off) else { return };
+        q.off = true;
+        let (x, y) = (q.x, q.y);
+        h.tally.cams_off += 1;
+        s.cue("cam_off", 0.7);
+        s.note("Trail cam disabled. Its hunter will come to see why.");
+        self.hunt_hears(x, y, 0.0, Sign::CamOff);
+    }
+
+    /// The nearest trail cam he can see and that still watches. (For the tips.)
+    pub fn cam_seen(&self) -> Option<(f32, f32)> {
+        let s = self.spy.as_ref()?;
+        self.hunt.as_ref()?.cams.iter().filter(|q| !q.off && dist(q.x, q.y, s.x, s.y) < 420.0 && self.spy_sees(q.x, q.y, 5.0)).map(|q| (q.x, q.y)).next()
+    }
+
+    /// The hunter killers he can see now, or saw a moment ago.
+    pub fn killer_seen(&self) -> Option<(u32, f32)> {
+        let s = self.spy.as_ref().filter(|s| s.end.is_none())?;
+        self.killer_ids.iter().filter(|id| s.recalls(**id, self.time)).filter_map(|id| self.get(*id)).map(|c| (c.id, dist(c.x, c.y, s.x, s.y))).min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
+impl Killer {
+    pub(super) fn set_out(&mut self) {
+        self.since = 0.0;
+        self.pause = 0.0;
+    }
+
+    /// (its guesses move with it: they are the bulk of it)
+    fn clone_out(&mut self) -> Killer {
+        let guesses = std::mem::take(&mut self.guesses);
+        let mut k = self.clone();
+        k.guesses = guesses;
+        k
+    }
+}

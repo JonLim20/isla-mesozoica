@@ -2044,6 +2044,19 @@ pub struct World {
     /// The player, in The Spy's Tale (see spy.rs). None on The Living Island.
     #[serde(skip)]
     pub spy: Option<Box<spy::Spy>>,
+    /// The hunter killers after him (see killer.rs), which animals they are, and the animals their weapons have stunned.
+    #[serde(skip)]
+    pub hunt: Option<Box<spy::killer::Hunt>>,
+    #[serde(skip)]
+    pub killer_ids: Vec<u32>,
+    /// How many a mission begins with.
+    #[serde(skip, default = "spy::killer::how_many")]
+    pub killers_wanted: usize,
+    #[serde(skip)]
+    pub stunned: Vec<(u32, f32)>,
+    /// The Tracking Test's decoy in his place (see decoy.rs).
+    #[serde(skip)]
+    pub decoy: Option<Box<spy::decoy::Decoy>>,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -2156,6 +2169,11 @@ impl World {
             routes: Default::default(),
             stories: Default::default(),
             spy: None,
+            hunt: None,
+            killer_ids: Vec::new(),
+            killers_wanted: spy::killer::HOW_MANY,
+            stunned: Vec::new(),
+            decoy: None,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -2959,6 +2977,11 @@ impl World {
             if self.spy.as_ref().map_or(false, |s| s.id == c.id) {
                 continue; // (the player is nobody's kind)
             }
+            if self.killer_ids.contains(&c.id) {
+                // (nor are those that hunt him, but animals keep clear of them as of any hunter)
+                self.menace_grid.insert(i as u32, c.x, c.y);
+                continue;
+            }
             if c.alive {
                 self.counts[c.sp] += 1;
                 self.of_kind[c.sp].push(i as u32);
@@ -2982,7 +3005,7 @@ impl World {
     /// Living animals of each species.
     pub fn head_counts(&self) -> [u32; NSP] {
         let mut n = [0u32; NSP];
-        for c in self.creatures.iter().filter(|c| c.alive) {
+        for c in self.creatures.iter().filter(|c| c.alive && !self.killer_ids.contains(&c.id)) {
             n[c.sp] += 1;
         }
         n
@@ -3477,6 +3500,7 @@ impl World {
         for i in 0..self.creatures.len() {
             self.update_creature(i, dt);
         }
+        self.hunt_step(dt);
         let t3 = crate::clock::Instant::lap();
         self.prof[0] += (t1 - t0).as_secs_f64();
         self.prof[1] += (t2 - t1).as_secs_f64();
@@ -4822,7 +4846,7 @@ impl World {
 
     fn update_creature(&mut self, i: usize, dt: f32) {
         let mut c = self.creatures[i];
-        if !c.alive || self.is_spy(c.id) {
+        if !c.alive || self.is_spy(c.id) || self.is_killer(c.id) {
             return;
         }
         if self.is_dazed(c.id) {
@@ -7839,7 +7863,7 @@ impl World {
     /// Which prey a hunter will take: the original rules (L1710-1727) plus very aggressive packs
     /// tackling adult Ankylosaurus.
     fn valid_prey(&self, c: &Creature, o: &Creature, pack_hunt: bool) -> bool {
-        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) {
+        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) || (self.decoy.is_some() && self.is_spy(o.id)) {
             return false;
         }
         // how the hunter's side (the pack, on a pack hunt) measures up to this animal
@@ -9375,6 +9399,7 @@ impl World {
 
     fn handle_deaths(&mut self) {
         self.bury_spy();
+        self.bury_killers();
         let dead: Vec<Creature> = self.creatures.iter().filter(|c| !c.alive).copied().collect();
         if dead.is_empty() {
             return;

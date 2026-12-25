@@ -207,6 +207,8 @@ pub enum Work {
     Eat,
     Drink,
     Fill,
+    /// Taking a hunter killer's trail cam out. (Last, so that older runs can still be read.)
+    Cam(usize),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -231,6 +233,7 @@ impl Job {
             Work::Eat => "Eating",
             Work::Drink => "Drinking",
             Work::Fill => "Filling the flask",
+            Work::Cam(_) => "Disabling the trail cam",
         }
     }
 }
@@ -437,6 +440,7 @@ enum Hand {
     TakeCharger,
     Fill,
     Climb(usize),
+    Cam(usize),
 }
 
 /// And F.
@@ -837,6 +841,7 @@ impl World {
                 Thrown::Rock => {
                     s.cue_at("rock_land", 0.9, x, y, 900.0);
                     self.knock(s.id, x, y, ROCK_STARTLES, ROCK_HEARD);
+                    self.trap_struck(x, y);
                 }
                 Thrown::Arrow(at, wall) | Thrown::Keen(at, wall) => {
                     let crit = matches!(f.what, Thrown::Keen(..));
@@ -849,9 +854,11 @@ impl World {
                             s.crit = (x, y, 0.0);
                         }
                         self.shoot(s, c, j, dmg, (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0), crit, Hit::Arrow);
+                        self.hunt_shot(j);
                     } else {
                         s.cue_at(if wall { "arrow_land_wall" } else { "arrow_land_ground" }, 0.8, x, y, 700.0);
                         self.knock(s.id, x, y, ARROW_STARTLES, ARROW_HEARD);
+                        self.trap_struck(x, y);
                     }
                     if self.rng.chance(ARROW_KEPT) && self.terrain.is_land(x, y) {
                         s.kit.loot.push(Loot { x, y, what: Find::Arrow });
@@ -1012,6 +1019,7 @@ impl World {
                 s.cue("flask_fill", 0.6);
                 s.note("Flask full. Boil it at a fire before you drink.");
             }
+            Work::Cam(i) => self.cam_done(s, i),
             Work::Butcher => {
                 if let Some(k) = self.meat_at(c.x, c.y) {
                     self.carcasses[k].meat -= 12.0;
@@ -1152,6 +1160,7 @@ impl World {
                 s.cue("machete_hit", 0.8);
                 let a = s.aim;
                 self.shoot(s, c, j, BLADE_HURTS, a, false, Hit::Blade);
+                self.hunt_shot(j);
                 s.kit.reek = s.kit.reek.max(30.0);
             } else if self.meat_at(c.x, c.y).is_some() && !s.moving && !s.swimming {
                 if s.kit.raw + s.kit.rations >= MOST_FOOD {
@@ -1180,6 +1189,9 @@ impl World {
             Find::Herb => k.herbs >= MOST_HERBS,
             Find::Arrow => k.arrows >= MOST_ARROWS,
         };
+        if let Some(i) = self.cam_at_hand(s).filter(|_| dist(x, y, s.x, s.y) < 1.0) {
+            return Some(Hand::Cam(i));
+        }
         if let Some(i) = (0..k.loot.len()).filter(|&i| near(k.loot[i].x, k.loot[i].y, REACH) && !full(k.loot[i].what)).min_by(|&a, &b| dist(k.loot[a].x, k.loot[a].y, x, y).total_cmp(&dist(k.loot[b].x, k.loot[b].y, x, y))) {
             return Some(Hand::Pick(i));
         }
@@ -1224,6 +1236,7 @@ impl World {
             Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => ((k.fires[i].x, k.fires[i].y), false),
             Hand::Swap | Hand::TakeCharger => (k.charger?, false),
             Hand::Climb(i) => ((self.trees[i].x, self.trees[i].y), false),
+            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; ((q.x, q.y), false) }
             Hand::Fill => return None,
         })
     }
@@ -1288,6 +1301,7 @@ impl World {
                 s.note("Charger packed.");
             }
             Hand::Fill => s.kit.start(Work::Fill, 2.0),
+            Hand::Cam(i) => s.kit.start(Work::Cam(i), killer::CAM_SECS),
             Hand::Climb(i) => {
                 (c.x, c.y) = (self.trees[i].x, self.trees[i].y);
                 s.kit.up = Some(Climb { tree: i, t: 0.0, down: false });
@@ -1323,6 +1337,7 @@ impl World {
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
             Hand::Swap | Hand::TakeCharger => (vec![{ let p = k.charger?; (p.0, p.1, 17.0) }], "Charger"),
             Hand::Fill => return None,
+            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (vec![(q.x, q.y, 12.0)], "Trail cam") }
             Hand::Climb(i) => (vec![(self.trees[i].x, self.trees[i].y, self.trees[i].r * 0.75)], "Climb"),
         })
     }
@@ -1347,6 +1362,7 @@ impl World {
             Hand::Swap => "[E] Take the charged battery".into(),
             Hand::TakeCharger => format!("[E] Pack the charger ({:.0}% charged)", s.kit.charge * 100.0),
             Hand::Fill => "[E] Fill the flask".into(),
+            Hand::Cam(_) => "[E] Disable the trail cam (2 seconds)".into(),
             Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {

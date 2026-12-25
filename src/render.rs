@@ -813,7 +813,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     if z > 0.25 {
-        for r in world.runners.iter().filter(|r| visible(r.x, r.y) && world.spy.as_ref().map_or(true, |s| s.end.is_some() || world.spy_sees(r.x, r.y, 4.0))) {
+        for r in world.runners.iter().filter(|r| visible(r.x, r.y) && world.spy.as_ref().map_or(true, |s| s.end.is_some() || world.watching() || world.spy_sees(r.x, r.y, 4.0))) {
             let s = cam.to_screen(r.x, r.y);
             // alert pose while it freezes, then three running frames
             let frame = if r.age < crate::smallgame::SG_ALERT { 0 } else { 1 + ((r.age * 12.0) as usize) % 3 };
@@ -918,6 +918,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
 
     if world.spy.is_some() {
         crate::spy_ui::draw_slopes(world, cam);
+        crate::killer_ui::draw_ground(world, cam, t);
     }
 
     // Leaf litter: torn leaves on the ground where animals have been eating (under the animals)
@@ -929,7 +930,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
 
     let mut order: Vec<usize> = (0..world.creatures.len()).filter(|&i| visible(world.creatures[i].x, world.creatures[i].y)).collect();
     // (on foot one sees only what is in front of one, and the player isn't drawn as an animal)
-    let on_foot = world.spy.as_ref().filter(|s| s.end.is_none());
+    let on_foot = world.spy.as_ref().filter(|s| s.end.is_none() && !world.watching());
     if let Some(s) = &world.spy {
         order.retain(|&i| {
             let c = &world.creatures[i];
@@ -946,6 +947,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         draw_creature(c, cam, t, selected, selected || pointed == Some(c.id), turn, world.sunk_share(c));
     }
     if world.spy.is_some() {
+        crate::killer_ui::draw_metal(world, cam, t);
         crate::spy_ui::draw_spy(world, cam, t);
     }
 

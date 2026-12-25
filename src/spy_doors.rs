@@ -96,7 +96,7 @@ impl World {
         s.kit.doors.iter().position(|d| (d.b, d.k) == (b, k))
     }
 
-    fn know_door(s: &mut Spy, b: usize, k: usize) -> &mut Door {
+    pub(super) fn know_door(s: &mut Spy, b: usize, k: usize) -> &mut Door {
         let i = Self::door_known(s, b, k).unwrap_or_else(|| {
             s.kit.doors.push(Door { b, k, hits: 0, strong: false, barricade: false });
             s.kit.doors.len() - 1

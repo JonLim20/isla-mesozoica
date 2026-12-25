@@ -16,6 +16,12 @@ pub mod kit;
 #[path = "spy_doors.rs"]
 pub mod doors;
 /// Windows, and smoke in rooms.
+#[path = "killer.rs"]
+pub mod killer;
+
+#[path = "decoy.rs"]
+pub mod decoy;
+
 #[path = "spy_smoke.rs"]
 pub mod smoke;
 use kit::{Craft, Kit};
@@ -404,6 +410,9 @@ pub struct Spy {
     look_t: f32,
     pub landed: f32,
     pub shots: u32,
+    /// How much longer a shock trap holds his legs. (Too short to be worth saving.)
+    #[serde(skip)]
+    pub shocked: f32,
     pub kills: u32,
     /// Those he has killed, for the end screen to pick up.
     #[serde(skip)]
@@ -804,6 +813,7 @@ impl World {
             look_t: 0.0,
             landed: self.time,
             shots: 0,
+            shocked: 0.0,
             kills: 0,
             slain: Vec::new(),
             end: None,
@@ -895,6 +905,9 @@ impl World {
 
     /// Whether he sees something of radius `r` at (x, y).
     pub fn spy_sees(&self, x: f32, y: f32, r: f32) -> bool {
+        if self.watching() {
+            return true;
+        }
         let Some(s) = &self.spy else { return false };
         let d = dist(s.x, s.y, x, y);
         if d < NEAR + r {
@@ -973,7 +986,7 @@ impl World {
 
     /// A shy little plant- or egg-eater keeps its distance from a man, the less the longer its herd has known him.
     pub(super) fn shies_from_spy(&self, c: &Creature) -> Option<(f32, f32, f32)> {
-        let s = self.spy.as_ref()?;
+        let s = self.spy.as_ref().filter(|_| self.decoy.is_none())?;
         if c.id == s.id || c.is_carn() || c.def().base_radius > SCARED_PREY || s.end.is_some() {
             return None;
         }
@@ -1133,7 +1146,9 @@ impl World {
         if let Some((lx, ly)) = o.look.filter(|l| dist(l.0, l.1, c.x, c.y) > 10.0) {
             s.aim = (ly - c.y).atan2(lx - c.x);
         }
-        let l = o.go.0.hypot(o.go.1);
+        s.shocked = (s.shocked - dt).max(0.0);
+        let held = s.shocked > 0.0;
+        let l = if held { 0.0 } else { o.go.0.hypot(o.go.1) };
         let go = if l > 0.01 { (o.go.0 / l, o.go.1 / l) } else { (0.0, 0.0) };
         s.moving = l > 0.01;
         s.swimming = c.depth > 0.5;
@@ -1175,7 +1190,7 @@ impl World {
                 s.winded = false;
             }
         }
-        if o.dodge && s.dodge_t <= 0.0 && s.dodge_cd <= 0.0 && s.stamina >= 1.5 && s.up_t <= 0.0 && s.stance != Stance::Prone && !s.swimming {
+        if o.dodge && !held && s.dodge_t <= 0.0 && s.dodge_cd <= 0.0 && s.stamina >= 1.5 && s.up_t <= 0.0 && s.stance != Stance::Prone && !s.swimming {
             s.dodge_t = DODGE;
             s.dodge_cd = DODGE_GAP;
             s.stamina -= 1.5;
@@ -1559,10 +1574,12 @@ impl World {
                     s.crit = (hx, hy, 0.0);
                 }
                 self.shoot(s, c, j, gun.damage * if crit { CRIT_DAMAGE } else { 1.0 }, a, crit, Hit::Bullet);
+                self.hunt_shot(j);
             }
             None => s.cue_at(if hit_wall { "bullet_hit_wall" } else { "bullet_hit_ground" }, 0.5, hx, hy, 1500.0),
         }
         self.near_misses(c, a, end, struck);
+        self.hunt_hears(c.x, c.y, gun.draws, killer::Sign::Shot);
         self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
     }
 
@@ -1577,6 +1594,10 @@ impl World {
 
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
     pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
+        if self.is_killer(self.creatures[j].id) {
+            self.killer_shot(s, c, j, dmg, crit, how);
+            return;
+        }
         let mut q = self.creatures[j];
         self.startled(&mut q);
         q.stumble_t = 0.0;
@@ -1695,7 +1716,7 @@ impl World {
 
     /// Whether `id` is standing dazed.
     pub(super) fn is_dazed(&self, id: u32) -> bool {
-        self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == id))
+        self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == id)) || self.stunned.iter().any(|d| d.0 == id)
     }
 
     /// The injury a critical hit is sure to leave.
@@ -1719,7 +1740,7 @@ impl World {
     }
 
     /// It goes for the spy, to the death.
-    fn enrage(&mut self, q: &mut Creature, c: &Creature) {
+    pub(super) fn enrage(&mut self, q: &mut Creature, c: &Creature) {
         q.state = State::Vendetta;
         q.irate_at = Some(c.id);
         q.irate = 10.0;
@@ -1739,7 +1760,7 @@ impl World {
         let mut told: Vec<u32> = Vec::new();
         for j in 0..self.creatures.len() {
             let mut q = self.creatures[j];
-            if !q.alive || q.id == s.id || Some(q.id) == struck {
+            if !q.alive || q.id == s.id || Some(q.id) == struck || self.is_killer(q.id) {
                 continue;
             }
             let d = dist(q.x, q.y, x, y);
@@ -1801,6 +1822,7 @@ impl World {
 
     /// The same, with this chance each, if hungrier than `hungry`; or only those bigger than a Deinonychus.
     fn hunters_check(&mut self, x: f32, y: f32, reach: f32, chance: f32, hungry: f32, big: bool) {
+        self.hunt_hears(x, y, reach, if big { killer::Sign::Fire } else { killer::Sign::Noise });
         let mut near = Vec::new();
         self.creature_grid.query(x, y, reach * 1.4, &mut near);
         for &j in &near {
@@ -1888,6 +1910,7 @@ impl World {
             s.cue("shard_pickup", 0.8);
             s.cue(RECORDINGS[n.min(SHARDS - 1)], 0.8);
             s.secured.push(s.shard.room.0);
+            self.hunt_shard(c.x, c.y);
             let next = if n + 1 < SHARDS { self.next_shard(&s.secured, indoors::shoulder(c) + 1.0, Some((c.x, c.y))) } else { None };
             match next {
                 Some(next) => {
