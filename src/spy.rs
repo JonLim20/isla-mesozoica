@@ -20,10 +20,6 @@ pub mod doors;
 pub mod smoke;
 use kit::{Craft, Kit};
 
-/// How long a T. rex must have left him alone before it roars at him again, and how far off that roar is heard.
-const ROARS_AGAIN: f32 = 60.0;
-const ROAR_REACH: f32 = 3000.0;
-
 /// Health when unhurt.
 pub const HEALTH: f32 = 100.0;
 /// Walking speed, and what each way of moving makes of it, of how far off he is seen, and of how far he is heard.
@@ -392,9 +388,6 @@ pub struct Spy {
     pub cues: Vec<Cue>,
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
-    /// Each T. rex that has roared at him, and when it last charged at him (see `rex_roars`).
-    #[serde(skip)]
-    roared: Vec<(u32, f32)>,
     /// He has a hunter that is after him in sight.
     pub aware: bool,
     /// Herds that have got used to him: seconds each has spent near him in peace.
@@ -796,7 +789,6 @@ impl World {
             notes: Vec::new(),
             cues: Vec::new(),
             strikes: Vec::new(),
-            roared: Vec::new(),
             aware: false,
             used_to: HashMap::new(),
             stride: 0.0,
@@ -2090,22 +2082,6 @@ impl World {
         }
     }
 
-    /// A grown T. rex roars as it goes for him: when it charges, not while it creeps, and once a hunt. (Only a sound: the island
-    /// does not hear it.)
-    pub(super) fn rex_roars(&mut self) {
-        let Some(s) = self.spy.as_mut().filter(|s| s.end.is_none()) else { return };
-        let (now, me) = (self.time, s.id);
-        s.roared.retain(|r| now - r.1 < ROARS_AGAIN);
-        for q in self.creatures.iter().filter(|q| q.sp == TREX && q.alive && q.growth() > 0.8 && q.state == State::Hunting && q.target_id == Some(me)) {
-            if let Some(r) = s.roared.iter_mut().find(|r| r.0 == q.id) {
-                r.1 = now;
-            } else {
-                s.roared.push((q.id, now));
-                s.cue_at("trex_roar", 1.0, q.x, q.y, ROAR_REACH);
-            }
-        }
-    }
-
     /// What he notices: hunters after him in sight, things moving behind him, herds growing used to him.
     fn spy_senses(&mut self, dt: f32) {
         let Some(s) = self.spy.as_mut() else { return };
@@ -2115,7 +2091,6 @@ impl World {
         }
         let gone = 0.1 - s.look_t;
         s.look_t = 0.1;
-        self.rex_roars();
         let s = self.spy.as_ref().unwrap();
         let (mut sensed, mut aware, mut met, mut seen) = (Vec::new(), false, Vec::new(), Vec::new());
         let mut near = Vec::new();
