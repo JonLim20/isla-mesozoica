@@ -1726,6 +1726,7 @@ impl Front {
                 let (name, r) = match s.site {
                     Site::Port => ("Port", 8.0),
                     Site::Town => ("Town", 8.0),
+                    Site::Airport => ("Airport", 6.5),
                     Site::Village => ("", 5.0),
                     Site::Outpost => ("", 3.5),
                 };

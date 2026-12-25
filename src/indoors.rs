@@ -1149,6 +1149,7 @@ impl World {
         self.plants.retain(|t| t.kind >= FISH || !r.built_on(t.x, t.y, 8.0));
         self.cover.retain(|t| !r.built_on(t.x, t.y, 20.0));
         self.rocks.retain(|t| !r.built_on(t.x, t.y, t.r + 45.0));
+        self.rocks.extend(r.planes.iter().flat_map(|p| p.body().map(|(x, y, r)| Rock { x, y, r, kind: ruins::PLANE }).collect::<Vec<_>>()));
         let mut rng = Rng::new(self.terrain.seed as u64 + 77);
         for &(x, y, g) in &r.greens {
             match g {

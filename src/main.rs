@@ -417,6 +417,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.stories))?;
     // and the piers after those
     put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.piers.clone())))?;
+    // and the aeroplanes after those
+    put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.planes.clone())))?;
     Ok(out)
 }
 
@@ -459,6 +461,8 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                         if let Some(mut r) = ruins {
                             // (and the piers: none on an island from before those)
                             r.piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                            // (and the aeroplanes likewise)
+                            r.planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
                             world.build(r);
                             world.dens_in(dens);
                         }
@@ -3036,6 +3040,8 @@ mod save_tests {
         assert!(!n.ruins.piers.is_empty());
         assert_eq!(n.ruins.piers, m.ruins.piers);
         assert_eq!(w.terrain.decks, back.terrain.decks);
+        assert!(!n.ruins.planes.is_empty());
+        assert_eq!(n.ruins.planes, m.ruins.planes);
         let c = back.creatures.iter().find(|c| c.id == id).unwrap();
         assert_eq!((c.den, c.den_n), ((b.x, b.y), 3));
         for _ in 0..40 {
@@ -3048,7 +3054,7 @@ mod save_tests {
         let w = World::new(5);
         let whole = island_bytes(&meta(), &w).unwrap();
         let n = w.nav.as_ref().unwrap();
-        let tail = bincode::serialize(&n.ruins.piers).unwrap().len();
+        let tail = bincode::serialize(&n.ruins.piers).unwrap().len() + bincode::serialize(&n.ruins.planes).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         let m = back.nav.clone().unwrap();
         assert!(m.ruins.piers.is_empty() && back.terrain.decks.is_empty());
@@ -3063,7 +3069,7 @@ mod save_tests {
         let mut w = World::new(5);
         w.nav = None;
         let whole = island_bytes(&meta(), &w).unwrap();
-        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len() + bincode::serialize(&Vec::<ruins::Pier>::new()).unwrap().len();
+        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len() + bincode::serialize(&Vec::<ruins::Pier>::new()).unwrap().len() + bincode::serialize(&Vec::<ruins::Plane>::new()).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         assert!(back.nav.is_none());
         assert_eq!(back.creatures.len(), w.creatures.len());

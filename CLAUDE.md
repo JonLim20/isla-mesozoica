@@ -31,7 +31,7 @@ all three of its waves are built, so don't build them again.
   end). Use several seeds; a day is now 30 minutes, so
   `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
 - The Spy's Tale: `--spy-test rules|kit|smoke|tree|walk|run|guns`; pictures with `ISLA_SPY=<scene>`. The dialogue is Jon's: never reword it.
-- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
+- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
 - Terrain: `--terrain-stats <n>`, `--lake-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`, `ISLA_LAKES=off` (islands before 25 Dec 2026).

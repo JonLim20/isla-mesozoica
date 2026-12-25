@@ -747,7 +747,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     // 2. boulders (solid, and they block sight), then pebbles
-    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| visible(r.x, r.y)).collect();
+    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| r.kind != crate::ruins::PLANE && visible(r.x, r.y)).collect();
     for rk in &rocks {
         let s = cam.to_screen(rk.x, rk.y);
         let r = rk.r * z;

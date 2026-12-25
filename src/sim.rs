@@ -3132,6 +3132,10 @@ impl World {
         if d < 70.0 {
             return false;
         }
+        // (an aeroplane's body is long and thin: the points looked at below could miss it)
+        if self.nav.as_ref().is_some_and(|n| n.ruins.planes.iter().any(|p| p.between(ax, ay, bx, by))) {
+            return true;
+        }
         let steps = ((d / 32.0) as usize).clamp(2, 16);
         for k in 1..steps {
             let t = k as f32 / steps as f32;
@@ -9121,6 +9125,17 @@ impl World {
                 for &i in &out {
                     let rk = self.rocks[i as usize];
                     let clear = rk.r + c.radius() + 10.0;
+                    if rk.kind == crate::ruins::PLANE {
+                        // (an aeroplane is gone round as a whole, by the nose or the tail)
+                        let nav = self.nav.clone();
+                        let way = nav.iter().flat_map(|n| &n.ruins.planes).find_map(|p| p.round(c.x, c.y, c.tx, c.ty, c.radius() * 0.6));
+                        if let Some((wx, wy)) = way {
+                            let l = dist(c.x, c.y, wx, wy).max(0.001);
+                            (dx, dy) = ((wx - c.x) / l, (wy - c.y) / l);
+                            break;
+                        }
+                        continue;
+                    }
                     if dist(ahead.0, ahead.1, rk.x, rk.y) < clear && dist(c.x, c.y, rk.x, rk.y) < d + rk.r {
                         let (rx, ry) = (rk.x - c.x, rk.y - c.y);
                         let side = if dx * ry - dy * rx > 0.0 { -1.0 } else { 1.0 };
