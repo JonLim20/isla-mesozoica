@@ -48,6 +48,14 @@ const CHILL: f32 = 0.12;
 pub const LOOK_OUT: f32 = 0.7;
 pub const LOOK_IN: f32 = 0.4;
 pub const LOOK_ACROSS: f32 = 0.5;
+/// The same shares for one kind of eye, and how much of the wall's thickness narrows its view.
+pub struct Looks {
+    pub out: f32,
+    pub inwards: f32,
+    pub across: f32,
+    pub jamb: f32,
+}
+const ANIMAL: Looks = Looks { out: LOOK_OUT, inwards: LOOK_IN, across: LOOK_ACROSS, jamb: 1.0 };
 const PANES_MAX: usize = 2;
 /// An animal of less than this radius that is lying down is below the sill, and can't be seen through a window.
 const SILL: f32 = 14.0;
@@ -324,7 +332,7 @@ impl Site {
         self.walls_across(ax, ay, bx, by, |_| true)
     }
     /// How far (a share of its sight) an eye at a sees through wall `i` towards b: 0 where there is no window in the way.
-    fn through(&self, i: usize, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    fn through(&self, i: usize, ax: f32, ay: f32, bx: f32, by: f32, eye: &Looks) -> f32 {
         if self.panes[i].is_empty() {
             return 0.0;
         }
@@ -334,9 +342,9 @@ impl Site {
         // the wall's own thickness narrows the view of anything not straight ahead
         let (lx, ly, dx, dy) = (w.2 - w.0, w.3 - w.1, bx - ax, by - ay);
         let slant = (lx * dx + ly * dy).abs() / (lx * dy - ly * dx).abs().max(0.001);
-        let jamb = WALL * slant / (lx * lx + ly * ly).sqrt().max(0.01);
+        let jamb = eye.jamb * WALL * slant / (lx * lx + ly * ly).sqrt().max(0.01);
         let from = side_of_line(w.0, w.1, w.2, w.3, ax, ay);
-        self.panes[i].iter().find(|o| at > o.from + jamb && at < o.to - jamb).map_or(0.0, |o| if o.out == 0.0 { LOOK_ACROSS } else if o.out * from > 0.0 { LOOK_IN } else { LOOK_OUT })
+        self.panes[i].iter().find(|o| at > o.from + jamb && at < o.to - jamb).map_or(0.0, |o| if o.out == 0.0 { eye.across } else if o.out * from > 0.0 { eye.inwards } else { eye.out })
     }
 }
 
@@ -658,6 +666,10 @@ impl Nav {
     /// How far an eye at a sees towards b past the buildings, as a share of its sight: 1 with no wall in the way (or
     /// through an open door), less through a window, 0 when a wall or a shut door hides it.
     pub fn view_share(&self, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+        self.view_share_of(ax, ay, bx, by, &ANIMAL)
+    }
+
+    pub fn view_share_of(&self, ax: f32, ay: f32, bx: f32, by: f32, eye: &Looks) -> f32 {
         let (mut share, mut n) = (1.0, 0);
         // (a wall is listed in every square it passes: each window counts once)
         let mut been = [(usize::MAX, usize::MAX); PANES_MAX];
@@ -667,7 +679,7 @@ impl Nav {
                 if been.contains(&(site, i)) {
                     return false;
                 }
-                let k = s.through(i, ax, ay, bx, by);
+                let k = s.through(i, ax, ay, bx, by, eye);
                 if k <= 0.0 || n == PANES_MAX {
                     return true;
                 }
@@ -1149,6 +1161,7 @@ impl World {
         self.plants.retain(|t| t.kind >= FISH || !r.built_on(t.x, t.y, 8.0));
         self.cover.retain(|t| !r.built_on(t.x, t.y, 20.0));
         self.rocks.retain(|t| !r.built_on(t.x, t.y, t.r + 45.0));
+        self.rocks.extend(r.planes.iter().flat_map(|p| p.body().map(|(x, y, r)| Rock { x, y, r, kind: ruins::PLANE }).collect::<Vec<_>>()));
         let mut rng = Rng::new(self.terrain.seed as u64 + 77);
         for &(x, y, g) in &r.greens {
             match g {

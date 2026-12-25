@@ -1824,6 +1824,9 @@ pub struct PathStat {
 
 #[derive(Clone, Default)]
 pub struct Probe {
+    /// Animals brought down by a hunter, by what they were doing: standing their ground, running, fighting to the
+    /// death, anything else.
+    pub fell: [[u32; 4]; NSP],
     /// Times a hunter sprang clear of a fight it was losing.
     pub sprang_clear: [u32; NSP],
     /// Blows from a heavier animal that each species sprang clear of.
@@ -3158,6 +3161,10 @@ impl World {
         let d = dist(ax, ay, bx, by);
         if d < 70.0 {
             return false;
+        }
+        // (an aeroplane's body is long and thin: the points looked at below could miss it)
+        if self.nav.as_ref().is_some_and(|n| n.ruins.planes.iter().any(|p| p.between(ax, ay, bx, by))) {
+            return true;
         }
         let steps = ((d / 32.0) as usize).clamp(2, 16);
         for k in 1..steps {
@@ -5350,6 +5357,11 @@ impl World {
             decided = self.go_to_young(&mut c, &mut frac);
         }
 
+        // ---------------- the player shot it from a tree: not there again (spy_tree.rs)
+        if !decided && c.is_carn() {
+            decided = self.keeps_clear(&mut c, &mut frac);
+        }
+
         // ---------------- phobias: keep well away from a kind of dinosaur it has learned to fear
         if !decided && c.phobia != 0 {
             let mut near = Vec::new();
@@ -5521,7 +5533,7 @@ impl World {
                     // (one already asleep sleeps on until its sleep is over)
                     // a tight-knit pack hunts as one: when the pack goes after a quarry, every grown member
                     // that isn't full or spent joins in (and wakes for it, unless very tired)
-                    let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
+                    let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some() && !self.out_of_call(&c, gi));
                     let worn_out = c.fatigue > 88.0 && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
                     // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
                     // forages for small game and scraps below, rather than chasing herds until it drops
@@ -5535,7 +5547,7 @@ impl World {
                         c.hunt_rest = c.hunt_rest.max(1.0);
                         c.target_id = None;
                     }
-                    if !decided && !worn_out && !gives_up && (pack_call || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
+                    if !decided && !worn_out && !gives_up && (pack_call || self.under_tree(c.id) || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
@@ -5658,7 +5670,7 @@ impl World {
                         self.next_id += 1;
                         // original egg laying (L1916-1931): incubation 36 + 0.9 x radius (stretched with
                         // life); no extra egg or shorter cooldowns for a scarce species (no minimums)
-                        // Dryosaurus and Parasaurolophus lay bigger clutches when the island can feed the
+                        // Dryosaurus, Parasaurolophus and Troodon lay bigger clutches when the island can feed the
                         // young: each extra egg (up to clutch_extra) comes with a chance that rises from none
                         // while plant food is only just enough for every grazer to breed on (CLUTCH_PLENTY)
                         // to certain when there is twice that. Fixed
@@ -6089,6 +6101,12 @@ impl World {
         let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
         if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut | State::Answering) {
             self.detour_round_predators(&mut c);
+        }
+        // (shut in a room and wanting out, it goes for the door: only where the spy is, see spy_doors.rs)
+        let mut frac = frac;
+        if let Some(at) = self.breaks_out(&c) {
+            (c.tx, c.ty) = at;
+            frac = frac.max(0.5);
         }
         self.move_creature(&mut c, frac, dt);
         c.tx = goal_x;
@@ -8054,6 +8072,8 @@ impl World {
     }
 
     fn carn_hunt(&mut self, c: &mut Creature, dt: f32, frac: &mut f32, group: Option<usize>) -> bool {
+        // (one too far off to hear its pack's call to hunt the player hunts for itself: spy.rs)
+        let group = group.filter(|&gi| !self.out_of_call(c, gi));
         let def = c.def();
         let radius = c.radius();
         let vision = c.vision() * self.vision_mult();
@@ -8169,7 +8189,7 @@ impl World {
                 }
                 // hills, foliage and rocks hide prey (close up it is smelled and heard anyway)
                 // (and one in a room too narrow for the hunter is no use to it)
-                if !self.can_see(c, &o, vision) || !self.can_get_to(c, o.x, o.y) {
+                if !self.can_see(c, &o, vision) || !self.can_get_to(c, o.x, o.y) || self.shuns_tree(c, &o) {
                     continue;
                 }
                 let mut opp = self.opportunity(&o);
@@ -8499,6 +8519,10 @@ impl World {
             c.target_id = None;
             c.hunt_rest = 6.0;
             return false;
+        }
+        // the player up a tree: it rages, watches, and leaves or makes as if to (spy_tree.rs)
+        if let Some(stays) = self.at_the_tree(c, &prey, vision, group, dt, frac) {
+            return stays;
         }
         // a quarry gone where the hunter can't squeeze in: it roars and circles, lies in wait, or leaves it
         if let Some(stays) = self.besiege(c, &prey, vision, group, dt, frac) {
@@ -8857,6 +8881,13 @@ impl World {
                 if killed {
                     self.stats.kills += 1;
                     self.history.on_kill(c.sp, prey.sp);
+                    let how = match prey.state {
+                        State::Defending => 0,
+                        State::Fleeing => 1,
+                        State::Vendetta => 2,
+                        _ => 3,
+                    };
+                    self.probe.fell[prey.sp][how] += 1;
                     let hour = self.hour() as usize + 6;
                     self.probe.kills_hour[hour % 24] += 1;
                     if self.night() > 0.5 {
@@ -9134,6 +9165,17 @@ impl World {
                 for &i in &out {
                     let rk = self.rocks[i as usize];
                     let clear = rk.r + c.radius() + 10.0;
+                    if rk.kind == crate::ruins::PLANE {
+                        // (an aeroplane is gone round as a whole, by the nose or the tail)
+                        let nav = self.nav.clone();
+                        let way = nav.iter().flat_map(|n| &n.ruins.planes).find_map(|p| p.round(c.x, c.y, c.tx, c.ty, c.radius() * 0.6));
+                        if let Some((wx, wy)) = way {
+                            let l = dist(c.x, c.y, wx, wy).max(0.001);
+                            (dx, dy) = ((wx - c.x) / l, (wy - c.y) / l);
+                            break;
+                        }
+                        continue;
+                    }
                     if dist(ahead.0, ahead.1, rk.x, rk.y) < clear && dist(c.x, c.y, rk.x, rk.y) < d + rk.r {
                         let (rx, ry) = (rk.x - c.x, rk.y - c.y);
                         let side = if dx * ry - dy * rx > 0.0 { -1.0 } else { 1.0 };

@@ -158,6 +158,8 @@ pub const VEG_CELL: f32 = 200.0;
 
 pub struct Art {
     pub terrain: Texture2D,
+    /// The same picture, smaller, as bytes (width, height, red-green-blue): the end screen of The Spy's Tale keeps it.
+    pub small: (u16, u16, Vec<u8>),
     pub veg: Texture2D,
     veg_img: Image,
     veg_timer: f32,
@@ -221,6 +223,8 @@ impl Art {
         let (w, h, buf) = world.terrain.render_rgba();
         let tex = Texture2D::from_rgba8(w as u16, h as u16, &buf);
         tex.set_filter(FilterMode::Linear);
+        let (sw, sh) = (w.min(900), w.min(900) * h / w);
+        let small = (sw as u16, sh as u16, (0..sw * sh).flat_map(|i| { let p = ((i / sw * h / sh) * w + i % sw * w / sw) * 4; [buf[p], buf[p + 1], buf[p + 2]] }).collect());
         let vw = (WORLD_W / VEG_CELL) as u16;
         let vh = (WORLD_H / VEG_CELL) as u16;
         let veg_img = Image::gen_image_color(vw, vh, Color::new(0.0, 0.0, 0.0, 0.0));
@@ -235,7 +239,7 @@ impl Art {
         if let Some(n) = &world.nav {
             decor.retain(|d| !n.ruins.built_on(d.x, d.y, 14.0));
         }
-        let mut a = Art { terrain: tex, veg, veg_img, veg_timer: 0.0, res, res_img, sprites, decor };
+        let mut a = Art { terrain: tex, small, veg, veg_img, veg_timer: 0.0, res, res_img, sprites, decor };
         a.refresh_vegetation(world);
         a
     }
@@ -515,6 +519,8 @@ pub struct HudOut {
     pub load_game: bool,
     /// Hand over the recording of the player's last runs as a file.
     pub save_track: bool,
+    /// Open the end screen of the last run of The Spy's Tale again.
+    pub last_run: bool,
     /// Skip ahead (the time buttons), or stop a skip under way.
     pub skip: Option<SkipTo>,
     pub stop_skip: bool,
@@ -747,7 +753,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     // 2. boulders (solid, and they block sight), then pebbles
-    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| visible(r.x, r.y)).collect();
+    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| r.kind != crate::ruins::PLANE && visible(r.x, r.y)).collect();
     for rk in &rocks {
         let s = cam.to_screen(rk.x, rk.y);
         let r = rk.r * z;
@@ -935,7 +941,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     if let Some(s) = &world.spy {
         order.retain(|&i| {
             let c = &world.creatures[i];
-            c.id != s.id && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
+            c.id != s.id && !world.lies_hidden(c) && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
         });
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
@@ -1919,7 +1925,7 @@ fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
 /// The animals the player on foot saw a moment ago but doesn't see now, over the shade.
 pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
     let Some(s) = &world.spy else { return };
-    let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
+    let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.lies_hidden(c) && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
     let pointed = hurt::pointed(gone.iter().copied(), cam);
     for c in gone {
         draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t), world.sunk_share(c));
@@ -3501,6 +3507,9 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
     // a run that ended here left its recording behind
     if crate::track::kept() && button(Rect::new(tx + 8.0, ty, 200.0, 22.0), "Save the play recording", click, &mut out) {
         out.save_track = true;
+    }
+    if crate::spy_ui::last_run() && button(Rect::new(tx + if crate::track::kept() { 216.0 } else { 8.0 }, ty, 120.0, 22.0), "Your last run", click, &mut out) {
+        out.last_run = true;
     }
     let oy = ty;
     if view.show_resources {

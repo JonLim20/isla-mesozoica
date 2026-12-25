@@ -33,6 +33,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
 - A 30-minute day with night, sleep need, shelter and body clocks (22 Dec 2026): `src/sleep.rs`, "Day, night and sleep" in
   MECHANICS.md. Skips are to nighttime (to daytime at night), 1 day, 6 hours, 1 hour. Nights are the base for the later player modes.
+- An airport town on every island and 3 to 6 villages (25 Dec 2026): "The airport town" in MECHANICS.md. Aeroplanes are solid.
 - Abandoned settlements animals can use (23 Dec 2026): `src/ruins.rs` lays them out, `src/indoors.rs` is how animals use them; "Buildings
   animals can use" in MECHANICS.md. Windows give a limited view (24 Dec 2026); `World::view_share` is the rule for animals and a later player. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.
 - Life stories, nudges, dawn stories and crossing paths (24 Dec 2026): `src/stories.rs` (observe only) and `src/stories_ui.rs`; "The animals' life
@@ -71,6 +72,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
    their art and code.
 3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). Clips without a use yet wait in `assets/sounds/unused` for
    life stories, small game and music. The stand-ins are gone: new sounds can be made with `tools/elevenlabs_sounds.py` (needs an ElevenLabs key).
+   Transmissions to read (I; the game pauses) are built but none are written: the words go in `assets/transmissions.json`, in the form of `assets/transmissions_example.json`; how, in `src/spy_mail.rs`.
    The five shard recordings need his script first: the words go in `assets/shard_recordings.json`, the sounds in `assets/sounds` as `shard_recording_1.mp3` to `_5`.
 4. **Phone performance check** before release, with 650-950 animals.
 5. **Suggested next, for Jon to decide:** play and other calm-time behaviour, and young learning from their mothers.
@@ -99,7 +101,7 @@ PR #14 (old soak notes) was closed on 22 Dec 2026: its results predate all three
 Asked for by Jon on 24 Dec 2026 as a temporary aid for studying how he plays The Spy's Tale; since 25 Dec 2026 a lasting part of the game, and
 on by default. F8, or the button in the top right corner of the start and pause screens, switches it off and on; it stays as the player left it.
 F8 during play marks a moment to look at. It records only in The Spy's Tale, and only watches (a test checks that the island comes out the same).
-What the end screen shows (path, numbers, lives of the killed) doesn't come from it but from the `Journey` in `src/spy_end.rs`, which is always kept.
+What the end screen shows (path, numbers, lives of the killed) doesn't come from it but from the `Journey` in `src/spy_end.rs`, which is always kept. `Report` in the same file is how the last run is kept (slot 7), so that its end screen can be opened again once the island is gone.
 - **GitHub Pages, and anybody but the owner on claude.ai:** it stays in the browser until "Save the recording" (F9 on the start, pause and end screens) writes a file.
 - **Claude's copy (claude.ai), for its owner:** the recording also goes by itself, every 15 seconds, to the page's own store, collection `plays`,
   which only the page's owner can read or write. Save what `db_query` gives to a file for the reader. Keep `db` and `downloads` in the page's declaration.

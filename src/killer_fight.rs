@@ -210,7 +210,7 @@ impl World {
                 }
                 self.minds_animals(h, &mut k, &mut c, dt);
                 let mut held = self.charges(h, &mut k, &mut c, dt);
-                let clear = !held && self.keeps_clear(&mut k, &c);
+                let clear = !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
                     held = match k.plan {
                         Plan::Fight => self.fights(h, &mut k, &mut c, dt),
@@ -478,7 +478,7 @@ impl World {
     }
 
     /// Something it can't beat with its teeth is nearly upon it: out from under it first. (Then the rifle; it is faster than any of them.)
-    fn keeps_clear(&mut self, k: &mut Killer, c: &Creature) -> bool {
+    fn gives_room(&mut self, k: &mut Killer, c: &Creature) -> bool {
         let foe = match k.plan { Plan::Prey(id) => Some(id), _ => k.arms.threat };
         let Some(q) = foe.and_then(|id| self.get(id).copied()) else { return false };
         let weak = c.health < VIGOUR * 0.6;

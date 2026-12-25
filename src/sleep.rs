@@ -375,7 +375,7 @@ impl World {
             c.ty = c.y;
         };
         // (a pack's call to the hunt gets up a member that isn't very sleepy, and keeps it up)
-        let called = pack_raptor(c.sp) && c.growth() > 0.5 && c.hunger < 80.0 && c.sleep_need < if close_pack(c.sp) { 60.0 } else { 75.0 } && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
+        let called = pack_raptor(c.sp) && c.growth() > 0.5 && c.hunger < 80.0 && c.sleep_need < if close_pack(c.sp) { 60.0 } else { 75.0 } && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some() && !self.out_of_call(c, gi));
         if c.state == State::Sleeping && c.sleep_t > 0.0 {
             let clock = wakefulness(c.sp, self.time_of_day());
             // (and once most of its pack is up, it gets up with them unless it is still very short of sleep)

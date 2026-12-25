@@ -286,7 +286,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -418,6 +418,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.stories))?;
     // and the piers after those
     put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.piers.clone())))?;
+    // and the aeroplanes after those
+    put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.planes.clone())))?;
     Ok(out)
 }
 
@@ -460,6 +462,8 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                         if let Some(mut r) = ruins {
                             // (and the piers: none on an island from before those)
                             r.piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                            // (and the aeroplanes likewise)
+                            r.planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
                             world.build(r);
                             world.dens_in(dens);
                         }
@@ -505,6 +509,8 @@ struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     skip: Option<Skip>,
     teller: Teller,
+    /// This is the island that the last run of The Spy's Tale was on, so what becomes of the animals he hurt can still be seen.
+    spys: bool,
 }
 
 /// What the storyteller has already told the person watching.
@@ -549,6 +555,7 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             skip: None,
             teller: Teller::default(),
+            spys: false,
         }
     }
 
@@ -901,6 +908,7 @@ impl Game {
         self.view.window = Window::None;
         self.speed = meta.speed.min(SPEEDS.len() - 1);
         self.ff_left = 0;
+        self.spys = false;
         self.job = None;
         self.runs.clear();
         self.view.notice = None;
@@ -913,6 +921,7 @@ impl Game {
     /// The Living Island takes over the island the spy died on, just as he left it.
     fn outlive_spy(&mut self) {
         self.world.spy = None;
+        self.spys = true;
         self.speed = 0;
         self.acc = 0.0;
         self.cam.target_zoom = self.cam.zoom.clamp(self.cam.min_zoom, self.cam.max_zoom);
@@ -920,6 +929,7 @@ impl Game {
         self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
         let kept = read_save_bytes().is_some();
         self.world.push_log(format!("The island goes on without the spy. F6 saves it{}", if kept { ", in place of the island you saved before" } else { "" }), (200, 230, 255));
+        self.world.push_log("\"Your last run\", in the menu, opens the end screen again".into(), (200, 230, 255));
     }
 
     fn update(&mut self, inp: &Input, dt: f32) {
@@ -1678,6 +1688,10 @@ fn soak_inner(days: f32) {
     println!(
         "dodged a heavier animal's blow: {}",
         (0..NSP).filter(|&s| w.probe.dodged[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.dodged[s])).collect::<Vec<_>>().join("  ")
+    );
+    println!(
+        "brought down while standing / running / fighting to the death / otherwise: {}",
+        (0..NSP).map(|s| { let f = w.probe.fell[s]; format!("{} {}/{}/{}/{}", tag(s), f[0], f[1], f[2], f[3]) }).collect::<Vec<_>>().join("  ")
     );
     println!("bites at heavier quarry with 0/1/2/3+ pack-mates at it too: Dein {:?}  Utah {:?}", w.probe.pack_bites[0], w.probe.pack_bites[1]);
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
@@ -2686,6 +2700,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
         game.apply(click, &hud);
         // (the warning's New island button; the island is replaced at the start of the next frame)
         new_island |= hud.new_island;
+        if hud.last_run {
+            front = spy_ui::Front::review(&mut game);
+        }
         frame += 1;
 
         // ISLA_TIP=<0-6> draws that stat's tooltip into the picture (for checking it)
@@ -3142,6 +3159,8 @@ mod save_tests {
         assert!(!n.ruins.piers.is_empty());
         assert_eq!(n.ruins.piers, m.ruins.piers);
         assert_eq!(w.terrain.decks, back.terrain.decks);
+        assert!(!n.ruins.planes.is_empty());
+        assert_eq!(n.ruins.planes, m.ruins.planes);
         let c = back.creatures.iter().find(|c| c.id == id).unwrap();
         assert_eq!((c.den, c.den_n), ((b.x, b.y), 3));
         for _ in 0..40 {
@@ -3154,7 +3173,7 @@ mod save_tests {
         let w = World::new(5);
         let whole = island_bytes(&meta(), &w).unwrap();
         let n = w.nav.as_ref().unwrap();
-        let tail = bincode::serialize(&n.ruins.piers).unwrap().len();
+        let tail = bincode::serialize(&n.ruins.piers).unwrap().len() + bincode::serialize(&n.ruins.planes).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         let m = back.nav.clone().unwrap();
         assert!(m.ruins.piers.is_empty() && back.terrain.decks.is_empty());
@@ -3169,7 +3188,7 @@ mod save_tests {
         let mut w = World::new(5);
         w.nav = None;
         let whole = island_bytes(&meta(), &w).unwrap();
-        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len() + bincode::serialize(&Vec::<ruins::Pier>::new()).unwrap().len();
+        let tail = bincode::serialize(&(None::<&ruins::Ruins>, w.dens_out())).unwrap().len() + bincode::serialize(&w.stories).unwrap().len() + bincode::serialize(&Vec::<ruins::Pier>::new()).unwrap().len() + bincode::serialize(&Vec::<ruins::Plane>::new()).unwrap().len();
         let (_, mut back) = island_from(&whole[..whole.len() - tail]).unwrap();
         assert!(back.nav.is_none());
         assert_eq!(back.creatures.len(), w.creatures.len());

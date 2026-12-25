@@ -11,9 +11,9 @@ slower and makes dinosaurs hungrier.
 **Two ways to visit.** The game opens on a choice: The Living Island (watching, as described below) or The Spy's Tale, the player mode, for
 a computer with a keyboard and mouse. You land on foot, find five data shards, one after another, with the scanner, radio for a boat or helicopter and get to it alive.
 WASD moves, the mouse looks, Shift sprints, Space dodges, C crouches, Z lies down, left click fires or uses, holding right click is the second way (rifle: aim until the ring turns green and let go, or change weapon to cancel; revolver: fan every round;
-binoculars: look), middle click or V swings the machete, R reloads, 1 to 8 pick from the toolbar. E uses (and opens windows: a fire in a shut room suffocates everyone in it), holding E strengthens a door, H searches a room, F takes apart, G throws a stone and holding G smoke,
-Tab makes things, B sleeps, L is the headlamp, T finds you by the stars, M the map, P pauses, saves, and in the browser saves the run to a file (loaded from the start screen), K lists the keys (those of use at the moment are lit down the left side). The end screen shows your path across the island, the run in numbers and the life stories of the animals you killed. Runs are recorded (the play tracker, HANDOVER.md): F9 on the start, pause or end screen saves the recording to a file, F8 in play marks a moment, and F8 on the start or pause screen switches recording off. Tips come up when they are needed; Enter skips one, and the pause menu turns them off. See "The Spy's Tale" in MECHANICS.md. Tests:
-`--spy-test rules|kit|smoke|walk|run|guns`, and `ISLA_SPY=smoke|window|menu|talk|choice|land|play|dodge|giant|scan|map|dock|pause|heard|dead|won|camp|craft|sextant|fixes|heli|tree|door|barricade|asleep|worn|tip-<lesson>` (lessons are named in `src/spy_tips.rs`) with `--screenshot` (`ISLA_HOUR=<0-24>` sets the clock and `ISLA_LAMP=on` lights the headlamp; `ISLA_PAGE=lives` with dead or won shows the animals killed).
+binoculars: look), middle click or V swings the machete, R reloads, 1 to 8 pick from the toolbar. E uses (and opens windows: a fire in a shut room suffocates everyone in it), holding E strengthens a door, F takes apart, G throws a flint, Space dodges (with a cloud of smoke once every 6 hours),
+Tab makes things, B sleeps, L is the headlamp (hold it to wind the crank), T finds you by the stars, M the map, P pauses, saves, and in the browser saves the run to a file (loaded from the start screen), K lists the keys (those of use at the moment are lit down the left side). The end screen shows your path across the island, the run in numbers and the life stories of the animals you killed. Runs are recorded (the play tracker, HANDOVER.md): F9 on the start, pause or end screen saves the recording to a file, F8 in play marks a moment, and F8 on the start or pause screen switches recording off. Tips come up when they are needed; Enter skips one, and the pause menu turns them off. See "The Spy's Tale" in MECHANICS.md. Tests:
+`--spy-test rules|kit|smoke|tree|walk|run|guns`, and `ISLA_SPY=smoke|window|menu|talk|choice|land|play|dodge|giant|scan|map|dock|pause|heard|dead|won|camp|craft|sextant|fixes|heli|tree|siege|door|barricade|asleep|worn|mail|mail-read|mail-list|mail-pause|tip-<lesson>` (lessons are named in `src/spy_tips.rs`) with `--screenshot` (`ISLA_HOUR=<0-24>` sets the clock and `ISLA_LAMP=on` lights the headlamp; `ISLA_PAGE=lives` or `hurt` with dead or won shows the animals killed or hurt).
 
 **Hunter killers (on a branch, not yet on main).** Two cybernetic Deinonychus hunt the spy by what he leaves behind: footprints, shots, noise, blood, trail cams and what ordinary
 Deinonychus have seen. The first screen chooses none, one or two, and has a Tracking Test in which a decoy walks the island so that you can watch them track him.
@@ -171,7 +171,7 @@ page's splash through `isla_splash` (1 = making an island, 2 = getting the sound
 
 ## Abandoned settlements
 
-Each new island has two towns, villages, outposts, lone shacks and broken roads, with buildings of one or many rooms. Any animal that fits
+Each new island has two towns, a small airport town, 3 to 6 villages, outposts, lone shacks and broken roads, with buildings of one or many rooms. Any animal that fits
 through an open door can go in: to sleep, to get out of the rain, to hunt small game, or to hide from a hunter too big to follow. Zoom
 in to see inside; from far off the roofs are drawn. Walls hide what is behind them; windows (blue) give a limited view. The port town has a pier to walk down and a harbour. The building art is a placeholder. An island saved before there were buildings loads without them. See "Buildings
 animals can use" in MECHANICS.md. Options:
@@ -179,11 +179,12 @@ animals can use" in MECHANICS.md. Options:
 - `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
 - `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
-- `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows.
+- `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows; `ISLA_AIRPORT=off` lays the settlements out
+  as they were before 25 Dec 2026 (no airport, 5 to 8 villages): use it for maps of play recordings made before then.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
-  `island`, `harbour`, `pier`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
-  `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
+  `island`, `harbour`, `pier`, `port`, `town`, `airport`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
+  `clinic`, `school`, `warehouse`, `terminal`, `hangar`, `controltower`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
 - `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
-- `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier` checks how animals manage in buildings.
+- `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport` checks how animals manage in buildings.
 - `cargo build --features size2` (or `size4`) makes the island 2 or 4 times the area, for trials; `ISLA_ANIMALS=<n>`
   starts it with n times the animals. Saves from different sizes don't mix.

@@ -15,6 +15,9 @@ use std::collections::HashMap;
 
 #[path = "spy_end.rs"]
 mod ending;
+#[path = "spy_mail.rs"]
+mod mail;
+pub use ending::last_run;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
 const CREAM: Color = Color::new(0.95, 0.91, 0.80, 1.0);
@@ -230,6 +233,8 @@ enum Stage {
     Talk,
     Play,
     Over,
+    /// The end screen of the last run, opened again.
+    Last,
 }
 
 /// What the main loop should do after a frame of this.
@@ -276,7 +281,7 @@ pub struct Front {
     lifted: Option<usize>,
     /// How long E and G have been down (None: up, or already done with).
     e_t: Option<f32>,
-    g_t: Option<f32>,
+    l_t: Option<f32>,
     /// The gun was lowered with the right button down: it has to be pressed again.
     lowered: bool,
     /// Why an aimed shot came to nothing, and for how long that has been shown.
@@ -293,9 +298,14 @@ pub struct Front {
     /// Lessons that come up when they are needed (src/spy_tips.rs).
     pub tips: Tips,
     pub track: crate::track::Tracker,
+    /// Transmissions that come in, to read (src/spy_mail.rs).
+    mail: mail::Mail,
     /// His run as the end screen tells it, and that screen.
     journey: ending::Journey,
     end: ending::Page,
+    report: Option<ending::Report>,
+    /// The end screen was opened again from The Living Island.
+    from_island: bool,
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32)>,
     heard_on: bool,
@@ -317,7 +327,8 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), journey: Default::default(), end: Default::default(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        ending::look_for_last();
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -337,6 +348,7 @@ impl Front {
         self.map = false;
         self.marks.clear();
         self.journey = Default::default();
+        self.mail.begin(Default::default());
         self.settle(game);
         // (the first lesson comes instead of the list)
         self.keys = !self.tips.greets();
@@ -374,7 +386,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &game.world.hunt));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, &game.world.hunt));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -444,7 +456,7 @@ impl Front {
 
     /// Back into a run left off earlier, in whatever trouble it was.
     fn carry_on(&mut self, game: &mut Game, b: &[u8]) -> bool {
-        let Some((spy, marks, journey, hunt, island)) = run_from(b) else { return false };
+        let Some((spy, marks, journey, mail, hunt, island)) = run_from(b) else { return false };
         if !game.load_from(island) {
             return false;
         }
@@ -452,6 +464,7 @@ impl Front {
         game.world.resume_hunt(hunt);
         self.marks = marks;
         self.journey = journey;
+        self.mail.begin(mail);
         self.settle(game);
         self.keys = false;
         self.go(Stage::Play);
@@ -473,6 +486,7 @@ impl Front {
             Stage::Talk => self.talk_frame(game, dt),
             Stage::Play => self.play_frame(game, dt),
             Stage::Over => self.over_frame(game, dt),
+            Stage::Last => self.last_frame(game),
         };
         // the tracker (before the sounds are played, which empties the list of them)
         let at = match self.stage {
@@ -481,7 +495,7 @@ impl Front {
             Stage::Over => track::At::Over,
             _ => track::At::Elsewhere,
         };
-        let screens = track::Screens { paused: self.paused && at == track::At::Play, map: self.map, craft: self.craft, stars: self.sextant.is_some() };
+        let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
         self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, &tips);
         if let Some(au) = sound.as_mut() {
@@ -494,7 +508,7 @@ impl Front {
             let cues = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.cues));
             au.hush = game.world.spy.as_ref().map_or(0.0, |s| (s.aimed / STEADY).min(1.0));
             au.spot = game.world.spy.as_ref().map(|s| (s.id, s.x, s.y));
-            let running = self.stage == Stage::Play && !self.paused;
+            let running = self.stage == Stage::Play && !self.stopped();
             let cam = &game.cam;
             au.update(
                 &mut game.world,
@@ -679,6 +693,16 @@ impl Front {
                 }
             }
         }
+        if !self.phone && last_run() {
+            let r = cards[0];
+            let b = Rect::new(r.x + (r.w - 300.0) * 0.5, (r.y + r.h + 10.0).min(sh - 46.0), 300.0, 40.0);
+            self.button(b, "Your last run", GOLD);
+            if free && self.t > 0.25 && over(b) && self.click() {
+                game.cues.push("ui_click");
+                self.open_last(game);
+                return Next::Stay;
+            }
+        }
         // the Tracking Test, and how many hunters there are, for Jon to compare
         {
             let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
@@ -861,7 +885,13 @@ impl Front {
     // ---------------------------------------------------------------- on the island
 
     fn play_frame(&mut self, game: &mut Game, dt: f32) -> Next {
-        if self.key(KeyCode::Escape) && (self.map || self.craft || self.sextant.is_some()) {
+        if self.mail.reading() {
+            if self.key(KeyCode::Escape) || self.key(KeyCode::I) {
+                self.close_mail(game);
+            }
+        } else if self.key(KeyCode::I) && self.mail.any() {
+            self.open_mail(game);
+        } else if self.key(KeyCode::Escape) && (self.map || self.craft || self.sextant.is_some()) {
             self.map = false;
             self.craft = false;
             self.sextant = None;
@@ -870,16 +900,16 @@ impl Front {
             self.paused = !self.paused;
             game.cues.push(if self.paused { "ui_pause" } else { "ui_resume" });
         }
-        if self.key(KeyCode::M) && !self.paused {
+        if self.key(KeyCode::M) && !self.stopped() {
             self.map = !self.map;
             game.cues.push(if self.map { "ui_open" } else { "ui_close" });
         }
-        if self.key(KeyCode::Tab) && !self.paused && !self.map {
+        if self.key(KeyCode::Tab) && !self.stopped() && !self.map {
             self.craft = !self.craft;
             self.sextant = None;
             game.cues.push(if self.craft { "ui_open" } else { "ui_close" });
         }
-        if self.key(KeyCode::T) && !self.paused && !self.map {
+        if self.key(KeyCode::T) && !self.stopped() && !self.map {
             self.craft = false;
             if self.sextant.take().is_none() {
                 match game.world.stars_out() {
@@ -896,7 +926,7 @@ impl Front {
                 }
             }
         }
-        if self.key(KeyCode::K) {
+        if self.key(KeyCode::K) && !self.mail.reading() {
             self.keys = !self.keys;
             self.keys_t = -1e9;
         }
@@ -904,15 +934,15 @@ impl Front {
         if self.keys_t > 45.0 {
             self.keys = false;
         }
-        show_mouse(self.paused || self.map || self.craft || !self.live);
-        let mut orders = if self.live && !self.paused { self.orders(game, dt) } else { Orders::default() };
+        show_mouse(self.stopped() || self.map || self.craft || !self.live);
+        let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
-        if !self.paused {
+        if !self.stopped() {
             self.step(game, &orders, dt);
         }
         self.gave_up.1 += dt;
-        self.played.1 += if self.paused { 0.0 } else { dt };
+        self.played.1 += if self.stopped() { 0.0 } else { dt };
         if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.played.0) {
             self.played = (n, 0.0);
         }
@@ -921,11 +951,16 @@ impl Front {
             self.gave_up = (why, 0.0);
         }
         self.look(game, dt);
-        if !self.paused {
+        if !self.stopped() {
             if self.key(KeyCode::Enter) && self.tips.skip() {
                 game.cues.push("ui_click");
             }
             game.cues.extend(self.tips.watch(&game.world, &self.bar, self.map, self.sextant.is_some(), self.map || self.craft, dt));
+        }
+        // (a transmission waits until nothing else wants his eyes)
+        let quiet = !self.stopped() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
+        if !self.stopped() && self.mail.watch(&game.world, &self.tips, &self.bar, quiet, dt) {
+            game.cues.push("radio_call");
         }
         let over_now = game.world.spy.as_ref().map_or(true, |s| s.end.is_some());
         self.draw_island(game);
@@ -934,19 +969,24 @@ impl Front {
         } else {
             self.draw_hud(game);
             self.draw_heard(game);
-            if self.craft && !self.paused {
+            if self.craft && !self.stopped() {
                 self.craft_menu(game);
             }
             self.sight_stars(game);
-            if !self.paused && !over_now {
-                self.draw_tip(game);
+            if !self.stopped() && !over_now {
+                let below = self.draw_mail_card(quiet);
+                self.draw_tip(game, below);
                 self.cry_smoke(game);
             }
         }
         self.kept += dt;
-        if (self.kept > KEEP_EVERY && !self.paused || page_leaving()) && !over_now {
+        if (self.kept > KEEP_EVERY && !self.stopped() || page_leaving()) && !over_now {
             self.kept = 0.0;
             self.keep(game);
+        }
+        if self.mail.reading() {
+            self.mail_page(game);
+            return Next::Stay;
         }
         if self.paused && !over_now {
             return self.pause_menu(game);
@@ -958,16 +998,22 @@ impl Front {
             self.sextant = None;
             let won = game.world.spy.as_ref().map_or(false, |s| s.end == Some(End::Extracted));
             game.cues.push(if won { "music_extracted" } else { "music_lost" });
+            self.report = None;
             self.go(Stage::Over);
         }
         Next::Stay
+    }
+
+    /// The game stands still: paused, or while he reads a transmission.
+    fn stopped(&self) -> bool {
+        self.paused || self.mail.reading()
     }
 
     /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
     /// weapon doesn't start winding up until the button is pressed again.
     fn lower(&mut self, game: &Game, o: &mut Orders) {
         let Some(s) = &game.world.spy else { return };
-        let busy = self.paused || self.map || self.craft || self.sextant.is_some();
+        let busy = self.stopped() || self.map || self.craft || self.sextant.is_some();
         let held = self.live && is_mouse_button_down(MouseButton::Right);
         if busy || ((s.aiming || s.fan_t > 0.0) && o.tool.map_or(false, |t| t != s.tool)) {
             self.lowered = true;
@@ -988,9 +1034,10 @@ impl Front {
         o.crouch = is_key_pressed(KeyCode::C);
         o.prone = is_key_pressed(KeyCode::Z);
         if self.map {
+            self.l_t = None;
             return o; // (his eyes are on the map)
         }
-        // E and G do one thing at a tap and another when held
+        // E does one thing at a tap and another when held
         let mut tap = |t: &mut Option<f32>, k: KeyCode| {
             if is_key_pressed(k) {
                 *t = Some(0.0);
@@ -1014,11 +1061,18 @@ impl Front {
         } else {
             o.interact = is_key_pressed(KeyCode::E);
         }
-        (o.rock, o.smoke) = tap(&mut self.g_t, KeyCode::G);
-        o.search = is_key_pressed(KeyCode::H);
+        o.rock = is_key_pressed(KeyCode::G);
         o.scan = is_key_pressed(KeyCode::Q);
         o.take_apart = is_key_pressed(KeyCode::F);
-        o.lamp = is_key_pressed(KeyCode::L);
+        // (L is let go for the lamp, and held for as long as he winds it)
+        if is_key_pressed(KeyCode::L) {
+            self.l_t = Some(0.0);
+        }
+        if let Some(d) = self.l_t {
+            let held = d > HELD;
+            (o.wind, o.lamp) = if is_key_down(KeyCode::L) { (held, false) } else { (false, !held) };
+            self.l_t = is_key_down(KeyCode::L).then_some(d + dt);
+        }
         o.bag = is_key_pressed(KeyCode::B);
         o.reload = is_key_pressed(KeyCode::R);
         for (k, _) in DIGITS.iter().enumerate().filter(|d| is_key_pressed(*d.1)) {
@@ -1048,8 +1102,8 @@ impl Front {
         let began = crate::clock::Instant::now();
         with_cores(|| world.spy_frame(orders, dt, || began.elapsed().as_secs_f32() < 0.03));
         self.track.sim = began.elapsed().as_secs_f32() * 1000.0;
-        let slain = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.slain));
-        self.journey.watch(&game.world, slain, dt);
+        let (slain, struck) = game.world.spy.as_mut().map_or(Default::default(), |s| (std::mem::take(&mut s.slain), std::mem::take(&mut s.struck)));
+        self.journey.watch(&game.world, slain, struck, dt);
         game.art.update(&game.world, dt);
     }
 
@@ -1058,7 +1112,7 @@ impl Front {
         let world_sight = game.world.spy_sight();
         let Some(s) = &game.world.spy else { return };
         let cam = &mut game.cam;
-        if self.live && !self.map && !self.paused {
+        if self.live && !self.map && !self.stopped() {
             let wheel = mouse_wheel().1;
             if wheel != 0.0 {
                 cam.target_zoom = (cam.target_zoom * 1.1f32.powf(wheel.signum())).clamp(ZOOMS.0, ZOOMS.1);
@@ -1163,7 +1217,7 @@ impl Front {
         let bx = x + 102.0;
         gauge(bx, y + 14.0, 174.0, 16.0, s.health / HEALTH, if s.health < 30.0 { RED } else { Color::new(0.45, 0.78, 0.42, 1.0) });
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
-        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / STAMINA, Color::new(0.85, 0.75, 0.35, 1.0));
+        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / (STAMINA * k.snug.lifts(kit::FRESH_WIND)), Color::new(0.85, 0.75, 0.35, 1.0));
         let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
         let climb = GAIT.get().climb;
         text(&if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() }, bx, y + 65.0, 18.0, CREAM);
@@ -1177,6 +1231,13 @@ impl Front {
         if s.bleeding <= 0.0 && k.ill <= 0.0 {
             let worst: Vec<&str> = ["STARVING", "PARCHED", "WORN OUT"].into_iter().zip(wants).filter(|q| q.1 > 0.0).map(|q| q.0).collect();
             text(&worst.join(" "), bx, y + 86.0, if worst.len() > 2 { 13.0 } else { 17.0 }, if blink { RED } else { DIM });
+            let time = |t: f32| format!("{}:{:02}", (t / crate::sleep::HOUR) as i32, (t / crate::sleep::HOUR * 60.0) as i32 % 60);
+            if !worst.is_empty() {
+            } else if k.snug.left > 0.0 {
+                text(&format!("Well rested {}", time(k.snug.left)), bx, y + 86.0, 17.0, Color::new(0.55, 0.85, 0.5, 1.0));
+            } else if k.snug.now && k.snug.rest > 5.0 {
+                text(&format!("By the fire {}/3:00", time(k.snug.rest)), bx, y + 86.0, 17.0, Color::new(0.95, 0.72, 0.4, 1.0));
+            }
         }
         for (j, (name, f, col)) in [("Food", k.food, Color::new(0.82, 0.58, 0.32, 1.0)), ("Water", k.wet, Color::new(0.38, 0.66, 0.86, 1.0)), ("Rest", 1.0 - k.owed / kit::OWES, Color::new(0.68, 0.60, 0.84, 1.0))].into_iter().enumerate() {
             let gx = x + 12.0 + j as f32 * 91.0;
@@ -1184,14 +1245,14 @@ impl Front {
             gauge(gx, y + 114.0, 82.0, 8.0, f, col);
         }
         // his pack
-        let mut lines = vec![format!("Twigs {}/{}   Stones {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, if k.smoke_ready() { "ready".into() } else { let m = (k.smoke_t / (DAY_SECONDS / 24.0) * 60.0).ceil() as u32; format!("in {}:{:02}", m / 60, m % 60) })];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
         if k.raw > 0 {
-            lines.push(format!("Raw meat {}", k.raw));
+            lines.push(format!("Raw meat {} (food {}/{})", k.raw, k.raw + k.rations, kit::MOST_FOOD));
         }
-        lines.push(format!("Lamp {:.0}%{}   Batteries {}", k.lamp * 100.0, if k.lamp_on { " on" } else { "" }, k.spare));
+        lines.push(format!("Lamp {:.0}%{}{}", k.lamp * 100.0, if k.lamp_on { " on" } else { "" }, if k.spare > 0 { format!("   Batteries {}", k.spare) } else { String::new() }));
         let ph = lines.len() as f32 * 20.0 + 14.0;
         panel(x, y - ph - 8.0, 222.0, ph);
         for (j, l) in lines.iter().enumerate() {
@@ -1250,7 +1311,7 @@ impl Front {
                     draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 26.0, Color::new(0.46, 0.50, 0.36, 1.0));
                     draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 5.0, Color::new(0.68, 0.70, 0.62, 1.0));
                     draw_rectangle(c.x - 9.0, c.y - 2.0, 18.0, 9.0, linen);
-                    format!("x {}", k.rations)
+                    format!("{} / {}", k.rations, kit::MOST_FOOD)
                 }
                 Slot::Water => {
                     draw_rectangle(c.x - 5.0, c.y - 18.0, 10.0, 7.0, Color::new(0.68, 0.70, 0.72, 1.0));
@@ -1266,7 +1327,7 @@ impl Front {
         // busy hands
         let mid = slots[3].x + slots[3].w + 3.0;
         let cooking = k.fires.iter().find(|f| f.cook > 0.0 && dist(f.x, f.y, s.x, s.y) < kit::FIRE_NEAR);
-        let busy = if let Some(j) = k.job { Some((j.name(), 1.0 - j.left / j.total)) } else if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if s.search_t > 0.0 { Some(("Searching", 1.0 - s.search_t / SEARCH_SECS)) } else if let Some(f) = cooking { Some((if k.raw > 0 { "Cooking" } else { "Boiling" }, 1.0 - f.cook / kit::COOK_SECS)) } else { None };
+        let busy = if k.winding { Some(("Winding the lamp", k.lamp)) } else if let Some(j) = k.job { Some((j.name(), 1.0 - j.left / j.total)) } else if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if let Some(f) = cooking { Some((if k.raw > 0 { "Cooking" } else { "Boiling" }, 1.0 - f.cook / kit::COOK_SECS)) } else { None };
         if let Some((what, f)) = busy {
             gauge(mid - 90.0, y0 - 28.0, 180.0, 12.0, f, CYAN);
             mid_text(what, mid, y0 - 34.0, 18.0, CREAM);
@@ -1306,10 +1367,13 @@ impl Front {
         self.recording();
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
-            let help = [
-                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
-                "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
+            let mut help = vec![
+                "WASD  move        Mouse  look", "Shift  sprint", "Space  dodge, with smoke if ready", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "G  throw flint", "Tab  make things  M  map",
+                "L  headlamp   hold L  wind it", "B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
+            if self.mail.any() {
+                help.push("I  transmissions (pauses)");
+            }
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
             for (k, l) in help.iter().enumerate() {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
@@ -1318,7 +1382,7 @@ impl Front {
             self.keys_now(w, s, y - ph - 8.0);
         }
         // the sights
-        if self.live && !self.paused && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
+        if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
             let (mx, my) = mouse_position();
             let reach = s.gun().map(|g| GUNS[g].range).or((s.tool == Tool::Bow).then_some(kit::BOW_RANGE));
             let far = reach.map_or(false, |r| {
@@ -1342,25 +1406,28 @@ impl Front {
         let prompt = w.spy_prompt().unwrap_or_default();
         let near = s.aware || !s.strikes.is_empty();
         let short = s.gun().map_or(false, |g| s.loaded[g] == 0 && s.spare[g] > 0);
-        let makes = CRAFTS.iter().any(|c| *c != Craft::Charger && k.can_make(*c, s.bandages).is_ok());
-        let keys = [
+        let makes = CRAFTS.iter().any(|c| k.can_make(*c, s.bandages).is_ok());
+        let mut keys = vec![
             ("E", "Pick up, use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
-            ("H", "Search the room", prompt.contains("[H]")),
             ("F", "Take apart", prompt.contains("[F]")),
-            ("L", if k.lamp_on { "Lamp off" } else { "Lamp on" }, night > 0.4 && !k.lamp_on),
+            ("L", if k.lamp < kit::FADES { "Lamp (hold: wind it)" } else if k.lamp_on { "Lamp off" } else { "Lamp on" }, if k.lamp < kit::FADES { night > 0.1 && !near } else { night > 0.4 && !k.lamp_on }),
             ("B", "Sleep", k.owed > kit::OWES * 0.6 && !near),
             ("C", "Crouch", inside && near),
             ("Z", "Lie down", inside && near),
-            ("Space", "Roll clear", near && !s.swimming),
+            ("Space", if k.smoke_ready() { "Roll clear, with smoke" } else { "Roll clear" }, near && !s.swimming),
             ("V", "Machete", near || s.swimming),
             ("R", "Reload", short),
-            ("G", "Stone (hold: smoke)", near && !s.swimming),
+            ("G", "Throw flint", near && !s.swimming),
             ("Tab", "Make things", makes),
             ("M", "Map", false),
             ("T", "Find yourself by the stars", w.stars_out().is_ok()),
             ("K", "All keys", false),
         ];
+        // (only once there is something to read)
+        if self.mail.any() {
+            keys.insert(0, ("I", if self.mail.unread() > 0 { "Read the transmission (pauses)" } else { "Transmissions (pauses)" }, self.mail.unread() > 0));
+        }
         const ROW: f32 = 21.0;
         let room = ((bottom - 54.0) / ROW).max(1.0) as usize;
         let mut show: Vec<_> = keys.iter().collect();
@@ -1439,6 +1506,10 @@ impl Front {
         } else if s.aimed > 0.0 {
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
             draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * s.aimed / STEADY, GOLD);
+        } else if s.fan_t > 0.0 {
+            // the revolver winding up: full, it fires every round
+            draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
+            draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * (s.fan_t / FAN_READY).min(1.0), GOLD);
         } else if self.gave_up.1 < 1.2 {
             let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
             line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
@@ -1461,8 +1532,8 @@ impl Front {
         }
     }
 
-    /// The lesson of the moment, top right, and a pulse round what it is about.
-    fn draw_tip(&self, game: &Game) {
+    /// The lesson of the moment, top right (under whatever is there already, `below`), and a pulse round what it is about.
+    fn draw_tip(&self, game: &Game, below: f32) {
         let Some(c) = self.tips.card(&game.world, &self.bar, self.sextant.is_some()).filter(|_| game.world.spy.as_ref().map_or(false, |s| !s.kit.asleep)) else { return };
         self.point_out(game, c.point);
         let (sw, w, size) = (screen_width(), 350.0f32.min(screen_width() * 0.42), 19.0);
@@ -1471,7 +1542,7 @@ impl Front {
         // (it slides in, and is lit up for a moment)
         let come = 1.0 - (1.0 - (c.age / 0.25).min(1.0)).powi(2);
         // (in a narrow window, clear of the short lines along the top)
-        let (x, y) = (sw - 14.0 - w * come, if sw < 1300.0 { 92.0 } else { 12.0 });
+        let (x, y) = (sw - 14.0 - w * come, if below > 0.0 { below + 10.0 } else if sw < 1300.0 { 92.0 } else { 12.0 });
         let edge = if c.done { Color::new(0.45, 0.85, 0.50, 1.0) } else if c.urgent { RED } else { GOLD };
         panel(x, y, w, h);
         draw_rectangle(x, y, 5.0, h, edge);
@@ -1480,15 +1551,7 @@ impl Front {
         text(c.title, x + 18.0, y + 28.0, 24.0, edge);
         for (j, row) in rows.iter().enumerate() {
             let ry = y + 56.0 + j as f32 * 25.0;
-            for q in row {
-                if q.key {
-                    draw_rectangle(x + 18.0 + q.x, ry - 16.0, q.w, 22.0, Color::new(0.90, 0.87, 0.77, 1.0));
-                    draw_rectangle(x + 18.0 + q.x, ry + 4.0, q.w, 2.0, Color::new(0.55, 0.50, 0.40, 1.0));
-                    text(&q.s, x + 18.0 + q.x + 6.0, ry, size, Color::new(0.07, 0.10, 0.09, 1.0));
-                } else {
-                    text(&q.s, x + 18.0 + q.x, ry, size, if c.done { DIM } else { CREAM });
-                }
-            }
+            draw_runs(row, x + 18.0, ry, size, if c.done { DIM } else { CREAM });
         }
         let foot = y + h - 12.0;
         if c.done {
@@ -1506,16 +1569,16 @@ impl Front {
 
     /// A giant is coming and he has smoke: said where his eyes are, every time and not only until it is learned.
     fn cry_smoke(&self, game: &Game) {
-        let Some(s) = game.world.spy.as_ref().filter(|s| s.kit.smoke > 0 && self.tips.on()) else { return };
-        let Some((x, y)) = game.world.giant_coming() else { return };
+        let Some(s) = game.world.spy.as_ref().filter(|s| s.kit.smoke_ready() && self.tips.on()) else { return };
+        let Some((x, y, now)) = game.world.giant_coming() else { return };
         let beat = 0.5 + 0.5 * (game.t * 9.0).sin();
         let (q, me, z) = (game.cam.to_screen(x, y), game.cam.to_screen(s.x, s.y), game.cam.zoom);
         draw_circle_lines(q.x, q.y, (46.0 + 6.0 * beat) * z, 3.0, Color::new(1.0, 0.85, 0.5, 0.45 + 0.5 * beat));
         // (above him, or below if that is where it comes from)
         let up = q.y > me.y;
-        let words = ["Point at it, hold [G]:", "SMOKE stuns it"];
+        let words = if now { ["[Space] now:", "SMOKE stuns it"] } else { ["Let it come close, then [Space]:", "SMOKE stuns it"] };
         let row = &key_rows(words[0], 600.0, 22.0)[0];
-        let wide = row.last().map_or(0.0, |r| r.x + r.w);
+        let wide = row.last().map_or(0.0, |r| r.x + r.w).max(measure_text(words[1], None, 26, 1.0).width);
         let (w, h) = (wide + 32.0, 66.0);
         let (x0, y0) = (me.x - w * 0.5, if up { me.y - 62.0 * z - h } else { me.y + 40.0 * z });
         draw_rectangle(x0, y0, w, h, Color::new(0.04, 0.07, 0.07, 0.85));
@@ -1586,7 +1649,7 @@ impl Front {
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
-            for (j, what) in ["herbs", "stones", "twigs"].iter().enumerate() {
+            for (j, what) in ["herbs", "flint", "sticks"].iter().enumerate() {
                 let j = 2 - j;
                 if cost[j] > 0 {
                     let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
@@ -1603,7 +1666,7 @@ impl Front {
         if let Some(c) = pick {
             game.cues.push("ui_click");
             // (what is set down goes where he faces: out of the way with the menu)
-            self.craft = !matches!(c, Craft::Fire | Craft::Charger);
+            self.craft = c != Craft::Fire;
             with_cores(|| game.world.move_spy(&Orders { craft: Some(c), ..Default::default() }, 0.0));
         }
     }
@@ -1690,9 +1753,9 @@ impl Front {
 
     /// The map: a grid of squares, the settlements, the roads and the dock. It never shows where he is.
     /// The map itself, its corner at (x0, y0) and `k` pixels to the unit: the land, the grid, the roads, the settlements and the dock.
-    fn draw_chart(&self, game: &Game, x0: f32, y0: f32, k: f32) {
+    fn draw_chart(&self, picture: &Texture2D, lay: &ending::Lay, x0: f32, y0: f32, k: f32) {
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
-        draw_texture_ex(&game.art.terrain, x0, y0, Color::new(0.86, 0.84, 0.78, 1.0), DrawTextureParams { dest_size: Some(vec2(WORLD_W * k, WORLD_H * k)), ..Default::default() });
+        draw_texture_ex(picture, x0, y0, Color::new(0.86, 0.84, 0.78, 1.0), DrawTextureParams { dest_size: Some(vec2(WORLD_W * k, WORLD_H * k)), ..Default::default() });
         let ink = Color::new(0.05, 0.08, 0.08, 0.32);
         let (cols, rows) = ((WORLD_W / GRID).ceil() as i32, (WORLD_H / GRID).ceil() as i32);
         for c in 0..=cols {
@@ -1711,30 +1774,22 @@ impl Front {
                 mid_text(&format!("{}", r + 1), x0 - 18.0, my + 6.0, 18.0, CREAM);
             }
         }
-        if let Some(n) = &game.world.nav {
-            for road in &n.ruins.roads {
-                for q in road.pts.windows(2) {
-                    let (a, b) = (at(q[0].0, q[0].1), at(q[1].0, q[1].1));
-                    draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(0.93, 0.88, 0.74, 0.75));
-                }
-            }
-            for s in &n.ruins.settlements {
-                let p = at(s.x, s.y);
-                let (name, r) = match s.site {
-                    Site::Port => ("Port", 8.0),
-                    Site::Town => ("Town", 8.0),
-                    Site::Village => ("", 5.0),
-                    Site::Outpost => ("", 3.5),
-                };
-                draw_rectangle(p.x - r - 1.0, p.y - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, Color::new(0.95, 0.92, 0.82, 1.0));
-                draw_rectangle(p.x - r, p.y - r, r * 2.0, r * 2.0, Color::new(0.42, 0.22, 0.16, 1.0));
-                if !name.is_empty() {
-                    label(name, p.x, p.y - r - 8.0, 18.0, CREAM);
-                }
+        for road in &lay.roads {
+            for q in road.windows(2) {
+                let (a, b) = (at(q[0].0, q[0].1), at(q[1].0, q[1].1));
+                draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(0.93, 0.88, 0.74, 0.75));
             }
         }
-        if let Some(b) = game.world.berth() {
-            let p = at(b.0 .0, b.0 .1);
+        for (x, y, name, r) in &lay.places {
+            let (p, r) = (at(*x, *y), *r);
+            draw_rectangle(p.x - r - 1.0, p.y - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, Color::new(0.95, 0.92, 0.82, 1.0));
+            draw_rectangle(p.x - r, p.y - r, r * 2.0, r * 2.0, Color::new(0.42, 0.22, 0.16, 1.0));
+            if !name.is_empty() {
+                label(name, p.x, p.y - r - 8.0, 18.0, CREAM);
+            }
+        }
+        if let Some(b) = lay.dock {
+            let p = at(b.0, b.1);
             draw_circle(p.x, p.y, 6.0, Color::new(0.05, 0.08, 0.1, 1.0));
             draw_circle(p.x, p.y, 4.5, CYAN);
             label("Dock", p.x, p.y + 24.0, 17.0, CYAN);
@@ -1747,7 +1802,7 @@ impl Front {
         let k = ((sw - 110.0) / WORLD_W).min((sh - 130.0) / WORLD_H);
         let (x0, y0) = ((sw - WORLD_W * k) * 0.5 + 12.0, (sh - WORLD_H * k) * 0.5 + 10.0);
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
-        self.draw_chart(game, x0, y0, k);
+        self.draw_chart(&game.art.terrain, &ending::Lay::of(&game.world), x0, y0, k);
         if let Some(s) = &game.world.spy {
             if s.boat.map_or(false, |b| b.air) {
                 let p = at(s.hilltop.0, s.hilltop.1);
@@ -1850,6 +1905,15 @@ impl Front {
             self.word = (if self.heard_on { "Faint marks show unseen animals heard above or below you." } else { "Sounds are not marked: by ear alone." }, game.t);
             game.cues.push("ui_click");
         }
+        if self.mail.any() {
+            let r = Rect::new(r.x, r.y + 54.0, 250.0, 44.0);
+            let n = self.mail.unread();
+            self.button(r, &if n > 0 { format!("Transmissions: {n} new") } else { "Transmissions  [I]".into() }, if n > 0 { CYAN } else { GOLD });
+            if over(r) && self.click() {
+                self.open_mail(game);
+                return Next::Stay;
+            }
+        }
         let picked = self.pick(sh * 0.32, &shown.iter().map(|&k| labels[k]).collect::<Vec<_>>(), &shown.iter().map(|&k| keys[k]).collect::<Vec<_>>());
         match picked.map(|k| shown[k]) {
             Some(0) => {
@@ -1894,13 +1958,13 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
         f.live = false;
         f.tips = Tips::new(false);
-        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
+        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
             "talk" | "choice" => {
@@ -1932,13 +1996,19 @@ impl Front {
                 s.kit.lamp_on = std::env::var("ISLA_LAMP").map_or(false, |v| v == "on");
             }
         }
+        if what == "siege" {
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+            for _ in 0..(secs * 60.0) as usize {
+                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
+            }
+        }
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
             f.played = (s.secured.len(), 1.0);
         }
         if matches!(what, "dead" | "won") {
             f.journey = ending::Journey::made_up(&mut game.world);
-            f.end = ending::Page::showing(std::env::var("ISLA_PAGE").map_or(false, |v| v == "lives"));
+            f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, _ => 0 });
         }
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
@@ -1953,7 +2023,10 @@ impl Front {
         if what == "heard" {
             f.heard = vec![(-0.75, 0.2), (1.3, 0.2)];
         }
-        f.paused = what == "pause";
+        f.paused = what == "pause" || what == "mail-pause";
+        if what.starts_with("mail") {
+            f.stage_mail(if f.paused { "mail" } else { what }, &game.world);
+        }
         if what == "map" {
             f.marks.push((WORLD_W * 0.4, WORLD_H * 0.55));
         }
@@ -1999,6 +2072,19 @@ fn key_rows(words: &str, w: f32, size: f32) -> Vec<Vec<Run>> {
         }
     }
     rows
+}
+
+/// One such row, its first letter at (x, y).
+fn draw_runs(row: &[Run], x: f32, y: f32, size: f32, col: Color) {
+    for q in row {
+        if q.key {
+            draw_rectangle(x + q.x, y - 16.0, q.w, 22.0, Color::new(0.90, 0.87, 0.77, 1.0));
+            draw_rectangle(x + q.x, y + 4.0, q.w, 2.0, Color::new(0.55, 0.50, 0.40, 1.0));
+            text(&q.s, x + q.x + 6.0, y, size, Color::new(0.07, 0.10, 0.09, 1.0));
+        } else {
+            text(&q.s, x + q.x, y, size, col);
+        }
+    }
 }
 
 fn label(s: &str, x: f32, y: f32, size: f32, col: Color) {
@@ -2075,8 +2161,8 @@ fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
     // (a hunter's flare over him takes the dark off everything near)
     let flare = world.hunt.as_ref().map_or(0.0, |h| h.flare_at(s.x, s.y));
     let dark = dark * (1.0 - 0.55 * flare);
-    let lit = s.kit.lamp_on || s.kit.by_fire(s.x, s.y, 130.0) || flare > 0.3;
-    let to = (world.spy_sight(), world.spy_angle(), dark, if lit { 0.0 } else { night });
+    let lit = if s.kit.by_fire(s.x, s.y, 130.0) || flare > 0.3 { 1.0 } else { s.kit.beam(world.time) };
+    let to = (world.spy_sight(), world.spy_angle(), dark, night * (1.0 - lit));
     // (going in at a door, or raising the rifle, his sight closes in rather than jumps)
     let mut g = GAIT.get();
     let k = if g.sight.0 <= 0.0 { 1.0 } else { ((t - g.t) * 7.0).clamp(0.0, 1.0) };
@@ -2209,6 +2295,20 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
     for a in s.ammo.iter().filter(|a| world.spy_sees(a.x, a.y, 4.0)) {
         let p = cam.to_screen(a.x, a.y);
         draw_ellipse(p.x + 1.5 * z, p.y + 2.5 * z, 8.0 * z, 5.0 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+        if a.gun == WRAP {
+            // a roll of bandage, its end loose
+            draw_rectangle(p.x, p.y + 2.5 * z, 9.0 * z, 2.5 * z, Color::from_rgba(214, 208, 188, 255));
+            draw_circle(p.x, p.y, 5.5 * z, Color::from_rgba(236, 230, 212, 255));
+            draw_circle(p.x, p.y, 2.0 * z, Color::from_rgba(150, 140, 120, 255));
+            continue;
+        }
+        if a.gun == CELL {
+            // a battery on its side
+            draw_rectangle(p.x - 7.0 * z, p.y - 3.5 * z, 12.0 * z, 7.0 * z, Color::from_rgba(52, 56, 62, 255));
+            draw_rectangle(p.x + 1.0 * z, p.y - 3.5 * z, 4.0 * z, 7.0 * z, Color::from_rgba(214, 150, 62, 255));
+            draw_rectangle(p.x + 5.0 * z, p.y - 1.5 * z, 2.0 * z, 3.0 * z, Color::from_rgba(200, 204, 206, 255));
+            continue;
+        }
         draw_rectangle(p.x - 7.0 * z, p.y - 4.5 * z, 14.0 * z, 9.0 * z, Color::from_rgba(92, 98, 62, 255));
         draw_rectangle(p.x - 7.0 * z, p.y - 4.5 * z, 14.0 * z, 2.5 * z, Color::from_rgba(122, 128, 84, 255));
         draw_rectangle(p.x - 1.5 * z, p.y - 2.0 * z, 3.0 * z, 5.0 * z, Color::from_rgba(214, 170, 72, 255));
@@ -2394,12 +2494,12 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     show(pose, (2.0 * g.fade).min(1.0));
 }
 
-/// His fires, smoke, charger, things to gather, things in the air, barricades, and the helicopter.
+/// His fires, smoke, things to gather, things in the air, barricades, and the helicopter.
 fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let z = cam.zoom;
     let k = &s.kit;
     let c = |r: u8, g: u8, b: u8| Color::from_rgba(r, g, b, 255);
-    let sight = world.spy_sight() + 20.0;
+    let sight = world.spy_sight() * 1.3 + 20.0;
     for l in k.loot.iter().filter(|l| (l.x - s.x).abs() < sight && (l.y - s.y).abs() < sight && world.spy_sees(l.x, l.y, 4.0)) {
         let p = cam.to_screen(l.x, l.y);
         // (each lies its own way)
@@ -2452,16 +2552,6 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
                 draw_triangle(vec2(p.x - w, p.y + 3.0 * z), vec2(p.x + w, p.y + 3.0 * z), vec2(p.x + sway, p.y - h * z * full), col);
             }
         }
-    }
-    if let Some((x, y)) = k.charger {
-        let p = cam.to_screen(x, y);
-        draw_rectangle(p.x - 13.0 * z, p.y - 8.0 * z, 26.0 * z, 17.0 * z, c(44, 48, 52));
-        for i in 0..3 {
-            for j in 0..2 {
-                draw_rectangle(p.x + (-12.0 + i as f32 * 8.2) * z, p.y + (-7.0 + j as f32 * 7.8) * z, 7.6 * z, 7.0 * z, c(38, 72, 122));
-            }
-        }
-        draw_circle(p.x + 10.0 * z, p.y - 10.5 * z, 2.2 * z, if k.charge >= 1.0 { c(110, 230, 120) } else { c(232, 170, 60) });
     }
     // where a barricade would go: a pale one to see through, red if something is in the way, filling in as he builds
     if let (Some((b, k, free, done)), Some(nav)) = (world.barricade_here(), world.nav.as_ref()) {
@@ -2629,8 +2719,8 @@ fn draw_helicopter(p: Vec2, z: f32, t: f32, out: f32) {
 
 // ---------------------------------------------------------------- his save and his toolbar, kept apart from the island's
 
-/// A run from its bytes: him, his marks on the map, where he has been, and his island.
-fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, Option<Hunt>, (SaveMeta, World))> {
+/// A run from its bytes: him, his marks on the map, where he has been, the transmissions he has had, and his island.
+fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Kept, Option<Hunt>, (SaveMeta, World))> {
     if b.get(..8)? != SPY_MAGIC {
         return None;
     }
@@ -2638,12 +2728,18 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, Option<H
     let end = 16usize.checked_add(n)?;
     let mut tail = b.get(end..)?;
     let (mut spy, marks): (Spy, Vec<(f32, f32)>) = bincode::deserialize_from(&mut tail).ok()?;
-    // (a run from before there was smoke ends here, and one from before 25 Dec 2026's end screen after the smoke)
+    // (a run from before there was smoke ends here, one from before 25 Dec 2026's end screen after the smoke, and one from
+    // before the transmissions after that; then came the animals he hurt, how rested he is, and last when his smoke is ready)
     spy.kit.air = bincode::deserialize_from(&mut tail).unwrap_or_default();
-    let journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    let mut journey: ending::Journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    let mail = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    journey.hurt = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    spy.kit.snug = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    spy.kit.smoke_t = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    spy.kit.without_charger();
     // (and a mission from before the hunter killers has none)
     let hunt = bincode::deserialize_from(&mut tail).unwrap_or_default();
-    Some((spy, marks, journey, hunt, island_from(b.get(16..end)?).ok()?))
+    Some((spy, marks, journey, mail, hunt, island_from(b.get(16..end)?).ok()?))
 }
 
 /// Said of a run that can't be read.
@@ -2706,6 +2802,12 @@ mod tests {
         assert!(spy.kit.air.open.is_empty());
         out.extend(bincode::serialize(&s.kit.air).unwrap());
         assert_eq!(run_from(&out).unwrap().0.kit.air.open, vec![(2, 1)]);
+        // (and how rested he is, at the very end)
+        let (none, mut snug) = (ending::Journey::default(), s.kit.snug);
+        snug.left = 77.0;
+        let mut full = out.clone();
+        full.extend(bincode::serialize(&(&none, &mail::Kept::default(), &none.hurt, &snug)).unwrap());
+        assert_eq!((run_from(&full).unwrap().0.kit.snug.left, run_from(&out).unwrap().0.kit.snug.left), (77.0, 0.0));
         let doors = |w: &World| w.nav.as_ref().unwrap().ruins.buildings.iter().flat_map(|b| b.openings.iter().map(|o| (o.open, o.breach))).collect::<Vec<_>>();
         assert_eq!(doors(&w), doors(&back));
         back.spy = Some(Box::new(spy));

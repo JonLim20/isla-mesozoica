@@ -169,7 +169,7 @@ def report(run, k, timeline):
     if of['pack']:
         a, b = of['pack'][0], of['pack'][-1]
         print('  pack at last: ' + ', '.join(f'{k} {b[k]}' for k in ('revolver', 'rifle', 'bandages', 'rations', 'flask', 'twigs', 'stones', 'herbs', 'arrows', 'smoke')))
-        print(f'  rooms searched {b["rooms_searched"]}, scanned {b["rooms_scanned"]}')
+        print(f'  rooms searched {b.get("rooms_searched", 0)}, scanned {b["rooms_scanned"]}')
     jobs = Counter((j['what'], j['done']) for j in of['job_end'])
     if jobs:
         print('  jobs: ' + ', '.join(f'{w} {"done" if d else "broken off"} x{n}' for (w, d), n in jobs.most_common()))

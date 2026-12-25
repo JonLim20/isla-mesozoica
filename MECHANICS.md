@@ -2357,7 +2357,7 @@ Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same island
 - Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
 ### Buildings animals can use (23 Dec 2026; values estimated)
-Every new island has abandoned settlements (`src/ruins.rs` lays them out from the seed: 2 towns, villages, outposts, lone shacks,
+Every new island has abandoned settlements (`src/ruins.rs` lays them out from the seed: 2 towns, an airport town, 3 to 6 villages, outposts, lone shacks,
 broken roads, about half the doors open). Buildings are solid. Animals walk round them, go in, shelter, sleep, hide and hunt in them
 (`src/indoors.rs`). Nothing here looks at a species or at how many of it are left: it all follows from an animal's breadth, wits, needs and memory.
 Islands saved before this load as they were, without buildings.
@@ -2646,11 +2646,13 @@ to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eat
 `src/spy_doors.rs`. A run is five data shards* and a way out. Nothing in it says who or what "no one is
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
-  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
-  after 45 s untouched on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
+  He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*
+  when he chooses so on the death screen. That doesn't touch an island saved earlier; only F6 does.
 - **Saving**: one run is kept, written down on landing, every 20 s, on leaving (P, Save and leave) and as the window or tab closes or is hidden. Carry on, on the start screen, takes it up; it is gone when he dies
   or gives up, and starting another mission asks first. In the browser the run can also be saved to a file (P) and loaded from the start screen* (a stopgap until there is an app; a file can bring back
   a run lost to death). A run doesn't survive a change to what is saved: bump `SPY_MAGIC` in `src/spy_ui.rs` when `Spy` or `Kit` changes. The game then says so and leaves the old run alone until a new one starts.
+- **A pack's call** to hunt him reaches its members within 1000 of him (`PACK_CALL`). One further off goes on as if it were alone, and doesn't count as hunting him.
+  (Until 26 Dec 2026 it searched for him from anywhere on the island, which also made "Hunted" on the end screen too long.) Packs hunting animals are unchanged.
 - **Moving** (WASD*): walk 45, with speed / how far seen / how far heard at sprint 175 / 120 / 200%, crouch 50 / 60 / 40%, prone 20 / 30 / 15%. A sprint lasts 10 s; getting up
   takes 1 s. Hungry hunters may come to see about footsteps within about 190 at a walk.
 - **Sight**: 214 degrees* wide and 620 long by day, narrowing to 71 degrees and 250 in the depth of night, 170 in a room*, stopped by walls, rocks and hills, with soft edges; the rest is only very
@@ -2673,20 +2675,20 @@ home" means: that is left open on purpose.
   shot goes off when the button is let go (or on a left click), and is critical if it hits*. Each needs a fresh 2 s; sprinting, rolling or being hurt spoils it*.
   A gold ring round the sights fills over the 2 s, then turns green with a sound and the word READY*. Changing weapon cancels it without a shot*, as do bandaging and opening the map, the
   things to make or the pause menu; the right button then has to be pressed again, for the new weapon too. Aiming, he moves no
-  faster than a crouch. *Revolver*: after 1 s of winding up*, shaking harder and harder*, he empties it at 0.11 s a shot*: about 2 in 5 go where he points*, 30% of hits are critical*. After a burst of
+  faster than a crouch. *Revolver*: after 0.8 s of winding up with the right button held* (a gold ring fills; the left button fires one shot meanwhile), shaking harder and harder*, he empties it at 0.11 s a shot*: about 2 in 5 go where he points*, 30% of hits are critical*. After a burst of
   3 shots or more, every animal within 260 with no wall in between, giants included, stands dazed for 0.8 s*.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
-- **Rounds** are found by searching a room (H*, 5 s, a little noise, once a room*: 1 room in 6 gives rounds, 1 in 12 a bandage) and lying about in and around
+- **Rounds and bandages** lie on the floor of rooms, anywhere in them* (1 room in 6 has rounds, 1 in 12 a bandage), and rounds also lie in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
-  mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
+  mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, F takes apart, G throws a flint, Space dodges and lets off smoke if it is ready*, Tab makes things, L headlamp (held: winds it), B sleeping bag, T stars.
 - **Revolver and scanner together*** (`Tool::Both`, `Tool::press`): with one in hand, the other's button adds it; pressing either one's button again puts that one away*. The left button fires and Q scans
   or radios (Q also works with the scanner alone, as does the left button). Any other tool puts both away. The pose is put together from Jon's action sheet.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
   the shard shows*. He lands about 4500 to 12000 from the first.
-- **Five shards** come one after another*: taking one brings up the next, in a building he has had none from, 3000 to 11000 away where there is one. The buildings get harder*: 2 rooms, 3, 3 to 5, 5 to 8, then 6
+- **Five shards** come one after another*: taking one brings up the next, in a building he has had none from, 3000 to 11000 away where there is one. It is mostly onward*: places back the way he came, or near a settlement he has been in, seldom get the next one, though they can (about 1 in 10 lies closer to an earlier one than to the last). The buildings get harder*: 2 rooms, 3, 3 to 5, 5 to 8, then 6
   or more (`HOUSES`; clinics, schools, the factory, the hotel); shacks, barns and net stores never hold one. Rooms scanned and the stars' bearings count for one shard only. Those he carries chirp every 9 s*, heard by hunters
   within 150 for one and 25 more for each further one. Five marks beside the clock count them. Each has a recording* whose words show for 10 s: **placeholders** until Jon writes them
   (`assets/shard_recordings.json`; `shard_recording_1` to `_5` play by themselves once they are in `assets/sounds`). Radioing before he has all five gets "Not yet".
@@ -2699,56 +2701,77 @@ home" means: that is left open on purpose.
   it has not charged for 60 s. Only a sound: no animal hears it.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
-- **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 stone*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
+- **Bow** (6 sticks and 2 herbs*, an arrow 1 stick and 1 flint*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
   draws attention where it falls*; 60% can be picked up again. **Machete***: 40 damage at arm's length, every 0.7 s; also cuts raw meat from a carcass (3 s). It is the one weapon he can use swimming*, every 1 s.
   *The bow drawn*: held on the right button it works as the rifle does*: 2 s, READY, and the arrow let go is critical if it hits. A critical arrow (also 5% of plain ones) does twice the damage* and an injury.
-- **Stones and smoke**: a stone flies up to 280, startles small animals within 150 and is heard by hunters within 420, who come to look*. He has 2 smoke bombs*: a cloud 80 across each way for 14 s that nothing sees
-  through, giants included, stunning all in it for 2 s*. It doesn't hide his smell: a hunter downwind still follows him*.
+- **Flints and smoke**: a flint flies up to 280, startles small animals within 150 and is heard by hunters within 420, who come to look*. **Smoke** goes off with a dodge, where he stood*, and is ready again 6 hours later* (`SMOKE_AGAIN`); until then he dodges as usual without it*. It is a cloud 80 across each way for 14 s that nothing sees
+  through, giants included, stunning all in it for 2 s*. It can't be thrown or carried any more, and he can't dodge swimming, lying down or up a tree. It doesn't hide his smell: a hunter downwind still follows him*.
 - **Smell**: raw meat, blood and cooking leave a trail hunters follow for 150 s, from up to 420 downwind. Swimming for 10 s washes it off*.
-- **Making things**: twigs, stones and river herbs lie about where they would be and are picked up with E. Twigs come back*: they go on falling under trees while old ones rot, out of his sight, so a wood picked clean has about half back in 12 hours and most in a day (2,600 on the island at most, `TWIGS_LAST`; stones and herbs don't). He carries 12 twigs, 8 stones, 10 arrows, 9 herbs. About one ruin in eight has a stone or two of rubble beside it*. Tab lists fire (3 twigs, 3 stones*), bow, arrow and
-  bandage (3 herbs). A **fire** burns 6 hours, a twig adds 2, rain puts one in the open out, F puts it out and leaves the stones. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
-  from 350 by day and 900 at night*. Cooking and boiling happen only beside a burning fire*: E, 10 s.
+- **Making things**: sticks, flints and river herbs lie about where they would be and are picked up with E. Sticks come back*: they go on falling under trees while old ones rot, out of his sight, so a wood picked clean has about half back in 12 hours and most in a day (2,600 on the island at most, `TWIGS_LAST`; flints and herbs don't). He carries 12 sticks, 8 flints, 10 arrows, 9 herbs. About one ruin in eight has a flint or two in the rubble beside it*. Tab lists fire (3 sticks, 3 flints*), bow, arrow and
+  bandage (3 herbs). A **fire** burns 6 hours, a stick adds 2, rain puts one in the open out, F puts it out and leaves the flints. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
+  from 350 by day and 900 at night*. It is lit in the room he is in and at least 16 from any wall, and F is offered beside a door or window too; a fire he faces more squarely than the door or window comes first, and in smoke F is always for the fire. Cooking and boiling happen only beside a burning fire*: E, 10 s.
+- **Well rested***: 3 hours* at rest (asleep or standing still) within 120 of a burning fire make him well rested: 10% faster on foot, and 25% more stamina that comes back 25% sooner (that it helps both is Jon's*, the amounts are not). It lasts 3 hours* from when he leaves the building (or, outdoors, the fire). Moving about by the fire pauses the count; away from it the count runs back down.
 - **Food, water, sleep**: always on the move he needs two meals and four drinks a day (doubled at Jon's word*, `LASTS`). Standing still all three run down at 0.6 of the pace, crouched or crawling at 0.8* (that it eases is Jon's, the shares are not). A quarter left, he says so.
   An empty gauge tells at once*: food or water, he is up to 12% slower each, sprints less, his aim shakes, no sleep heals him, and it costs 3 (food) or 5 (water) health an hour, 9 an hour in the end. Water from a river may make him ill
   (1 in 2) unless boiled*. He needs 7 hours' sleep a day*, and that long fills an empty gauge*. With none left he is slower, sprints less, sees less far, shakes, and his eyes fall shut for 1 to 3 s every 45 s (not with a hunter in sight). Asleep in the bag, time runs at 12x until something comes near* or he is rested.
 - **Dark without a light**: at night with the lamp off and no fire within 130, nothing about him is lit: the ground at his feet is as dark as the rest of the night, and where he looks is only 12% less so* (`UNLIT` in `src/spy_ui.rs`). Only the picture: what he can see is as above.
-- **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone, 1.5 times up a tree (`GLASSES_ALOFT`).
-- **Trees**: E climbs one of radius 24 or more* (`CLIMBABLE`: every jungle tree, two in three on the plains, no palms) that he is looking at, by the grappling hook* in 4 s, which costs 0.15 of his food and 0.25 of his water, half a drink (coming down is free; that it costs more is Jon's*, the amounts are not); he strains audibly on the way up*; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
+- **Headlamp**: lights the cone at night, 3 hours when full, and he lands with it full and nothing spare; animals see it from about twice as far*. **Hand crank** (Jon's yes, 26 Dec 2026, instead of the solar charger; the numbers are not his): L held, standing still with both hands busy, 10 s give an hour of light, and he can stop at any moment. It whirrs: every 1.5 s hungry hunters within 400 may come to see (`hunters_hear`), half as far through any wall, and half of that again from a room with every door and window shut. In its last half hour the lamp fades to about a third, dips now and then, and says so (`beam`); animals then see it from less far too. A fresh **battery** lies in one room in 25, up to 2 carried: L with the lamp dead puts it in. **Binoculars**: 2.2 times the sight in a narrow cone, 1.5 times up a tree (`GLASSES_ALOFT`).
+- **Trees**: E climbs one of radius 24 or more* (`CLIMBABLE`: every jungle tree, two in three on the plains, no palms) that he is looking at, from just outside its crown inwards (of several, the one most in front of him), by the grappling hook* in 4 s, which costs 0.15 of his food and 0.25 of his water, half a drink (coming down is free; that it costs more is Jon's*, the amounts are not); he strains audibly on the way up*; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
+- **A siege under the tree** (that a hunter waits, roars, and leaves or pretends to is Jon's*, 25 Dec 2026, as is that one shot from above runs away*; the numbers are not; `src/spy_tree.rs`). For hunters too small to reach him that were after him when he went up, within 330:
+  1. *Rage*, 9 s + 1.3 x Aggression: it circles the trunk, stops to stare up, roars and claws at the bark.
+  2. *Watch*, 12 s + 3.5 x Intelligence: silence. One on its own lies down and stares, now and then sniffing, growling low or changing sides. A pack takes turns, 12 s each (it adds up to three turns to the watch), the others lying round about, with a call at every change.
+  3. *Leaving*: it walks off, up to 640. From the treetop he loses it at 0.58 of his sight, whether it means it or not. It has given up, or makes as if to: chance (Intelligence - 2) x 0.11, at most 0.65, by the cleverest of a pack; one on its own x 0.625 of that, about 1 in 4 for average wits* (`ALONE`; until 25 Dec as often as a pack, about 0.4); never when hungry (under 30), thirsty (under 22) or worn out (over 86).
+  4. *Hiding*: out of his sight it goes round to another side and creeps back into undergrowth 90 to 250 from the tree (up to 3 of a pack; the rest wait further off) and lies there 20 s + 7 x Intelligence. He doesn't see it, except with binoculars or from within 70. By ear he can tell: soft steps that come back, a rustle as it settles and
+     another every 8 to 12 s + 1.2 x Intelligence (`brush_small`, `brush_large`). On open ground without undergrowth it waits out of sight.
+  5. *The jump*: when he is down it lets him get 75 from the trunk, or come within 80 of it, or dawdle 12 s, and then runs at him from up to 340 off. Still under the tree when he comes down, it goes for him at once; still walking off, it turns round if it sees him.
+  When the wait is over it walks off for good. One that has given up leaves him alone for 240 s as long as he is up a tree. A stone's clatter can draw a hidden one out, as it does any hunter that can't see him.
+  *Shot from the tree* (arrow, bullet): before, arrows turned a hunter bigger than a Velociraptor only below a quarter of its health, and each hit sent it back under the tree to be shot again. Now the first hit sends it and its pack running, out of the bow's range. One above 0.7 of its health may come back to hide, by the same chance; hit again it is gone, and keeps
+  620 from that tree for 240 s. Tests: `--spy-test tree` (`ISLA_TRIES`, `ISLA_SHOW=1`); picture `ISLA_SPY=siege` (`ISLA_SECS` into it).
 - **A giant's tread**: a hunter as big as a T. rex creeping up on him is heard at its full weight from 450 off (`LOOMS` in `src/audio.rs`), over all other footsteps*. Smaller stalkers stay as quiet as they were.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
+- **Seeing through windows** (Jon, 26 Dec 2026: slightly more, with and without binoculars; the numbers are not his): only he sees this well, animals keep to the shares under Windows. Out from a room 1.3 of his sight there (220 by eye, 486 through
+  binoculars; before, the picture ended at 170 and 374 and animals showed only to 119 and 262), in from outdoors 0.5 (was 0.4), room to room 0.65 (was 0.5), and the wall's thickness narrows his view less, as he leans to look (`LOOKS` in `src/spy.rs`).
 - **At windows** (Jon's*; the numbers are not): awake in a room, he may be noticed through its windows by a hungry hunter of Deinonychus' size or more* within 340 outside, the sooner the nearer, the more alert and the more he shows (a lit lamp). Lying down he is below the sill and never
   seen, crouched at 0.3 of the chance, and out of line with the window not at all. It then comes for him, door or no door, and he is told. Standing 130 from one he was noticed in 16 of 20 tries of 20 s, crouched in 7 (`seen_through_windows`).
 - **Smoke and windows** (Jon's*; the numbers are not; `src/spy_smoke.rs`): E cracks open the window he faces, or shuts it*, from either side; all are shut when he lands. Nothing gets through an open one but air. A fire indoors fills its
   room with smoke*, the smaller the room the sooner*: with every way out shut, one of 2,000 floor chokes after 3 s and kills him after 11, a middling one (5,200) after 7 and 17, one of 8,000 after 10 and 22; the great halls never fill. It passes through open
-  doorways and windows, so it spreads through a house and clears by any way to the street; one window is enough to keep the smoke of a fire at a quarter or less, and a shut room clears by itself only in minutes. Smoke thicker than half costs everything in the room 4 to 14% of
+  doorways and windows, so it spreads through a house and clears by any way to the street. Rooms joined by an open doorway soon share their air* (five times the flow of a window, `SHARES`): one window is enough to keep the smoke of a fire at about a quarter in its own room, and at a third or less with the window one or two rooms away. A shut door between stops it, and a shut room clears by itself only in minutes. Smoke thicker than half costs everything in the room 4 to 14% of
   its full health a second, dinosaurs included*. Animals drop what they are doing and make for the way out. It dims his sight, hides what is in it beyond 45, and wakes him. `World::choking` tells whether an animal is being harmed.
   *Smells*: from a room, blood, raw meat and cooking reach hunters outside only by an open doorway or window (0.7 left for each further room), and an open window lets out his own smell too*, at 0.4 of their reach (about 170, 285 downwind). They come to that window or door. Walls and shut windows
   hold it all in, but not the light of the fire, which still draws big hunters at half its reach.
 - **What E will do** is marked with gold corners and a name* (`spy_focus`); what he can't carry more of is passed over. The keys are listed down the left side, those of use at the moment lit gold* (`keys_now`); K shows them all.
-- **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*; a pale one shows where it would go*, red if something is in the way) and makes a door or barricade
-  stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
+- **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 sticks, 5 s, noisy*; a pale one shows where it would go*, red if something is in the way) and makes a door or barricade
+  stronger (2 sticks, 5 s*). F takes them down (10 s, 15 s if stronger*) and gives 1 stick back*. A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
   Openings wider than 32 can't be blocked. One too big for the doorway it has broken stands over it, roaring, for 25 + 2 x Aggression s. Cunning hunters may lie in wait outside instead.
-- **Nests and dens**: F takes one apart in 5 s for 3 twigs*; the owner may come back angry, and small game stops coming from a den.
+- **Shut-in animals***: an awake animal in a room with no way out that it fits through breaks down the nearest shut door it would fit through, one to the street if it can, when it wants to be somewhere else: running from something, choking on smoke, thirsty (under 50), hungry (under 45), after an animal outside or on its way to a place outside. One asleep, resting, sheltering or feeding stays. The blows are those above; after 4 it rests 20 s and tries again, and in a panic it doesn't stop. In a small room full of smoke about half don't make it. (Only with the spy on the island.)
+- **Nests and lairs**: F takes one apart in 5 s. A dinosaur's nest with its eggs gives 3 sticks* and 1 food*; the lair or nest of small game gives only the 3 sticks*, and they stop coming from it. A mother within 400 who sees it, and grown hunters or armoured animals of her kind within 200, go for him.
+- **Keeping clear of him***: small plant-eaters back off from 165 away, big ones with Aggression under 6 from 105 and their own size, less when he crouches or lies down and less the longer the herd has known him. Fed hunters up to Deinonychus' size slip away within 95 of him. A bold animal (Aggression over 6; hunters, and plant-eaters from Pachycephalosaurus' size up) that he stands within 50 of now and then turns on him: 3% a second for each point over 6.
 - **Sound marks** (top and bottom only, and subtle*; values estimated): when he hears an animal he can't see (out of the view, behind him, in the dark, behind a wall) that lies more
   than 24 degrees above or below him on the screen, two faint curves show for 1.7 s at the top or bottom edge, because those two couldn't be told apart by ear. The sides are left to
   the ears. The marks are kept vague: all alike whatever made the sound and however far, up to 9 degrees out, one at a time on each edge, and the same edge not again for 3 s. Nothing
   within 120 (the ripples tell of that), nor while he sleeps. The pause menu switches them off (F2), which is remembered. They also show with the sound off (X). They only watch.
 - **Tips** (`src/spy_tips.rs`): 23 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, a room filling with smoke, a smoke bomb with a hunter within 170,
   ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
-  bandages, the noise of a shot, aimed fire, the solar charger, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
+  bandages, the noise of a shot, aimed fire, winding the headlamp, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
   Urgent ones (hunter, wound, empty gun, smoke bomb, smoke in a room) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
   One nobody takes up goes after 90 s, or when he walks away from what it is about, and comes back after 150 s or more, at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
+- **Transmissions** (Jon's*, `src/spy_mail.rs`; the numbers are estimated): words that come in over the radio, to read. **None are written yet, so players see nothing of this.** A card, top right, says one has come and that the game is paused* while it is read;
+  I opens it (or leave it: the card goes after 25 s, and the key list keeps "Read the transmission" lit). The page says GAME PAUSED across the top, and the island, the clock and its sounds stand still until it is closed. All that have come can be read again at any time* with I or from the pause menu, and are kept in his save.
+  One comes only in a quiet moment (no hunter seen, not bleeding, asleep, or busy with the map, crafting or stars, and no shard recording on the screen), at least 5 s after the last, and once in a run. The words go in `assets/transmissions.json` (Jon's to write; `assets/transmissions_example.json` shows the form).
+  Each says when it comes: so long after landing, at so many shards, at the moment a lesson of the tips is wanted (for explaining how something works; it comes with tips off or learned too), or when the code sends it. They only watch.
 - **The end screen** (Jon's*, `src/spy_end.rs`; won or lost): his path on the map, drawn as he went, red where he was hunted and blue where he swam, with the shards, wounds, sleeps, kills and the call marked (point at a mark to read it);
   the run in numbers (30 units count as a metre; a hunt is over when the hunter has left him alone for 20 s; "passed close by" is meat-eaters within 300 that never hunted him); and a page with the life story of every
-  animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow, blade or a room full of smoke count, not deaths later from bleeding. The record is kept in his save, so a run carried on has all of it. It only watches.
-  The island goes on by itself after 45 s in which nobody touches the mouse or keys (it was 12 s).
-- **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and a smoke bomb left, a ring marks it and "Point at it, hold G: SMOKE stuns it" shows beside him. Not in water, up a tree or with tips off.
+  animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow, blade or a room full of smoke count. A third page* has every animal he hurt that lived through it, with each harm
+  (when, with what, from how far, how much of its health), how it is now, and its life, including what it died of if it did, bleeding too; it is looked at again every 2 s. The record is kept in his save, so a run carried on has all of it. It only watches.
+  It stays until something is chosen* (until 25 Dec 2026 the island went on by itself after 45 s). The last run's end is kept, and "Your last run" opens it again from the choice of modes and from The Living Island,
+  where the fates of the animals he hurt go on being told while it is the same island (not after loading one). Only the last run is kept.
+- **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and his smoke ready, a ring marks it and "Let it come close, then Space: SMOKE stuns it" shows beside him, turning to "Space now" once the cloud would reach it. Not in water, up a tree or with tips off.
 - **Play tracker** (Jon's*; on unless switched off with F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
   It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
-- **To come**: the words and voices of the five recordings, which are Jon's to write.
+- **To come**: the words and voices of the five recordings, and the transmissions, which are Jon's to write.
 
-Tests: `--spy-test rules|kit|smoke|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
+Tests: `--spy-test rules|kit|smoke|tree|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
 to all five shards and out worked on 9 of 10 islands (seeds 3 to 12): the five took 14 to 23 minutes of plain walking, and it was off the island at 60, when the two days were up. On the tenth it had all five and
 found no way onto the pier. With animals about, 3 of 6 got out (seeds 3 to 8); one was killed
 waiting for the lift, and two were caught on a corner or between Ankylosauruses with all or four of them. Before the other four shards were added, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)
@@ -2812,6 +2835,25 @@ Jon: more than one lake adds to the feel of the island "as a scary barrier to cr
   0.25 -> 0.5, Parasaurolophus' late average 53 -> 28 (lost on one), Struthiomimus 59 -> 119, Deinosuchus 37 -> 36. Too
   few islands to be sure, but watch Parasaurolophus.
 
+### The airport town, and 3 to 6 villages (Jon, 25 Dec 2026; sizes estimated)
+Every new island has a third, smaller town round an airfield (`Maker::airport` in `ruins.rs`), and 3, 4, 5 or 6 villages, each as likely
+(5 to 8 before).
+- **Laid out differently each time**: one runway, two that cross or two that meet; the town behind the terminal, beside it or over the runway;
+  its streets a grid, one long street with lanes, or a ring. (With the town over the runway there is only one runway.) It takes the levellest dry
+  ground of 9000 places tried, at least 3600 from the other towns, and always has a road to the rest.
+- **Buildings**: 17 to 25 (20 on average; the inland town has 39). A terminal (a hall a T. rex fits in, 4 to 6 rooms behind) and a control tower
+  always, 0 to 3 hangars (one great open door), houses, a few shops and sheds, sometimes a clinic, market, hotel or school.
+- **The runway** is 1100 to 1950 long: open ground with no cover, and paving (x1.1 speed).
+- **Aeroplanes** (1 to 5): the body is solid and hides what is behind it, like a boulder. Animals go round it by the nose or the tail
+  (`Plane::round`), and walk under the wings. They are saved with the island, after the piers; older islands load without them.
+- 60 islands (`--ruins-stats 60`): an airport on every one, 17/18/9/16 of them with 3/4/5/6 villages, no overlaps, nothing in water, every building enterable. `--indoor-test airport` on
+  4 islands: every kind got round every aeroplane, 940 of 940 tries. The Spy's Tale stand-in got out on 8 of 8 (an island without animals).
+- `ISLA_AIRPORT=off` (desktop) lays the settlements out as before, exactly.
+- **Balance**, 24 islands (1001-1024), 12.5 days, no newcomers, as before -> with the airport and fewer villages: species lost per island
+  0.88 -> 0.79 (chance). Averages over the last 100 hours: Deinosuchus 34 -> 24 (the one clear change; lost on none), Deinonychus 32 -> 24 (p 0.12; lost on 1 -> 2),
+  Oviraptor 136 -> 106 (p 0.05), Protoceratops 80 -> 56 (p 0.14; lost on 3 -> 5), Dryosaurus 58 -> 76 (p 0.06), T. rex 17 -> 18; the rest within
+  chance. Why Deinosuchus falls has not been looked into. Run before that day's later changes to The Spy's Tale were merged in.
+
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:
 - **To the player** it is drawn very faint: 25% solid*, 15% where the water is deep enough to swim*, fading over the first bit of depth at the bank. This holds
@@ -2824,6 +2866,56 @@ While a Deinosuchus is in a river, a lake or a filled pond:
 
 Only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
 Deinosuchus against 46, 26, 35 and 32, which is within chance. Animals killed by Deinosuchus rose on every island, from 210 to 369 in all. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
+
+### Protoceratops, Troodon and Deinonychus hold on (Jon, 25 Dec 2026; values estimated)
+Small stat changes only; no animal behaves differently.
+
+| | top speed | health | eggs |
+|---|---|---|---|
+| Protoceratops | 53 -> 55 | 112 -> 120 | |
+| Troodon | 84 -> 88 | 68 -> 75 | 2 -> 2, or 3 when food is plentiful |
+| Deinonychus | | 112 -> 120 | |
+| Dryosaurus | 66 -> 69 | 54 -> 58 | |
+
+- **Troodon's third egg** comes as Dryosaurus' and Parasaurolophus' extra eggs do: chance 0 at 480 food per mouth in the mother's home range, 1 at 960.
+- **Dryosaurus** was boosted because it paid for the other three: without its boost it survived on only 27 of 33 islands (48 of 48 before).
+- **How they die.** On 8 islands of the game before this, most Protoceratops caught by a hunter died running, not standing their ground, and so
+  did most Troodon. The soak report now counts this for every species ("brought down while standing / running / ...").
+
+Test: seeds 1001-1048, 12.5 days, recolonisation off. "Average" is the mean number alive over the last 100 hours.
+
+| | Survived before (of 48) | after (of 48) | Average before | after |
+|---|---|---|---|---|
+| Protoceratops | 40 | 46 | 58 | 88 |
+| Troodon | 39 | 47 | 24 | 44 |
+| Deinonychus | 44 | 46 | 24 | 34 |
+| Dryosaurus | 48 | 48 | 72 | 82 |
+| Species lost per island | 0.71 | 0.35 | | |
+
+- Every other species survived on 45 or more of the 48. Chance alone: the three averages and species lost, p 0.01 or less; survival, Troodon p 0.02,
+  Protoceratops p 0.09, Deinonychus within chance.
+- **Fresh islands** (2001-2024, old game against new, not used while tuning). Only Troodon's gain showed again, and it is unlikely to be chance.
+  Protoceratops and Deinonychus were already doing well there and did not change.
+
+| | Survived before (of 24) | after (of 24) | Average before | after |
+|---|---|---|---|---|
+| Troodon | 17 | 23 | 21 | 49 |
+| Protoceratops | 23 | 23 | 78 | 79 |
+| Deinonychus | 23 | 23 | 30 | 32 |
+| Dryosaurus | 23 | 24 | 70 | 96 |
+| Oviraptor | 23 | 20 | 120 | 105 |
+| Species lost per island | 0.96 | 0.75 | | |
+
+- To watch: Oviraptor (its drop is within chance, p 0.35; on 1001-1048 it survived on 47 of 48) and Troodon booms (up to 173 on one island).
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
+- **Tried and left out** (each on for half of 32 islands, late average with it minus without it, +- standard error):
+  - Protoceratops closing ranks and helping a bitten herd-mate: -43 +- 15 Protoceratops.
+  - Protoceratops moving off sooner (wary from 1.5x as far, at 70% speed): -27 +- 16, and lost on 2 islands of 16 against none.
+  - Troodon remembering places of danger and hiding in undergrowth: -16 +- 5 Troodon. The two were tried together only.
+  - Deinonychus packs of under 4 grown members leaving costly prey alone: +15 +- 6 Deinonychus in one round, -2 +- 4 in the next.
+  - Protoceratops speed and health up by 8-10%: about 110 alive, twice as many as before.
+  - A third egg in every Troodon clutch: +49 +- 10 Troodon, up to 146 on an island, with 0.81 species lost per island against 0.50 (within chance).
+  - Not tried: Protoceratops standing only when the herd can hold. It would make them run more, which is how most already die.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.

@@ -38,11 +38,10 @@ const LAMP: u32 = 1 << 10;
 const BED: u32 = 1 << 11;
 const STARS: u32 = 1 << 12;
 const SCAN: u32 = 1 << 13;
-const SEARCH: u32 = 1 << 14;
 const PICK: u32 = 1 << 15;
 const SMOKE: u32 = 1 << 16;
 const SHUT: u32 = 1 << 17;
-const CHARGER: u32 = 1 << 18;
+const WIND: u32 = 1 << 18;
 const CLIMB: u32 = 1 << 19;
 const AIM: u32 = 1 << 20;
 const CUT: u32 = 1 << 21;
@@ -168,10 +167,20 @@ const LESSONS: &[Lesson] = &[
         id: "smoke",
         title: "Smoke can save you",
         urgent: true,
-        when: |v| v.s.kit.smoke > 0 && v.hunter.map_or(false, |d| d < 170.0),
-        holds: |v| v.s.kit.smoke > 0 && v.hunter.is_some(),
+        when: |v| v.s.kit.smoke_ready() && v.hunter.map_or(false, |d| d < 170.0),
+        holds: |v| v.s.kit.smoke_ready() && v.hunter.is_some(),
         knows: SMOKE,
-        steps: &[step(|_| "Point at the hunter and hold [G] to throw a smoke bomb. It stuns everything in the cloud for 2 seconds, and nothing can see you through it.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
+        steps: &[step(|_| "Let the hunter come close, then dodge with [Space]. That lets off a smoke bomb where you stand: it stuns everything in the cloud for 2 seconds, and nothing can see you through it. The next one is ready 6 hours later.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
+    },
+    Lesson {
+        id: "treed",
+        title: "Has it really gone?",
+        urgent: true,
+        when: |v| v.w.siege_lifts(),
+        // (it stays up whether the hunter meant it or not, or it would give the game away)
+        holds: |v| v.s.kit.up.is_some(),
+        knows: 0,
+        steps: &[step(|v| format!("It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves, and search the bushes with the binoculars: [{}].", v.key(Slot::Hold(Tool::Binoculars))), |v| v.s.glassing(), Point::Bar(Slot::Hold(Tool::Binoculars)))],
     },
     Lesson {
         id: "tracks",
@@ -274,7 +283,7 @@ const LESSONS: &[Lesson] = &[
         knows: BED | SHUT,
         steps: &[
             step(|_| "You need about 7 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
-            step(|_| "Close the ways in. [E] shuts a door, or with 3 twigs fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 3 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
+            step(|_| "Close the ways in. [E] shuts a door, or with 3 sticks fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 2 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
             step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
         ],
     },
@@ -297,14 +306,13 @@ const LESSONS: &[Lesson] = &[
         urgent: false,
         when: |v| v.inside && !v.s.shard.found && !v.s.shard.taken,
         holds: |v| v.inside && !v.s.shard.found && !v.s.shard.taken,
-        knows: SCAN | SEARCH,
+        knows: SCAN,
         steps: &[
             step(
                 |v| if v.s.tool == Tool::Both { "[Q] scans the room you are in. The shard shows only once its own room is scanned.".into() } else if v.s.tool == Tool::Scanner { "[Left click] scans the room you are in. The shard shows only once its own room is scanned.".into() } else { format!("Press [{}] for the scanner, then [Left click] to scan the room. The shard shows only once its own room is scanned.", v.key(Slot::Hold(Tool::Scanner))) },
                 |v| v.did & SCAN != 0,
                 Point::Bar(Slot::Hold(Tool::Scanner)),
             ),
-            step(|_| "[H] goes through the room for rounds and bandages. It takes 5 seconds and makes a little noise.".into(), |v| v.did & SEARCH != 0, Point::Nothing),
         ],
     },
     Lesson {
@@ -319,7 +327,7 @@ const LESSONS: &[Lesson] = &[
                 |v| {
                     let k = &v.s.kit;
                     let why = if v.foul() { "Water from the wild can make you ill until it is boiled." } else { "Raw meat has to be cooked, and hunters can smell it." };
-                    format!("{why} A fire takes 3 twigs, found under trees, and 3 stones, found by boulders: [E] picks them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
+                    format!("{why} A fire takes 3 sticks, found under trees, and 3 flint, found by boulders: [E] picks them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
                 },
                 |v| v.by_fire() || (v.s.kit.twigs >= 3 && v.s.kit.stones >= 3),
                 Point::Loot,
@@ -354,7 +362,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.s.kit.rations == 0 && v.s.kit.raw == 0 && v.s.kit.food < 0.6,
         holds: |v| v.s.kit.rations == 0,
         knows: CUT,
-        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
+        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire. A dinosaur's nest gives food too: [F] takes it apart, if its mother lets you.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
     },
     Lesson {
         id: "bandages",
@@ -391,13 +399,13 @@ const LESSONS: &[Lesson] = &[
         )],
     },
     Lesson {
-        id: "charger",
-        title: "Charge your headlamp",
+        id: "crank",
+        title: "Wind your headlamp",
         urgent: false,
-        when: |v| (v.s.kit.lamp < 0.25 || v.s.kit.flat > 0) && v.night < 0.2 && !v.inside && v.s.kit.charger.is_none(),
-        holds: |v| v.night < 0.5,
-        knows: CHARGER,
-        steps: &[step(|_| "[Tab] and set down the solar charger, out in the open. It needs 12 hours of sun to fill a battery. [E] packs it up again.".into(), |v| v.did & CHARGER != 0, Point::Nothing)],
+        when: |v| v.s.kit.lamp < 0.4 && v.hunter.is_none(),
+        holds: |v| v.s.kit.lamp < 0.9,
+        knows: WIND,
+        steps: &[step(|_| "Stand still and hold [L] to wind it: 10 seconds give an hour of light. Hunters hear the whirr, so do it in a room with the doors and windows shut.".into(), |v| v.did & WIND != 0, Point::Nothing)],
     },
     Lesson {
         id: "gather",
@@ -406,7 +414,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.loot(),
         holds: |v| v.loot(),
         knows: PICK,
-        steps: &[step(|_| "Twigs, stones and river herbs make fires, barricades, arrows and bandages. Stand by one and press [E] to pick it up.".into(), |v| v.did & PICK != 0, Point::Loot)],
+        steps: &[step(|_| "Sticks, flint and river herbs make fires, barricades, arrows and bandages. Stand by one and press [E] to pick it up.".into(), |v| v.did & PICK != 0, Point::Loot)],
     },
     Lesson {
         id: "tree",
@@ -415,7 +423,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.night < 0.3 && v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         holds: |v| v.s.kit.up.is_some() || v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         knows: CLIMB,
-        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and only the biggest hunters can reach you there. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
+        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and only the biggest hunters can reach you there, though the others may wait below. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
     },
 ];
 
@@ -425,7 +433,7 @@ struct Was {
     crouched: bool,
     flask: u32,
     things: u32,
-    smoke: u32,
+    smoke: f32,
     shut: usize,
     fix: Option<(f32, f32)>,
     lamp: bool,
@@ -498,6 +506,19 @@ impl Tips {
         self.kept.on
     }
 
+    /// Whether there is a lesson of this name (for the transmissions, src/spy_mail.rs).
+    #[cfg(test)]
+    pub fn is_lesson(id: &str) -> bool {
+        LESSONS.iter().any(|l| l.id == id)
+    }
+
+    /// Whether the moment for lesson `id` is now, learned or not, and with tips on or off.
+    pub fn wanted(&self, id: &str, w: &World, bar: &[Slot; 8]) -> bool {
+        let Some(s) = w.spy.as_ref() else { return false };
+        let v = View { w, s, bar, sextant: false, night: dark(w), inside: w.indoors(s.x, s.y), hunter: w.hunter_seen(), did: 0, aim: s.aim, at: (s.x, s.y) };
+        LESSONS.iter().any(|l| l.id == id && (l.when)(&v))
+    }
+
     /// Off, or on again from the beginning.
     pub fn switch(&mut self) {
         self.kept = Kept { on: !self.kept.on, learned: Vec::new() };
@@ -539,7 +560,7 @@ impl Tips {
         use kit::Work;
         let k = &s.kit;
         let shut = w.nav.as_ref().map_or(0, |n| k.doors.iter().filter(|d| { let o = &n.ruins.buildings[d.b].openings[d.k]; !o.open && !o.breach }).count());
-        let now = Was { crouched: s.stance == Stance::Crouched, flask: k.flask, things: k.twigs + k.stones + k.herbs, smoke: k.smoke, shut, fix: k.fixes.last().map(|f| (f.x, f.y)), lamp: k.lamp_on };
+        let now = Was { crouched: s.stance == Stance::Crouched, flask: k.flask, things: k.twigs + k.stones + k.herbs, smoke: k.smoke_t, shut, fix: k.fixes.last().map(|f| (f.x, f.y)), lamp: k.lamp_on };
         let was = self.was.replace(now).unwrap_or(now);
         let job = k.job.map(|j| j.work);
         let mut did = 0;
@@ -558,11 +579,10 @@ impl Tips {
             (k.asleep, BED),
             (now.fix != was.fix, STARS),
             (s.scan_t > 0.0, SCAN),
-            (s.search_t > 0.0, SEARCH),
             (now.things > was.things, PICK),
-            (now.smoke < was.smoke, SMOKE),
+            (now.smoke > was.smoke, SMOKE),
             (now.shut > was.shut || matches!(job, Some(Work::Barricade(..) | Work::Reinforce(..))), SHUT),
-            (k.charger.is_some(), CHARGER),
+            (k.winding, WIND),
             (k.up.is_some(), CLIMB),
             (s.aimed > 0.7 || s.fan_t > 0.3 || s.fanning, AIM),
             (job == Some(Work::Butcher), CUT),
@@ -685,7 +705,8 @@ impl Tips {
         let Some(n) = self.now.take() else { return };
         let q = self.left.entry(n.k).or_insert((0, 0, 0.0));
         q.0 = n.step + n.done.is_some() as usize;
-        if q.0 >= LESSONS[n.k].steps.len() {
+        // (that he is hunted is said the first time only)
+        if q.0 >= LESSONS[n.k].steps.len() || LESSONS[n.k].id == "hunted" {
             self.learn(LESSONS[n.k].id);
             return;
         }
@@ -728,7 +749,7 @@ impl Tips {
             "forage" => (s.kit.rations, s.kit.food) = (0, 0.2),
             "bandages" => s.bandages = 0,
             "noise" | "aim" => (s.shots, s.tool) = (1, Tool::Rifle),
-            "charger" => s.kit.flat = 1,
+            "crank" => s.kit.lamp = 0.1,
             "radio" => s.shard.taken = true,
             _ => {}
         }
@@ -855,8 +876,12 @@ mod tests {
         let mut p = Play::new(&["steps", "bleeding"]);
         p.wait(5.0);
         assert_eq!(p.up(), Some(("steps", 0, false)));
-        p.act(Orders { go: (1.0, 0.0), ..Default::default() }, 4.0);
-        p.act(Orders { go: (-1.0, 0.0), sprint: true, ..Default::default() }, 4.0);
+        // (first whichever way is open where he came down)
+        let (x, y) = (p.spy().x, p.spy().y);
+        let open = |s: f32| (1..12).all(|k| p.w.terrain.is_land(x + s * k as f32 * 15.0, y) && p.w.terrain.depth_at(x + s * k as f32 * 15.0, y) < 0.05);
+        let on = if open(1.0) { 1.0 } else { -1.0 };
+        p.act(Orders { go: (on, 0.0), ..Default::default() }, 4.0);
+        p.act(Orders { go: (-on, 0.0), sprint: true, ..Default::default() }, 4.0);
         assert_eq!(p.up(), Some(("steps", 2, false)));
         p.spy().bleeding = 60.0;
         p.wait(0.5);
