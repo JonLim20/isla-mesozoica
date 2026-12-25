@@ -34,7 +34,7 @@ all three of its waves are built, so don't build them again.
 - Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
-- Terrain: `--terrain-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`.
+- Terrain: `--terrain-stats <n>`, `--lake-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`, `ISLA_LAKES=off` (islands before 25 Dec 2026).
 - Browser: `./build_web.sh` (needs `rustup target add wasm32-unknown-unknown`), then
   `python3 -m http.server -d web 8000`. In Claude's cloud workspace the wasm target can't be downloaded, so
   run `sh tools/fetch_std_src.sh` then `ISLA_BUILD_STD=1 ./build_web.sh`. CI builds it normally.
