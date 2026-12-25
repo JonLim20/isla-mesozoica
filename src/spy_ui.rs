@@ -877,7 +877,7 @@ impl Front {
         show_mouse(self.paused || self.map || self.craft || !self.live);
         let mut orders = if self.live && !self.paused { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
-        let was = game.world.spy.as_ref().map_or((0.0, 0), |s| (s.aimed, s.shots));
+        let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
         if !self.paused {
             self.step(game, &orders, dt);
         }
@@ -886,7 +886,7 @@ impl Front {
         if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.played.0) {
             self.played = (n, 0.0);
         }
-        if let Some(s) = game.world.spy.as_ref().filter(|s| s.aimed == 0.0 && was.0 > 0.25 && s.shots == was.1) {
+        if let Some(s) = game.world.spy.as_ref().filter(|s| s.aimed == 0.0 && was.0 > 0.25 && s.shots == was.1 && s.kit.arrows == was.2) {
             let why = if orders.lower || orders.bandage { "Shot cancelled" } else if s.hurt < 0.2 { "Hit: aim lost" } else if s.dodge_t > 0.0 || orders.sprint || s.swimming || s.reload_t > 0.0 { "Aim lost" } else { "Too soon: not fired" };
             self.gave_up = (why, 0.0);
         }
@@ -1059,6 +1059,7 @@ impl Front {
                 draw_circle(a.x, a.y, 7.0 * g.cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
             }
         }
+        self.focus(g);
         let at = g.cam.to_screen(s.x, s.y);
         let z = g.cam.zoom;
         // something moving where he can't see it: ripples at the edge of what he can, that never say what it is
@@ -1093,6 +1094,11 @@ impl Front {
             mid_text(&clock_text(g.world.time_of_day()), screen_width() * 0.5, y + 40.0, 36.0, GOLD);
             mid_text(&format!("{:.1} hours to go. Move to wake.", s.kit.owed), screen_width() * 0.5, y + 68.0, 22.0, CREAM);
         }
+        // (his eyes falling shut)
+        let nod = s.nodding(g.world.time);
+        if nod > 0.0 {
+            draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.01, 0.97 * nod));
+        }
         if s.hurt < 0.6 {
             let a = 0.4 * (1.0 - s.hurt / 0.6);
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.7, 0.05, 0.03, a));
@@ -1124,7 +1130,11 @@ impl Front {
             text("ILL", bx, y + 86.0, 18.0, Color::new(0.7, 0.8, 0.35, 1.0));
         }
         let wants = k.wants();
-        for (j, (name, f, col)) in [("Food", k.food, Color::new(0.82, 0.58, 0.32, 1.0)), ("Water", k.wet, Color::new(0.38, 0.66, 0.86, 1.0)), ("Rest", 1.0 - k.owed / 5.0, Color::new(0.68, 0.60, 0.84, 1.0))].into_iter().enumerate() {
+        if s.bleeding <= 0.0 && k.ill <= 0.0 {
+            let worst: Vec<&str> = ["STARVING", "PARCHED", "WORN OUT"].into_iter().zip(wants).filter(|q| q.1 > 0.0).map(|q| q.0).collect();
+            text(&worst.join(" "), bx, y + 86.0, if worst.len() > 2 { 13.0 } else { 17.0 }, if blink { RED } else { DIM });
+        }
+        for (j, (name, f, col)) in [("Food", k.food, Color::new(0.82, 0.58, 0.32, 1.0)), ("Water", k.wet, Color::new(0.38, 0.66, 0.86, 1.0)), ("Rest", 1.0 - k.owed / kit::OWES, Color::new(0.68, 0.60, 0.84, 1.0))].into_iter().enumerate() {
             let gx = x + 12.0 + j as f32 * 91.0;
             text(name, gx, y + 108.0, 16.0, if wants[j] > 0.0 { if blink { RED } else { DIM } } else { CREAM });
             gauge(gx, y + 114.0, 82.0, 8.0, f, col);
@@ -1253,7 +1263,7 @@ impl Front {
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let help = [
-                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
+                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
                 "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
@@ -1261,7 +1271,7 @@ impl Front {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            text("K: keys", 16.0, 62.0, 16.0, DIM);
+            self.keys_now(w, s, y - ph - 8.0);
         }
         // the sights
         if self.live && !self.paused && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -1280,6 +1290,78 @@ impl Front {
         }
     }
 
+    /// The keys he has, down the left side as far as `bottom`: lit are those of use to him now. (The tools have their numbers on the toolbar.)
+    fn keys_now(&self, w: &World, s: &Spy, bottom: f32) {
+        let k = &s.kit;
+        let night = night_depth(w.time_of_day());
+        let inside = w.indoors(s.x, s.y);
+        let prompt = w.spy_prompt().unwrap_or_default();
+        let near = s.aware || !s.strikes.is_empty();
+        let short = s.gun().map_or(false, |g| s.loaded[g] == 0 && s.spare[g] > 0);
+        let makes = CRAFTS.iter().any(|c| *c != Craft::Charger && k.can_make(*c, s.bandages).is_ok());
+        let keys = [
+            ("E", "Pick up, use, open", prompt.contains("[E]")),
+            ("H", "Search the room", prompt.contains("[H]")),
+            ("F", "Take apart", prompt.contains("[F]")),
+            ("L", if k.lamp_on { "Lamp off" } else { "Lamp on" }, night > 0.4 && !k.lamp_on),
+            ("B", "Sleep", k.owed > kit::OWES * 0.6 && !near),
+            ("C", "Crouch", inside && near),
+            ("Z", "Lie down", inside && near),
+            ("Space", "Roll clear", near && !s.swimming),
+            ("V", "Machete", near || s.swimming),
+            ("R", "Reload", short),
+            ("G", "Stone (hold: smoke)", near && !s.swimming),
+            ("Tab", "Make things", makes),
+            ("M", "Map", false),
+            ("T", "Find yourself by the stars", w.stars_out().is_ok()),
+            ("K", "All keys", false),
+        ];
+        const ROW: f32 = 21.0;
+        let room = ((bottom - 54.0) / ROW).max(1.0) as usize;
+        let mut show: Vec<_> = keys.iter().collect();
+        if show.len() > room {
+            show.sort_by_key(|q| !(q.2 || q.0 == "K"));
+            show.truncate(room);
+        }
+        for (j, (key, what, lit)) in show.into_iter().enumerate() {
+            let y = 54.0 + j as f32 * ROW;
+            let kw = measure_text(key, None, 16, 1.0).width.max(9.0) + 10.0;
+            let ww = measure_text(what, None, 16, 1.0).width;
+            draw_rectangle(14.0, y, kw + ww + 16.0, ROW - 2.0, Color::new(0.04, 0.07, 0.07, if *lit { 0.82 } else { 0.42 }));
+            draw_rectangle(16.0, y + 2.0, kw, ROW - 6.0, if *lit { GOLD } else { Color::new(0.90, 0.87, 0.77, 0.45) });
+            mid_text(key, 16.0 + kw * 0.5, y + 14.0, 16.0, Color::new(0.07, 0.10, 0.09, 1.0));
+            text(what, kw + 24.0, y + 14.0, 16.0, if *lit { GOLD } else { Color::new(CREAM.r, CREAM.g, CREAM.b, 0.62) });
+        }
+    }
+
+    /// Corners round whatever E would act on, with its name.
+    fn focus(&self, g: &Game) {
+        let Some((things, name)) = g.world.spy_focus() else { return };
+        let z = g.cam.zoom;
+        let beat = 1.0 + 0.07 * (g.t * 5.0).sin();
+        let mut top = vec2(0.0, f32::MAX);
+        for &(x, y, r) in &things {
+            let (p, r) = (g.cam.to_screen(x, y), r * z * beat);
+            let arm = (r * 0.55).max(5.0);
+            for (wide, col) in [(5.0, Color::new(0.0, 0.0, 0.0, 0.55)), (2.5, GOLD)] {
+                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let (cx, cy) = (p.x + sx * r, p.y + sy * r);
+                    draw_line(cx, cy, cx - sx * arm, cy, wide, col);
+                    draw_line(cx, cy, cx, cy - sy * arm, wide, col);
+                }
+            }
+            if p.y - r < top.y {
+                top = vec2(p.x, p.y - r);
+            }
+        }
+        let w = measure_text(name, None, 18, 1.0).width;
+        let (x, y) = (top.x - (w + 34.0) * 0.5, top.y - 30.0);
+        draw_rectangle(x, y, w + 34.0, 23.0, Color::new(0.04, 0.07, 0.07, 0.82));
+        draw_rectangle(x + 3.0, y + 3.0, 18.0, 17.0, GOLD);
+        mid_text("E", x + 12.0, y + 17.0, 17.0, Color::new(0.07, 0.10, 0.09, 1.0));
+        text(name, x + 27.0, y + 17.0, 18.0, CREAM);
+    }
+
     /// Round the sights: how near the aimed rifle shot is, that it is ready, or that it was given up.
     fn steadiness(&self, s: &Spy, mx: f32, my: f32) {
         const R: f32 = 30.0;
@@ -1292,8 +1374,8 @@ impl Front {
         };
         // (below the sights, or above them near the bottom of the window)
         let y = if my + R + 60.0 < screen_height() { my + R + 28.0 } else { my - R - 34.0 };
-        if s.aiming && s.loaded[1] == 0 {
-            line("Empty: R to reload", y, 20.0, Color::new(1.0, 0.62, 0.45, 1.0));
+        if s.aiming && if s.tool == Tool::Bow { s.kit.arrows == 0 } else { s.loaded[1] == 0 } {
+            line(if s.tool == Tool::Bow { "No arrows" } else { "Empty: R to reload" }, y, 20.0, Color::new(1.0, 0.62, 0.45, 1.0));
         } else if s.aimed >= STEADY {
             let since = s.aimed - STEADY;
             let lit = Color::new(0.45, 1.0, 0.50, 1.0);
@@ -2397,7 +2479,7 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
         let (x, y) = (f.from.0 + (f.to.0 - f.from.0) * u, f.from.1 + (f.to.1 - f.from.1) * u);
         let p = cam.to_screen(x, y);
         match f.what {
-            Thrown::Arrow(..) => {
+            Thrown::Arrow(..) | Thrown::Keen(..) => {
                 let a = (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0);
                 draw_line(p.x - a.cos() * 9.0 * z, p.y - a.sin() * 9.0 * z, p.x + a.cos() * 9.0 * z, p.y + a.sin() * 9.0 * z, 2.0 * z, c(230, 206, 160));
             }

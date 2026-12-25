@@ -80,6 +80,9 @@ const MOST_BANDAGES: u32 = 5;
 /// Scanning a room; reach of his hands.
 pub const SCAN_SECS: f32 = 1.5;
 const REACH: f32 = 34.0;
+/// Through a window: how often a second a hunter outside may notice him, and from how far at most.
+const NOTICES: f32 = 0.12;
+const WINDOW_FAR: f32 = 340.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
 /// How many there are to bring out.
@@ -346,7 +349,7 @@ pub struct Spy {
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
     /// He has a hunter that is after him in sight.
-    aware: bool,
+    pub aware: bool,
     /// Herds that have got used to him: seconds each has spent near him in peace.
     used_to: HashMap<u32, f32>,
     stride: f32,
@@ -400,6 +403,11 @@ impl Spy {
     /// How far off he is seen, against a man walking.
     pub fn seen(&self) -> f32 {
         self.gait().seen * self.kit.shows()
+    }
+
+    /// How far shut his eyes are for want of sleep, 0 to 1. (Not with a hunter in sight, nor just hurt.)
+    pub fn nodding(&self, time: f32) -> f32 {
+        if self.aware || self.hurt < 5.0 || self.end.is_some() { 0.0 } else { self.kit.nodding(time) }
     }
 
     pub fn note(&mut self, s: impl Into<String>) {
@@ -527,7 +535,7 @@ impl World {
                 s.boat = Some(Boat { air: true, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
             }
             "tree" => {
-                let t = self.trees.iter().enumerate().min_by(|a, b| dist(a.1.x, a.1.y, at.0, at.1).total_cmp(&dist(b.1.x, b.1.y, at.0, at.1))).unwrap();
+                let t = self.trees.iter().enumerate().filter(|t| t.1.r >= kit::CLIMBABLE).min_by(|a, b| dist(a.1.x, a.1.y, at.0, at.1).total_cmp(&dist(b.1.x, b.1.y, at.0, at.1))).unwrap();
                 at = (t.1.x, t.1.y);
                 s.kit.up = Some(kit::Climb { tree: t.0, t: 1.0, down: false });
             }
@@ -552,7 +560,8 @@ impl World {
         match what {
             "aim" => s.aiming = true,
             "prone" => s.stance = Stance::Prone,
-            "asleep" => (s.kit.asleep, s.kit.owed) = (true, 5.0),
+            "asleep" => (s.kit.asleep, s.kit.owed) = (true, 7.0),
+            "worn" => (s.kit.food, s.kit.wet, s.kit.owed, self.time) = (-0.1, -0.1, 7.5, (self.time / 45.0).floor() * 45.0 + 45.2),
             "dodge" => {
                 (s.dodged, s.bleeding, s.health) = (0.2, 40.0, 38.0);
                 s.sensed.push((s.aim + 2.6, 0.9));
@@ -1013,6 +1022,7 @@ impl World {
         self.spy = Some(s);
         self.litter(dt);
         self.spy_senses(dt);
+        self.seen_through_windows(dt);
     }
 
     /// Legs: stance, sprint, dodge and getting about.
@@ -1025,7 +1035,7 @@ impl World {
         s.moving = l > 0.01;
         s.swimming = c.depth > 0.5;
         // (sprinting, rolling or being hurt spoils the aim)
-        s.aiming = o.aim && s.tool == Tool::Rifle && !s.swimming && !(o.sprint && s.moving) && s.dodge_t <= 0.0 && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
+        s.aiming = o.aim && (s.tool == Tool::Rifle || (s.tool == Tool::Bow && s.kit.bow)) && !s.swimming && !(o.sprint && s.moving) && s.dodge_t <= 0.0 && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
         s.dodge_t = (s.dodge_t - dt).max(0.0);
         s.dodge_cd = (s.dodge_cd - dt).max(0.0);
         s.up_t = (s.up_t - dt).max(0.0);
@@ -1080,6 +1090,7 @@ impl World {
         if s.up_t > 0.0 || !s.moving {
             v = 0.0;
         }
+        v *= 1.0 - 0.7 * s.nodding(self.time);
         if s.aiming && s.stance == Stance::Standing {
             v *= CROUCHED.speed;
         }
@@ -1296,6 +1307,10 @@ impl World {
                 }
             }
         }
+        if s.tool == Tool::Bow && s.aimed >= STEADY && s.hurt > 0.1 && s.kit.arrows > 0 && (o.fire || (!o.aim && s.dodge_t <= 0.0 && !o.sprint && !s.swimming)) {
+            // (the bow the same)
+            self.loose(s, c, o, 1.0);
+        }
         if !o.aim || s.gun() != Some(0) || s.dodge_t > 0.0 || s.fanning || s.reload_t > 0.0 {
             s.fan_t = 0.0;
         }
@@ -1303,7 +1318,8 @@ impl World {
             s.fanning = false;
         }
         let was = s.aimed;
-        s.aimed = if s.aiming && !o.lower && s.tool == Tool::Rifle && s.hurt > 0.1 && s.shot_cd <= 0.0 && s.loaded[1] > 0 { s.aimed + dt } else { 0.0 };
+        let ready = if s.tool == Tool::Bow { s.kit.arrows > 0 && s.kit.bow_cd <= 0.0 } else { s.loaded[1] > 0 };
+        s.aimed = if s.aiming && !o.lower && s.hurt > 0.1 && s.shot_cd <= 0.0 && ready { s.aimed + dt } else { 0.0 };
         if was < STEADY && s.aimed >= STEADY {
             s.cue("rifle_ready", 0.9);
         }
@@ -1882,6 +1898,63 @@ impl World {
             (Some(p), true) => Some(format!("{p}    [H] Search the room")),
             (None, true) => Some("[H] Search the room".into()),
             (p, false) => p,
+        }
+    }
+
+    /// What E would act on now, in the order of `spy_prompt`: the things, each with how wide it is, and what to call them.
+    pub fn spy_focus(&self) -> Option<(Vec<(f32, f32, f32)>, &'static str)> {
+        let s = self.spy.as_ref().filter(|s| s.end.is_none())?;
+        if s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < REACH {
+            return Some((vec![(s.shard.x, s.shard.y, 13.0)], "Data shard"));
+        }
+        if let Some((b, step)) = s.boat.and_then(|b| Some((b, self.pickup_at(s, b.air)?))) {
+            if self.time >= b.comes && dist(s.x, s.y, step.0, step.1) < 60.0 {
+                return Some((vec![(step.0, step.1, 24.0)], "Board"));
+            }
+        }
+        if let Some(k) = s.ammo_at_hand(self) {
+            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], "Rounds"));
+        }
+        if self.door_prompt(s).is_some() {
+            let (b, k) = self.door_faced(s, s.x, s.y)?;
+            let h = &self.nav.as_ref()?.ruins.buildings[b];
+            let (x, y) = h.to_world(h.openings[k].x, h.openings[k].y);
+            return Some((vec![(x, y, h.openings[k].width * 0.5 + 4.0)], if h.openings[k].breach { "Doorway" } else { "Door" }));
+        }
+        self.kit_focus(s)
+    }
+
+    /// Awake in a room, he may be noticed through its windows by a hunter outside that would eat him: the nearer it is and the
+    /// more he shows, the sooner. Below the sill he is out of its sight, and crouched he hardly shows above it. It then comes for
+    /// him, door or no door.
+    fn seen_through_windows(&mut self, dt: f32) {
+        if !self.rng.chance(NOTICES * dt) {
+            return;
+        }
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep && s.stance != Stance::Prone && self.indoors(s.x, s.y)) else { return };
+        let Some(me) = self.get(s.id).copied() else { return };
+        let shows = if s.stance == Stance::Crouched { 0.3 } else { 1.0 };
+        let mut near = Vec::new();
+        self.creature_grid.query(me.x, me.y, WINDOW_FAR, &mut near);
+        for &j in &near {
+            let q = self.creatures[j as usize];
+            let open = q.alive && q.is_carn() && q.sp != DSUC && q.def().base_radius >= SPECIES[DEINO].base_radius && (indoors::TOO_HUNGRY..75.0).contains(&q.hunger) && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && !self.mending(&q);
+            if !open || matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting) {
+                continue;
+            }
+            let share = self.view_of(&q, &me);
+            let d = dist(q.x, q.y, me.x, me.y);
+            // (looking in from the light: a lamp in the room shows him from further off)
+            let far = (q.vision() * self.vision_mult() * self.spy.as_ref().unwrap().kit.shows()).min(WINDOW_FAR);
+            if share <= 0.0 || share >= 1.0 || d > far || !self.rng.chance((1.0 - 0.7 * d / far) * shows * (0.5 + 0.1 * q.stat(ALE)).min(1.3)) {
+                continue;
+            }
+            let q = &mut self.creatures[j as usize];
+            (q.target_id, q.committed_to, q.state) = (Some(me.id), Some(me.id), State::Hunting);
+            (q.last_seen_x, q.last_seen_y, q.search_t, q.hunt_rest) = (me.x, me.y, 15.0, 0.0);
+            q.heed = Heed::None;
+            self.spy.as_mut().unwrap().note("Something outside has seen you through the window!");
+            return;
         }
     }
 
