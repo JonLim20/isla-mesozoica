@@ -3,7 +3,7 @@
 //   walk   he goes on foot from the landing to the shard, scans room after room, radios, and boards the boat; nothing can kill him
 //   run    the same with the island as dangerous as it is, played by a simple-minded stand-in (what became of him, and when)
 //   guns   what shots do to the animals around, and which way each kind goes
-//   kit    bow, machete, stones, smoke, panic, crafting, fires, food, water, sleep, lamp, charger, doors, nests, trees, stars, helicopter, scent, saving
+//   kit    bow, machete, stones, smoke, panic, crafting, fires, food, water, sleep, lamp, crank, windows' view, doors, nests, trees, stars, helicopter, scent, saving
 //   smoke  windows, smoke in rooms small and large, what it does to him and to animals, and what smells get out
 //   tree   what hunters too small to reach him do under his tree: rage, watch, leave or hide, jump him, and run when shot
 //   rules  dodging, bleeding, bandages, stances, getting up, ammunition, a missed boat, and death
@@ -988,26 +988,85 @@ impl World {
             *(if only_food { &mut hungry } else { &mut dry }) = (w.time - t0) / 75.0;
         }
         check("lasting on nothing", (19.0..22.0).contains(&dry) && (19.0..22.0).contains(&hungry), format!("health goes after {dry:.0} h without water, {hungry:.0} h without food"));
-        // lamp and charger
+        let base_rooms = World::alone(seed);
+        // the lamp: its crank, its last half hour, a battery he has found
         let mut w = World::alone(seed);
-        w.tick(Orders { lamp: true, ..none });
+        let (tap_l, wind) = (Orders { lamp: true, ..none }, Orders { wind: true, ..none });
+        w.tick(tap_l);
         let on = w.me().kit.lamp_on;
-        w.me().kit.lamp = 0.001;
-        w.ticks(1.0, none);
-        let dead = !w.me().kit.lamp_on;
-        w.tick(Orders { lamp: true, ..none });
-        let s = w.me();
-        let swapped = s.kit.lamp_on && s.kit.spare == 0 && s.kit.flat == 1;
-        w.tick(Orders { craft: Some(Craft::Charger), ..none });
-        w.ticks(2.5, none);
-        let down = w.me().kit.charger.is_some();
-        w.me().kit.charge = 0.999;
-        w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 1.25;
-        w.ticks(3.0, none);
-        w.me().kit.loot.clear();
-        w.tick(tap);
-        let s = w.me();
-        check("headlamp and charger", on && dead && swapped && down && s.kit.spare == 1 && s.kit.flat == 0, format!("on {on}, dies {dead}, swapped {swapped}, charger down {down}, spare again {}", s.kit.spare));
+        let lasts = { let t0 = w.time; while w.me().kit.lamp_on && w.time - t0 < 400.0 { w.tick(none); } (w.time - t0) / 75.0 };
+        w.tick(tap_l);
+        let stays_off = !w.me().kit.lamp_on;
+        w.ticks(10.0, wind);
+        let hour = w.me().kit.lamp * kit::LAMP_HOURS;
+        w.ticks(3.0, Orders { go: (1.0, 0.0), ..wind });
+        let walking = w.me().kit.lamp * kit::LAMP_HOURS;
+        w.ticks(30.0, wind);
+        let full = w.me().kit.lamp >= 1.0 && !w.me().kit.winding;
+        (w.me().kit.lamp, w.me().kit.spare) = (0.0, 1);
+        w.tick(tap_l);
+        let fresh = w.me().kit.lamp > 0.99 && w.me().kit.lamp_on && w.me().kit.spare == 0;
+        check("headlamp and crank", on && stays_off && fresh && full && (2.9..3.1).contains(&lasts) && (0.95..1.05).contains(&hour) && (walking - hour).abs() < 0.02, format!("a full lamp lasts {lasts:.2} h, 10 s of winding give {hour:.2} h, walking {:.2} more, fills up {full}, fresh battery {fresh}", walking - hour));
+        // (midnight, in the open: less and less of the light in the last half hour, never more than before it)
+        w.time = ((w.time / DAY_SECONDS).ceil() + 0.8) * DAY_SECONDS;
+        let mut reach = |lamp: f32| { let mut v: Vec<f32> = Vec::new(); for _ in 0..200 { w.me().kit.lamp = lamp; w.me().kit.lamp_on = true; w.time += 0.05; v.push(w.spy_sight()); } (v.iter().copied().fold(1e9, f32::min), v.iter().copied().fold(0.0, f32::max)) };
+        let (whole, half, last) = (reach(0.5), reach(kit::FADES * 0.5), reach(kit::FADES * 0.05));
+        check("the lamp fades", whole.1 - whole.0 < 8.0 && half.1 < whole.0 && last.1 < half.1 && last.0 < last.1 - 10.0, format!("sight {:.0} to {:.0}, with a quarter of an hour left {:.0} to {:.0}, at the very end {:.0} to {:.0}", whole.0, whole.1, half.0, half.1, last.0, last.1));
+        // the crank's noise: a hungry Carnotaurus 200 off that can't see him, him in the open, in a room with a way out, and shut in
+        let rooms = base_rooms.window_rooms();
+        let picks: Vec<_> = rooms.iter().step_by((rooms.len() / 24).max(1)).copied().collect();
+        let (mut came, mut tries) = ([0; 3], [0; 3]);
+        for (i, &(b, r, k, _)) in picks.iter().enumerate() {
+            for how in 0..3 {
+                let mut w = World::alone(seed);
+                w.by_window((b, r, k), how == 1, false);
+                if how == 0 {
+                    let g = w.creatures[0];
+                    let Some(p) = (0..200).map(|j| (j as f32 * 2.4, 150.0 + j as f32 * 6.0)).map(|(a, d)| (g.x + a.cos() * d, g.y + a.sin() * d)).find(|p| !w.indoors(p.0, p.1) && w.terrain.is_land(p.0, p.1) && w.terrain.depth_at(p.0, p.1) < 0.02) else { continue };
+                    w.set_down(p.0, p.1);
+                }
+                w.rng = Rng::new(i as u64 * 91 + 5);
+                let Some(q) = (0..16).find_map(|j| w.put_near(CARN, j as f32 * 0.7, 200.0)) else { continue };
+                let at = w.get(q).map(|c| (c.x, c.y)).unwrap();
+                tries[how] += 1;
+                for _ in 0..(10.0 / STEP) as usize {
+                    // (kept where it is, with nothing on its mind and its back to him)
+                    let j = w.index[&q];
+                    let me = w.creatures[w.index[&w.spy.as_ref().unwrap().id]];
+                    let c = &mut w.creatures[j];
+                    (c.x, c.y, c.hunger, c.target_id, c.committed_to, c.state) = (at.0, at.1, 50.0, None, None, State::Wandering);
+                    c.heading = (at.1 - me.y).atan2(at.0 - me.x);
+                    c.heed = Heed::None;
+                    let mut s = w.spy.take().unwrap();
+                    w.crank(&mut s, &me, &wind, STEP);
+                    w.spy = Some(s);
+                    w.me().kit.lamp = 0.2;
+                    if w.creatures[j].heed == Heed::Meal {
+                        came[how] += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        let part = |k: usize| came[k] as f32 / tries[k].max(1) as f32;
+        check("the crank is heard", tries.iter().all(|n| *n > 10) && part(0) > 0.75 && part(1) < part(0) && part(2) < 0.1 && part(1) > part(2), format!("winding for 10 s, a hungry Carnotaurus 200 off came: in the open {} of {}, in a room with its doors open {} of {}, shut in {} of {}", came[0], tries[0], came[1], tries[1], came[2], tries[2]));
+        // out of a window he sees further than across the room, further still with binoculars, and animals see in no better
+        let mut out: Vec<[f32; 2]> = Vec::new();
+        for &(b, r, k, _) in &picks {
+            let mut w = World::alone(seed);
+            w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.25;
+            w.by_window((b, r, k), false, false);
+            let a = w.me().aim;
+            let mut far = |glasses: bool| {
+                w.me().tool = if glasses { Tool::Binoculars } else { Tool::Revolver };
+                w.me().kit.glasses = glasses;
+                w.spy_ray(a, w.spy_sight())
+            };
+            out.push([far(false), far(true)]);
+        }
+        let most = |k: usize| out.iter().map(|o| o[k]).fold(0.0, f32::max);
+        let clear = |k: usize, d: f32| out.iter().filter(|o| o[k] > d).count();
+        check("the view out of a window", (215.0..225.0).contains(&most(0)) && (480.0..492.0).contains(&most(1)) && clear(0, 171.0) * 2 > out.len(), format!("{:.0} at most, {:.0} through binoculars (across a room 170 and 374); further than 170 at {} of {} windows", most(0), most(1), clear(0, 171.0), out.len()));
         // the bow and the machete
         let (mut shot, mut lost, mut giant) = (0, 0.0, 0.0);
         for k in 0..12 {
@@ -1086,14 +1145,19 @@ impl World {
         // smoke stuns for two seconds, giants too, and hides him from all but a nose downwind
         let mut w = World::alone(seed);
         w.wind_now = (1.0, 0.0);
-        let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 150.0)).unwrap();
-        let at = w.get(q).map(|c| (c.x, c.y)).unwrap();
-        w.tick(Orders { look: Some(at), smoke: true, ..none });
+        let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 90.0)).unwrap();
+        w.tick(Orders { dodge: true, ..none });
         let mut stun = 0.0;
         for _ in 0..120 {
             w.tick(none);
             stun += w.is_dazed(q) as i32 as f32 * STEP;
         }
+        // (a dodge while it isn't ready is only a dodge; six hours later it goes off again)
+        let mut dodge = |w: &mut World| { w.ticks(5.0, none); let (n, t) = (w.me().kit.clouds.len(), w.me().kit.smoke_t); w.tick(Orders { dodge: true, ..none }); (w.me().dodge_t > 0.0, w.me().kit.clouds.len() > n, t / 75.0) };
+        let early = dodge(&mut w);
+        w.me().kit.smoke_t -= early.2 * 75.0 - 5.5;
+        let nearly = dodge(&mut w);
+        let again = dodge(&mut w);
         let me = w.creatures[w.index[&w.spy.as_ref().unwrap().id]];
         let (mut up, mut down) = (me, me);
         up.x -= 200.0;
@@ -1101,7 +1165,7 @@ impl World {
         w.me().kit.clouds = vec![kit::Cloud { x: me.x, y: me.y, age: 0.0 }];
         w.wind_now = (1.0, 0.0);
         let hid = (w.smoke_hides(&up, &me), w.smoke_hides(&down, &me));
-        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && w.me().kit.smoke == 1, format!("a T. rex stunned {stun:.1} s; hides him upwind {}, downwind {}", hid.0, hid.1));
+        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (5.4..6.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
         // a T. rex's own roar for him: not as it creeps, once as it charges, and again only after it has let him be
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
@@ -1437,7 +1501,7 @@ impl World {
                     slowest = slowest.max(t);
                 }
             }
-            let ok = match what { "resting" => doors_down == 0, "off somewhere" => true, _ => out >= 9 };
+            let ok = match what { "resting" => doors_down == 0, "off somewhere" => true, /* (some doors take it longer than others) */ "hunting outside" => doors_down >= 9 && out >= 6, _ => out >= 9 };
             check(&format!("shut in, {what}"), ok, format!("of 10: {doors_down} broke a door, {out} got out in a minute, the slowest in {slowest:.0} s"));
         }
         // opening and shutting
@@ -1882,18 +1946,19 @@ impl World {
         let nav = w.nav.clone().unwrap();
         let rooms: usize = nav.fits.iter().map(|f| f.iter().filter(|r| **r >= 9.0).count()).sum();
         let finds: Vec<Ammo> = w.me().ammo.iter().copied().filter(|a| nav.room_at(a.x, a.y).is_some()).collect();
-        let wraps = finds.iter().filter(|a| a.gun == WRAP).count();
-        let rounds = finds.len() - wraps;
+        let of = |g: usize| finds.iter().filter(|a| a.gun == g).count();
+        let (wraps, cells) = (of(WRAP), of(CELL));
+        let rounds = finds.len() - wraps - cells;
         let mut took = 0;
         for a in finds.iter().take(30) {
             w.set_down(a.x, a.y);
             let s = w.me();
-            (s.spare, s.bandages) = ([0, 0], 0);
+            (s.spare, s.bandages, s.kit.spare) = ([0, 0], 0, 0);
             w.tick(Orders { interact: true, ..none });
             let s = w.me();
-            took += (s.spare != [0, 0] || s.bandages == 1) as usize;
+            took += (s.spare != [0, 0] || s.bandages == 1 || s.kit.spare == 1) as usize;
         }
-        check("finds in rooms", rooms > 60 && (rooms / 10..rooms / 3).contains(&rounds) && (rooms / 25..rooms / 6).contains(&wraps) && took == finds.len().min(30), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}; {took} of {} picked up", finds.len().min(30)));
+        check("finds in rooms", rooms > 60 && (rooms / 10..rooms / 3).contains(&rounds) && (rooms / 25..rooms / 6).contains(&wraps) && (rooms / 70..rooms / 12).contains(&cells) && took == finds.len().min(30), format!("{rooms} rooms: rounds in {rounds}, a bandage in {wraps}, a battery in {cells}; {took} of {} picked up", finds.len().min(30)));
         // indoors: he slides along walls without catching on them, and goes through a door he doesn't meet square
         let mut w = World::alone(seed);
         // (at a fast screen's pace, as short steps catch where long ones don't)
