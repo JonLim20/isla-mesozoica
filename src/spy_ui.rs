@@ -1869,7 +1869,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -1893,6 +1893,12 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
+        if what == "siege" {
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+            for _ in 0..(secs * 60.0) as usize {
+                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
+            }
+        }
         // (ISLA_HOUR=<0-24> sets the clock, and ISLA_LAMP=on lights his lamp)
         if let Some(h) = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()) {
             let w = &mut game.world;

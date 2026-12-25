@@ -1,10 +1,11 @@
-// Checks of The Spy's Tale on a real island (ISLA_SEED), without a window: `--spy-test walk|run|guns|rules|kit|smoke`.
+// Checks of The Spy's Tale on a real island (ISLA_SEED), without a window: `--spy-test walk|run|guns|rules|kit|smoke|tree`.
 // (guns takes a quarter of the species at a time: ISLA_PART=0-3.)
 //   walk   he goes on foot from the landing to the shard, scans room after room, radios, and boards the boat; nothing can kill him
 //   run    the same with the island as dangerous as it is, played by a simple-minded stand-in (what became of him, and when)
 //   guns   what shots do to the animals around, and which way each kind goes
 //   kit    bow, machete, stones, smoke, panic, crafting, fires, food, water, sleep, lamp, charger, doors, nests, trees, stars, helicopter, scent, saving
 //   smoke  windows, smoke in rooms small and large, what it does to him and to animals, and what smells get out
+//   tree   what hunters too small to reach him do under his tree: rage, watch, leave or hide, jump him, and run when shot
 //   rules  dodging, bleeding, bandages, stances, getting up, ammunition, a missed boat, and death
 use super::spy::kit::Craft;
 use super::spy::*;
@@ -327,8 +328,189 @@ impl World {
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
             "smoke" => World::smoke_test(seed),
-            _ => println!("walk, run, guns, rules, kit or smoke"),
+            "tree" => World::tree_test(seed),
+            _ => println!("walk, run, guns, rules, kit, smoke or tree"),
         }
+    }
+
+    /// He is up a tree with `n` hunters of a kind under it, that were chasing him.
+    fn treed_by(&mut self, sp: usize, n: usize, k: u64) -> Vec<u32> {
+        self.rng = Rng::new(k * 977 + 13);
+        self.time = (self.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.25;
+        let open = |w: &World, t: &Tree| t.r >= kit::CLIMBABLE && (0..8).all(|a| (1..6).all(|d| { let (a, d) = (a as f32 * std::f32::consts::FRAC_PI_4, d as f32 * 90.0); w.terrain.is_land(t.x + a.cos() * d, t.y + a.sin() * d) && !w.indoors(t.x + a.cos() * d, t.y + a.sin() * d) }));
+        let trees: Vec<usize> = (0..self.trees.len()).filter(|&i| open(self, &self.trees[i])).collect();
+        let i = trees[(k as usize * 7919) % trees.len()];
+        let (x, y) = (self.trees[i].x, self.trees[i].y);
+        self.set_down(x, y);
+        self.me().kit.up = Some(kit::Climb { tree: i, t: 0.5, down: false });
+        let me = self.me().id;
+        let g = (n > 1).then(|| {
+            let id = self.new_group(sp, x, y);
+            let g = self.groups.last_mut().unwrap();
+            (g.hunt_target, g.count) = (Some(me), n);
+            id
+        });
+        let ids: Vec<u32> = (0..n).map(|j| {
+            let a = j as f32 * 0.5;
+            let id = self.spawn(sp, x + a.cos() * 130.0, y + a.sin() * 130.0, 1.0, true, g);
+            let c = self.creatures.last_mut().unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            c.health = c.max_health();
+            (c.hunger, c.thirst, c.fatigue, c.target_id, c.state) = (55.0, 80.0, 20.0, Some(me), State::Hunting);
+            id
+        }).collect();
+        self.rebuild_index();
+        ids
+    }
+
+    fn tree_test(seed: u32) {
+        use rayon::prelude::*;
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, detail: String| {
+            bad += !ok as u32;
+            println!("{} {what}: {detail}", if ok { "ok  " } else { "FAIL" });
+        };
+        let base = World::alone(seed);
+        let show = std::env::var("ISLA_SHOW").is_ok();
+        let tries: u64 = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
+        // left alone up there: what they do, and for how long
+        for (sp, n) in [(UTAH, 1), (UTAH, 2), (DEINO, 1), (DEINO, 4), (VELO, 4), (BARY, 1)] {
+            let runs: Vec<_> = (0..tries).into_par_iter().map(|k| {
+                let mut w = base.clone();
+                let ids = w.treed_by(sp, n, k);
+                let (mut was, mut t0, mut t, mut log) = (None, 0.0, 0.0, Vec::new());
+                let (mut far, mut guards, mut lairs, mut hurt, mut found) = (0.0f32, std::collections::BTreeSet::new(), 0, false, 0);
+                while t < 420.0 {
+                    w.tick(Orders::default());
+                    t += STEP;
+                    let s = w.me();
+                    hurt |= s.health < 99.0;
+                    let now = s.watches.first().map(|q| (q.phase, q.feint));
+                    if now.map(|q| q.0) != was.map(|q: (tree::Phase, bool)| q.0) {
+                        if let Some(p) = was {
+                            log.push((p.0, p.1, t - t0));
+                        }
+                        (was, t0) = (now, t);
+                        if now.is_none() {
+                            break;
+                        }
+                    }
+                    let at = (w.me().x, w.me().y);
+                    let near = ids.iter().filter_map(|id| w.get(*id)).map(|c| (dist(c.x, c.y, at.0, at.1), c.id)).min_by(|a, b| a.0.total_cmp(&b.0));
+                    match now.map(|q| q.0) {
+                        Some(tree::Phase::Watch) if t - t0 > 8.0 => {
+                            guards.extend(near.map(|q| q.1));
+                        }
+                        Some(tree::Phase::Leave) => far = far.max(near.map_or(0.0, |q| q.0)),
+                        Some(tree::Phase::Hidden) => {
+                            lairs = ids.iter().filter_map(|id| w.get(*id)).filter(|c| w.in_cover(c.x, c.y)).count();
+                            // (through the binoculars, turned on it)
+                            if found == 0 {
+                                let q = *w.get(near.unwrap().1).unwrap();
+                                let blind = w.lies_hidden(&q);
+                                let (tool, aim, has) = (w.me().tool, w.me().aim, w.me().kit.glasses);
+                                (w.me().tool, w.me().aim, w.me().kit.glasses) = (Tool::Binoculars, (q.y - at.1).atan2(q.x - at.0), true);
+                                found = if blind && !w.lies_hidden(&q) { 2 } else { 1 };
+                                (w.me().tool, w.me().aim, w.me().kit.glasses) = (tool, aim, has);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                (log, far, guards.len(), lairs, hurt, found, t)
+            }).collect();
+            if show {
+                for r in &runs {
+                    println!("     {}", r.0.iter().map(|q| format!("{:?}{} {:.0}", q.0, if q.1 { "*" } else { "" }, q.2)).collect::<Vec<_>>().join(", "));
+                }
+            }
+            let mean = |p: tree::Phase| { let v: Vec<f32> = runs.iter().flat_map(|r| r.0.iter().filter(|q| q.0 == p).map(|q| q.2)).collect(); v.iter().sum::<f32>() / v.len().max(1) as f32 };
+            let hid = runs.iter().filter(|r| r.0.iter().any(|q| q.0 == tree::Phase::Hidden)).count();
+            println!("     {} x{n}: rages {:.0} s, watches {:.0} s, walks off {:.0} s to {:.0}; {hid} of {tries} came back ({:.0} s) and hid ({:.0} s), {} in undergrowth, {} out of his eye but found with binoculars; guards {:.1}; over after {:.0} s", SPECIES[sp].name, mean(tree::Phase::Rage), mean(tree::Phase::Watch), mean(tree::Phase::Leave), runs.iter().map(|r| r.1).sum::<f32>() / tries as f32, mean(tree::Phase::Back), mean(tree::Phase::Hidden), runs.iter().filter(|r| r.3 > 0).count(), runs.iter().filter(|r| r.5 == 2).count(), runs.iter().map(|r| r.2 as f32).sum::<f32>() / tries as f32, runs.iter().map(|r| r.6).sum::<f32>() / tries as f32);
+            check(&format!("a siege under the tree, {} x{n}", SPECIES[sp].name), runs.iter().all(|r| !r.4 && (r.0.len() >= 3 || sp == BARY) && r.6 < 419.0) && (hid > 0 && hid < tries as usize || sp == BARY), String::new());
+        }
+        // he comes down: while it is under the tree, after it has gone, and while it hides
+        for (what, phase) in [("under the tree", tree::Phase::Watch), ("in hiding", tree::Phase::Hidden)] {
+            let runs: Vec<_> = (0..tries * 4).into_par_iter().filter_map(|k| {
+                let mut w = base.clone();
+                let ids = w.treed_by(UTAH, 1, k);
+                let mut t = 0.0;
+                while w.me().watches.first().map(|q| q.phase) != Some(phase) {
+                    w.tick(Orders::default());
+                    t += STEP;
+                    if t > 420.0 || (t > 1.0 && w.me().watches.is_empty()) {
+                        return None;
+                    }
+                }
+                w.ticks(8.0, Orders::default());
+                // down, and away on foot, unsuspecting
+                let a = k as f32;
+                let go = Orders { go: (a.cos(), a.sin()), look: Some((w.me().x + a.cos() * 3000.0, w.me().y + a.sin() * 3000.0)), ..Default::default() };
+                let (x, y) = (w.me().x, w.me().y);
+                let (mut t, mut first) = (0.0, None);
+                while t < 60.0 && w.me().end.is_none() {
+                    w.tick(go);
+                    t += STEP;
+                    let s = w.me();
+                    if s.health < 99.0 && first.is_none() {
+                        first = Some((t, dist(s.x, s.y, x, y)));
+                    }
+                }
+                let q = w.get(ids[0]).map(|c| c.state);
+                Some((first, q, w.me().end.is_some()))
+            }).collect();
+            let hit: Vec<_> = runs.iter().filter_map(|r| r.0).collect();
+            check(&format!("coming down with it {what}"), hit.len() * 2 > runs.len(), format!("caught in {} of {}, after {:.0} s and {:.0} from the trunk (middle); killed {}", hit.len(), runs.len(), { let mut v: Vec<f32> = hit.iter().map(|q| q.0).collect(); v.sort_by(f32::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }, { let mut v: Vec<f32> = hit.iter().map(|q| q.1).collect(); v.sort_by(f32::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }, runs.iter().filter(|r| r.2).count()));
+        }
+        // arrows and bullets from up there: it runs out of range, and doesn't stand under the tree to be shot again
+        for (sp, n, how, arrows) in [(UTAH, 1, Hit::Arrow, 99), (DEINO, 4, Hit::Arrow, 99), (UTAH, 1, Hit::Bullet, 99), (UTAH, 1, Hit::Arrow, 1)] {
+            let runs: Vec<_> = (0..tries).into_par_iter().map(|k| {
+                let mut w = base.clone();
+                let ids = w.treed_by(sp, n, k);
+                w.ticks(8.0, Orders::default());
+                let (mut hits, mut t, mut gone, mut hid, mut crippled) = (0, 0.0, None, false, false);
+                let mut next = 0.0;
+                while t < 240.0 {
+                    let at = (w.me().x, w.me().y);
+                    // (he shoots whatever he sees within range as fast as he can)
+                    let mark = ids.iter().filter_map(|id| w.get(*id)).filter(|c| c.alive && dist(c.x, c.y, at.0, at.1) < kit::BOW_RANGE && !w.lies_hidden(c)).map(|c| c.id).next();
+                    if let Some(id) = mark.filter(|_| t >= next && hits < arrows) {
+                        next = t + 1.1;
+                        // (one on the run he mostly misses)
+                        if w.get(id).map_or(true, |c| c.speed_now > 15.0) && !w.rng.chance(0.3) {
+                            continue;
+                        }
+                        let j = w.index[&id];
+                        let mut s = w.spy.take().unwrap();
+                        let c = w.creatures[w.index[&s.id]];
+                        w.shoot(&mut s, &c, j, 9.0, 0.0, false, how);
+                        w.spy = Some(s);
+                        hits += 1;
+                    }
+                    w.tick(Orders::default());
+                    t += STEP;
+                    let far = ids.iter().filter_map(|id| w.get(*id)).all(|c| dist(c.x, c.y, at.0, at.1) > kit::BOW_RANGE);
+                    if far && gone.is_none() {
+                        gone = Some(t);
+                    }
+                    // (with a broken leg it can't get away, try as it may)
+                    crippled |= ids.iter().filter_map(|id| w.get(*id)).any(|c| c.broken_leg > 0.0 || c.lost_limb);
+                    hid |= w.me().watches.iter().any(|q| q.phase == tree::Phase::Hidden);
+                }
+                (hits, gone, hid, ids.iter().filter(|id| w.get(**id).map_or(true, |c| !c.alive)).count(), crippled)
+            }).collect();
+            let most = runs.iter().filter(|r| !r.4).map(|r| r.0).max().unwrap_or(0);
+            check(&format!("{} x{n} {} from the tree ({how:?})", SPECIES[sp].name, if arrows == 1 { "hit once" } else { "shot at" }), runs.iter().filter(|r| r.1.map_or(true, |t| t > 14.0)).count() * 5 <= runs.len() && runs.iter().map(|r| r.3).sum::<usize>() * 8 <= runs.len() * n && most <= 14 && (arrows > 1 || runs.iter().any(|r| r.2)), format!("out of range after {:.1} s, hit {:.1} times in 4 minutes (at most {most}, but for {} with a broken leg), {} of {tries} came back to hide, {} dead", runs.iter().map(|r| r.1.unwrap_or(99.0)).sum::<f32>() / tries as f32, runs.iter().map(|r| r.0 as f32).sum::<f32>() / tries as f32, runs.iter().filter(|r| r.4).count(), runs.iter().filter(|r| r.2).count(), runs.iter().map(|r| r.3).sum::<usize>()));
+        }
+        // the biggest still reach him
+        let runs: Vec<bool> = (0..tries.min(8)).into_par_iter().map(|k| {
+            let mut w = base.clone();
+            w.treed_by(CARN, 1, k);
+            w.ticks(20.0, Orders::default());
+            w.me().health < 99.0
+        }).collect();
+        check("a Carnotaurus reaches him", runs.iter().filter(|r| **r).count() * 2 > runs.len(), format!("{runs:?}"));
+        println!("{}", if bad == 0 { "ALL OF IT HOLDS".to_string() } else { format!("{bad} FAILED") });
     }
 
     /// Clears the island but for him, on open level ground.

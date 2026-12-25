@@ -933,7 +933,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     if let Some(s) = &world.spy {
         order.retain(|&i| {
             let c = &world.creatures[i];
-            c.id != s.id && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
+            c.id != s.id && !world.lies_hidden(c) && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
         });
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
@@ -1906,7 +1906,7 @@ fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
 /// The animals the player on foot saw a moment ago but doesn't see now, over the shade.
 pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
     let Some(s) = &world.spy else { return };
-    let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
+    let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.lies_hidden(c) && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
     let pointed = hurt::pointed(gone.iter().copied(), cam);
     for c in gone {
         draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t), world.sunk_share(c));

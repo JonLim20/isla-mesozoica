@@ -18,6 +18,9 @@ pub mod doors;
 /// Windows, and smoke in rooms.
 #[path = "spy_smoke.rs"]
 pub mod smoke;
+// a hunter under his tree
+#[path = "spy_tree.rs"]
+pub mod tree;
 use kit::{Craft, Kit};
 
 /// Health when unhurt.
@@ -143,7 +146,7 @@ const SCARED_PREY: f32 = SPECIES[PARA].base_radius;
 const SCARED_HUNTER: f32 = SPECIES[VELO].base_radius;
 const ANGERS: f32 = 420.0;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Hit {
     Bullet,
     Arrow,
@@ -386,6 +389,11 @@ pub struct Spy {
     pub notes: Vec<(String, f32)>,
     #[serde(skip)]
     pub cues: Vec<Cue>,
+    /// Hunters that have him up a tree, and those that have given that up, until when (see src/spy_tree.rs).
+    #[serde(skip)]
+    pub watches: Vec<tree::Watch>,
+    #[serde(skip)]
+    shunned: Vec<tree::Shun>,
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
     /// He has a hunter that is after him in sight.
@@ -612,6 +620,7 @@ impl World {
                 s.shard.taken = true;
                 s.boat = Some(Boat { air: true, comes: self.time - 1.0, leaves: self.time + BOAT_STAYS, told: 1 });
             }
+            "siege" => at = self.stage_siege(&mut s, DEINO),
             "tree" => {
                 let t = self.trees.iter().enumerate().filter(|t| t.1.r >= kit::CLIMBABLE).min_by(|a, b| dist(a.1.x, a.1.y, at.0, at.1).total_cmp(&dist(b.1.x, b.1.y, at.0, at.1))).unwrap();
                 at = (t.1.x, t.1.y);
@@ -788,6 +797,8 @@ impl World {
             sensed: Vec::new(),
             notes: Vec::new(),
             cues: Vec::new(),
+            watches: Vec::new(),
+            shunned: Vec::new(),
             strikes: Vec::new(),
             aware: false,
             used_to: HashMap::new(),
@@ -928,9 +939,9 @@ impl World {
     /// Whether `by`'s blow at `id` is still on its way. Between animals blows land at once; the spy sees them coming.
     pub(super) fn winds_up(&mut self, by: u32, id: u32) -> bool {
         // (only a big hunter reaches him up a tree)
-        let short = self.get(by).map_or(false, |c| c.def().base_radius < SPECIES[CARN].base_radius);
+        let short = self.get(by).map_or(false, |c| !tree::reaches_up(c.sp));
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return false };
-        if short && s.kit.up.map_or(false, |u| u.t > 0.4) {
+        if short && s.treed() {
             return true;
         }
         match s.strikes.iter().position(|k| k.0 == by) {
@@ -1116,6 +1127,7 @@ impl World {
         self.creatures[i] = c;
         self.spy = Some(s);
         self.litter(dt);
+        self.tend_watches();
         self.spy_senses(dt);
         self.seen_through_windows(dt);
     }
@@ -1607,6 +1619,10 @@ impl World {
         (q.fx, q.fy) = (c.x, c.y);
         q.heed = Heed::None;
         q.lure = Lure::None;
+        if self.shot_from_tree(s, c, &mut q) {
+            self.creatures[j] = q;
+            return;
+        }
         let low = q.health < q.max_health() * TURNS;
         // the bang and the pain together shake its nerve, the more the more timid it is
         if how == Hit::Bullet {
@@ -2103,7 +2119,11 @@ impl World {
                 continue;
             }
             let d = dist(s.x, s.y, q.x, q.y);
-            let after = q.target_id == Some(s.id) || (q.state == State::Vendetta && q.irate_at == Some(s.id));
+            // (one that makes as if it had gone is after him, but he can't know it)
+            let after = (q.target_id == Some(s.id) && !self.feigns(q.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id));
+            if self.lies_hidden(q) {
+                continue;
+            }
             if d < reach + 40.0 && !s.kit.asleep && self.spy_sees(q.x, q.y, q.radius() * q.draw_scale()) {
                 seen.push(q.id);
                 aware |= after;
