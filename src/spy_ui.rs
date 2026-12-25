@@ -165,6 +165,7 @@ enum Holds {
     Rifle,
     Revolver,
     Radio,
+    Both,
     Blade,
 }
 
@@ -985,13 +986,14 @@ impl Front {
         }
         (o.rock, o.smoke) = tap(&mut self.g_t, KeyCode::G);
         o.search = is_key_pressed(KeyCode::H);
+        o.scan = is_key_pressed(KeyCode::Q);
         o.take_apart = is_key_pressed(KeyCode::F);
         o.lamp = is_key_pressed(KeyCode::L);
         o.bag = is_key_pressed(KeyCode::B);
         o.reload = is_key_pressed(KeyCode::R);
         for (k, _) in DIGITS.iter().enumerate().filter(|d| is_key_pressed(*d.1)) {
             match self.bar[k] {
-                Slot::Hold(t) => o.tool = Some(t),
+                Slot::Hold(t) => o.tool = game.world.spy.as_ref().map(|s| s.tool.press(t)),
                 Slot::Bandage => o.bandage = true,
                 Slot::Food => o.eat = true,
                 Slot::Water => o.drink = true,
@@ -1158,7 +1160,7 @@ impl Front {
         let y0 = slots[0].y;
         for (j, r) in slots.iter().enumerate() {
             let what = self.bar[j];
-            let on = what == Slot::Hold(s.tool);
+            let on = matches!(what, Slot::Hold(t) if s.tool.has(t));
             panel(r.x, r.y, r.w, r.h);
             if on || self.lifted == Some(j) {
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 4.0, if on { GOLD } else { CYAN });
@@ -1175,7 +1177,7 @@ impl Front {
                     show(TOOLS[1], pic, WHITE);
                     format!("{} / {}", s.loaded[1], s.spare[1])
                 }
-                Slot::Hold(Tool::Scanner) => {
+                Slot::Hold(Tool::Scanner | Tool::Both) => {
                     show(TOOLS[2], pic, WHITE);
                     "Scanner".into()
                 }
@@ -1263,7 +1265,7 @@ impl Front {
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let help = [
-                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
+                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
                 "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
@@ -1301,6 +1303,7 @@ impl Front {
         let makes = CRAFTS.iter().any(|c| *c != Craft::Charger && k.can_make(*c, s.bandages).is_ok());
         let keys = [
             ("E", "Pick up, use, open", prompt.contains("[E]")),
+            ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
             ("H", "Search the room", prompt.contains("[H]")),
             ("F", "Take apart", prompt.contains("[F]")),
             ("L", if k.lamp_on { "Lamp off" } else { "Lamp on" }, night > 0.4 && !k.lamp_on),
@@ -1998,14 +2001,14 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     if s.shard.taken {
         panel(x, y, pw, ph);
         text("ALL SHARDS SECURED", x + 14.0, y + 28.0, 18.0, CYAN);
-        for (k, l) in ["Radio for extraction:", "scanner in hand,", "then left click."].iter().enumerate() {
+        for (k, l) in ["Radio for extraction:", "scanner in hand,", if s.tool == Tool::Both { "then Q." } else { "then left click." }].iter().enumerate() {
             text(l, x + 14.0, y + 58.0 + k as f32 * 22.0, 18.0, CREAM);
         }
         return;
     }
     let d = dist(s.x, s.y, s.shard.x, s.shard.y);
     let far = d > PING_RANGE;
-    if !far && s.tool != Tool::Scanner {
+    if !far && !s.tool.has(Tool::Scanner) {
         return;
     }
     panel(x, y, pw, ph);
@@ -2031,7 +2034,7 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
     }
     text(&format!("{:.0}%", near * 100.0), x + 14.0, y + 116.0, 20.0, CYAN);
     if w.indoors(s.x, s.y) && !s.shard.found {
-        text("click: scan room", x + 72.0, y + 115.0, 17.0, DIM);
+        text(if s.tool == Tool::Both { "Q: scan room" } else { "click: scan room" }, x + 72.0, y + 115.0, 17.0, DIM);
     }
 }
 
@@ -2275,7 +2278,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
     let swings = s.kit.swung < SWUNG;
-    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, _ => Holds::Rifle } };
+    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, _ => Holds::Rifle } };
     if s.shots != g.shots {
         (g.shots, g.shot_t) = (s.shots, t);
     }
@@ -2335,6 +2338,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             h => {
                 let k = match h {
                     Holds::Radio => 2,
+                    Holds::Both => 9 + kicks as usize,
                     Holds::Blade => 3 + ((s.kit.swung / SWING * 6.0) as usize).min(5),
                     _ => kicks as usize,
                 };

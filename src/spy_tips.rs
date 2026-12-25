@@ -177,7 +177,7 @@ const LESSONS: &[Lesson] = &[
             step(|_| "[C] to crouch: slower, but harder to see and to hear. [C] again to stand up.".into(), |v| v.did & CROUCH != 0, Point::Nothing),
             step(
                 |v| {
-                    if v.s.tool != Tool::Scanner {
+                    if !v.s.tool.has(Tool::Scanner) {
                         format!("Your scanner leads to the first of five data shards. Press [{}] to take it in hand.", v.key(Slot::Hold(Tool::Scanner)))
                     } else if dist(v.s.x, v.s.y, v.s.shard.x, v.s.shard.y) > PING_RANGE {
                         "The scanner, bottom right, leads to the first of five data shards. It is far off, so the arc shows only roughly which way. Walk that way.".into()
@@ -185,7 +185,7 @@ const LESSONS: &[Lesson] = &[
                         "The scanner, bottom right, leads to the first of five data shards. The signal grows and pings faster the nearer you are. Walk, and watch it change.".into()
                     }
                 },
-                |v| v.s.tool == Tool::Scanner && v.gone() > 160.0,
+                |v| v.s.tool.has(Tool::Scanner) && v.gone() > 160.0,
                 Point::Scanner,
             ),
             step(|_| "[M] opens the map. The shard is inside a building, and the squares are settlements. The map never shows where you are.".into(), |v| v.did & MAP != 0, Point::Nothing),
@@ -209,7 +209,7 @@ const LESSONS: &[Lesson] = &[
         knows: 0,
         steps: &[
             step(
-                |v| if v.s.tool == Tool::Scanner { "[Left click] with the scanner in hand to radio for extraction.".into() } else { format!("Press [{}] for the scanner, then [Left click] to radio for extraction.", v.key(Slot::Hold(Tool::Scanner))) },
+                |v| if v.s.tool == Tool::Both { "[Q] with the scanner in hand to radio for extraction.".into() } else if v.s.tool == Tool::Scanner { "[Left click] with the scanner in hand to radio for extraction.".into() } else { format!("Press [{}] for the scanner, then [Left click] to radio for extraction.", v.key(Slot::Hold(Tool::Scanner))) },
                 |v| v.s.boat.is_some(),
                 Point::Bar(Slot::Hold(Tool::Scanner)),
             ),
@@ -282,7 +282,7 @@ const LESSONS: &[Lesson] = &[
         knows: SCAN | SEARCH,
         steps: &[
             step(
-                |v| if v.s.tool == Tool::Scanner { "[Left click] scans the room you are in. The shard shows only once its own room is scanned.".into() } else { format!("Press [{}] for the scanner, then [Left click] to scan the room. The shard shows only once its own room is scanned.", v.key(Slot::Hold(Tool::Scanner))) },
+                |v| if v.s.tool == Tool::Both { "[Q] scans the room you are in. The shard shows only once its own room is scanned.".into() } else if v.s.tool == Tool::Scanner { "[Left click] scans the room you are in. The shard shows only once its own room is scanned.".into() } else { format!("Press [{}] for the scanner, then [Left click] to scan the room. The shard shows only once its own room is scanned.", v.key(Slot::Hold(Tool::Scanner))) },
                 |v| v.did & SCAN != 0,
                 Point::Bar(Slot::Hold(Tool::Scanner)),
             ),

@@ -1095,6 +1095,47 @@ impl World {
         }
         let s = w.spy.as_ref().unwrap();
         check("revolver", s.shots == 10 || s.shots == 5 + s.loaded[0].min(5), format!("{} shots in 10 s, {:?} left", s.shots, (s.loaded[0], s.spare[0])));
+        // the revolver and the scanner go together: each button puts its own one away again
+        let (r, z) = (Tool::Revolver, Tool::Scanner);
+        let presses = [(r, z, Tool::Both), (z, r, Tool::Both), (Tool::Both, r, z), (Tool::Both, z, r), (r, r, r), (Tool::Both, Tool::Rifle, Tool::Rifle), (Tool::Rifle, z, z)];
+        // and both work: he scans and fires at once, and firing scans nothing
+        let mut w = World::alone(seed);
+        let (x, y) = { let s = w.spy.as_ref().unwrap(); (s.shard.x, s.shard.y) };
+        w.set_down(x, y);
+        w.tick(Orders { tool: Some(Tool::Both), ..none });
+        for _ in 0..30 {
+            w.tick(none);
+        }
+        w.tick(Orders { fire: true, look: Some((0.0, 0.0)), ..none });
+        let (fired, idle) = { let s = w.spy.as_ref().unwrap(); (s.shots, s.scan_t <= 0.0) };
+        for _ in 0..30 {
+            w.tick(none);
+        }
+        w.tick(Orders { scan: true, ..none });
+        w.tick(Orders { tool: Some(z), ..none }); // (putting the gun away doesn't stop the scan)
+        for _ in 0..60 {
+            w.tick(none);
+        }
+        let s = w.spy.as_ref().unwrap();
+        check("revolver and scanner together", presses.iter().all(|p| p.0.press(p.1) == p.2) && fired == 1 && idle && s.shard.found, format!("{fired} shot, no scan with it: {idle}, the shard found: {}", s.shard.found));
+        // an Ankylosaurus: one bullet in five does nothing, the rest a fifth less
+        let mut w = World::alone(seed);
+        let q = (0..24).find_map(|a| w.put_near(ANKY, a as f32 * 0.26, 150.0)).unwrap();
+        let (mut s, j) = (w.spy.take().unwrap(), w.index[&q]);
+        let c = w.creatures[w.index[&s.id]];
+        let (mut none_done, mut least, mut most) = (0, f32::MAX, 0.0f32);
+        for _ in 0..1000 {
+            let full = w.creatures[j].max_health();
+            w.creatures[j].health = full;
+            w.shoot(&mut s, &c, j, 45.0, 0.0, false, Hit::Bullet);
+            let lost = full - w.creatures[j].health;
+            if lost == 0.0 {
+                none_done += 1;
+            } else {
+                (least, most) = (least.min(lost), most.max(lost));
+            }
+        }
+        check("bullets on an Ankylosaurus", (160..240).contains(&none_done) && least > 35.9 && most < 36.1, format!("{none_done} of 1000 turned, the rest took {least:.1} to {most:.1} of 45"));
         // a hungry T. rex: with and without a dodge
         for dodge in [false, true] {
             let (mut deaths, mut saved, mut n) = (0, 0, 0);
