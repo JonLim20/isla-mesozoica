@@ -1010,6 +1010,33 @@ impl World {
         w.wind_now = (1.0, 0.0);
         let hid = (w.smoke_hides(&up, &me), w.smoke_hides(&down, &me));
         check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && w.me().kit.smoke == 1, format!("a T. rex stunned {stun:.1} s; hides him upwind {}, downwind {}", hid.0, hid.1));
+        // a T. rex's own roar for him: not as it creeps, once as it charges, and again only after it has let him be
+        let mut w = World::alone(seed);
+        let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
+        let me = w.me().id;
+        let mut heard = Vec::new();
+        for (state, secs) in [(State::Sneaking, 5.0), (State::Hunting, 5.0), (State::Sneaking, 30.0), (State::Hunting, 5.0), (State::Resting, 70.0), (State::Hunting, 5.0)] {
+            for _ in 0..secs as usize {
+                let j = w.index[&q];
+                (w.creatures[j].state, w.creatures[j].target_id) = (state, Some(me));
+                w.time += 1.0;
+                w.rex_roars();
+            }
+            heard.push(w.me().cues.iter().filter(|c| c.name == "trex_roar").count());
+        }
+        // (and as the game itself runs a hunt)
+        let mut w = World::alone(seed);
+        let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
+        let (me, j) = (w.me().id, w.index[&q]);
+        let c = &mut w.creatures[j];
+        (c.hunger, c.target_id, c.committed_to, c.state) = (30.0, Some(me), Some(me), State::Hunting);
+        let mut live = 0;
+        for _ in 0..(6.0 / STEP) as usize {
+            w.move_spy(&none, STEP);
+            w.step(STEP);
+            live += w.me().cues.drain(..).filter(|c| c.name == "trex_roar").count();
+        }
+        check("the T. rex's roar", heard == [0, 1, 1, 1, 1, 2] && live == 1, format!("heard by then {heard:?}; in a real charge {live}"));
         // panic: how many shots turn a T. rex
         for (g, name) in [(0, "revolver"), (1, "rifle")] {
             let mut turned = Vec::new();

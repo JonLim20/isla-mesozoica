@@ -1875,7 +1875,7 @@ impl Front {
         f.heard_on = true;
         f.live = false;
         f.tips = Tips::new(false);
-        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
+        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
             "talk" | "choice" => {
@@ -1893,12 +1893,6 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
-        if what == "siege" {
-            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
-            for _ in 0..(secs * 60.0) as usize {
-                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
-            }
-        }
         // (ISLA_HOUR=<0-24> sets the clock, and ISLA_LAMP=on lights his lamp)
         if let Some(h) = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()) {
             let w = &mut game.world;
@@ -1908,6 +1902,12 @@ impl Front {
             w.weather = Weather::Mild;
             if let Some(s) = w.spy.as_mut() {
                 s.kit.lamp_on = std::env::var("ISLA_LAMP").map_or(false, |v| v == "on");
+            }
+        }
+        if what == "siege" {
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+            for _ in 0..(secs * 60.0) as usize {
+                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
             }
         }
         if let Some(s) = &game.world.spy {

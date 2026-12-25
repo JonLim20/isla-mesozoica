@@ -2588,7 +2588,7 @@ affects the animals.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
   footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; the ones without a use yet wait in
-  `assets/sounds/unused`. The radio voices, the Protoceratops and what used to be stand-ins (25 Dec 2026)
+  `assets/sounds/unused`. The radio voices, the Protoceratops, the T. rex's charging roar and what used to be stand-ins (25 Dec 2026)
   come from ElevenLabs by `tools/elevenlabs_sounds.py`, which keeps every prompt.
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
@@ -2695,6 +2695,8 @@ home" means: that is left open on purpose.
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
 - **The voices on the radio***: two pilots, a man and a woman, annoyed and tense; either may answer, picked at random for every line.
+- **The T. rex's roar***: a grown T. rex that charges at him gives a roar of its own, heard up to 3000 away. Not while it creeps up on him, once a hunt, and again only after
+  it has not charged for 60 s. Only a sound: no animal hears it.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
 - **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 stone*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
@@ -2712,6 +2714,16 @@ home" means: that is left open on purpose.
 - **Dark without a light**: at night with the lamp off and no fire within 130, nothing about him is lit: the ground at his feet is as dark as the rest of the night, and where he looks is only 12% less so* (`UNLIT` in `src/spy_ui.rs`). Only the picture: what he can see is as above.
 - **Headlamp**: lights the cone at night, 6 hours a battery, with one spare*; animals see it from about twice as far*. The **solar charger** takes 12 hours of sun*. **Binoculars**: 2.2 times the sight in a narrow cone, 1.5 times up a tree (`GLASSES_ALOFT`).
 - **Trees**: E climbs one of radius 24 or more* (`CLIMBABLE`: every jungle tree, two in three on the plains, no palms) that he is looking at, by the grappling hook* in 4 s, which costs 0.15 of his food and 0.25 of his water, half a drink (coming down is free; that it costs more is Jon's*, the amounts are not); he strains audibly on the way up*; sight 1.6 times as far; only hunters as big as Carnotaurus reach him.
+- **A siege under the tree** (that a hunter waits, roars, and leaves or pretends to is Jon's*, 25 Dec 2026, as is that one shot from above runs away*; the numbers are not; `src/spy_tree.rs`). For hunters too small to reach him that were after him when he went up, within 330:
+  1. *Rage*, 9 s + 1.3 x Aggression: it circles the trunk, stops to stare up, roars and claws at the bark.
+  2. *Watch*, 12 s + 3.5 x Intelligence: silence. One on its own lies down and stares, now and then sniffing, growling low or changing sides. A pack takes turns, 12 s each (it adds up to three turns to the watch), the others lying round about, with a call at every change.
+  3. *Leaving*: it walks off, up to 640. From the treetop he loses it at 0.58 of his sight, whether it means it or not. It has given up, or makes as if to: chance (Intelligence - 2) x 0.11, at most 0.65, by the cleverest of a pack; never when hungry (under 30), thirsty (under 22) or worn out (over 86).
+  4. *Hiding*: out of his sight it goes round to another side and creeps back into undergrowth 90 to 250 from the tree (up to 3 of a pack; the rest wait further off) and lies there 20 s + 7 x Intelligence. He doesn't see it, except with binoculars or from within 70. By ear he can tell: soft steps that come back, a rustle as it settles and
+     another every 8 to 12 s + 1.2 x Intelligence (`brush_small`, `brush_large`). On open ground without undergrowth it waits out of sight.
+  5. *The jump*: when he is down it lets him get 75 from the trunk, or come within 80 of it, or dawdle 12 s, and then runs at him from up to 340 off. Still under the tree when he comes down, it goes for him at once; still walking off, it turns round if it sees him.
+  When the wait is over it walks off for good. One that has given up leaves him alone for 240 s as long as he is up a tree. A stone's clatter can draw a hidden one out, as it does any hunter that can't see him.
+  *Shot from the tree* (arrow, bullet): before, arrows turned a hunter bigger than a Velociraptor only below a quarter of its health, and each hit sent it back under the tree to be shot again. Now the first hit sends it and its pack running, out of the bow's range. One above 0.7 of its health may come back to hide, by the same chance; hit again it is gone, and keeps
+  620 from that tree for 240 s. Tests: `--spy-test tree` (`ISLA_TRIES`, `ISLA_SHOW=1`); picture `ISLA_SPY=siege` (`ISLA_SECS` into it).
 - **A giant's tread**: a hunter as big as a T. rex creeping up on him is heard at its full weight from 450 off (`LOOMS` in `src/audio.rs`), over all other footsteps*. Smaller stalkers stay as quiet as they were.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
 - **At windows** (Jon's*; the numbers are not): awake in a room, he may be noticed through its windows by a hungry hunter of Deinonychus' size or more* within 340 outside, the sooner the nearer, the more alert and the more he shows (a lit lamp). Lying down he is below the sill and never
@@ -2746,7 +2758,7 @@ home" means: that is left open on purpose.
   It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
 - **To come**: the words and voices of the five recordings, which are Jon's to write.
 
-Tests: `--spy-test rules|kit|smoke|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
+Tests: `--spy-test rules|kit|smoke|tree|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
 to all five shards and out worked on 9 of 10 islands (seeds 3 to 12): the five took 14 to 23 minutes of plain walking, and it was off the island at 60, when the two days were up. On the tenth it had all five and
 found no way onto the pier. With animals about, 3 of 6 got out (seeds 3 to 8); one was killed
 waiting for the lift, and two were caught on a corner or between Ankylosauruses with all or four of them. Before the other four shards were added, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)

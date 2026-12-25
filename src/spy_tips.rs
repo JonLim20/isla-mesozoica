@@ -172,7 +172,7 @@ const LESSONS: &[Lesson] = &[
         // (it stays up whether the hunter meant it or not, or it would give the game away)
         holds: |v| v.s.kit.up.is_some(),
         knows: 0,
-        steps: &[step(|v| if v.s.kit.glasses { format!("It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves, and search the bushes with the binoculars: [{}].", v.key(Slot::Hold(Tool::Binoculars))) } else { "It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves before you go.".into() }, |v| v.s.glassing(), Point::Bar(Slot::Hold(Tool::Binoculars)))],
+        steps: &[step(|v| format!("It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves, and search the bushes with the binoculars: [{}].", v.key(Slot::Hold(Tool::Binoculars))), |v| v.s.glassing(), Point::Bar(Slot::Hold(Tool::Binoculars)))],
     },
     Lesson {
         id: "steps",

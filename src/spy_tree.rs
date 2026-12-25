@@ -16,7 +16,7 @@ const TREED_NEAR: f32 = 330.0;
 const RAGES: (f32, f32) = (9.0, 1.3);
 const WATCHES: (f32, f32) = (12.0, 3.5);
 /// Seconds one of a pack is on guard before the next takes over.
-const GUARD: f32 = 16.0;
+const GUARD: f32 = 12.0;
 /// From a treetop he loses one that walks off among the trees at this share of his sight (his binoculars don't). It goes
 /// just further than that, within these bounds.
 const LOST_AT: f32 = 0.58;
@@ -104,9 +104,8 @@ pub struct Watch {
     lasts: f32,
     /// It only makes as if to leave.
     pub feint: bool,
-    /// The wits of the cleverest of them, and the temper of the first.
+    /// The wits of the cleverest of them.
     int: f32,
-    agg: f32,
     /// Which way they leave, and how far.
     pub way: f32,
     far: f32,
@@ -284,7 +283,7 @@ impl World {
                     return None;
                 }
                 let agg = c.stat(AGG);
-                Watch { party, phase: Phase::Rage, tree, at: (prey.x, prey.y), since: now, lasts: RAGES.0 + RAGES.1 * agg, feint: false, int: c.stat(INT), agg, way: 0.0, far: 0.0, shot: false, down: None, members: Vec::new(), guard: 0 }
+                Watch { party, phase: Phase::Rage, tree, at: (prey.x, prey.y), since: now, lasts: RAGES.0 + RAGES.1 * agg, feint: false, int: c.stat(INT), way: 0.0, far: 0.0, shot: false, down: None, members: Vec::new(), guard: 0 }
             }
         };
         let i = w.members.iter().position(|m| m.id == c.id).unwrap_or_else(|| {
@@ -395,7 +394,7 @@ impl World {
         let needy = c.hunger < if w.feigns() { 14.0 } else { indoors::TOO_HUNGRY } || c.thirst < 22.0 || c.fatigue > 86.0;
         let n = w.members.len();
         match w.phase {
-            Phase::Rage if t > w.lasts || (needy && t > 6.0) => w.to(Phase::Watch, now, WATCHES.0 + WATCHES.1 * w.int + if n > 1 { GUARD * n.min(4) as f32 } else { 0.0 }),
+            Phase::Rage if t > w.lasts || (needy && t > 6.0) => w.to(Phase::Watch, now, WATCHES.0 + WATCHES.1 * w.int + if n > 1 { GUARD * n.min(3) as f32 } else { 0.0 }),
             Phase::Watch if t > w.lasts || (needy && t > 4.0) => {
                 w.feint = !needy && self.rng.chance(cunning(w.int));
                 self.set_off(w, c);
