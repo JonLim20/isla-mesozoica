@@ -2357,7 +2357,7 @@ Test: 24 islands (seeds 701-724), 12.5 days, recolonisation off, the same island
 - Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
 
 ### Buildings animals can use (23 Dec 2026; values estimated)
-Every new island has abandoned settlements (`src/ruins.rs` lays them out from the seed: 2 towns, villages, outposts, lone shacks,
+Every new island has abandoned settlements (`src/ruins.rs` lays them out from the seed: 2 towns, an airport town, 3 to 6 villages, outposts, lone shacks,
 broken roads, about half the doors open). Buildings are solid. Animals walk round them, go in, shelter, sleep, hide and hunt in them
 (`src/indoors.rs`). Nothing here looks at a species or at how many of it are left: it all follows from an animal's breadth, wits, needs and memory.
 Islands saved before this load as they were, without buildings.
@@ -2794,6 +2794,22 @@ Jon: more than one lake adds to the feel of the island "as a scary barrier to cr
 - **Together with the hidden Deinosuchus**, 4 of those islands (801-804), new lakes alone -> both: species lost per island
   0.25 -> 0.5, Parasaurolophus' late average 53 -> 28 (lost on one), Struthiomimus 59 -> 119, Deinosuchus 37 -> 36. Too
   few islands to be sure, but watch Parasaurolophus.
+
+### The airport town, and 3 to 6 villages (Jon, 25 Dec 2026; sizes estimated)
+Every new island has a third, smaller town round an airfield (`Maker::airport` in `ruins.rs`), and 3, 4, 5 or 6 villages, each as likely
+(5 to 8 before).
+- **Laid out differently each time**: one runway, two that cross or two that meet; the town behind the terminal, beside it or over the runway;
+  its streets a grid, one long street with lanes, or a ring. (With the town over the runway there is only one runway.) It takes the levellest dry
+  ground of 9000 places tried, at least 3600 from the other towns, and always has a road to the rest.
+- **Buildings**: 17 to 25 (20 on average; the inland town has 39). A terminal (a hall a T. rex fits in, 4 to 6 rooms behind) and a control tower
+  always, 0 to 3 hangars (one great open door), houses, a few shops and sheds, sometimes a clinic, market, hotel or school.
+- **The runway** is 1100 to 1950 long: open ground with no cover, and paving (x1.1 speed).
+- **Aeroplanes** (1 to 5): the body is solid and hides what is behind it, like a boulder. Animals go round it by the nose or the tail
+  (`Plane::round`), and walk under the wings. They are saved with the island, after the piers; older islands load without them.
+- 60 islands (`--ruins-stats 60`): an airport on every one, 17/18/9/16 of them with 3/4/5/6 villages, no overlaps, nothing in water, every building enterable. `--indoor-test airport` on
+  4 islands: every kind got round every aeroplane, 940 of 940 tries. The Spy's Tale stand-in got out on 8 of 8 (an island without animals).
+- `ISLA_AIRPORT=off` (desktop) lays the settlements out as before, exactly.
+@@BALANCE@@
 
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:

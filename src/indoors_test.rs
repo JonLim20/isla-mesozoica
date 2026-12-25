@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -149,6 +149,46 @@ impl World {
                     }
                 }
                 println!("left at the end of the pier, thirsty or hungry: {} of {} ashore (mean {:.0}s), {} had drunk or eaten within 240s, steps in the sea {}", ashore, all, secs / ashore.max(1) as f32, fed, fell);
+            }
+            // every kind from side to side of each aeroplane at the airport, straight through where it lies, and past it lengthways; then
+            // whether its body hides what is behind it
+            "airport" => {
+                if nav.ruins.planes.is_empty() {
+                    return println!("no aeroplanes on this island");
+                }
+                for sp in 0..NSP {
+                    let (mut tries, mut past, mut inside, mut secs) = (0, 0, 0, 0.0);
+                    for p in &nav.ruins.planes {
+                        for k in 0..6 {
+                            let a = p.angle + k as f32 * std::f32::consts::FRAC_PI_3;
+                            let (from, to) = ((p.x + a.cos() * 170.0, p.y + a.sin() * 170.0), (p.x - a.cos() * 170.0, p.y - a.sin() * 170.0));
+                            let r = SPECIES[sp].base_radius;
+                            let clear = |q: (f32, f32)| {
+                                w.terrain.is_land(q.0, q.1) && nav.room_at(q.0, q.1).is_none() && nav.way_in(q.0, q.1) >= r * SHOULDER * 1.05
+                                    && !w.rocks.iter().any(|k| dist(k.x, k.y, q.0, q.1) < k.r + r)
+                            };
+                            if !clear(from) || !clear(to) {
+                                continue;
+                            }
+                            w.wipe(0.3, Weather::Mild);
+                            w.put(sp, from.0, from.1);
+                            tries += 1;
+                            if let Some(t) = w.walk(to.0, to.1, 20.0, 1500.0 / SPECIES[sp].max_speed + 20.0, dt) {
+                                past += 1;
+                                secs += t;
+                            } else {
+                                println!("stuck {} at {:.0},{:.0} for {:.0},{:.0}, aeroplane at {:.0},{:.0}", SPECIES[sp].name, w.creatures[0].x, w.creatures[0].y, to.0, to.1, p.x, p.y);
+                            }
+                            inside += p.body().any(|q| dist(q.0, q.1, w.creatures[0].x, w.creatures[0].y) < q.2) as u32;
+                        }
+                    }
+                    println!("airport {:<18} tried {:3} past {:3} mean {:.0}s, ended in an aeroplane {}", SPECIES[sp].name, tries, past, secs / past.max(1) as f32, inside);
+                }
+                let hides = nav.ruins.planes.iter().filter(|p| {
+                    let (dx, dy) = crate::ruins::turn(0.0, 60.0, p.angle);
+                    w.view_blocked(p.x + dx, p.y + dy, p.x - dx, p.y - dy, 8.0)
+                }).count();
+                println!("aeroplanes that hide what is right behind them: {} of {}", hides, nav.ruins.planes.len());
             }
             // a herd sent through a building's rooms, all at once: how many are in by the time limit, and out again
             "herd" => {

@@ -1,7 +1,7 @@
 // Lays out the abandoned human settlements of an island. indoors.rs is how the animals live with them, and
 // ruins_art.rs draws them.
 //
-// From the island's seed it sets out two towns (one a port where the coast allows), villages, outposts and lone
+// From the island's seed it sets out two towns (one a port where the coast allows), a small airport town, villages, outposts and lone
 // shacks, a decayed road network between them, and the rooms and doors of every building.
 //
 // A building is a list of rooms (rectangles in the building's own frame, x along the front, front at +y) and a
@@ -48,7 +48,7 @@ pub enum Kind {
     BoatShed,
     FishMarket,
     NetStore,
-    // (preview: the airport town)
+    // (added on 25 Dec 2026 with the airport town)
     Terminal,
     Hangar,
     ControlTower,
@@ -165,7 +165,7 @@ pub enum Site {
     Port,
     Village,
     Outpost,
-    /// (preview, ISLA_AIRPORT=on) A small town round an airfield, laid out differently on every island.
+    /// A small town round an airfield, laid out differently on every island (Jon, 25 Dec 2026).
     Airport,
 }
 
@@ -275,6 +275,84 @@ impl Pier {
     }
 }
 
+/// An aeroplane left behind on the airfield. Its body is solid (a row of `Rock`s of kind `PLANE`); its wings are over the animals' heads.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Plane {
+    pub x: f32,
+    pub y: f32,
+    pub angle: f32,
+    pub size: f32,
+    pub twin: bool,
+    /// One wing off.
+    pub broken: bool,
+    pub paint: u8,
+}
+
+/// The `Rock::kind` of the parts of an aeroplane's body, which are not drawn as boulders.
+pub const PLANE: u8 = 255;
+
+impl Plane {
+    /// Whether its body lies across the line between two points.
+    pub fn between(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+        let (a, b) = (turn(ax - self.x, ay - self.y, -self.angle), turn(bx - self.x, by - self.y, -self.angle));
+        if (a.1 > 0.0) == (b.1 > 0.0) {
+            return false;
+        }
+        let u = a.0 + (b.0 - a.0) * a.1 / (a.1 - b.1);
+        u < 52.0 * self.size && u > -58.0 * self.size
+    }
+
+    /// The point to make for so as to get past it, if it lies in the way of something `r` in radius going from one point to
+    /// another: round the nose or the tail, whichever is shorter.
+    pub fn round(&self, x: f32, y: f32, gx: f32, gy: f32, r: f32) -> Option<(f32, f32)> {
+        let w = 9.0 * self.size + r + 3.0;
+        if (self.x - x).hypot(self.y - y) > 55.0 * self.size + w + 60.0 {
+            return None;
+        }
+        let (c, g) = (turn(x - self.x, y - self.y, -self.angle), turn(gx - self.x, gy - self.y, -self.angle));
+        let (nose, tail) = (53.0 * self.size, -58.0 * self.size);
+        // (the part of the way within `w` of its long axis has to be clear of its length)
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        let dv = g.1 - c.1;
+        if dv.abs() < 0.01 {
+            if c.1.abs() >= w {
+                return None;
+            }
+        } else {
+            let (p, q) = ((-w - c.1) / dv, (w - c.1) / dv);
+            (t0, t1) = (t0.max(p.min(q)), t1.min(p.max(q)));
+        }
+        if t0 >= t1 {
+            return None;
+        }
+        let (p, q) = (c.0 + (g.0 - c.0) * t0, c.0 + (g.0 - c.0) * t1);
+        if p.max(q) <= tail - r || p.min(q) >= nose + r {
+            return None;
+        }
+        // (going to something right beside it, on the same side, needs no way round)
+        if (c.1 > 0.0) == (g.1 > 0.0) && c.1.abs() > w * 0.8 && g.1.abs() > w * 0.5 {
+            return None;
+        }
+        let (side, theirs) = (if c.1 >= 0.0 { 1.0 } else { -1.0 }, if g.1 >= 0.0 { 1.0 } else { -1.0 });
+        [(nose, 1.0f32), (tail, -1.0)].into_iter().map(|(end, out)| {
+            let past = (c.0 - end) * out;
+            // to the corner on this side, and from there across to the side it is going to
+            let to = if past > r * 0.7 { (end + out * (r + 14.0), theirs * w * 1.3) } else { (end + out * (r + 14.0), side * w * 1.05) };
+            let cost = (to.0 - c.0).hypot(to.1 - c.1) + (g.0 - to.0).hypot(g.1 - to.1);
+            (cost, to)
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| { let q = turn(b.1 .0, b.1 .1, self.angle); (self.x + q.0, self.y + q.1) })
+    }
+
+    /// The circles its body stops animals, shots and sight with: nose to tail, narrowing.
+    pub fn body(&self) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
+        (0..9).map(move |i| {
+            let u = 44.0 - i as f32 * 12.0;
+            let (dx, dy) = turn(u * self.size, 0.0, self.angle);
+            (self.x + dx, self.y + dy, (9.0 - i as f32 * 0.5) * self.size)
+        })
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ruins {
     pub pools: Vec<Pool>,
@@ -288,6 +366,9 @@ pub struct Ruins {
     /// (saved after the rest, so that islands from before there were piers still load)
     #[serde(skip)]
     pub piers: Vec<Pier>,
+    /// (and after those)
+    #[serde(skip)]
+    pub planes: Vec<Plane>,
 }
 
 pub fn turn(x: f32, y: f32, a: f32) -> (f32, f32) {
@@ -1464,7 +1545,7 @@ impl Maker<'_> {
                 // a pond on the green if there is room for one, otherwise a trough
                 let (r, kind) = if reach > 300.0 && i < 40 { (self.rng.range(44.0, 72.0), Drink::Pond) } else { (15.0, Drink::Trough) };
                 let (px, py) = (x + a.cos() * d, y + a.sin() * d);
-                if !self.out.roads.iter().any(|q| q.pts.iter().any(|p| (p.0 - px).hypot(p.1 - py) < r + 14.0 + q.width * 0.5)) && self.pool(px, py, r, kind) {
+                if !self.out.roads.iter().any(|q| q.pts.iter().any(|p| (p.0 - px).hypot(p.1 - py) < r + if q.width > 80.0 { 14.0 + q.width * 0.5 } else { 32.0 })) && self.pool(px, py, r, kind) {
                     if kind == Drink::Pond {
                         for k in 0..9 {
                             let (a, d) = (self.rng.range(0.0, PI * 2.0), r + self.rng.range(14.0, 60.0));
@@ -1525,24 +1606,34 @@ impl Maker<'_> {
         }
     }
 
-    /// A small airport and the town that lived off it (preview). What varies from island to island: one runway, two
-    /// that cross or two that meet at one end; the town behind the terminal, beside it or over the runway; and its streets
+    /// A small airport and the town that lived off it. What varies from island to island: one runway, two that
+    /// cross or two that meet at one end; the town behind the terminal, beside it or over the runway; and its streets
     /// a grid, one long street with lanes off it, or a ring of houses.
     fn airport(&mut self) {
         let shape = self.rng.below(9);
-        for k in 0..16 {
+        let mut best: Option<Ruins> = None;
+        for k in 0..24 {
             // (the shape drawn first is given every chance before another is tried)
             let shape = if k < 5 { shape } else { self.rng.below(9) };
             let before = self.out.clone();
             let apart = if k < 3 { 5200.0 } else { 3600.0 };
             let long = self.rng.range(1500.0, 1950.0) * if k < 2 { 1.0 } else if k < 5 { 0.87 } else { 0.75 };
             self.lay_airport(shape % 3, shape / 3, long, apart);
-            // (an airport is not one without its terminal and tower)
+            // (it is no airport without its terminal and tower)
             let has = |k: Kind| self.out.buildings.iter().any(|b| b.kind == k);
-            if self.out.buildings.len() >= before.buildings.len() + 17 && has(Kind::Terminal) && has(Kind::ControlTower) {
-                return;
+            let whole = has(Kind::Terminal) && has(Kind::ControlTower);
+            let n = self.out.buildings.len();
+            let done = whole && n >= before.buildings.len() + 17;
+            let tried = std::mem::replace(&mut self.out, before);
+            if whole && best.as_ref().map_or(true, |b| n > b.buildings.len()) {
+                best = Some(tried);
             }
-            self.out = before;
+            if done {
+                break;
+            }
+        }
+        if let Some(b) = best {
+            self.out = b;
         }
     }
 
@@ -1790,6 +1881,23 @@ impl Maker<'_> {
             }
             self.piece(&mut run, *w, false, true);
         }
+        // What never took off: aeroplanes on the apron, and one that ran off the side of the runway
+        let mut u = au - apron.0 + 90.0 + self.rng.range(0.0, 60.0);
+        while u < au + apron.0 - 70.0 {
+            if self.rng.chance(0.75) {
+                let p = at((u, (apron.1 + apron.2) * 0.5 + self.rng.range(-22.0, 22.0)));
+                let twin = self.rng.chance(0.4);
+                let broken = self.rng.chance(0.3);
+                let lean = self.rng.range(-0.5, 0.5);
+                let way = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
+                self.park_plane(p, angle + FRAC_PI_2 * way + lean, if twin { 1.25 } else { 0.85 }, twin, broken);
+            }
+            u += self.rng.range(150.0, 210.0);
+        }
+        let (e, off) = (if self.rng.chance(0.5) { 1.0 } else { -1.0 }, self.rng.range(20.0, 50.0));
+        let p = at((e * (half - self.rng.range(200.0, 420.0)), -off));
+        let a = angle + self.rng.range(-PI, PI);
+        self.park_plane(p, a, 1.35, true, true);
         let c = at(town);
         self.grow(before, c.0, c.1, qh);
         // the box round all of it
@@ -1809,18 +1917,21 @@ impl Maker<'_> {
         if gates.is_empty() {
             gates.push(c);
         }
-        if std::env::var("ISLA_AIRPORT_SAY").is_ok() {
-            let name = |k: usize, of: [&str; 3]| of[k].to_string();
-            println!("airport on seed {}: {}, town {}, {}", t.seed, if second.is_none() { "one runway".into() } else { name(runways, ["", "crossed runways", "two runways that meet"]) }, name(place, ["behind the terminal", "beside the terminal", "over the runway"]), name(plan, ["grid", "long street", "ring"]));
-        }
         self.out.settlements.push(Settlement { site: Site::Airport, x: mid.0, y: mid.1, angle, hw: (hi.0 - lo.0) * 0.5, hh: (hi.1 - lo.1) * 0.5, connected: false, gates });
+    }
+
+    fn park_plane(&mut self, p: (f32, f32), angle: f32, size: f32, twin: bool, broken: bool) {
+        let plane = Plane { x: p.0, y: p.1, angle, size, twin, broken, paint: self.rng.below(4) as u8 };
+        if plane.body().all(|q| dry(self.t, q.0, q.1) && !self.out.buildings.iter().any(|b| b.covers(q.0, q.1, 45.0))) {
+            self.out.planes.push(plane);
+        }
     }
 
     /// Puts a building up clear of the airport's paving and streets.
     fn airside(&mut self, b: Building, p: (f32, f32), angle: f32, keep: &[(f32, f32)]) -> bool {
         let mut probe = b.clone();
         (probe.x, probe.y, probe.angle) = (p.0, p.1, angle);
-        !keep.iter().any(|q| probe.covers(q.0, q.1, 13.0)) && self.put(b, p.0, p.1, angle, 8.0)
+        !keep.iter().any(|q| probe.covers(q.0, q.1, 13.0)) && self.put(b, p.0, p.1, angle, 22.0)
     }
 
     fn village(&mut self) {
@@ -2132,18 +2243,20 @@ fn spot_near(rng: &mut Rng, x: f32, y: f32, hw: f32, hh: f32) -> (f32, f32, f32)
 }
 
 pub fn generate(t: &Terrain) -> Ruins {
-    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0, piers: Vec::new() };
+    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0, piers: Vec::new(), planes: Vec::new() };
     let mut m = Maker { t, rng: Rng::new(t.seed as u64 * 31 + 4099), out: empty };
     m.town(true);
     m.town(false);
-    // (a preview for Jon to look at: off unless asked for)
-    if std::env::var("ISLA_AIRPORT").is_ok_and(|v| v == "on") {
+    // ISLA_AIRPORT=off lays islands out as they were before 25 Dec 2026: no airport, 5 to 8 villages
+    let before = matches!(std::env::var("ISLA_AIRPORT").ok().as_deref(), Some("off" | "0" | "no"));
+    if !before {
         m.airport();
     }
-    let villages = 5 + m.rng.below(4);
+    // (Jon: 3 to 6, evenly)
+    let villages = if before { 5 } else { 3 } + m.rng.below(4);
     let want = m.out.settlements.len() + more(villages);
     // (some spots turn out too cramped, and are given up)
-    for _ in 0..more(villages) * 4 {
+    for _ in 0..more(villages) * if before { 4 } else { 12 } {
         if m.out.settlements.len() < want {
             m.village();
         }
@@ -2163,10 +2276,11 @@ pub fn generate(t: &Terrain) -> Ruins {
 impl Ruins {
     /// Clear ground: whether a spot is under a building, in a pool or on surviving road.
     pub fn built_on(&self, x: f32, y: f32, margin: f32) -> bool {
+        let near = |r: &Road| if r.width > 80.0 { 50.0 + r.width } else { 80.0 };
         self.buildings.iter().any(|b| (b.x - x).abs() < 600.0 && (b.y - y).abs() < 600.0 && b.covers(x, y, margin))
             || self.pools.iter().any(|p| (p.x - x).hypot(p.y - y) < p.r + margin)
             || self.piers.iter().any(|p| p.on_quay(x, y, margin))
-            || self.roads.iter().any(|r| r.pts.iter().any(|p| (p.0 - x).abs() < 50.0 + r.width && (p.1 - y).abs() < 50.0 + r.width) && r.pts.windows(2).any(|w| near_line(w[0], w[1], x, y) < r.width * 0.5 + margin))
+            || self.roads.iter().any(|r| r.pts.iter().any(|p| (p.0 - x).abs() < near(r) && (p.1 - y).abs() < near(r)) && r.pts.windows(2).any(|w| near_line(w[0], w[1], x, y) < r.width * 0.5 + margin))
     }
 }
 
@@ -2219,16 +2333,17 @@ pub fn stats(n: u32) {
         let docks = r.buildings.iter().filter(|b| b.kind == Kind::DryDock).count();
         // (a town or village with nowhere to drink within its bounds, or a river or lake just beyond)
         let thirsty = r.settlements.iter().filter(|s| s.site != Site::Outpost && !r.pools.iter().any(|p| (p.x - s.x).hypot(p.y - s.y) < s.hw.max(420.0))).count();
-        for s in r.settlements.iter().filter(|s| s.site != Site::Village && s.site != Site::Outpost) {
-            let n = r.buildings.iter().filter(|b| { let q = turn(b.x - s.x, b.y - s.y, -s.angle); q.0.abs() < s.hw && q.1.abs() < s.hh }).count();
-            println!("      site {} {:?} at {:.0},{:.0} size {:.0}x{:.0} buildings {} linked {}", seed, s.site, s.x, s.y, s.hw * 2.0, s.hh * 2.0, n, s.connected);
-        }
+        let airport = r.settlements.iter().find(|s| s.site == Site::Airport).map_or("NONE".to_string(), |s| {
+            let here: Vec<&Building> = r.buildings.iter().filter(|b| { let q = turn(b.x - s.x, b.y - s.y, -s.angle); q.0.abs() < s.hw && q.1.abs() < s.hh }).collect();
+            let hangars = here.iter().filter(|b| b.kind == Kind::Hangar).count();
+            format!("{} buildings, {} hangars, {} planes, road {}", here.len(), hangars, r.planes.len(), s.connected)
+        });
         println!(
-            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}  {}",
+            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}  {}  airport {}",
             seed, count(&|s| matches!(s.site, Site::Town | Site::Port)), count(&|s| s.site == Site::Village), count(&|s| s.site == Site::Outpost), count(&|s| s.connected),
             r.buildings.len(), rooms, doors.len(), 100.0 * doors.iter().filter(|o| o.open).count() as f32 / doors.len() as f32,
             100.0 * enter as f32 / r.buildings.len() as f32, 100.0 * reach(7.0) as f32 / rooms as f32, 100.0 * reach(13.5) as f32 / rooms as f32, rex,
-            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big, pier
+            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big, pier, airport
         );
     }
 }

@@ -837,8 +837,12 @@ mod tests {
         let mut p = Play::new(&["steps", "bleeding"]);
         p.wait(5.0);
         assert_eq!(p.up(), Some(("steps", 0, false)));
-        p.act(Orders { go: (1.0, 0.0), ..Default::default() }, 4.0);
-        p.act(Orders { go: (-1.0, 0.0), sprint: true, ..Default::default() }, 4.0);
+        // (first whichever way is open where he came down)
+        let (x, y) = (p.spy().x, p.spy().y);
+        let open = |s: f32| (1..12).all(|k| p.w.terrain.is_land(x + s * k as f32 * 15.0, y) && p.w.terrain.depth_at(x + s * k as f32 * 15.0, y) < 0.05);
+        let on = if open(1.0) { 1.0 } else { -1.0 };
+        p.act(Orders { go: (on, 0.0), ..Default::default() }, 4.0);
+        p.act(Orders { go: (-on, 0.0), sprint: true, ..Default::default() }, 4.0);
         assert_eq!(p.up(), Some(("steps", 2, false)));
         p.spy().bleeding = 60.0;
         p.wait(0.5);

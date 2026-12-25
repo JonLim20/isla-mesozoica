@@ -167,7 +167,7 @@ page's splash through `isla_splash` (1 = making an island, 2 = getting the sound
 
 ## Abandoned settlements
 
-Each new island has two towns, villages, outposts, lone shacks and broken roads, with buildings of one or many rooms. Any animal that fits
+Each new island has two towns, a small airport town, 3 to 6 villages, outposts, lone shacks and broken roads, with buildings of one or many rooms. Any animal that fits
 through an open door can go in: to sleep, to get out of the rain, to hunt small game, or to hide from a hunter too big to follow. Zoom
 in to see inside; from far off the roofs are drawn. Walls hide what is behind them; windows (blue) give a limited view. The port town has a pier to walk down and a harbour. The building art is a placeholder. An island saved before there were buildings loads without them. See "Buildings
 animals can use" in MECHANICS.md. Options:
@@ -175,13 +175,12 @@ animals can use" in MECHANICS.md. Options:
 - `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
 - `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
-- `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows.
+- `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows; `ISLA_AIRPORT=off` lays the settlements out
+  as they were before 25 Dec 2026 (no airport, 5 to 8 villages): use it for maps of play recordings made before then.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
-  `island`, `harbour`, `pier`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
-  `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
-- `ISLA_AIRPORT=on` (preview, off by default) adds a small airport town with a layout that varies; the view is `airport`, and
-  `ISLA_ROOFS=1` keeps the roofs on in close pictures. `ISLA_AIRPORT_SAY=1` with `--ruins-stats` names each layout.
+  `island`, `harbour`, `pier`, `port`, `town`, `airport`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
+  `clinic`, `school`, `warehouse`, `terminal`, `hangar`, `controltower`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
 - `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
-- `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier` checks how animals manage in buildings.
+- `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport` checks how animals manage in buildings.
 - `cargo build --features size2` (or `size4`) makes the island 2 or 4 times the area, for trials; `ISLA_ANIMALS=<n>`
   starts it with n times the animals. Saves from different sizes don't mix.

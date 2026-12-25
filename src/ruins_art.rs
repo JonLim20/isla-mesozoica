@@ -35,15 +35,15 @@ fn seen(cam: &Cam, x: f32, y: f32, r: f32) -> bool {
 
 /// Roofs are drawn from far off, and lifted away close up so that the animals inside can be seen.
 fn roofs(cam: &Cam) -> bool {
-    cam.zoom < 0.3 || std::env::var("ISLA_ROOFS").is_ok()
+    cam.zoom < 0.3
 }
 
-/// On the ground of the airport town (preview).
+/// On the ground of the airport town.
 fn at_airport(r: &Ruins, x: f32, y: f32) -> bool {
     r.settlements.iter().any(|s| s.site == Site::Airport && { let q = turn(x - s.x, y - s.y, -s.angle); q.0.abs() < s.hw + 60.0 && q.1.abs() < s.hh + 60.0 })
 }
 
-/// Paint on the runways, and the aircraft left behind on the apron.
+/// Paint, weeds and tyre marks on the runways, and the slabs of the apron.
 fn airfield(r: &Ruins, cam: &Cam) {
     let z = cam.zoom;
     let paint = |a: (f32, f32), b: (f32, f32), w: f32, k: f32| {
@@ -90,7 +90,7 @@ fn airfield(r: &Ruins, cam: &Cam) {
                 }
             }
         } else {
-            // the apron: slabs, lead-in lines and what never took off
+            // the apron's slabs
             let h = road.width * 0.5;
             let mut u = 60.0;
             while u < d {
@@ -99,30 +99,19 @@ fn airfield(r: &Ruins, cam: &Cam) {
                 draw_line(a.x, a.y, b.x, b.y, (1.6 * z).max(0.4), Color::new(0.3, 0.32, 0.27, 0.5));
                 u += 60.0;
             }
-            let mut u = 90.0 + rng.range(0.0, 60.0);
-            while u < d - 80.0 {
-                if rng.chance(0.72) {
-                    let q = p(u, rng.range(-0.18, 0.18) * h);
-                    let big = rng.chance(0.4);
-                    let paint = [c(206, 84, 62), c(58, 116, 150), c(214, 168, 66), c(92, 134, 96)][rng.below(4)];
-                    plane(cam, q.0, q.1, uy.atan2(ux) + std::f32::consts::FRAC_PI_2 * if rng.chance(0.5) { 1.0 } else { -1.0 } + rng.range(-0.5, 0.5), if big { 1.25 } else { 0.8 }, big, rng.chance(0.3), paint);
-                }
-                u += rng.range(150.0, 210.0);
-            }
         }
-    }
-    // one that did not quite stop
-    if let Some(road) = r.roads.iter().find(|q| q.street && q.width > 100.0 && q.width < 110.0) {
-        let (a, b) = (road.pts[road.pts.len() - 1], road.pts[0]);
-        let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.0);
-        let (ux, uy) = ((b.0 - a.0) / d, (b.1 - a.1) / d);
-        plane(cam, a.0 + ux * 260.0 + uy * 30.0, a.1 + uy * 260.0 - ux * 30.0, uy.atan2(ux) + 2.5, 1.35, true, true, c(206, 84, 62));
     }
 }
 
-/// An old propeller aeroplane from above (placeholder: animals walk over it, like the furniture).
-fn plane(cam: &Cam, x: f32, y: f32, a: f32, k: f32, twin: bool, broken: bool, paint: Color) {
+/// An old propeller aeroplane from above (placeholder), or only its shadow: that is on the ground, the
+/// rest over the animals, so that they walk under the wings.
+fn plane(cam: &Cam, p: &Plane, shadow: bool) {
     let z = cam.zoom;
+    let &Plane { x, y, angle: a, size: k, twin, broken, paint } = p;
+    if !seen(cam, x, y, 100.0 * k) {
+        return;
+    }
+    let paint = [c(206, 84, 62), c(58, 116, 150), c(214, 168, 66), c(92, 134, 96)][paint as usize % 4];
     let s = |u: f32, v: f32, d: f32| { let q = turn(u * k, v * k, a); cam.to_screen(x + q.0 + d, y + q.1 + d * 1.2) };
     let shape = |d: f32, body: Color, trim: Color| {
         let four = |p: [(f32, f32); 4], col: Color| quad(p.map(|q| s(q.0, q.1, d)), col);
@@ -148,7 +137,9 @@ fn plane(cam: &Cam, x: f32, y: f32, a: f32, k: f32, twin: bool, broken: bool, pa
         }
     };
     let dark = Color::new(0.0, 0.0, 0.0, 0.16);
-    shape(8.0, dark, dark);
+    if shadow {
+        return shape(8.0, dark, dark);
+    }
     shape(0.0, c(218, 218, 208), paint);
     let q = [(34.0, -5.0), (34.0, 5.0), (25.0, 6.0), (25.0, -6.0)].map(|p| s(p.0, p.1, 0.0));
     quad(q, c(62, 84, 96));
@@ -195,6 +186,9 @@ pub fn draw_ground(world: &World, cam: &Cam) {
         }
     }
     airfield(r, cam);
+    for p in &r.planes {
+        plane(cam, p, true);
+    }
     // cracks, potholes and grass coming through
     if z > 0.25 {
         for road in &r.roads {
@@ -635,9 +629,12 @@ fn floors(nav: &Nav, house: usize, cam: &Cam) {
     }
 }
 
-/// Roofs go over the animals.
+/// Roofs go over the animals, and so do the wings of the aeroplanes.
 pub fn draw_roofs(world: &World, cam: &Cam) {
     let Some(r) = world.nav.as_ref().map(|n| &n.ruins) else { return };
+    for p in &r.planes {
+        plane(cam, p, false);
+    }
     if !roofs(cam) {
         return;
     }
