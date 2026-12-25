@@ -105,7 +105,9 @@ play marks a moment to look at. It records only in The Spy's Tale, and only watc
 - **Desktop:** `isla_spy_track.jsonl` beside the save.
 - **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
 
-**Taking the play tracker out:** delete `src/track.rs` and `tools/read_track.py`, every place marked TRACKER in `src/main.rs`,
+From The Living Island (where a lost run ends up) the "Save the play recording" button beside the time skips hands over the same file, if this browser holds one.
+
+**Taking the play tracker out:** delete `src/track.rs` and `tools/read_track.py`, every place marked TRACKER in `src/main.rs`, `src/render.rs`,
 `src/spy_ui.rs`, `src/spy_test.rs` and `web/index.html` (`grep -rn TRACKER src web`), with the `track` field of `Front`, and the lines
 about it in README, MECHANICS, CLAUDE.md and here; then take `db` out of the claude.ai page's declaration.
 

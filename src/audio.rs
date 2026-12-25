@@ -67,6 +67,9 @@ fn voice_reach(sp: usize) -> f32 {
 /// How far footfalls carry, by body class; eating and drinking; and blows and falls, of small and large animals.
 const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
 const EAT_REACH: f32 = 900.0;
+/// A giant creeping up on the player on foot: within this, its tread is this loud at least, and comes before all others.
+const LOOMS: f32 = 450.0;
+const LOOMING: f32 = 1.0;
 const BLOW_REACH: [f32; 2] = [1500.0, 2600.0];
 /// Voices fainter than this are far off: at most one starts every 0.6 s, so that they don't blur into a drone.
 const FAR: f32 = 0.1;
@@ -75,6 +78,11 @@ const TAIL: f32 = 0.5;
 
 const BODIES: [&str; 4] = ["small", "raptor", "heavy", "giant"];
 const GROUNDS: [&str; 5] = ["walk", "run", "water", "paving", "wood"];
+
+/// Whether `c` is a giant stealing up on the player `me`, `d` away.
+fn looming(c: &Creature, me: Option<u32>, d: f32) -> bool {
+    weight_class(c.def().base_radius) == 3 && c.growth() > 0.8 && d < LOOMS && me.is_some() && c.target_id == me && matches!(c.state, State::Sneaking | State::Stalking | State::Ambushing)
+}
 
 /// The sound of a body's foot on a kind of ground (a pier's planks tell only small from large).
 fn footfall(body: &str, ground: &str) -> String {
@@ -557,8 +565,10 @@ impl Audio {
             };
             let base = [0.25, 0.32, 0.42, 0.6][w];
             let vol = base * (0.45 + 0.75 * pace);
+            let looms = me.is_some() && looming(c, me, dist(c.x, c.y, self.ears.x, self.ears.y));
+            let vol = if looms { vol.max(LOOMING) } else { vol };
             if vol * near > 0.03 {
-                cands.push((vol * near, vol, c, w, ground));
+                cands.push((vol * near + if looms { 10.0 } else { 0.0 }, vol, c, w, ground));
             }
         }
         if self.step_idx.len() > 4000 {
@@ -770,4 +780,26 @@ pub fn spatial_demo(file: &str, round: bool) {
         out.extend(std::iter::repeat((0.0, 0.0)).take(engine::RATE as usize / 3));
     }
     std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_giant_after_him_looms() {
+        let mut w = World::new(3);
+        let far = LOOMS + 1.0;
+        for (sp, giant) in [(TREX, true), (DEINO, false)] {
+            let c = w.creatures.iter_mut().find(|c| c.sp == sp).unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            c.state = State::Sneaking;
+            assert!(!looming(c, Some(9), 200.0), "after somebody else");
+            c.target_id = Some(9);
+            assert_eq!(looming(c, Some(9), 200.0), giant);
+            assert!(!looming(c, Some(9), far));
+            c.state = State::Hunting;
+            assert!(!looming(c, Some(9), 200.0), "a chase is loud enough");
+        }
+    }
 }

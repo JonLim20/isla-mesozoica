@@ -497,6 +497,26 @@ impl Tracker {
     }
 }
 
+// ---------------------------------------------------------------- from The Living Island, where a lost run ends up
+
+/// Whether this browser holds a recording that can be saved to a file.
+pub fn kept() -> bool {
+    cfg!(target_arch = "wasm32") && track_state() != 0
+}
+
+pub fn save_file() {
+    track_file();
+}
+
+/// What became of it. Told once.
+pub fn saved() -> Option<&'static str> {
+    match track_said() {
+        1 => Some("The play recording is saved. Attach the file in the project."),
+        2 => Some("The play recording wasn't saved."),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------- where it goes
 
 /// Whether the tracker is on, from one visit to the next.
