@@ -620,7 +620,9 @@ mod tests {
                     w.fell(&mut s, &c, i);
                     w.spy = Some(s);
                 }
-                w.spy_frame(&Orders { go: (1.0, 0.3), ..Default::default() }, 1.0 / 30.0, || false);
+                // (round by the four quarters, so that no wall holds him up for long)
+                let go = [(1.0, 0.3), (-0.3, 1.0), (-1.0, -0.3), (0.3, -1.0)][k / 100 % 4];
+                w.spy_frame(&Orders { go, ..Default::default() }, 1.0 / 30.0, || false);
                 let slain = std::mem::take(&mut w.spy.as_mut().unwrap().slain);
                 w.spy.as_mut().unwrap().health = 100.0;
                 if let Some(j) = j.as_deref_mut() {

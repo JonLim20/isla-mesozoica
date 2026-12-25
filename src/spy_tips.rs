@@ -835,8 +835,8 @@ mod tests {
         let mut p = Play::new(&["steps", "bleeding"]);
         p.wait(5.0);
         assert_eq!(p.up(), Some(("steps", 0, false)));
-        p.act(Orders { go: (1.0, 0.0), ..Default::default() }, 4.0);
-        p.act(Orders { go: (-1.0, 0.0), sprint: true, ..Default::default() }, 4.0);
+        p.act(Orders { go: (-1.0, 0.0), ..Default::default() }, 4.0);
+        p.act(Orders { go: (1.0, 0.0), sprint: true, ..Default::default() }, 4.0);
         assert_eq!(p.up(), Some(("steps", 2, false)));
         p.spy().bleeding = 60.0;
         p.wait(0.5);
