@@ -73,7 +73,9 @@ impl World {
                 }
             }
         }
-        best.map(|q| (q.1, q.2))
+        // (a window he faces that is nearer comes first)
+        let window = best.and_then(|_| self.window_faced(s, x, y));
+        best.filter(|q| window.map_or(true, |w| q.0 <= w.2)).map(|q| (q.1, q.2))
     }
 
     /// The doorway a barricade would go in if he pressed E now, or is going in: which, whether nothing is in the way, and how
@@ -256,7 +258,7 @@ impl World {
                 continue;
             }
             let own = nav.room_at(q.x, q.y);
-            let after = here.filter(|_| (q.siege.left > 0.0 && !q.siege.hidden && q.target_id == Some(s.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id))).filter(|_| !nav.can_get_to(q, c.x, c.y)).map(|h| h.0);
+            let after = here.filter(|_| (q.siege.left > 0.0 && !q.siege.hidden && !q.siege.vigil && q.target_id == Some(s.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id))).filter(|_| !nav.can_get_to(q, c.x, c.y)).map(|h| h.0);
             // (shut in by him)
             let trapped = own.filter(|h| q.state != State::Sleeping && s.kit.doors.iter().any(|d| d.b == h.0) && nav.fits[h.0][h.1] < indoors::shoulder(q)).map(|h| h.0);
             let Some(b) = after.or(trapped) else { continue };
@@ -296,9 +298,17 @@ impl World {
                 self.set_door(b, k, false, true);
                 s.cue_at("door_break", 1.0, at.0, at.1, 2200.0);
                 s.note("The door is down!");
-                // those that wanted in can come in now
-                for q in self.creatures.iter_mut().filter(|q| q.target_id == Some(s.id)) {
-                    q.siege.left = 0.0;
+                // those that wanted in can come in now; one too big for the doorway, or tired of doors, stands over it
+                let nav = self.nav.clone().unwrap();
+                let half = nav.ruins.buildings[b].openings[k].width * 0.5 - 2.0;
+                for q in self.creatures.iter_mut().filter(|q| q.target_id == Some(s.id) && q.siege.left > 0.0) {
+                    let tired = s.kit.batters.iter().any(|m| m.id == q.id && m.n >= GIVES_UP);
+                    if nav.can_get_to(q, c.x, c.y) || (half >= indoors::shoulder(q) && !tired) {
+                        q.siege.left = 0.0;
+                    } else if !q.siege.hidden && q.siege.b == b {
+                        q.siege.stand_over(at, q.stats[AGG]);
+                        q.vocal_cd = 0.0;
+                    }
                 }
             }
         }
@@ -306,6 +316,9 @@ impl World {
         for m in s.kit.batters.iter().filter(|m| m.n >= GIVES_UP && m.cd <= 0.0) {
             if let Some(&j) = self.index.get(&m.id) {
                 let q = &mut self.creatures[j];
+                if q.siege.vigil && q.siege.left > 0.0 {
+                    continue;
+                }
                 if q.siege.left > 0.0 {
                     q.siege.left = q.siege.left.min(2.0);
                 } else if q.state == State::Vendetta && q.irate_at == Some(s.id) {

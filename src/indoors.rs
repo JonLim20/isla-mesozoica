@@ -156,7 +156,9 @@ pub struct Routes {
 pub type Dens = Vec<(u32, (f32, f32), u8)>;
 
 /// A hunter hungrier than this doesn't wait about for a quarry it can't get at.
-const TOO_HUNGRY: f32 = 30.0;
+pub(super) const TOO_HUNGRY: f32 = 30.0;
+/// How long a hunter stays at a door it has broken down but can't get through, before its aggression adds to it.
+const VIGIL: f32 = 25.0;
 
 /// A hunter outside a room its quarry is in.
 #[derive(Clone, Copy, Default)]
@@ -172,6 +174,17 @@ pub struct Siege {
     pub at: (f32, f32),
     pub turn: f32,
     pub pause: f32,
+    /// It has broken the door down and can't follow: it stands over the doorway.
+    pub vigil: bool,
+}
+
+impl Siege {
+    pub fn stand_over(&mut self, door: (f32, f32), agg: f32) {
+        self.vigil = true;
+        self.left = VIGIL + 2.0 * agg;
+        self.door = door;
+        self.pause = 0.0;
+    }
 }
 
 pub fn shoulder(c: &Creature) -> f32 {
@@ -682,6 +695,13 @@ impl Nav {
         let m = h.rooms[if inside { r } else { o.a }].mid();
         let away = if o.vertical { (o.x - m.0, 0.0) } else { (0.0, o.y - m.1) };
         (at, away.1.atan2(away.0) + h.angle)
+    }
+
+    /// Just outside the nearest street door that `c`, in a room, can get out by.
+    pub(super) fn way_out(&self, c: &Creature) -> Option<(f32, f32)> {
+        let (b, r) = self.room_at(c.x, c.y)?;
+        let sh = self.squeeze(c);
+        self.doors[b].iter().filter(|d| d.fits[r] >= sh).map(|d| d.at).min_by(|p, q| dist(p.0, p.1, c.x, c.y).total_cmp(&dist(q.0, q.1, c.x, c.y)))
     }
 
     /// Whether `c` could walk to (x, y), as far as doors go.
@@ -1533,7 +1553,7 @@ impl World {
             return None;
         }
         c.siege.left -= dt;
-        if c.siege.left <= 0.0 || c.hunger < TOO_HUNGRY - 3.0 {
+        if c.siege.left <= 0.0 || (c.hunger < TOO_HUNGRY - 3.0 && !c.siege.vigil) {
             return Some(self.lift_siege(c, group, 8.0));
         }
         let door = c.siege.door;
@@ -1596,7 +1616,7 @@ impl World {
     /// The next point on its way round the building (or, inside it, to and fro before the door).
     fn next_round(&self, c: &mut Creature, nav: &Nav) -> (f32, f32) {
         let h = &nav.ruins.buildings[c.siege.b];
-        if nav.room_at(c.x, c.y).map(|k| k.0) == Some(c.siege.b) {
+        if c.siege.vigil || nav.room_at(c.x, c.y).map(|k| k.0) == Some(c.siege.b) {
             c.siege.turn = -c.siege.turn;
             let (dx, dy) = c.siege.door;
             let a = (c.y - dy).atan2(c.x - dx);

@@ -585,6 +585,209 @@ fn carve_pond(elev: &mut [f32], gx: usize, gy: usize, r: f32) {
     }
 }
 
+/// The cells of `set` that hang together with `from` (edge to edge or corner to corner).
+fn joined(from: usize, set: &dyn Fn(usize) -> bool, seen: &mut [bool]) -> Vec<usize> {
+    seen[from] = true;
+    let mut cells = vec![from];
+    let mut k = 0;
+    while k < cells.len() {
+        let (gx, gy) = ((cells[k] % GRID_W) as i32, (cells[k] / GRID_W) as i32);
+        k += 1;
+        for &(dx, dy) in &N8 {
+            let (x, y) = (gx + dx, gy + dy);
+            if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                continue;
+            }
+            let j = y as usize * GRID_W + x as usize;
+            if !seen[j] && set(j) {
+                seen[j] = true;
+                cells.push(j);
+            }
+        }
+    }
+    cells
+}
+
+/// How many steps each cell is from the nearest cell of `from` (0 on them), up to `max`.
+fn steps_from(from: &dyn Fn(usize) -> bool, max: u16) -> Vec<u16> {
+    let n = GRID_W * GRID_H;
+    let mut d = vec![max; n];
+    let mut queue = std::collections::VecDeque::new();
+    for i in 0..n {
+        if from(i) {
+            d[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        let (gx, gy) = ((i % GRID_W) as i32, (i / GRID_W) as i32);
+        for &(dx, dy) in &N8 {
+            let (x, y) = (gx + dx, gy + dy);
+            if x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 {
+                continue;
+            }
+            let j = y as usize * GRID_W + x as usize;
+            if d[i] + 1 < d[j] {
+                d[j] = d[i] + 1;
+                queue.push_back(j);
+            }
+        }
+    }
+    d
+}
+
+/// The widest open water in a lake, in steps from shore to shore.
+fn lake_width(cells: &[usize]) -> u16 {
+    let mut wet = vec![false; GRID_W * GRID_H];
+    for &c in cells {
+        wet[c] = true;
+    }
+    let d = steps_from(&|i| !wet[i], 200);
+    cells.iter().map(|&c| d[c]).max().unwrap_or(0) * 2
+}
+
+/// The least cells and the least width of a lake worth the name: about 600 units of open water to cross.
+const LAKE_LEAST: f32 = 300.0;
+const LAKE_LEAST_WIDTH: u16 = 12;
+/// Dry ground, in cells, between one lake and the next.
+const LAKE_APART: u16 = 45;
+
+/// An island's lakes: one, two or three of them (30%, 40% and 30% of islands), each wide enough to be
+/// something to cross. Hollows the land already has are flooded first, each to its own size; the rest are
+/// sunk into level ground inland, which lowers `elev` there. Returns each lake's cells.
+fn lay_lakes(elev: &mut [f32], seed: u32) -> Vec<Vec<usize>> {
+    use std::f32::consts::{PI, TAU};
+    let n = GRID_W * GRID_H;
+    // (its own dice, so the rest of the island comes out as it would without it)
+    let mut rng = Rng::new(seed as u64 * 13 + 90_001);
+    let roll = rng.range(0.0, 1.0);
+    let want = if roll < 0.30 { 1 } else if roll < 0.70 { 2 } else { 3 };
+    let sizes: Vec<f32> = (0..want).map(|k| if k == 0 { rng.range(500.0, 900.0) } else { rng.range(400.0, 750.0) } * AREA_SCALE / 1.4985).collect();
+    let mut lakes: Vec<Vec<usize>> = Vec::new();
+
+    // the land's own hollows, biggest first
+    let (filled, _, _) = flood(elev);
+    let deep: Vec<f32> = (0..n).map(|i| if elev[i] >= SEA_LEVEL { filled[i] - elev[i] } else { 0.0 }).collect();
+    let mut seen = vec![false; n];
+    let mut hollows: Vec<Vec<usize>> = Vec::new();
+    for i in 0..n {
+        if deep[i] > 0.004 && !seen[i] {
+            let c = joined(i, &|j| deep[j] > 0.004, &mut seen);
+            if c.len() as f32 >= LAKE_LEAST {
+                hollows.push(c);
+            }
+        }
+    }
+    hollows.sort_by(|a, b| b.len().cmp(&a.len()));
+    for hollow in &hollows {
+        if lakes.len() == want {
+            break;
+        }
+        // the largest sheet of water in this hollow when it is flooded down to `t` deep
+        let sheet = |t: f32| {
+            let mut seen = vec![false; n];
+            let mut best: Vec<usize> = Vec::new();
+            for &c in hollow {
+                if deep[c] > t && !seen[c] {
+                    let s = joined(c, &|j| deep[j] > t, &mut seen);
+                    if s.len() > best.len() {
+                        best = s;
+                    }
+                }
+            }
+            best
+        };
+        let (mut lo, mut hi) = (0.004f32, 0.12f32);
+        for _ in 0..10 {
+            let mid = (lo * hi).sqrt();
+            if sheet(mid).len() as f32 > sizes[lakes.len()] {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        // (where a small step in depth joins two sheets, the smaller may be too small and the larger too big)
+        let (small, large) = (sheet(hi), sheet(lo));
+        let lake = if small.len() as f32 >= LAKE_LEAST { small } else { large };
+        if (lake.len() as f32) < LAKE_LEAST || lake.len() as f32 > 1200.0 || lake_width(&lake) < LAKE_LEAST_WIDTH {
+            continue;
+        }
+        if !lakes.is_empty() {
+            let d = steps_from(&|i| lakes.iter().any(|l| l.contains(&i)), LAKE_APART);
+            if lake.iter().any(|&c| d[c] < LAKE_APART / 2) {
+                continue;
+            }
+        }
+        lakes.push(lake);
+    }
+
+    // the rest sunk into the levellest of many places tried
+    let shore = steps_from(&|i| elev[i] < SEA_LEVEL, 200);
+    while lakes.len() < want {
+        let area = sizes[lakes.len()];
+        let mut taken = vec![false; n];
+        lakes.iter().flatten().for_each(|&c| taken[c] = true);
+        let near = steps_from(&|i| taken[i], 200);
+        let mut best: Option<(f32, f32, Vec<usize>)> = None;
+        for _ in 0..1500 {
+            let i = rng.below(n);
+            let (long, turn, ns) = (rng.range(1.0, 1.5), rng.range(0.0, TAU), rng.below(10_000) as f32);
+            let r = (area / PI).sqrt();
+            if shore[i] < r as u16 + 8 || near[i] < LAKE_APART + r as u16 || !(0.27..0.46).contains(&elev[i]) {
+                continue;
+            }
+            let (cx, cy) = ((i % GRID_W) as f32, (i / GRID_W) as f32);
+            let (ct, st) = (turn.cos(), turn.sin());
+            let inside = |j: usize| {
+                let (dx, dy) = ((j % GRID_W) as f32 - cx, (j / GRID_W) as f32 - cy);
+                let (a, b) = ((dx * ct + dy * st) / long.sqrt(), (dy * ct - dx * st) * long.sqrt());
+                (a * a + b * b).sqrt() / r + fbm(dx / r * 1.1 + ns, dy / r * 1.1, seed + 41, 4) * 0.75 < 1.0
+            };
+            if !inside(i) {
+                continue;
+            }
+            let mut seen = vec![false; n];
+            let cells = joined(i, &inside, &mut seen);
+            if (cells.len() as f32) < area * 0.75 || cells.len() as f32 > area * 1.25 || cells.iter().any(|&c| shore[c] < 10 || near[c] < LAKE_APART) {
+                continue;
+            }
+            // its water stands at the lowest point of the ground round it
+            let mut rim = f32::MAX;
+            for &c in &cells {
+                for &(dx, dy) in &N8 {
+                    let j = ((c / GRID_W) as i32 + dy) as usize * GRID_W + ((c % GRID_W) as i32 + dx) as usize;
+                    if !seen[j] {
+                        rim = rim.min(elev[j]);
+                    }
+                }
+            }
+            // (how much ground has to be dug away: none on level ground)
+            let dug = cells.iter().map(|&c| (elev[c] - rim).max(0.0)).sum::<f32>() / cells.len() as f32;
+            if rim < SEA_LEVEL + 0.045 || best.as_ref().map_or(false, |b| b.0 <= dug) || lake_width(&cells) < LAKE_LEAST_WIDTH {
+                continue;
+            }
+            best = Some((dug, rim, cells));
+        }
+        let Some((_, rim, cells)) = best else { break };
+        let mut wet = vec![false; n];
+        cells.iter().for_each(|&c| wet[c] = true);
+        let into = steps_from(&|i| !wet[i], 200);
+        let out = steps_from(&|i| wet[i], 200);
+        let bed = (rim - SEA_LEVEL - 0.012).min(0.045);
+        for i in 0..n {
+            if wet[i] {
+                elev[i] = elev[i].min(rim - 0.006 - (bed - 0.006) * smoothstep(0.0, 7.0, into[i] as f32));
+            } else if out[i] < 14 {
+                // banks that rise gently from the water
+                let d = out[i] as f32;
+                elev[i] = elev[i].min(rim + 0.004 * d + 0.0011 * d * d);
+            }
+        }
+        lakes.push(cells);
+    }
+    lakes
+}
+
 impl Terrain {
     /// A new island. The natural generator (the default) shapes a different island for every seed and
     /// calibrates it to the reference island's land area, biome shares, fresh water and ponds;
@@ -685,9 +888,12 @@ impl Terrain {
             (0.5 + (u * wc + v * ws) * 0.42).clamp(0.0, 1.0)
         };
 
+        // One to three proper lakes (ISLA_LAKES=off: the islands as they were before, for comparisons)
+        let own_lakes = !std::env::var("ISLA_LAKES").map_or(false, |v| v == "off");
+        let laid = if own_lakes { lay_lakes(&mut elev, seed) } else { Vec::new() };
         let (filled, receiver, order) = flood(&elev);
         let flow = rain_flow(&elev, &receiver, &order, seed, &windward);
-        // Lakes: the hollow depth that floods as much ground as the reference's lakes (within natural
+        // As they were before: the hollow depth that floods as much ground as the reference's lakes (within natural
         // bounds - a dry island keeps its few shallow lakes, a pitted one only its deepest)
         let lakes_with = |t: f32| {
             let mut w = vec![Water::None; n];
@@ -697,7 +903,7 @@ impl Terrain {
         };
         let count = |w: &[Water], k: Water| w.iter().filter(|&&x| x == k).count();
         let (mut lo, mut hi) = (0.004f32, 0.12f32);
-        for _ in 0..18 {
+        for _ in 0..if own_lakes { 0 } else { 18 } {
             let mid = (lo * hi).sqrt();
             if count(&lakes_with(mid), Water::Lake) > REF_LAKE_CELLS {
                 lo = mid;
@@ -706,7 +912,13 @@ impl Terrain {
             }
         }
         let lake_t = if (count(&lakes_with(lo), Water::Lake) as i64 - REF_LAKE_CELLS as i64).abs() < (count(&lakes_with(hi), Water::Lake) as i64 - REF_LAKE_CELLS as i64).abs() { lo } else { hi };
-        let lakes = lakes_with(lake_t);
+        let lakes = if own_lakes {
+            let mut w = vec![Water::None; n];
+            laid.iter().flatten().for_each(|&c| w[c] = Water::Lake);
+            w
+        } else {
+            lakes_with(lake_t)
+        };
         // Rivers: the gathering of rain that gives as much river as the reference's
         let rivers_with = |t: f32| {
             let mut w = lakes.clone();
@@ -757,7 +969,18 @@ impl Terrain {
             pond_cells = count(&water, Water::Seasonal);
             ponds.push(p);
         }
-        Terrain::finish(elev, filled, flow, water, ponds, seed, &windward, Some(REF_JUNGLE_SHARE))
+        let mut t = Terrain::finish(elev, filled, flow, water, ponds, seed, &windward, Some(REF_JUNGLE_SHARE));
+        if own_lakes {
+            // a lake deepens away from its shores however shallow its hollow: out of depth from the third
+            // cell
+            let shore = steps_from(&|i| !matches!(t.water[i], Water::Lake | Water::River), 200);
+            for i in 0..n {
+                if t.water[i] == Water::Lake {
+                    t.depth[i] = t.depth[i].max((0.2 * shore[i] as f32).min(1.0));
+                }
+            }
+        }
+        t
     }
 
     /// Shared last steps: water depth, moisture (from fresh water, noise and the windward side; shifted
@@ -877,6 +1100,46 @@ impl Terrain {
         }
 
         Terrain { elev, moisture, biome, water, flow, depth, water_points, ponds, seed, decks: Vec::new() }
+    }
+
+    /// Every lake, biggest first: its cells, how many of them are deep enough to swim in, and its widest
+    /// open water (the diameter, in cells, of the biggest circle that fits in it, rivers through it included).
+    pub fn lakes(&self) -> Vec<(usize, usize, f32)> {
+        let n = GRID_W * GRID_H;
+        let mut seen = vec![false; n];
+        let mut out = Vec::new();
+        for i in 0..n {
+            if self.water[i] != Water::Lake || seen[i] {
+                continue;
+            }
+            let cells = joined(i, &|j| self.water[j] == Water::Lake, &mut seen);
+            let mut across = 0.0f32;
+            for &c in &cells {
+                let (gx, gy) = ((c % GRID_W) as i32, (c / GRID_W) as i32);
+                // (how far this cell is from the nearest shore, looking no further than it needs to)
+                let mut near = f32::MAX;
+                let mut r = 1i32;
+                while (r as f32) < near && r < 60 {
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            if dx.abs().max(dy.abs()) != r {
+                                continue;
+                            }
+                            let (x, y) = (gx + dx, gy + dy);
+                            let dry = x < 0 || y < 0 || x >= GRID_W as i32 || y >= GRID_H as i32 || !matches!(self.water[y as usize * GRID_W + x as usize], Water::Lake | Water::River);
+                            if dry {
+                                near = near.min(((dx * dx + dy * dy) as f32).sqrt());
+                            }
+                        }
+                    }
+                    r += 1;
+                }
+                across = across.max(near.min(60.0) * 2.0 - 1.0);
+            }
+            out.push((cells.len(), cells.iter().filter(|&&c| self.depth[c] > 0.5).count(), across));
+        }
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out
     }
 
     #[inline]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads a recording of the play tracker (src/track.rs) and says what happened in it. TEMPORARY, with the tracker.
+"""Reads a recording of the play tracker (src/track.rs) and says what happened in it.
 
     python3 tools/read_track.py recording.json [more files] [--map out.png] [--timeline]
 
@@ -114,6 +114,13 @@ def report(run, k, timeline):
             was = None
     print(f'  Standing still over 12 s: {len(idle)} times' + (': ' + ', '.join(f'{clock(p["r"] - r0)} for {s:.0f} s' for s, p in sorted(idle, key=lambda i: -i[0])[:6]) if idle else ''))
 
+    if of['shard']:
+        print('\nShards')
+        before = r0
+        for n, l in enumerate(of['shard'], 1):
+            print(f'  {l.get("n", n)}: at {clock(l["r"] - r0)}, {clock(l["r"] - before)} after the last')
+            before = l['r']
+
     print('\nHunters')
     by = defaultdict(list)
     for h in of['hunter_off']:
@@ -221,7 +228,8 @@ def draw(runs, out):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'ground.png')
             if os.path.exists(game) and subprocess.run([game, '--terrain-png', str(f['seed']), p], capture_output=True).returncode == 0:
-                # (--terrain-png writes the picture upside down)
+                # (--terrain-png writes the picture upside down; for a run played before 25 Dec 2026, when islands
+                # got more lakes, set ISLA_LAKES=off)
                 im = Image.open(p).convert('RGB').transpose(Image.Transpose.FLIP_TOP_BOTTOM).resize(size)
         im = Image.blend(im, Image.new('RGB', size, (20, 25, 30)), 0.35)
         z = size[0] / w
@@ -234,7 +242,8 @@ def draw(runs, out):
         def spot(p, col, r=6):
             g.ellipse([p[0] * z - r, p[1] * z - r, p[0] * z + r, p[1] * z + r], fill=col, outline=(0, 0, 0))
         spot(f['at'], (255, 255, 255))
-        spot(f['shard'], (90, 230, 240))
+        for q in [f['shard']] + [l['next'] for l in run if l['e'] == 'shard' and l.get('next')]:
+            spot(q, (90, 230, 240))
         for q in (f['dock'], f['hilltop']):
             if q:
                 spot(q, (110, 220, 110))
@@ -244,7 +253,7 @@ def draw(runs, out):
                 spot((p['x'], p['y']), (255, 0, 0) if l['e'] == 'hurt' else (255, 0, 255), 4 if l['e'] == 'hurt' else 7)
         name = out if len(runs) == 1 else f'{os.path.splitext(out)[0]}-{k}.png'
         im.save(name)
-        print(f'\nMap of mission {k}: {name} (white landing, cyan shard, green ways out, yellow path, red path hunted, red spots hurt, purple marks)')
+        print(f'\nMap of mission {k}: {name} (white landing, cyan shards, green ways out, yellow path, red path hunted, red spots hurt, purple marks)')
 
 
 if __name__ == '__main__':

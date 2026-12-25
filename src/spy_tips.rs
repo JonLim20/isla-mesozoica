@@ -177,15 +177,15 @@ const LESSONS: &[Lesson] = &[
             step(|_| "[C] to crouch: slower, but harder to see and to hear. [C] again to stand up.".into(), |v| v.did & CROUCH != 0, Point::Nothing),
             step(
                 |v| {
-                    if v.s.tool != Tool::Scanner {
-                        format!("Your scanner leads to the data shard. Press [{}] to take it in hand.", v.key(Slot::Hold(Tool::Scanner)))
+                    if !v.s.tool.has(Tool::Scanner) {
+                        format!("Your scanner leads to the first of five data shards. Press [{}] to take it in hand.", v.key(Slot::Hold(Tool::Scanner)))
                     } else if dist(v.s.x, v.s.y, v.s.shard.x, v.s.shard.y) > PING_RANGE {
-                        "The scanner, bottom right, leads to the data shard. It is far off, so the arc shows only roughly which way. Walk that way.".into()
+                        "The scanner, bottom right, leads to the first of five data shards. It is far off, so the arc shows only roughly which way. Walk that way.".into()
                     } else {
-                        "The scanner, bottom right, leads to the data shard. The signal grows and pings faster the nearer you are. Walk, and watch it change.".into()
+                        "The scanner, bottom right, leads to the first of five data shards. The signal grows and pings faster the nearer you are. Walk, and watch it change.".into()
                     }
                 },
-                |v| v.s.tool == Tool::Scanner && v.gone() > 160.0,
+                |v| v.s.tool.has(Tool::Scanner) && v.gone() > 160.0,
                 Point::Scanner,
             ),
             step(|_| "[M] opens the map. The shard is inside a building, and the squares are settlements. The map never shows where you are.".into(), |v| v.did & MAP != 0, Point::Nothing),
@@ -209,7 +209,7 @@ const LESSONS: &[Lesson] = &[
         knows: 0,
         steps: &[
             step(
-                |v| if v.s.tool == Tool::Scanner { "[Left click] with the scanner in hand to radio for extraction.".into() } else { format!("Press [{}] for the scanner, then [Left click] to radio for extraction.", v.key(Slot::Hold(Tool::Scanner))) },
+                |v| if v.s.tool == Tool::Both { "[Q] with the scanner in hand to radio for extraction.".into() } else if v.s.tool == Tool::Scanner { "[Left click] with the scanner in hand to radio for extraction.".into() } else { format!("Press [{}] for the scanner, then [Left click] to radio for extraction.", v.key(Slot::Hold(Tool::Scanner))) },
                 |v| v.s.boat.is_some(),
                 Point::Bar(Slot::Hold(Tool::Scanner)),
             ),
@@ -255,7 +255,7 @@ const LESSONS: &[Lesson] = &[
         holds: ALWAYS,
         knows: BED | SHUT,
         steps: &[
-            step(|_| "You need about 5 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
+            step(|_| "You need about 7 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
             step(|_| "Close the ways in. [E] shuts a door, or with 3 twigs fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 3 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
             step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
         ],
@@ -282,7 +282,7 @@ const LESSONS: &[Lesson] = &[
         knows: SCAN | SEARCH,
         steps: &[
             step(
-                |v| if v.s.tool == Tool::Scanner { "[Left click] scans the room you are in. The shard shows only once its own room is scanned.".into() } else { format!("Press [{}] for the scanner, then [Left click] to scan the room. The shard shows only once its own room is scanned.", v.key(Slot::Hold(Tool::Scanner))) },
+                |v| if v.s.tool == Tool::Both { "[Q] scans the room you are in. The shard shows only once its own room is scanned.".into() } else if v.s.tool == Tool::Scanner { "[Left click] scans the room you are in. The shard shows only once its own room is scanned.".into() } else { format!("Press [{}] for the scanner, then [Left click] to scan the room. The shard shows only once its own room is scanned.", v.key(Slot::Hold(Tool::Scanner))) },
                 |v| v.did & SCAN != 0,
                 Point::Bar(Slot::Hold(Tool::Scanner)),
             ),
@@ -308,8 +308,17 @@ const LESSONS: &[Lesson] = &[
             ),
             step(|_| "[Tab] and choose Fire. It is laid in front of you. Rain puts out a fire in the open.".into(), |v| v.by_fire(), Point::Nothing),
             step(|v| format!("Stand by the fire and press [E] to {}", match (v.s.kit.raw > 0, v.foul()) { (true, true) => "cook the meat and boil the water.", (true, false) => "cook the meat.", _ => "boil the water." }), |v| v.did & COOK != 0, Point::Nothing),
-            step(|_| "Stay beside it for 10 seconds. A fire keeps small animals away but draws big hunters, most of all at night. [F] puts it out.".into(), |v| !v.foul() && v.s.kit.raw == 0, Point::Nothing),
+            step(|_| "Stay beside it for 10 seconds. A fire keeps small animals away but draws big hunters, most of all at night. Indoors, open a window or the smoke will choke you. [F] puts it out.".into(), |v| !v.foul() && v.s.kit.raw == 0, Point::Nothing),
         ],
+    },
+    Lesson {
+        id: "choke",
+        title: "The room is filling with smoke",
+        urgent: true,
+        when: |v| v.s.kit.air.here > smoke::HAZE,
+        holds: |v| v.s.kit.air.here > smoke::HAZE,
+        knows: 0,
+        steps: &[step(|_| "It will suffocate you, and any animal in here. Face a window and press [E] to crack it open, put the fire out with [F], or get out. An open window also lets the smell of you and your cooking out to predators.".into(), |v| v.s.kit.air.here < smoke::HAZE, Point::Nothing)],
     },
     Lesson {
         id: "flask",
@@ -587,8 +596,11 @@ impl Tips {
             let done = (l.steps[n.step].done)(&v);
             n.moot = if done || (l.holds)(&v) { 0.0 } else { n.moot + dt };
             self.now = Some(n);
-            if n.moot > if l.urgent { LINGERS } else { 1.0 } || (!l.urgent && v.hunter.is_some()) {
+            if !l.urgent && v.hunter.is_some() {
                 self.set_aside(false);
+            } else if n.moot > if l.urgent { LINGERS } else { 1.0 } {
+                // (he has had time to read it and walked away from it: it doesn't come up again at the next door)
+                self.set_aside(!l.urgent && n.t > LEAST + 1.0);
             } else if n.t > PATIENCE {
                 self.set_aside(true);
             }
@@ -692,7 +704,7 @@ impl Tips {
             "reload" => (s.tool, s.loaded[0]) = (Tool::Revolver, 0),
             "thirst" => s.kit.wet = 0.2,
             "hunger" => s.kit.food = 0.0,
-            "sleep" => s.kit.owed = 5.0,
+            "sleep" => s.kit.owed = 5.5,
             "fire" => (s.kit.dirty, s.kit.twigs) = (true, 1),
             "flask" => s.kit.flask = 1,
             "forage" => (s.kit.rations, s.kit.food) = (0, 0.2),
@@ -751,6 +763,12 @@ mod tests {
 
         fn spy(&mut self) -> &mut Spy {
             self.w.spy.as_mut().unwrap()
+        }
+
+        fn stand(&mut self, at: (f32, f32)) {
+            (self.spy().x, self.spy().y) = at;
+            (self.w.creatures[0].x, self.w.creatures[0].y) = at;
+            self.w.rebuild_index();
         }
 
         /// One order, then `secs` of nothing.
@@ -882,6 +900,26 @@ mod tests {
             was = p.up().is_some();
         }
         assert_eq!((came, p.tips.knows("thirst")), (TIMES, false));
+    }
+
+    #[test]
+    fn walking_out_of_a_room_puts_its_lesson_off() {
+        let mut p = Play::new(&["room"]);
+        let out = (p.spy().x, p.spy().y);
+        let nav = p.w.nav.clone().unwrap();
+        let (b, h) = nav.ruins.buildings.iter().enumerate().find(|(b, _)| nav.fits[*b][0] >= 9.0).unwrap();
+        let mid = h.to_world(h.rooms[0].mid().0, h.rooms[0].mid().1);
+        assert_eq!(nav.room_at(mid.0, mid.1), Some((b, 0)));
+        let mut shown = 0;
+        for _ in 0..12 {
+            p.stand(mid);
+            p.wait(8.0);
+            shown += p.up().is_some() as i32;
+            p.stand(out);
+            p.wait(8.0);
+            assert_eq!(p.up(), None);
+        }
+        assert_eq!(shown, 2, "in 192 seconds");
     }
 
     #[test]

@@ -67,6 +67,9 @@ fn voice_reach(sp: usize) -> f32 {
 /// How far footfalls carry, by body class; eating and drinking; and blows and falls, of small and large animals.
 const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
 const EAT_REACH: f32 = 900.0;
+/// A giant creeping up on the player on foot: within this, its tread is this loud at least, and comes before all others.
+const LOOMS: f32 = 450.0;
+const LOOMING: f32 = 1.0;
 const BLOW_REACH: [f32; 2] = [1500.0, 2600.0];
 /// Voices fainter than this are far off: at most one starts every 0.6 s, so that they don't blur into a drone.
 const FAR: f32 = 0.1;
@@ -75,6 +78,11 @@ const TAIL: f32 = 0.5;
 
 const BODIES: [&str; 4] = ["small", "raptor", "heavy", "giant"];
 const GROUNDS: [&str; 5] = ["walk", "run", "water", "paving", "wood"];
+
+/// Whether `c` is a giant stealing up on the player `me`, `d` away.
+fn looming(c: &Creature, me: Option<u32>, d: f32) -> bool {
+    weight_class(c.def().base_radius) == 3 && c.growth() > 0.8 && d < LOOMS && me.is_some() && c.target_id == me && matches!(c.state, State::Sneaking | State::Stalking | State::Ambushing)
+}
 
 /// The sound of a body's foot on a kind of ground (a pier's planks tell only small from large).
 fn footfall(body: &str, ground: &str) -> String {
@@ -119,6 +127,8 @@ const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "su
 /// A file's name without its take: "trex_call_2" is a take of "trex_call".
 fn without_take(name: &str) -> &str {
     match name.rsplit_once('_') {
+        // (these are five different ones, not takes)
+        Some(("shard_recording", _)) => name,
         Some((base, n)) if n.bytes().all(|b| b.is_ascii_digit()) => base,
         _ => name,
     }
@@ -183,6 +193,8 @@ pub struct Audio {
     pub muted: bool,
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
     pub spot: Option<(u32, f32, f32)>,
+    /// Where the animals he heard this frame were (`spy_ui` marks those he can't see).
+    pub noted: Vec<(f32, f32)>,
     /// How far the world has gone quiet for him (0-1), as he takes aim.
     pub hush: f32,
     /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
@@ -240,6 +252,7 @@ impl Audio {
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
             spot: None,
+            noted: Vec::new(),
             hush: 0.0,
             going_on: HashMap::new(),
             busy: [[(0.0, 0.0); heard::VOICES]; NSP],
@@ -298,6 +311,13 @@ impl Audio {
         let playing = engine::play(s, &h, volume, false, true);
         let end = self.t + playing.lasts + TAIL;
         self.under_way.push(Voice { playing, x, y, reach, walled, volume, end });
+    }
+
+    /// Writes down that an animal at (x, y) could be heard by a player on foot (with the sound off as well).
+    fn note(&mut self, x: f32, y: f32, reach: f32, volume: f32) {
+        if self.spot.is_some() && self.noted.len() < 64 && self.loudness(x, y, reach) * volume > 0.03 {
+            self.noted.push((x, y));
+        }
     }
 
     /// A sound at a place in the world, by its name in the sound list.
@@ -366,6 +386,7 @@ impl Audio {
         }
         let pick = (self.roll() * n as f32) as usize % n;
         let s = self.voices[sp][kind][pick].clone();
+        self.note(x, y, reach, vol * VOICE_LOUDNESS[sp]);
         self.play_at(&s, world, x, y, reach, vol * VOICE_LOUDNESS[sp]);
         // (calls last 1 to 4 seconds, longer for bigger animals; alarms and cries of pain are short)
         let size = SPECIES[sp].base_radius;
@@ -382,8 +403,9 @@ impl Audio {
     /// then a voice from an animal in view, eating and drinking, footfalls for animals in view, and the ambience.
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
+        self.noted.clear();
         let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
-        self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener { x, y, height: crate::spatial::LOW, walls: true }));
+        self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener::on_foot(x, y)));
         let me = self.spot.map(|s| s.0);
         self.ambience_update(world, sw, sh, zoom, dt, &to_world);
         let mut events = std::mem::take(&mut world.sound_events);
@@ -433,6 +455,7 @@ impl Audio {
                         heard::HATCHING => "egg_hatch",
                         _ => continue,
                     };
+                    self.note(x, y, reach, if big { 0.8 } else { 0.5 });
                     self.cue_at(name, world, x, y, reach, if big { 0.8 } else { 0.5 });
                 }
                 _ => {}
@@ -503,6 +526,7 @@ impl Audio {
             let n = (self.eat_budget.floor() as usize).min(eaters.len());
             self.eat_budget -= n as f32;
             for (_, vol, c, name) in eaters.into_iter().take(n) {
+                self.note(c.x, c.y, EAT_REACH, vol);
                 self.cue_at(name, world, c.x, c.y, EAT_REACH, vol);
             }
         }
@@ -541,8 +565,10 @@ impl Audio {
             };
             let base = [0.25, 0.32, 0.42, 0.6][w];
             let vol = base * (0.45 + 0.75 * pace);
+            let looms = me.is_some() && looming(c, me, dist(c.x, c.y, self.ears.x, self.ears.y));
+            let vol = if looms { vol.max(LOOMING) } else { vol };
             if vol * near > 0.03 {
-                cands.push((vol * near, vol, c, w, ground));
+                cands.push((vol * near + if looms { 10.0 } else { 0.0 }, vol, c, w, ground));
             }
         }
         if self.step_idx.len() > 4000 {
@@ -559,6 +585,9 @@ impl Audio {
             if n > 0 {
                 let pick = (self.roll() * n as f32) as usize % n;
                 let s = self.steps[w][ground][pick].clone();
+                if Some(c.id) != me {
+                    self.note(c.x, c.y, STEP_REACH[w], vol);
+                }
                 self.play_at(&s, world, c.x, c.y, STEP_REACH[w], vol);
             }
         }
@@ -683,7 +712,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire charger_done charger_place cook_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop smoke_throw sniff spy_climb spy_climb_strain spy_drink spy_eat spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire charger_done charger_place cook_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop smoke_throw sniff spy_climb spy_climb_strain spy_drink spy_eat spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
@@ -700,7 +729,7 @@ pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
     let good = FILES.par_iter().filter(|(_, mp3)| decode(mp3).map_or(false, |(s, rate)| rate == 44100 && s.iter().any(|x| x.abs() > 0.05))).count();
     let wanted = wanted();
     let missing = wanted.iter().filter(|w| !FILES.iter().any(|(n, _)| without_take(n) == *w)).cloned().collect();
-    let idle = FILES.iter().map(|(n, _)| *n).filter(|n| !wanted.iter().any(|w| w == without_take(n))).collect();
+    let idle = FILES.iter().map(|(n, _)| *n).filter(|n| !n.starts_with("shard_recording") && !wanted.iter().any(|w| w == without_take(n))).collect();
     // the share of a sound's energy below about 120 Hz (a crude low-pass)
     let bass = |name: &str| {
         let Some((s, _)) = FILES.iter().find(|(n, _)| *n == name).and_then(|(_, mp3)| decode(mp3)) else { return 0.0 };
@@ -716,22 +745,25 @@ pub fn sound_check() -> (usize, usize, Vec<String>, Vec<&'static str>, bool) {
     (FILES.len(), FILES.len(), missing, Vec::new(), true)
 }
 
-/// Check option: write a WAV of a T. rex calling from further and further away, then from left to right, then behind a
+/// Check option: write a WAV of a T. rex and a Deinonychus calling to a player on foot from eight ways round (`round`:
+/// from the top of the screen, clockwise), or of a T. rex calling from further and further away, then from left to right, then behind a
 /// wall, exactly as the desktop game prepares it, and print how loud each is and how long it took to prepare.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn spatial_demo(file: &str) {
+pub fn spatial_demo(file: &str, round: bool) {
     let find = |name: &str| FILES.iter().find(|(n, _)| *n == name).copied().unwrap();
-    let ears = Listener::above(0.0, 0.0, 1.0);
-    let places = [
+    let ears = if round { Listener::on_foot(0.0, 0.0) } else { Listener::above(0.0, 0.0, 1.0) };
+    let mut places = vec![
         (0.0, 0.0, false), (0.0, 500.0, false), (0.0, 1000.0, false), (0.0, 2000.0, false), (0.0, 4000.0, false),
         (-500.0, 0.0, false), (0.0, 0.0, false), (500.0, 0.0, false),
         (0.0, 300.0, false), (0.0, 300.0, true),
     ];
-    let clips = engine::decode_all(&[find("trex_call_1")]);
-    let clip = clips[0].as_ref().unwrap();
+    if round {
+        places = (0..8).map(|i| (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos()).map(|(s, c)| (s * 600.0, -c * 600.0, false)).collect();
+    }
+    let clips = engine::decode_all(&[find("trex_call_1"), find("deinonychus_call_1")][..if round { 2 } else { 1 }]);
     let mut out: Vec<(f32, f32)> = Vec::new();
     println!("{:>7} {:>7} {:>5}  {:>7} {:>7}  {:>6} {:>6}  {:>6}", "x", "y", "wall", "left dB", "right dB", "Hz", "echo", "ms");
-    for (x, y, wall) in places {
+    for (clip, &(x, y, wall)) in clips.iter().flatten().flat_map(|c| places.iter().map(move |p| (c, p))) {
         let h = ears.hears(x, y, 5000.0, wall).unwrap();
         let t0 = std::time::Instant::now();
         let s = engine::as_heard(clip, &h);
@@ -739,10 +771,35 @@ pub fn spatial_demo(file: &str) {
         let (l, r) = h.ears();
         let rms = (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
         let db = |v: f32| 20.0 * (v * rms).max(1e-6).log10();
-        println!("{x:>7} {y:>7} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
-        // (a little quieter than in the game, so that the nearest fits)
-        out.extend(s.iter().map(|v| (v * l * 0.7, v * r * 0.7)));
+        println!("{x:>7.0} {y:>7.0} {wall:>5}  {:>7.1} {:>7.1}  {:>6.0} {:>6.3}  {ms:>6.1}", db(l), db(r), h.cutoff, h.echo);
+        // (quieter than in the game, so that the nearest fits; the round, all at one distance, louder)
+        let (n, ll, lr) = engine::lags(s.len(), &h);
+        let at = |i: usize, lag: usize| i.checked_sub(lag).and_then(|i| s.get(i)).copied().unwrap_or(0.0);
+        let loud = if round { 1.4 } else { 0.7 };
+        out.extend((0..n).map(|i| (at(i, ll) * l * loud, at(i, lr) * r * loud)));
         out.extend(std::iter::repeat((0.0, 0.0)).take(engine::RATE as usize / 3));
     }
     std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_giant_after_him_looms() {
+        let mut w = World::new(3);
+        let far = LOOMS + 1.0;
+        for (sp, giant) in [(TREX, true), (DEINO, false)] {
+            let c = w.creatures.iter_mut().find(|c| c.sp == sp).unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            c.state = State::Sneaking;
+            assert!(!looming(c, Some(9), 200.0), "after somebody else");
+            c.target_id = Some(9);
+            assert_eq!(looming(c, Some(9), 200.0), giant);
+            assert!(!looming(c, Some(9), far));
+            c.state = State::Hunting;
+            assert!(!looming(c, Some(9), 200.0), "a chase is loud enough");
+        }
+    }
 }

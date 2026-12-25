@@ -2,7 +2,7 @@
 # to go on the walking legs of tools/walk_frames.py. What the sheet lacks is put together from its own pieces: the revolver and the
 # radio seen from the front, the radio seen from behind, and the machete's swing.
 #   python3 tools/arm_frames.py <the sheet> [folder for a picture to look at]
-# Writes assets/sprites/spy_arms.png: 9 columns (revolver, revolver kicking, radio, and six of the swing) by
+# Writes assets/sprites/spy_arms.png: 11 columns (revolver, revolver kicking, radio, six of the swing, and the revolver with the radio, still and kicking) by
 # 3 rows (facing down, right, up), each cell 112 x 104 with his hip at (56, 64).
 import math
 import sys
@@ -98,6 +98,9 @@ radio_back = Figure(1600, 1370, (783, 292))
 
 # seen from the front, without the arm that holds the machete
 FRONT = slash_front.cut([(131, 90), (300, 90), (286, 262), (252, 294), (246, 322), (204, 322), (204, 290), (122, 290), (122, 186), (131, 186)], drop=[[(131, 90), (170, 90), (140, 118), (131, 150)]])
+# the same without his left forearm and hand, which are elsewhere when they hold the radio; the hip behind them is his other one, mirrored
+FRONT_LEFT_UP = slash_front.cut([(131, 90), (300, 90), (286, 236), (274, 252), (256, 256), (240, 246), (226, 262), (222, 290), (122, 290), (122, 186), (131, 186)], drop=[[(131, 90), (170, 90), (140, 118), (131, 150)]])
+FRONT_HIP = slash_front.cut([(134, 226), (190, 226), (190, 290), (134, 290)])
 F_SHOULDER = slash_front.at((137, 168))
 F_ARM = slash_front.cut([(84, 136), (142, 146), (142, 190), (84, 176)])
 F_BLADE = slash_front.cut([(20, 120), (60, 112), (180, 30), (205, 38), (140, 102), (100, 134), (92, 182), (20, 182)])
@@ -167,8 +170,28 @@ rows = [
     [side_gun(0), side_gun(1), cell(RADIO_SIDE)] + [side_swing(u) for u in SWING],
     [cell(GUN_BACK), cell(turned(GUN_BACK, HIP, (HIP[0], HIP[1] + 3), 0)), cell(turned(RADIO_HAND, radio_side.at((560, 190)), radio_back.at((866, 172)), 6), RADIO_BACK)] + [back_swing(u) for u in SWING],
 ]
+
+
+def both(row, kick):
+    """The revolver in his right hand and the scanner in his left."""
+    if row == 0:
+        s = F_SHOULDER
+        radio = turned(RADIO_ARM, R_SHOULDER, (slash_front.at((262, 0))[0] - 6, s[1] + 12), 6, 0.80, 0.90)
+        gun = turned(GUN_ARM, G_SHOULDER, (s[0] - 4, s[1] + 11 - kick * 3), 58 - kick * 10, 0.78 - kick * 0.06, 0.85)
+        hip = turned(FRONT_HIP, slash_front.at((190, 226)), slash_front.at((190, 226)), 0, -1.0)
+        return cell(radio, hip, FRONT_LEFT_UP, gun)
+    if row == 1:
+        s = G_SHOULDER
+        radio = turned(RADIO_ARM, R_SHOULDER, (s[0] + 14, s[1] + 12), 34, 0.86, 0.90)
+        return cell(radio, turned(GUN_SIDE, gun_side.at((424, 276)), HIP, -2.0 * kick), turned(GUN_ARM, s, (s[0] - 4 * kick, s[1]), -11.0 * kick))
+    hand = turned(RADIO_HAND, radio_side.at((560, 190)), (HIP[0] - 44, radio_back.at((0, 172))[1] + 4), -6, -1.0)
+    return cell(hand, turned(GUN_BACK, HIP, (HIP[0], HIP[1] + 3 * kick), 0))
+
+
+for r, row in enumerate(rows):
+    row += [both(r, 0), both(r, 1)]
 CW, CH = W // SHRINK, H // SHRINK
-out = Image.new('RGBA', (CW * 9, CH * 3))
+out = Image.new('RGBA', (CW * 11, CH * 3))
 for r, row in enumerate(rows):
     for c, im in enumerate(row):
         out.paste(im, (c * CW, r * CH))
@@ -178,7 +201,7 @@ if len(sys.argv) > 2:
     walk = Image.open('assets/sprites/spy_walk.png')
     ground = Image.new('RGBA', out.size, (112, 140, 84, 255))
     for r in range(3):
-        for c in range(9):
+        for c in range(11):
             ground.alpha_composite(walk.crop((16 * 84, r * 68, 17 * 84, (r + 1) * 68)), (c * CW + 56 - (41, 32, 41)[r], r * CH + 64 - 40))
     ground.alpha_composite(out)
     ground.convert('RGB').resize((out.width * 3, out.height * 3), Image.Resampling.LANCZOS).save(sys.argv[2].rstrip('/') + '/spy-arms.png')

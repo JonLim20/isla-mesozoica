@@ -19,12 +19,18 @@ const TWIGS: usize = 2600;
 /// How fast old twigs rot and new ones fall: lower is faster. (Many tries come to nothing, so a place is really renewed in about half a day.)
 const TWIGS_LAST: f32 = 500.0;
 const STONES: usize = 1300;
+/// How many buildings in a hundred have a stone or two of rubble lying by them.
+const RUBBLE: f32 = 0.12;
+/// Only a tree this big can be climbed: every jungle tree, about two in three on the plains, no palm or bush.
+pub const CLIMBABLE: f32 = 24.0;
 const HERBS: usize = 1000;
 /// The bow: how far, how hard, how long to draw, and how far off an arrow's landing is heard. On anything bigger than small
 /// game it only stings.
 pub const BOW_RANGE: f32 = 300.0;
 const ARROW_HURTS: f32 = 30.0;
 const ARROW_STINGS: f32 = 0.3;
+/// A critical arrow does so many times the damage*.
+const ARROW_CRIT: f32 = 2.0;
 const BOW_GAP: f32 = 1.1;
 const SMALL_GAME: f32 = 10.0;
 const ARROW_KEPT: f32 = 0.6;
@@ -32,8 +38,10 @@ const ARROW_KEPT: f32 = 0.6;
 const BLADE_REACH: f32 = 28.0;
 const BLADE_HURTS: f32 = 40.0;
 const BLADE_GAP: f32 = 0.7;
+/// The same swimming, when every swing is slower.
+const BLADE_GAP_WET: f32 = 1.0;
 /// Throwing a stone or a smoke bomb. How far a landing startles prey, and how far hunters hear it.
-const THROW: f32 = 280.0;
+pub const THROW: f32 = 280.0;
 const ROCK_STARTLES: f32 = 150.0;
 const ROCK_HEARD: f32 = 420.0;
 const ARROW_STARTLES: f32 = 70.0;
@@ -54,17 +62,28 @@ const FIRE_DRAWS: [f32; 2] = [350.0, 900.0];
 /// Food and water, 1 being full, which is how he lands. A full one of either lasts half a day*; a meal fills him, a drink half.
 const LASTS: f32 = 0.5;
 const DRINK_GIVES: f32 = 0.5;
+/// Taking it easy, hunger, thirst and tiredness come on slower*: at a share of the usual pace standing still (or asleep), and
+/// crouched or crawling.
+const AT_REST: f32 = 0.6;
+const AT_EASE: f32 = 0.8;
 /// How far below nothing he can go before it eats into his health, and how fast that is.
 const STARVES_AT: f32 = -1.5;
 pub const PARCHED_AT: f32 = -1.0;
 const WASTES: f32 = 0.12;
+/// What nothing left to eat, or to drink, costs his health an hour from the moment the gauge is empty.
+const EMPTY_COSTS: [f32; 2] = [3.0, 5.0];
+/// How bad being out of food, water or sleep is at once, as a share of how bad it gets.
+const AT_ONCE: f32 = 0.35;
 /// Dirty water: how often it makes him ill, and for how long.
 const DIRTY_ILL: f32 = 0.5;
 const ILL_SECS: f32 = 150.0;
-/// Hours of sleep he needs a day*; how many he can owe before it shows, and when it is at its worst.
-const SLEEP_NEED: f32 = 5.0;
-const OWES: f32 = 5.0;
-const WORN_OUT: f32 = 11.0;
+/// Hours of sleep he needs a day*, which is also how many an empty gauge takes to fill*; and how many he owes when it is at its worst.
+pub const SLEEP_NEED: f32 = 7.0;
+pub const OWES: f32 = 7.0;
+const WORN_OUT: f32 = 13.0;
+/// Worn out, his eyes fall shut this often, and for so long at first and at the worst.
+const NOD_EVERY: f32 = 45.0;
+const NODS: (f32, f32) = (1.2, 2.8);
 /// How much faster time goes while he sleeps.
 pub const SLEEP_SPEED: usize = 12;
 /// The headlamp's battery, and the hours of sun the charger needs for one.*
@@ -154,6 +173,8 @@ pub enum Thrown {
     Smoke,
     /// An arrow, and the animal in its way.
     Arrow(Option<u32>, bool),
+    /// The same, to be critical where it strikes. (Last, so that older runs can still be read.)
+    Keen(Option<u32>, bool),
 }
 
 /// Something in the air: from, to, how long it has been going and how long it takes.
@@ -272,7 +293,10 @@ pub struct Kit {
     blade_cd: f32,
     /// Seconds since he last swung the machete.
     pub swung: f32,
-    bow_cd: f32,
+    pub(super) bow_cd: f32,
+    /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
+    #[serde(skip)]
+    pub air: smoke::Air,
 }
 
 impl Kit {
@@ -318,6 +342,7 @@ impl Kit {
             blade_cd: 0.0,
             swung: 100.0,
             bow_cd: 0.0,
+            air: smoke::Air::default(),
         }
     }
 
@@ -331,17 +356,30 @@ impl Kit {
 
     /// How hungry, thirsty and short of sleep he is, 0 to 1 each.
     pub fn wants(&self) -> [f32; 3] {
-        [(-self.food).clamp(0.0, 1.0), (-self.wet * 1.3).clamp(0.0, 1.0), ((self.owed - OWES) / (WORN_OUT - OWES)).clamp(0.0, 1.0)]
+        let from = |x: f32| if x < 0.0 { 0.0 } else { (AT_ONCE + (1.0 - AT_ONCE) * x).min(1.0) };
+        [from(-self.food), from(-self.wet * 1.3), from((self.owed - OWES) / (WORN_OUT - OWES))]
+    }
+
+    /// How far shut his eyes are at `time`, 0 to 1, when he has gone without sleep too long.
+    pub fn nodding(&self, time: f32) -> f32 {
+        let tired = self.wants()[2];
+        if tired <= 0.0 || self.asleep {
+            return 0.0;
+        }
+        let (at, long) = (time.rem_euclid(NOD_EVERY), NODS.0 + (NODS.1 - NODS.0) * tired);
+        if at < long { ((at / long * std::f32::consts::PI).sin() * 1.8).min(1.0) } else { 0.0 }
     }
 
     /// What is left of his sprint, his walk, his sight, and how much more his hands shake.
     pub fn wind(&self) -> f32 {
-        let [food, wet, _] = self.wants();
-        (1.0 - 0.3 * food - 0.4 * wet) * if self.ill > 0.0 { 0.6 } else { 1.0 }
+        let [food, wet, tired] = self.wants();
+        // (never so little that he can't get his breath back)
+        ((1.0 - 0.4 * food - 0.5 * wet) * (1.0 - 0.4 * tired) * if self.ill > 0.0 { 0.6 } else { 1.0 }).max(0.35)
     }
 
     pub fn legs(&self) -> f32 {
-        1.0 - 0.25 * self.wants()[2]
+        let [food, wet, tired] = self.wants();
+        1.0 - 0.25 * tired - 0.12 * food - 0.12 * wet
     }
 
     pub fn eyes(&self) -> f32 {
@@ -349,8 +387,8 @@ impl Kit {
     }
 
     pub fn shake(&self) -> f32 {
-        let [food, wet, _] = self.wants();
-        1.0 + food + wet + if self.ill > 0.0 { 0.5 } else { 0.0 }
+        let [food, wet, tired] = self.wants();
+        1.0 + food + wet + tired + if self.ill > 0.0 { 0.5 } else { 0.0 }
     }
 
     /// What the lamp and a treetop make of how far off he is seen. (Asleep he lies flat.)
@@ -427,6 +465,29 @@ impl World {
                 }
             }
         }
+        // (and now and then a stone among the ruins)
+        if let Some(nav) = self.nav.clone() {
+            for h in &nav.ruins.buildings {
+                if !self.rng.chance(RUBBLE) {
+                    continue;
+                }
+                let side = self.rng.below(4);
+                let along = self.rng.range(-0.45, 0.45);
+                for _ in 0..1 + self.rng.below(2) {
+                    let (off, slip) = (self.rng.range(10.0, 26.0), self.rng.range(-14.0, 14.0));
+                    let (lx, ly) = match side {
+                        0 => (along * h.w + slip, h.h * 0.5 + off),
+                        1 => (along * h.w + slip, -h.h * 0.5 - off),
+                        2 => (h.w * 0.5 + off, along * h.h + slip),
+                        _ => (-h.w * 0.5 - off, along * h.h + slip),
+                    };
+                    let (x, y) = h.to_world(lx, ly);
+                    if self.bare(x, y) {
+                        loot.push(Loot { x, y, what: Find::Stone });
+                    }
+                }
+            }
+        }
         let banks = self.terrain.water_points.len();
         for _ in 0..if banks == 0 { 0 } else { HERBS * 8 } {
             if loot.iter().filter(|l| l.what == Find::Herb).count() >= HERBS {
@@ -484,7 +545,7 @@ impl World {
                 let (dx, dy) = (bx - ax, by - ay);
                 let t = (((q.x - ax) * dx + (q.y - ay) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
                 dist(ax + dx * t, ay + dy * t, q.x, q.y) < SMOKE_R * 0.9
-            })
+            }) || self.thick_between(s, ax, ay, bx, by)
         })
     }
 
@@ -533,7 +594,7 @@ impl World {
         if !s.kit.aloft() {
             return still;
         }
-        Orders { aim: o.aim, fire: o.fire, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, rock: o.rock, smoke: o.smoke, ..still }
+        Orders { aim: o.aim, fire: o.fire, scan: o.scan, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, rock: o.rock, smoke: o.smoke, ..still }
     }
 
     /// A step of everything in his pack.
@@ -574,7 +635,7 @@ impl World {
             } else if hunter {
                 s.note("Not with that about.");
             } else if s.kit.owed < 0.5 {
-                s.note(format!("Not tired yet. Try again in {} min.", ((0.5 - s.kit.owed) * (24.0 - SLEEP_NEED) / SLEEP_NEED * HOUR / 60.0).ceil().max(1.0)));
+                s.note(format!("Not tired yet. Try again in {} min.", ((0.5 - s.kit.owed) * (24.0 - SLEEP_NEED) / SLEEP_NEED / AT_REST * HOUR / 60.0).ceil().max(1.0)));
             } else {
                 s.kit.asleep = true;
                 s.kit.alarm = false;
@@ -615,33 +676,36 @@ impl World {
     fn wear(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
         let night = sleep::night_depth(self.time_of_day());
         let inside = self.indoors(c.x, c.y);
+        let pace = if s.kit.asleep || !s.moving { AT_REST } else if s.stance != Stance::Standing { AT_EASE } else { 1.0 };
         let k = &mut s.kit;
         let day = dt / DAY_SECONDS;
         let hours = dt / HOUR;
         let was = (k.food, k.wet, k.owed);
-        k.food -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
-        k.wet -= day / LASTS * if k.asleep { 0.6 } else { 1.0 };
+        k.food -= day / LASTS * pace;
+        k.wet -= day / LASTS * pace;
         if let Some(u) = k.up.filter(|u| !u.down && u.t < 1.0) {
             let part = (dt / CLIMB_SECS).min(1.0 - u.t);
             k.food -= CLIMB_COSTS.0 * part;
             k.wet -= CLIMB_COSTS.1 * part;
         }
         k.ill = (k.ill - dt).max(0.0);
-        k.owed = if k.asleep { (k.owed - hours).max(0.0) } else { k.owed + hours * SLEEP_NEED / (24.0 - SLEEP_NEED) };
+        k.owed = if k.asleep { (k.owed - hours).max(0.0) } else { k.owed + hours * SLEEP_NEED / (24.0 - SLEEP_NEED) * pace };
         k.alarm &= k.asleep;
         k.blade_cd -= dt;
         k.bow_cd -= dt;
         k.swung += dt;
         k.reek = (k.reek - dt).max(0.0);
         let mut notes = Vec::new();
-        if k.food <= 0.0 && was.0 > 0.0 {
-            notes.push("You are hungry.");
-        }
-        if k.wet <= 0.0 && was.1 > 0.0 {
-            notes.push("You are thirsty.");
-        }
-        if k.owed >= OWES && was.2 < OWES {
-            notes.push("You need sleep.");
+        for (now, was, low, none) in [
+            (k.food, was.0, "You are getting hungry.", "Nothing left in you: slower, shaky, and losing health. Eat."),
+            (k.wet, was.1, "You are getting thirsty.", "Parched: slower, shaky, and losing health. Drink."),
+            (1.0 - k.owed / OWES, 1.0 - was.2 / OWES, "You are getting tired.", "Worn out: slow, seeing less, and your eyes fall shut. Sleep."),
+        ] {
+            if now <= 0.0 && was > 0.0 {
+                notes.push(none);
+            } else if now <= 0.25 && was > 0.25 {
+                notes.push(low);
+            }
         }
         if k.food < STARVES_AT && was.0 >= STARVES_AT {
             notes.push("You are starving.");
@@ -651,8 +715,11 @@ impl World {
         }
         if k.food < STARVES_AT || k.wet < PARCHED_AT {
             c.health -= WASTES * dt;
+        } else {
+            c.health -= (EMPTY_COSTS[0] * (k.food <= 0.0) as i32 as f32 + EMPTY_COSTS[1] * (k.wet <= 0.0) as i32 as f32) * hours;
         }
-        if k.asleep {
+        // (nothing heals on an empty stomach)
+        if k.asleep && k.food > 0.0 && k.wet > 0.0 {
             c.health = (c.health + 4.0 * hours).min(HEALTH);
         }
         // the lamp
@@ -771,13 +838,17 @@ impl World {
                     s.cue_at("rock_land", 0.9, x, y, 900.0);
                     self.knock(s.id, x, y, ROCK_STARTLES, ROCK_HEARD);
                 }
-                Thrown::Arrow(at, wall) => {
+                Thrown::Arrow(at, wall) | Thrown::Keen(at, wall) => {
+                    let crit = matches!(f.what, Thrown::Keen(..));
                     let mark = at.and_then(|id| self.index.get(&id).copied()).filter(|&j| self.creatures[j].alive && dist(self.creatures[j].x, self.creatures[j].y, x, y) < self.creatures[j].radius() + 30.0);
                     if let Some(j) = mark {
                         let q = self.creatures[j];
                         s.cue_at("arrow_hit", 0.8, x, y, 900.0);
-                        let dmg = ARROW_HURTS * if q.def().base_radius <= SMALL_GAME { 1.0 } else { ARROW_STINGS };
-                        self.shoot(s, c, j, dmg, (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0), false, Hit::Arrow);
+                        let dmg = ARROW_HURTS * if q.def().base_radius <= SMALL_GAME { 1.0 } else { ARROW_STINGS } * if crit { ARROW_CRIT } else { 1.0 };
+                        if crit {
+                            s.crit = (x, y, 0.0);
+                        }
+                        self.shoot(s, c, j, dmg, (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0), crit, Hit::Arrow);
                     } else {
                         s.cue_at(if wall { "arrow_land_wall" } else { "arrow_land_ground" }, 0.8, x, y, 700.0);
                         self.knock(s.id, x, y, ARROW_STARTLES, ARROW_HEARD);
@@ -850,10 +921,13 @@ impl World {
             k.trail.push((c.x, c.y, 0.0));
         }
         k.smell_t -= dt;
-        if k.smell_t > 0.0 || (strong <= 0.0 && k.trail.is_empty()) {
+        if k.smell_t > 0.0 || (strong <= 0.0 && k.trail.is_empty() && k.air.open.is_empty()) {
             return;
         }
         k.smell_t = 2.0;
+        // (from a room it only gets out by a door or an open window, and an open window lets out his own smell as well)
+        let room = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
+        let out = room.map_or(Vec::new(), |r| self.smell_from(s, r, strong));
         let (wx, wy) = self.wind_now;
         for j in 0..self.creatures.len() {
             let q = self.creatures[j];
@@ -862,14 +936,23 @@ impl World {
                 continue;
             }
             let d = dist(q.x, q.y, c.x, c.y).max(1.0);
-            let downwind = ((q.x - c.x) * wx + (q.y - c.y) * wy) / d;
-            let on_wind = strong > 0.0 && d < REEK_REACH * strong * (1.0 + 0.7 * downwind) * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(c.x, c.y, q.x, q.y);
-            let to = if on_wind {
-                Some((c.x, c.y))
+            let reaches = |&((x, y), strong): &((f32, f32), f32)| {
+                let d = dist(q.x, q.y, x, y).max(1.0);
+                let downwind = ((q.x - x) * wx + (q.y - y) * wy) / d;
+                strong > 0.0 && d < REEK_REACH * strong * (1.0 + 0.7 * downwind) * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y)
+            };
+            let shut_off = room.map_or(false, |r| self.nav.as_ref().and_then(|n| n.room_at(q.x, q.y)).map(|k| k.0) != Some(r.0));
+            let on_wind = if shut_off {
+                out.iter().filter(|p| reaches(p)).min_by(|a, b| dist(a.0 .0, a.0 .1, q.x, q.y).total_cmp(&dist(b.0 .0, b.0 .1, q.x, q.y))).map(|p| p.0)
+            } else {
+                Some(((c.x, c.y), strong)).filter(reaches).map(|p| p.0)
+            };
+            let to = if on_wind.is_some() {
+                on_wind
             } else {
                 // (a trail it has crossed: on along it, towards the fresher end)
                 let t = &s.kit.trail;
-                t.iter().rposition(|p| dist(p.0, p.1, q.x, q.y) < TRAIL_NEAR).map(|i| { let p = t[(i + 8).min(t.len() - 1)]; (p.0, p.1) })
+                t.iter().rposition(|p| dist(p.0, p.1, q.x, q.y) < TRAIL_NEAR && !self.wall_between(p.0, p.1, q.x, q.y)).map(|i| { let p = t[(i + 8).min(t.len() - 1)]; (p.0, p.1) })
             };
             if let Some(at) = to.filter(|_| self.rng.chance(0.5)) {
                 if q.heed == Heed::None && d < 700.0 {
@@ -1005,30 +1088,40 @@ impl World {
         }
     }
 
+    /// Lets an arrow go, with this chance of being critical if it hits.
+    pub(super) fn loose(&mut self, s: &mut Spy, c: &Creature, o: &Orders, crit: f32) {
+        if s.kit.arrows == 0 {
+            s.note("No arrows. One takes a twig and a stone.");
+            s.cue("ui_error", 0.3);
+            s.kit.bow_cd = 0.4;
+            return;
+        }
+        s.kit.arrows -= 1;
+        s.kit.bow_cd = BOW_GAP;
+        let far = o.look.map_or(BOW_RANGE, |l| dist(l.0, l.1, c.x, c.y)).clamp(30.0, BOW_RANGE);
+        let shaky = if s.stance == Stance::Standing { 1.0 } else { 0.6 } * if s.aiming || crit >= 1.0 { 0.5 } else { 1.0 } * if c.speed_now > 4.0 { 2.0 } else { 1.0 };
+        let a = s.aim + normal(&mut self.rng, 0.0, 0.02 * shaky * s.kit.shake());
+        let (end, wall, hit) = self.ray(c, a, far);
+        let to = (c.x + a.cos() * end, c.y + a.sin() * end);
+        let (id, keen) = (hit.map(|j| self.creatures[j].id), self.rng.chance(crit));
+        s.aimed = 0.0;
+        s.kit.flights.push(Flight { from: (c.x, c.y), to, t: 0.0, secs: end / 620.0, what: if keen { Thrown::Keen(id, wall) } else { Thrown::Arrow(id, wall) } });
+        s.cue("bow_fire", 0.6);
+    }
+
     /// Bow, machete, and what he throws.
     fn arms(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
         let _ = dt;
-        if s.kit.asleep || s.swimming || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 {
+        if s.swimming && !s.kit.asleep && (o.fire || o.dodge || o.reload || o.rock || o.smoke) {
+            s.note("Not while swimming. Only the machete works: V or middle click.");
+        }
+        if s.kit.asleep || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 {
             return;
         }
-        if s.tool == Tool::Bow && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
-            if s.kit.arrows == 0 {
-                s.note("No arrows. One takes a twig and a stone.");
-                s.cue("ui_error", 0.3);
-                s.kit.bow_cd = 0.4;
-            } else {
-                s.kit.arrows -= 1;
-                s.kit.bow_cd = BOW_GAP;
-                let far = o.look.map_or(BOW_RANGE, |l| dist(l.0, l.1, c.x, c.y)).clamp(30.0, BOW_RANGE);
-                let shaky = if s.stance == Stance::Standing { 1.0 } else { 0.6 } * if c.speed_now > 4.0 { 2.0 } else { 1.0 };
-                let a = s.aim + normal(&mut self.rng, 0.0, 0.02 * shaky * s.kit.shake());
-                let (end, wall, hit) = self.ray(c, a, far);
-                let to = (c.x + a.cos() * end, c.y + a.sin() * end);
-                s.kit.flights.push(Flight { from: (c.x, c.y), to, t: 0.0, secs: end / 620.0, what: Thrown::Arrow(hit.map(|j| self.creatures[j].id), wall) });
-                s.cue("bow_fire", 0.6);
-            }
+        if s.tool == Tool::Bow && !s.swimming && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
+            self.loose(s, c, o, CRIT);
         }
-        if (o.rock || o.smoke) && s.kit.job.is_none() {
+        if (o.rock || o.smoke) && !s.swimming && s.kit.job.is_none() {
             let left = if o.smoke { s.kit.smoke } else { s.kit.stones };
             if left == 0 {
                 s.note(if o.smoke { "No smoke bombs left." } else { "No stones to throw." });
@@ -1045,7 +1138,7 @@ impl World {
             }
         }
         if o.machete && s.kit.blade_cd <= 0.0 && s.kit.job.is_none() {
-            s.kit.blade_cd = BLADE_GAP;
+            s.kit.blade_cd = if s.swimming { BLADE_GAP_WET } else { BLADE_GAP };
             s.kit.swung = 0.0;
             s.search_t = 0.0;
             let mut near = Vec::new();
@@ -1060,7 +1153,7 @@ impl World {
                 let a = s.aim;
                 self.shoot(s, c, j, BLADE_HURTS, a, false, Hit::Blade);
                 s.kit.reek = s.kit.reek.max(30.0);
-            } else if self.meat_at(c.x, c.y).is_some() && !s.moving {
+            } else if self.meat_at(c.x, c.y).is_some() && !s.moving && !s.swimming {
                 if s.kit.raw + s.kit.rations >= MOST_FOOD {
                     s.note("You can't carry more food.");
                 } else {
@@ -1081,16 +1174,14 @@ impl World {
     fn at_hand(&self, s: &Spy, x: f32, y: f32) -> Option<Hand> {
         let k = &s.kit;
         let near = |a: f32, b: f32, r: f32| dist(a, b, x, y) < r && !self.wall_between(a, b, x, y);
-        if let Some(i) = (0..k.loot.len()).filter(|&i| near(k.loot[i].x, k.loot[i].y, REACH)).min_by(|&a, &b| dist(k.loot[a].x, k.loot[a].y, x, y).total_cmp(&dist(k.loot[b].x, k.loot[b].y, x, y))) {
-            let full = match k.loot[i].what {
-                Find::Twig => k.twigs >= MOST_TWIGS,
-                Find::Stone => k.stones >= MOST_STONES,
-                Find::Herb => k.herbs >= MOST_HERBS,
-                Find::Arrow => k.arrows >= MOST_ARROWS,
-            };
-            if !full {
-                return Some(Hand::Pick(i));
-            }
+        let full = |what: Find| match what {
+            Find::Twig => k.twigs >= MOST_TWIGS,
+            Find::Stone => k.stones >= MOST_STONES,
+            Find::Herb => k.herbs >= MOST_HERBS,
+            Find::Arrow => k.arrows >= MOST_ARROWS,
+        };
+        if let Some(i) = (0..k.loot.len()).filter(|&i| near(k.loot[i].x, k.loot[i].y, REACH) && !full(k.loot[i].what)).min_by(|&a, &b| dist(k.loot[a].x, k.loot[a].y, x, y).total_cmp(&dist(k.loot[b].x, k.loot[b].y, x, y))) {
+            return Some(Hand::Pick(i));
         }
         if let Some(i) = k.fires.iter().position(|f| near(f.x, f.y, FIRE_NEAR)) {
             let f = &k.fires[i];
@@ -1114,13 +1205,27 @@ impl World {
         let mut tree = None;
         self.tree_grid.any(x, y, 90.0, |i| {
             let t = &self.trees[i];
-            let hit = dist(t.x, t.y, x, y) < t.r * 0.4 + REACH * 0.6 && !self.wall_between(t.x, t.y, x, y);
+            let d = dist(t.x, t.y, x, y);
+            // (one big enough, that he is looking at)
+            let hit = t.r >= CLIMBABLE && d < t.r * 0.4 + REACH * 0.6 && (d < 6.0 || turn_between((t.y - y).atan2(t.x - x), s.aim).abs() < 0.9) && !self.wall_between(t.x, t.y, x, y);
             if hit {
                 tree = Some(i);
             }
             hit
         });
         tree.filter(|_| !s.swimming).map(Hand::Climb)
+    }
+
+    /// Where the thing is that E would act on, and whether it lies at his feet.
+    pub(super) fn at_hand_place(&self, s: &Spy, x: f32, y: f32) -> Option<((f32, f32), bool)> {
+        let k = &s.kit;
+        Some(match self.at_hand(s, x, y)? {
+            Hand::Pick(i) => ((k.loot[i].x, k.loot[i].y), true),
+            Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => ((k.fires[i].x, k.fires[i].y), false),
+            Hand::Swap | Hand::TakeCharger => (k.charger?, false),
+            Hand::Climb(i) => ((self.trees[i].x, self.trees[i].y), false),
+            Hand::Fill => return None,
+        })
     }
 
     fn lend_hand(&mut self, s: &mut Spy, c: &mut Creature, h: Hand) {
@@ -1198,6 +1303,28 @@ impl World {
             return Some(if s.kit.fires[i].left > 0.0 { Undo::Douse(i) } else { Undo::Stones(i) });
         }
         self.colonies.iter().position(|k| dist(k.x, k.y, x, y) < 48.0 && !self.wall_between(k.x, k.y, x, y)).map(Undo::Den)
+    }
+
+    /// The things here that E would act on: where, how wide, and what to call them.
+    pub(super) fn kit_focus(&self, s: &Spy) -> Option<(Vec<(f32, f32, f32)>, &'static str)> {
+        if s.kit.asleep || s.kit.job.is_some() || s.kit.up.is_some() {
+            return None;
+        }
+        let k = &s.kit;
+        Some(match self.at_hand(s, s.x, s.y)? {
+            Hand::Pick(i) => {
+                // (everything of the kind within reach comes along)
+                let what = k.loot[i].what;
+                let all = k.loot.iter().filter(|l| l.what == what && dist(l.x, l.y, s.x, s.y) < REACH).map(|l| (l.x, l.y, 9.0)).collect();
+                (all, match what { Find::Twig => "Twigs", Find::Stone => "Stones", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
+            }
+            Hand::Cook(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Cook"),
+            Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a twig"),
+            Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
+            Hand::Swap | Hand::TakeCharger => (vec![{ let p = k.charger?; (p.0, p.1, 17.0) }], "Charger"),
+            Hand::Fill => return None,
+            Hand::Climb(i) => (vec![(self.trees[i].x, self.trees[i].y, self.trees[i].r * 0.75)], "Climb"),
+        })
     }
 
     /// What E and F would do here, for the screen.
@@ -1281,6 +1408,9 @@ impl World {
     pub fn spy_loops(&self) -> Vec<(&'static str, Option<(f32, f32, f32)>, f32)> {
         let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return Vec::new() };
         let mut v = Vec::new();
+        if s.shard.found && !s.shard.taken {
+            v.push(("shard_hum_loop", Some((s.shard.x, s.shard.y, 300.0)), 0.5));
+        }
         for f in s.kit.fires.iter().filter(|f| f.left > 0.0).take(2) {
             v.push(("fire_loop", Some((f.x, f.y, 600.0)), 0.6));
             if f.cook > 0.0 {

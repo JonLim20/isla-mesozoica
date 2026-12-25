@@ -12,7 +12,7 @@ mod spatial;
 mod species;
 mod spy_tips;
 mod spy_ui;
-mod track; // TRACKER
+mod track;
 mod audio;
 mod clock;
 mod sprites;
@@ -285,7 +285,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1133,6 +1133,12 @@ impl Game {
         if h.load_game {
             self.load_game();
         }
+        if h.save_track {
+            track::save_file();
+        }
+        if let Some(said) = track::saved() {
+            self.world.push_log(said.into(), (200, 230, 255));
+        }
         if let Some(k) = h.toggle {
             self.toggle_overlay(k);
         }
@@ -1356,6 +1362,18 @@ fn terrain_stats(n: u32) {
     for s in 1..=n {
         let seed = s.wrapping_mul(2_654_435_761) ^ 0x5eed;
         row(format!("seed {}", seed % 100000), &World::new(seed));
+    }
+}
+
+/// `--lake-stats <n>`: the lakes on islands 1 to n, biggest first (cells / of them deep enough to swim in /
+/// widest open water in cells), without setting anything out on the islands. ISLA_SEED=<n>: that one alone.
+fn lake_stats(n: u32) {
+    let one: Option<u32> = std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok());
+    for seed in one.map_or(1..=n, |s| s..=s) {
+        let t = Terrain::generate_natural(seed);
+        let lakes: Vec<String> = t.lakes().iter().map(|l| format!("{}/{}/{:.0}", l.0, l.1, l.2)).collect();
+        let c = |k: Water| t.water.iter().filter(|&&x| x == k).count();
+        println!("seed {:<4} river {:5} lake {:5} pond {:4} | {}", seed, c(Water::River), c(Water::Lake), c(Water::Seasonal), lakes.join(" "));
     }
 }
 
@@ -1803,7 +1821,7 @@ fn main() {
             }
             #[cfg(not(target_arch = "wasm32"))]
             "--spatial-demo" if i + 1 < args.len() => {
-                audio::spatial_demo(&args[i + 1]);
+                audio::spatial_demo(&args[i + 1], args.get(i + 2).map_or(false, |a| a == "round"));
                 return;
             }
             "--sound-load" => {
@@ -1838,6 +1856,10 @@ fn main() {
             }
             "--terrain-stats" if i + 1 < args.len() => {
                 terrain_stats(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--lake-stats" if i + 1 < args.len() => {
+                lake_stats(args[i + 1].parse().unwrap_or(20));
                 return;
             }
             "--ruins-stats" if i + 1 < args.len() => {
@@ -2041,6 +2063,18 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.cam.zoom = 2.6;
             game.cam.target_zoom = 2.6;
             game.view.selected = None;
+        }
+        // ISLA_HURT=1 lays out five species in seven states of hurt (for checking how injuries look); ISLA_HURT=all hurts
+        // every animal where it is instead, for any other picture, and all1 to all6 all in the same way
+        if let Ok(v) = std::env::var("ISLA_HURT") {
+            render::hurt::stage(&mut game.world, &v);
+            if !v.starts_with("all") {
+                game.cam.x = game.world.stage_x;
+                game.cam.y = game.world.stage_y;
+                let zoom = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(1.8);
+                (game.cam.zoom, game.cam.target_zoom) = (zoom, zoom);
+                (game.view.selected, game.view.follow, game.paused) = (None, false, true);
+            }
         }
         // ISLA_SMALLGAME=1 looks at a busy small-game colony and its neighbours, with a few residents just
         // burst out (for checking the small-game art)
@@ -2325,7 +2359,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             if is_quit_requested() {
                 if let Some(f) = front.as_mut() {
                     f.keep(&mut game);
-                    f.track.hand_over(); // TRACKER
+                    f.track.hand_over();
                 }
                 break;
             }
