@@ -768,7 +768,9 @@ impl World {
             return false;
         }
         // the rifle, from where it stands
-        if k.sees && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.clear_shot(c, &Creature { x: g.x, y: g.y, ..*c }) {
+        // (never both at once: two pulses kill him, so the second waits until the first has fired)
+        let other = h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
+        if k.sees && !other && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.clear_shot(c, &Creature { x: g.x, y: g.y, ..*c }) {
             self.starts_charge(k, c, None, to);
             return true;
         }
