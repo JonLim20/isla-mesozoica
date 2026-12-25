@@ -162,13 +162,20 @@ pub struct Fire {
 }
 
 impl Spy {
-    fn nest_gives(&mut self) {
+    /// What a nest taken apart gives: twigs, and from a dinosaur's (`eggs`) food too.
+    fn nest_gives(&mut self, eggs: bool) {
         let k = &mut self.kit;
-        let room = MOST_FOOD.saturating_sub(k.raw + k.rations).min(NEST_FOOD);
+        let room = MOST_FOOD.saturating_sub(k.raw + k.rations).min(if eggs { NEST_FOOD } else { 0 });
         k.rations += room;
         k.twigs = (k.twigs + NEST_TWIGS).min(MOST_TWIGS);
         self.cue("nest_dismantle", 0.7);
-        self.note(if room > 0 { "The nest is gone: 1 food and 3 twigs from it." } else { "The nest is gone: 3 twigs. You can't carry more food." });
+        self.note(if room > 0 {
+            "The nest is gone: 1 food and 3 sticks from it."
+        } else if eggs {
+            "The nest is gone: 3 sticks. You can't carry more food."
+        } else {
+            "The lair is gone: 3 sticks from it."
+        });
     }
 }
 
@@ -246,7 +253,8 @@ impl Job {
             Work::Barricade(..) => "Building a barricade",
             Work::Reinforce(..) => "Reinforcing",
             Work::Dismantle(..) => "Taking it down",
-            Work::Den(_) | Work::Eggs(_) => "Taking the nest apart",
+            Work::Den(_) => "Taking the lair apart",
+            Work::Eggs(_) => "Taking the nest apart",
             Work::Butcher => "Butchering",
             Work::Eat => "Eating",
             Work::Drink => "Drinking",
@@ -418,7 +426,7 @@ impl Kit {
 
     fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {
         match what {
-            Find::Twig => (&mut self.twigs, MOST_TWIGS, "twig", "pickup_twig"),
+            Find::Twig => (&mut self.twigs, MOST_TWIGS, "stick", "pickup_twig"),
             Find::Stone => (&mut self.stones, MOST_STONES, "flint", "pickup_stone"),
             Find::Herb => (&mut self.herbs, MOST_HERBS, "river herb", "pickup_herb"),
             Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
@@ -1058,14 +1066,14 @@ impl World {
                 if let Some(d) = self.colonies.get_mut(k) {
                     // (the list is known by number, so the den stays in it, empty and out of the way)
                     (d.count, d.cap, d.x, d.y) = (0.0, 0.0, -9.0e5, -9.0e5);
-                    s.nest_gives();
+                    s.nest_gives(false);
                 }
             }
             Work::Eggs(id) => {
                 if let Some(n) = self.nests.iter().position(|n| n.id == id) {
                     // (its mother finds it gone, as when the eggs are eaten)
                     self.nests.remove(n);
-                    s.nest_gives();
+                    s.nest_gives(true);
                 }
             }
             Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) => self.door_done(s, c, j.work, b, k),
@@ -1129,7 +1137,7 @@ impl World {
     /// Lets an arrow go, with this chance of being critical if it hits.
     pub(super) fn loose(&mut self, s: &mut Spy, c: &Creature, o: &Orders, crit: f32) {
         if s.kit.arrows == 0 {
-            s.note("No arrows. One takes a twig and a flint.");
+            s.note("No arrows. One takes a stick and a flint.");
             s.cue("ui_error", 0.3);
             s.kit.bow_cd = 0.4;
             return;
@@ -1380,10 +1388,10 @@ impl World {
                 // (everything of the kind within reach comes along)
                 let what = k.loot[i].what;
                 let all = k.loot.iter().filter(|l| l.what == what && dist(l.x, l.y, s.x, s.y) < REACH).map(|l| (l.x, l.y, 9.0)).collect();
-                (all, match what { Find::Twig => "Twigs", Find::Stone => "Flint", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
+                (all, match what { Find::Twig => "Sticks", Find::Stone => "Flint", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
             }
             Hand::Cook(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Cook"),
-            Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a twig"),
+            Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a stick"),
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
             Hand::Swap | Hand::TakeCharger => (vec![{ let p = k.charger?; (p.0, p.1, 17.0) }], "Charger"),
             Hand::Fill => return None,
@@ -1400,14 +1408,14 @@ impl World {
             return s.kit.aloft().then(|| "[E] Climb down".into());
         }
         let e = self.at_hand(s, s.x, s.y).map(|h| match h {
-            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "twigs", Find::Stone => "flint", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
+            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "sticks", Find::Stone => "flint", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
             Hand::Cook(_) => match (s.kit.raw > 0, s.kit.dirty && s.kit.flask > 0) {
                 (true, true) => "[E] Cook the meat and boil the water".into(),
                 (true, false) => "[E] Cook the meat".into(),
                 _ => "[E] Boil the water".into(),
             },
-            Hand::Feed(_) => "[E] Add a twig".into(),
-            Hand::Relight(_) => "[E] Relight it (3 twigs)".into(),
+            Hand::Feed(_) => "[E] Add a stick".into(),
+            Hand::Relight(_) => "[E] Relight it (3 sticks)".into(),
             Hand::Swap => "[E] Take the charged battery".into(),
             Hand::TakeCharger => format!("[E] Pack the charger ({:.0}% charged)", s.kit.charge * 100.0),
             Hand::Fill => "[E] Fill the flask".into(),
@@ -1416,8 +1424,8 @@ impl World {
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
             Undo::Douse(_) => "[F] Put the fire out",
             Undo::Stones(_) => "[F] Take the flint back",
-            Undo::Den(_) => "[F] Take the nest apart (food and twigs)",
-            Undo::Eggs(_) => "[F] Take the nest apart (eggs and twigs)",
+            Undo::Den(_) => "[F] Take the lair apart (sticks)",
+            Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",
         });
         let meat = (self.meat_at(s.x, s.y).is_some()).then_some("[Middle click] Cut meat");
         let all: Vec<String> = e.into_iter().chain(f.map(String::from)).chain(meat.map(String::from)).collect();

@@ -265,7 +265,7 @@ const LESSONS: &[Lesson] = &[
         knows: BED | SHUT,
         steps: &[
             step(|_| "You need about 7 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
-            step(|_| "Close the ways in. [E] shuts a door, or with 3 twigs fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 2 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
+            step(|_| "Close the ways in. [E] shuts a door, or with 3 sticks fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 2 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
             step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
         ],
     },
@@ -309,7 +309,7 @@ const LESSONS: &[Lesson] = &[
                 |v| {
                     let k = &v.s.kit;
                     let why = if v.foul() { "Water from the wild can make you ill until it is boiled." } else { "Raw meat has to be cooked, and hunters can smell it." };
-                    format!("{why} A fire takes 3 twigs, found under trees, and 3 flint, found by boulders: [E] picks them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
+                    format!("{why} A fire takes 3 sticks, found under trees, and 3 flint, found by boulders: [E] picks them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
                 },
                 |v| v.by_fire() || (v.s.kit.twigs >= 3 && v.s.kit.stones >= 3),
                 Point::Loot,
@@ -344,7 +344,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.s.kit.rations == 0 && v.s.kit.raw == 0 && v.s.kit.food < 0.6,
         holds: |v| v.s.kit.rations == 0,
         knows: CUT,
-        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire. A nest gives food too: [F] takes it apart, if its mother lets you.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
+        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire. A dinosaur's nest gives food too: [F] takes it apart, if its mother lets you.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
     },
     Lesson {
         id: "bandages",
@@ -396,7 +396,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.loot(),
         holds: |v| v.loot(),
         knows: PICK,
-        steps: &[step(|_| "Twigs, flint and river herbs make fires, barricades, arrows and bandages. Stand by one and press [E] to pick it up.".into(), |v| v.did & PICK != 0, Point::Loot)],
+        steps: &[step(|_| "Sticks, flint and river herbs make fires, barricades, arrows and bandages. Stand by one and press [E] to pick it up.".into(), |v| v.did & PICK != 0, Point::Loot)],
     },
     Lesson {
         id: "tree",

@@ -1185,7 +1185,7 @@ impl Front {
             gauge(gx, y + 114.0, 82.0, 8.0, f, col);
         }
         // his pack
-        let mut lines = vec![format!("Twigs {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
@@ -1589,7 +1589,7 @@ impl Front {
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
-            for (j, what) in ["herbs", "flint", "twigs"].iter().enumerate() {
+            for (j, what) in ["herbs", "flint", "sticks"].iter().enumerate() {
                 let j = 2 - j;
                 if cost[j] > 0 {
                     let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
