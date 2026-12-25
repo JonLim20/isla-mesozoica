@@ -1,6 +1,7 @@
-// How the hunter killers and what they carry look. PLACEHOLDERS, all drawn here with simple shapes until Jon's own art is in (the list
-// is in docs/HUNTER_KILLERS.md): the animal itself is his Deinonychus with the metal drawn over it. Also the Tracking Test's
-// screen: what each hunter knows and wants, and the buttons. Nothing here changes the simulation.
+// How the hunter killers and what they carry look. The animal itself is Jon's own art (assets/sprites/hunter_killer.png, put together
+// in render.rs like the other dinosaurs), and its green lamps are lit here. What they carry is still PLACEHOLDERS, drawn with simple
+// shapes until his art is in (the list is in docs/HUNTER_KILLERS.md). Also the Tracking Test's screen: what each hunter knows and
+// wants, and the buttons. Nothing here changes the simulation.
 
 use super::*;
 use crate::sim::spy::decoy::Decoy;
@@ -9,8 +10,15 @@ use crate::sim::spy::killer::*;
 
 const STEEL: Color = Color::new(0.30, 0.33, 0.37, 1.0);
 const PALE: Color = Color::new(0.62, 0.67, 0.72, 1.0);
+const LAMP: Color = Color::new(0.38, 1.0, 0.30, 1.0);
 const PULSE: Color = Color::new(1.0, 0.24, 0.30, 1.0);
 const PEACE: Color = Color::new(0.35, 0.65, 1.0, 1.0);
+/// Drawn so much bigger than its body in the simulation, and its tail longer still, so that it stands a little over a full-grown
+/// Utahraptor beside it (whose own tail is very long).
+pub const DRAWN: f32 = 1.12;
+pub const TAIL_LONG: f32 = 1.2;
+/// Its tail is a jointed thing that fits on behind the hips as Jon drew it: stretched to their width like the other tails, the joints smear.
+pub const TAIL_WIDE: f32 = 1.0;
 /// One colour for each hunter on the Tracking Test's screen.
 const OWN: [Color; 2] = [Color::new(1.0, 0.45, 0.35, 1.0), Color::new(0.75, 0.55, 1.0, 1.0)];
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -88,18 +96,93 @@ fn draw_trap(s: Vec2, z: f32, age: f32, t: f32) {
     draw_circle(s.x, s.y, 3.0 * z, if on { PEACE } else { Color::new(0.1, 0.2, 0.35, 1.0) });
 }
 
-/// The metal on them, over the animal: plates along the back, the rifle on it, a red eye. (Over the animals.)
+thread_local! {
+    /// Which of Jon's four heads, bodies and tails each hunter has, and where its body and head were drawn in this frame, for the light
+    /// of their lamps: which part, its middle, its scale and its turn.
+    static BUILDS: std::cell::RefCell<Vec<(u32, [usize; 3])>> = Default::default();
+    static POSES: std::cell::RefCell<Vec<(u32, [(usize, Vec2, f32, f32); 2])>> = Default::default();
+    static BODIES: std::cell::RefCell<Vec<(f32, f32, [usize; 3])>> = Default::default();
+}
+
+/// Works out who is a hunter killer, before the animals are drawn. Two on one island never share a head, a body or a tail.
+pub fn new_frame(world: &World) {
+    POSES.with(|p| p.borrow_mut().clear());
+    let mix = (world.terrain.seed as u32).wrapping_mul(2_654_435_761);
+    let of = |id: u32| [7, 13, 19].map(|k| ((mix >> k).wrapping_add(id) % 4) as usize);
+    // (in the row of all four for a picture, each as Jon set them out)
+    let row = world.killer_ids.len() > HOW_MANY;
+    BUILDS.with(|b| *b.borrow_mut() = world.killer_ids.iter().enumerate().map(|(n, &id)| (id, if row { [n % 4; 3] } else { of(id) })).collect());
+    BODIES.with(|b| *b.borrow_mut() = world.hunt.iter().flat_map(|h| h.fallen.iter().map(|&(x, y, id)| (x, y, of(id)))).collect());
+}
+
+/// The head, body and tail (0 to 3 each) of a hunter killer. None for any other animal.
+pub fn build(id: u32) -> Option<[usize; 3]> {
+    BUILDS.with(|b| b.borrow().iter().find(|q| q.0 == id).map(|q| q.1))
+}
+
+/// The same for a body on the ground, told from a Deinonychus' by its size.
+pub fn remains(k: &Carcass) -> Option<[usize; 3]> {
+    (k.sp == DEINO && k.scale > 1.3).then(|| BODIES.with(|b| b.borrow().iter().find(|q| dist2(q.0, q.1, k.x, k.y) < 4.0).map_or([k.x as usize % 4; 3], |q| q.2)))
+}
+
+fn dist2(x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    (x1 - x0).powi(2) + (y1 - y0).powi(2)
+}
+
+pub fn posed(id: u32, at: [(usize, Vec2, f32, f32); 2]) {
+    POSES.with(|p| p.borrow_mut().push((id, at)));
+}
+
+/// How brightly its lamps burn: a slow pulse, low in its sleep, and rising as the rifle charges.
+fn lamps(world: &World, id: u32, t: f32) -> f32 {
+    let k = world.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == id));
+    let slow = 0.86 + 0.14 * (t * 2.6 + id as f32).sin();
+    match k {
+        Some(k) if k.plan == Plan::Sleep => 0.3 * slow,
+        Some(k) => slow + k.arms.beam.map_or(0.0, |b| 0.9 * (b.t / CHARGING).min(1.0)),
+        None => slow,
+    }
+}
+
+/// The green light of one of them, over where it was drawn in this frame.
+pub fn glow(world: &World, id: u32, t: f32, much: f32) {
+    let Some(pose) = POSES.with(|p| p.borrow().iter().rev().find(|q| q.0 == id).map(|q| q.1)) else { return };
+    let much = much * lamps(world, id, t);
+    crate::parts::with(|pp| {
+        for (col, at, k, turn) in pose {
+            let Some(p) = pp.get(crate::parts::KILLER_LIGHT, col) else { continue };
+            // (brighter than the picture can be: laid on twice)
+            for a in [much.min(1.0), much - 1.0] {
+                if a > 0.02 {
+                    draw_part(&pp.texs[p.tex], &p, at, k, turn, false, Color::new(1.0, 1.0, 1.0, a));
+                }
+            }
+        }
+    });
+}
+
+/// Whether he has this one in sight, or had a moment ago.
+fn in_view(world: &World, c: &Creature) -> bool {
+    world.watching() || world.spy.as_ref().map_or(false, |s| s.recalls(c.id, world.time)) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())
+}
+
+/// What goes over the animals: their green light, and sparks on whatever a pulse has stunned.
 pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
     let Some(h) = &world.hunt else { return };
-    for k in &h.killers {
-        let Some(c) = world.get(k.id) else { continue };
-        // (as the animal itself: in sight, or seen a moment ago)
-        let seen = world.watching() || world.spy.as_ref().map_or(false, |s| s.recalls(c.id, world.time)) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale());
-        if seen {
-            metal(cam.to_screen(c.x, c.y), cam.zoom * c.radius() * c.draw_scale() * 0.86, c.heading, k.arms.beam.map(|b| b.t / CHARGING), t);
+    for &id in &world.killer_ids {
+        let Some(c) = world.get(id).filter(|c| in_view(world, c)) else { continue };
+        let (s, r) = (cam.to_screen(c.x, c.y), cam.zoom * c.radius() * c.draw_scale() * DRAWN);
+        let k = h.killers.iter().find(|k| k.id == id);
+        if !crate::parts::enabled() {
+            // (the drawn shapes have no metal of their own)
+            metal(s, r, c.heading, k.and_then(|k| k.arms.beam).map(|b| b.t / CHARGING), t);
+        } else if r < 4.5 {
+            draw_circle(s.x, s.y, 5.0, with(LAMP, 0.3));
+            draw_circle(s.x, s.y, 2.2, LAMP);
+        } else {
+            glow(world, id, t, 1.0);
         }
-        if seen && k.plan == Plan::Sleep {
-            let s = cam.to_screen(c.x, c.y);
+        if k.map_or(false, |k| k.plan == Plan::Sleep) {
             draw_text("z z z", s.x + 12.0, s.y - 18.0 - 3.0 * (t * 2.0).sin(), 18.0, CREAM);
         }
     }
@@ -112,6 +195,7 @@ pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
     }
 }
 
+/// The metal of the drawn shapes (R switches the art): plates along the back, the rifle on it, an eye.
 fn metal(s: Vec2, r: f32, a: f32, charge: Option<f32>, t: f32) {
     if r < 2.0 {
         draw_circle(s.x, s.y, 3.0, PULSE);
@@ -176,15 +260,25 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
         draw_circle(s.x, up, (8.0 + 2.0 * (t * 31.0).sin()) * z, Color::new(1.0, 0.5, 0.35, 0.6 * a));
         draw_circle(s.x, up, 4.0 * z, Color::new(1.0, 0.95, 0.85, a));
     }
+    // (the dark lies over their lamps too, so they are lit again above it)
+    let night = crate::sim::sleep::night_depth(world.time_of_day());
+    for &id in &world.killer_ids {
+        if night > 0.05 && crate::parts::enabled() && world.get(id).map_or(false, |c| in_view(world, c)) {
+            glow(world, id, t, night * 0.85);
+        }
+    }
     for k in &h.killers {
         let (Some(c), Some(b)) = (world.get(k.id), k.arms.beam) else { continue };
         // the line it will fire along: thin while it follows, bright once it is set
         let far = 640.0;
-        let (p, q) = (at(c.x + b.a.cos() * 20.0, c.y + b.a.sin() * 20.0), at(c.x + b.a.cos() * far, c.y + b.a.sin() * far));
+        // (from the barrel on its back)
+        let (p, q) = (at(c.x + b.a.cos() * 10.0, c.y + b.a.sin() * 10.0), at(c.x + b.a.cos() * far, c.y + b.a.sin() * far));
         let set = b.t >= LOCKED;
         draw_line(p.x, p.y, q.x, q.y, if set { 3.0 } else { 1.4 }, with(PULSE, if set { 0.85 } else { 0.22 + 0.25 * b.t / CHARGING }));
         let g = b.t / CHARGING;
-        draw_circle(p.x, p.y, (4.0 + 14.0 * g) * z * (0.85 + 0.15 * (t * 43.0).sin()), with(PULSE, 0.45));
+        // (a hot point at the muzzle, small enough to leave its lamps to be seen)
+        draw_circle(p.x, p.y, (2.0 + 5.0 * g) * z * (0.85 + 0.15 * (t * 43.0).sin()), with(PULSE, 0.45));
+        draw_circle(p.x, p.y, (0.8 + 1.8 * g) * z, Color::new(1.0, 0.85, 0.85, 0.9));
     }
     for &(x0, y0, x1, y1, age) in &h.show.bolts {
         let (p, q) = (at(x0, y0), at(x1, y1));

@@ -1166,6 +1166,7 @@ impl World {
                 let plan = h.killers.iter().find(|k| k.id == c.id).map(|k| format!("{:?}", k.plan)).unwrap_or_default();
                 let by = h.killers.iter().find(|k| k.id == c.id).and_then(|k| k.arms.foe).map_or("", |f| SPECIES[f.0].name);
                 h.killers.retain(|k| k.id != c.id);
+                h.fallen.push((c.x, c.y, c.id));
                 h.tally.died.push((self.time, format!("{} {by} ({plan})", c.cause)));
             }
         }

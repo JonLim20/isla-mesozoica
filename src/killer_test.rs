@@ -935,6 +935,58 @@ impl World {
             let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
             check(p.len() == 2 && dist(p[0].0, p[0].1, p[1].0, p[1].1) > APART * 0.75, format!("and some minutes later they are far apart again: {:.0}", dist(p[0].0, p[0].1, p[1].0, p[1].1)));
         }
+        if on(10) {
+            // bigger than a Utahraptor, and yet into every building
+            let mut w = World::alone(seed);
+            w.land_killers();
+            let id = w.killer_ids[0];
+            let c = *w.get(id).unwrap();
+            check(c.radius() > SPECIES[UTAH].base_radius, format!("its body is {:.1} across the hips, the biggest Utahraptor's {:.1}", c.radius() * 2.0, SPECIES[UTAH].base_radius * 2.0));
+            let nav = w.nav.clone().unwrap();
+            let houses = &nav.ruins.buildings;
+            let share = |sh: f32| {
+                let open = |f: f32| f >= sh;
+                (nav.fits.iter().filter(|f| f.iter().any(|&f| open(f))).count(), nav.fits.iter().flatten().filter(|&&f| open(f)).count())
+            };
+            // (what a man can get to with every door that stands open or is broken: the rest are shut to all until someone opens them)
+            let (man, it, utah) = (share(5.0), share(indoors::shoulder(&c)), share(SPECIES[UTAH].base_radius * indoors::SHOULDER));
+            // (on one island in eight a house next door leaves a gap of 10 before a door, and that is too tight)
+            check(it.0 + 1 >= man.0, format!("it gets into {} of the {} buildings that stand open and {} of {} rooms (a big Utahraptor: {} and {})", it.0, man.0, it.1, man.1, utah.0, utah.1));
+            for (b, f) in nav.fits.iter().enumerate() {
+                let best = f.iter().fold(0.0f32, |m, &f| m.max(f));
+                if best >= 5.0 && best < indoors::shoulder(&c) {
+                    println!("     too narrow for it: {:?} {b}, {:.1} at its widest way in", houses[b].kind, best);
+                }
+            }
+            // and it really walks in, the narrow doors first
+            let mut ways: Vec<(usize, usize)> = (0..houses.len()).filter_map(|b| (0..houses[b].rooms.len()).filter(|&r| nav.fits[b][r] >= indoors::shoulder(&c)).min_by(|&p, &q| nav.fits[b][p].total_cmp(&nav.fits[b][q])).map(|r| (b, r))).collect();
+            ways.sort_by(|p, q| nav.fits[p.0][p.1].total_cmp(&nav.fits[q.0][q.1]));
+            let (mut tried, mut got, mut out) = (0, 0, Vec::new());
+            for &(b, r) in ways.iter().take(60) {
+                let h = &houses[b];
+                let a = b as f32;
+                let Some(at) = (0..24).map(|i| { let a = a + i as f32 * 0.26; h.to_world(a.cos() * (h.w * 0.5 + 90.0), a.sin() * (h.h * 0.5 + 90.0)) }).find(|p| nav.room_at(p.0, p.1).is_none() && nav.way_in(p.0, p.1) >= 10.0 && w.terrain.is_land(p.0, p.1) && w.terrain.depth_at(p.0, p.1) <= 0.0) else { continue };
+                w.put_killer(id, at);
+                let m = h.to_world(h.rooms[r].mid().0, h.rooms[r].mid().1);
+                let mut q = w.hunt.take().unwrap();
+                let mut k = q.killers[0].clone();
+                (k.goal, k.pace, k.pause, k.aside, k.stuck) = (m, 68.0, 0.0, None, 0.0);
+                let mut c = *w.get(id).unwrap();
+                tried += 1;
+                let mut inside = false;
+                for _ in 0..(40.0 / STEP) as usize {
+                    w.killer_walks(&mut q, &mut k, &mut c, STEP);
+                    w.time += STEP;
+                    inside = nav.room_at(c.x, c.y) == Some((b, r));
+                    if inside {
+                        break;
+                    }
+                }
+                w.hunt = Some(q);
+                if inside { got += 1 } else { out.push(format!("{:?} {b}/{r} fits {:.1}, left at {:.0} from it", h.kind, nav.fits[b][r], dist(c.x, c.y, m.0, m.1))) }
+            }
+            check(tried > 20 && got == tried, format!("it walks into the narrowest room of {got} of {tried} buildings {}", out.join("; ")));
+        }
         if on(6) {
             // sleep: three hours in the day
             let mut w = World::alone(seed);

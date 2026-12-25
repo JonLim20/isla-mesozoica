@@ -23,7 +23,8 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 |---|---|
 | `src/killer.rs` | The mind: clues, footprints, guesses, plans, finding the way, trail cams, talking to Deinonychus, sleep |
 | `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off |
-| `src/killer_ui.rs` | How it all looks (placeholders), and the Tracking Test's screen |
+| `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
+| `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
 | `src/killer_test.rs` | The checks and the stand-in players |
 | `tools/hunt_sims.py` | Plays many missions at once and sums them up |
@@ -37,6 +38,18 @@ animals, and `update_creature` leaves them alone. Without a mission `hunt` is em
 plays out exactly as before.
 
 Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hunters sense; they think, with him taken out; they act.
+
+## How one looks, and its size
+
+- **Jon's sprites*** (25 Dec 2026): four heads, four bodies and four tails, in `assets/sprites/source/hunter_killer_parts.png`. `tools/cut_hunter_parts.py` cuts them at half
+  size into `assets/sprites/hunter_killer.png` (row 19 of the parts sheets), and `draw_parts_body` in `src/render.rs` puts them together like any other dinosaur. Each hunter has its own
+  mix of head, body and tail for the mission (`killer_ui::new_frame`); two on one island never share a part. The tail isn't stretched to the hips like other tails (`TAIL_WIDE`).
+- **The green lamps glow***: row 20 of the same sheet is the light alone, made from the green pixels of the sprites, and is laid over head and body where they were drawn
+  (`killer_ui::glow`). It pulses slowly, is dim in their sleep, and flares up while the rifle charges. By night it is drawn again above the dark, so a hunter in his sight is easier to see
+  then. It never shows one that is out of his sight. The aiming line and the pulse are still red, so that they stand out on the grass.
+- **Slightly bigger than a Utahraptor***: `SIZE` 1.35, a radius of 13.5 (the biggest Utahraptor has 13), drawn a little over that (`DRAWN`, `TAIL_LONG`). It was 11.6 before.
+- **Able to get into every building***: a Utahraptor fits only about two thirds of them, so a hunter makes itself narrow between walls (`SQUEEZES`: 6 to each side). On islands 1 to 7 and 11 it can get into
+  1,374 of the 1,375 buildings that stand open; before the last one a neighbouring house leaves a gap of 10. Its guns may brush through the wall beside a narrow door.
 
 ## How one finds him
 
@@ -113,14 +126,14 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, and *Their minds*, which draws each one's guesses (dots), last clue (ring) and goal (line).
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door` with `--screenshot` shows them
   (`ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
-  `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test.
+  `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
@@ -163,6 +176,19 @@ stand behind each row, so small differences mean nothing.
 | Stand-in got stuck | 2 | 2 |
 | Health lost to them an hour | 60 | 138 |
 
+**At their new size** (later on 25 Dec 2026: bigger than a Utahraptor and able to get into every building). The same 4 islands and players, other animals leaving him alone. The other
+tables on this page are from before it; the whole game has not been run again.
+
+| | One hunter | Two hunters |
+|---|---|---|
+| Got away | 4 of 8 (was 6) | 2 of 8 (was 2) |
+| Died | 3 (was 0) | 4 (was 4) |
+| Health lost to them an hour | 108 (was 60) | 155 (was 138) |
+| Bites | 14 (was 4) | 14 (was 10) |
+
+So one hunter looks deadlier than before, two about the same. Two of the three deaths to one hunter were by grenade. Likely reasons, not tested one by one: small houses no longer keep it out, and its
+bite reaches 2 further. If that is too much, `SQUEEZES` and the 14 in `killer_fight.rs` (how near it must be to bite) are the first to try.
+
 - **One or two?** One hunter by itself is survivable. Two are about twice as dangerous, and with the ordinary dinosaurs on top the stand-in never got away. The hunters seldom
   kill him themselves: they wound him, use up his ammunition and draw others, and an ordinary dinosaur finishes him. Whether one or two is more *fun* no
   simulation can say: Jon has to play both.
@@ -175,12 +201,13 @@ stand behind each row, so small differences mean nothing.
 - **Keeping apart:** while both looked for him they were nearly 3,000 or more apart 93% of the time.
 - **Tuning that came of this:** at first nobody got away. Hence the strike and the slipping off, the pause both take after hurting him, and no two charging at once. Along Jon's
   routes one was often shot dead at the first meeting, with as few as 7 bullets, so the plates were made much stronger (none has been shot dead since).
+- **Its new size stopped it sleeping** at first: it won't sleep with a big meat-eater within 500, and it had become one itself. Part 6 of the checks caught it.
 - **Two mistakes found and put right:** a hungry hunter could pick him as prey from 1,100 away without having seen him (part 0 now checks this hungry as well); and
   letters flickered for a frame in the browser.
 
 The one-hunter rows were run just before the rule about keeping apart, which does nothing with one hunter (a mission run again came out the same).
 
-**Not tested:** nobody has played it yet. The browser version was only started (a mission and the Tracking Test, in Chromium); it hasn't been run on a phone, with sound, or for long.
+**Not tested:** nobody has played it yet. The browser version was only started (a mission and the Tracking Test, in Chromium; with Jon's sprites only the Tracking Test); it hasn't been run on a phone, with sound, or for long.
 How much the hunters slow the game was not measured by itself; the simulated missions with them ran no slower than those without.
 
 **If it is too hard or too easy**, change these first: `LULL_HIT` and `LULL` (how long they keep off), `APART` and `JOINS` (when the second one comes), `PLATES`, `BACK` and `WORST` (how hard to
@@ -188,15 +215,15 @@ kill), `EYES` and `HEARS_GUNS`. A recording of a real run, read with `tools/read
 
 ## Art and sounds still to be made (for Jon)
 
-Everything drawn now is a placeholder: Jon's own Deinonychus with metal drawn over it in code, and simple shapes for the rest.
+The hunter itself is Jon's own art since 25 Dec 2026. Everything it carries or leaves is still a placeholder, simple shapes drawn in code.
 
 ### Pictures
 Seen from above like the rest of the island, transparent background (PNG), light from the top left, in the style of `new_species_parts.png`.
 
 | # | Picture | What it should show |
 |---|---|---|
-| 1 | **Hunter killer, parts sheet** (most important) | One row of 12 parts, in the same order as the dinosaurs in `assets/sprites/source/new_species_parts.png`: four heads, four bodies, four tails. No arms or legs, because the game doesn't draw them (`SHOW_LIMBS` in `src/render.rs`). An evolved Deinonychus: dark, lean, steel plates along the spine and hips, one red mechanical eye, cables at the neck |
-| 2 | Pulse rifle for its back | A long rifle on a swivel mount, pointing right, by itself so that it can turn. A second picture with the barrel glowing red |
+| 1 | ~~Hunter killer, parts sheet~~ | **Done** (25 Dec 2026) |
+| 2 | ~~Pulse rifle for its back~~ | **Done**: it is part of the bodies |
 | 3 | Damaged hunter killer (if you like) | The same row with plates torn off and sparks, for when it is under half health |
 | 4 | Trail cam | A small camera on three legs, seen from above, lens to the right. Three versions: working (green light), alarmed (red light), switched off (dark) |
 | 5 | Shock trap | A flat round trap with four prongs. Two versions: dark, and lit blue |

@@ -188,7 +188,7 @@ impl Siege {
 }
 
 pub fn shoulder(c: &Creature) -> f32 {
-    c.radius() * SHOULDER
+    if spy::killer::outsized(c) { spy::killer::SQUEEZES } else { c.radius() * SHOULDER }
 }
 
 /// What is still good of an earlier ground plan when one door has changed: the squares round that door and its building.

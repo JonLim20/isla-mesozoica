@@ -22,6 +22,11 @@ use fight::*;
 
 /// How many there are.* (`World::killers_wanted` says how many a mission has: Jon is comparing one with two.)
 pub const HOW_MANY: usize = 2;
+/// (Jon, 25 Dec 2026: slightly bigger than a Utahraptor, but able to get into every building.) Its size, for a Deinonychus of 1: a
+/// radius of 13.5, where the biggest Utahraptor has 13. Between walls it makes itself this
+/// narrow (half its width; a Deinonychus is 7.5): the tightest way into any building found was 6.5.
+pub const SIZE: f32 = 1.35;
+pub const SQUEEZES: f32 = 6.0;
 /// Health.* (What a bullet does to it: see `armour` in killer_fight.rs.)
 pub const VIGOUR: f32 = 300.0;
 /// Paces: crossing the island, with fresh news of him, on a trail (he walks at 45), and in a fight.
@@ -333,6 +338,9 @@ pub struct Hunt {
     rng: Rng,
     second_t: f32,
     pub tally: Tally,
+    /// Where the dead ones lie, so that a body still looks like the one that died.
+    #[serde(skip)]
+    pub fallen: Vec<(f32, f32, u32)>,
     #[serde(skip)]
     land: Option<std::sync::Arc<Land>>,
 }
@@ -452,6 +460,11 @@ impl Hunt {
     }
 }
 
+/// Whether this body is one of theirs, going by its size: no Deinonychus grows beyond 1.
+pub fn outsized(c: &Creature) -> bool {
+    c.sp == DEINO && c.adult_scale > 1.1
+}
+
 impl World {
     /// Whether this is one of the hunter killers.
     pub fn is_killer(&self, id: u32) -> bool {
@@ -482,7 +495,7 @@ impl World {
                     best = (score, x, y);
                 }
             }
-            let mut c = self.new_creature(DEINO, best.1, best.2, 1.16, true, false);
+            let mut c = self.new_creature(DEINO, best.1, best.2, SIZE, true, false);
             c.age = c.def().growth_s() * 1.3;
             c.breed_cd = f32::MAX;
             c.stats = [10.0; 6];
@@ -530,12 +543,16 @@ impl World {
             killers.push(k);
         }
         self.rebuild_index();
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), fallen: Vec::new(), land: None }));
     }
 
     /// Takes up a hunt from a saved run again.
     pub fn resume_hunt(&mut self, h: Option<Hunt>) {
         self.killer_ids = h.iter().flat_map(|h| h.killers.iter().map(|k| k.id)).collect();
+        // (they were smaller in missions saved before Jon's pictures of them)
+        for c in self.creatures.iter_mut().filter(|c| self.killer_ids.contains(&c.id)) {
+            c.adult_scale = SIZE;
+        }
         self.hunt = h.map(Box::new);
     }
 
@@ -1118,7 +1135,7 @@ impl World {
                 return;
             }
             set(k, Plan::Search);
-        } else if k.owed >= SLEEPS * 0.98 && news > 150.0 && !self.creatures.iter().any(|q| q.alive && q.is_carn() && q.radius() > 12.0 && dist(q.x, q.y, c.x, c.y) < 500.0) {
+        } else if k.owed >= SLEEPS * 0.98 && news > 150.0 && !self.creatures.iter().any(|q| q.alive && q.id != c.id && q.is_carn() && q.radius() > 12.0 && dist(q.x, q.y, c.x, c.y) < 500.0) {
             set(k, Plan::Sleep);
             k.nap = SLEEPS;
             return;
@@ -1399,7 +1416,7 @@ impl World {
     // ---------------------------------------------------------------- legs
 
     /// One of them moves towards its goal at its pace, round walls, rocks, water and giants.
-    pub(super) fn killer_walks(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) {
+    pub(in crate::sim) fn killer_walks(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) {
         let goal = k.aside.unwrap_or(k.goal);
         let left = dist(c.x, c.y, goal.0, goal.1);
         let mut want = if left < 10.0 || k.pause > 0.0 && k.plan != Plan::Fight || k.pace <= 0.0 { 0.0 } else { k.pace };
@@ -1519,7 +1536,7 @@ impl World {
     }
 
     /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
-    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints).
+    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one).
     pub fn stage_hunt(&mut self, what: &str) {
         let Some(s) = self.spy.as_ref().map(|s| (s.id, s.x, s.y)) else { return };
         if self.killer_ids.is_empty() {
@@ -1529,14 +1546,30 @@ impl World {
         let mut rng = Rng::new(8);
         let clear = |w: &World, x: f32, y: f32| (0..12).all(|k| { let a = k as f32 * 0.5236; [70.0, 150.0].iter().all(|r| { let p = (x + a.cos() * r, y + a.sin() * r); w.terrain.is_land(p.0, p.1) && w.takes_prints(p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1) }) });
         let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && !self.view_blocked(p.0, p.1, p.0 + 150.0, p.1 - 35.0, 10.0) && clear(self, p.0, p.1)).unwrap_or((s.1, s.2));
-        let i = self.index[&s.0];
-        (self.creatures[i].x, self.creatures[i].y) = at;
+        let i0 = self.index[&s.0];
+        (self.creatures[i0].x, self.creatures[i0].y) = at;
         let j = self.index[&self.killer_ids[0]];
         (self.creatures[j].x, self.creatures[j].y) = (at.0 + 150.0, at.1 - 35.0);
         self.creatures[j].heading = std::f32::consts::PI - 0.23;
         if let Some(s) = self.spy.as_mut() {
             (s.x, s.y, s.aim) = (at.0, at.1, -0.2);
             s.aware = true;
+        }
+        if what == "hunter-door" {
+            let nav = self.nav.clone().unwrap();
+            let door = nav.ruins.buildings.iter().enumerate().find_map(|(b, h)| h.openings.iter().enumerate().find(|(_, o)| o.b.is_none() && (o.open || o.breach) && o.width < 21.0 && h.rooms[o.a].w().min(h.rooms[o.a].h()) > 60.0).map(|(i, _)| (b, i)));
+            if let Some((b, i)) = door {
+                let (h, o) = (&nav.ruins.buildings[b], &nav.ruins.buildings[b].openings[i]);
+                let (d, m) = (h.to_world(o.x, o.y), h.to_world(h.rooms[o.a].mid().0, h.rooms[o.a].mid().1));
+                let a = (m.1 - d.1).atan2(m.0 - d.0);
+                (self.creatures[j].x, self.creatures[j].y, self.creatures[j].heading) = (d.0, d.1, a);
+                (self.creatures[i0].x, self.creatures[i0].y) = (m.0 + a.cos() * 10.0, m.1 + a.sin() * 10.0);
+                if let Some(s) = self.spy.as_mut() {
+                    (s.x, s.y, s.aim) = (m.0 + a.cos() * 10.0, m.1 + a.sin() * 10.0, a + std::f32::consts::PI);
+                }
+                self.rebuild_index();
+                return;
+            }
         }
         let ids = [s.0, self.killer_ids[0]];
         self.creatures.retain(|c| ids.contains(&c.id) || self.killer_ids.contains(&c.id) || dist(c.x, c.y, at.0, at.1) > 500.0);
@@ -1571,6 +1604,54 @@ impl World {
         if what == "hunter-night" {
             h.show.flares.push(Flare { x: at.0 + 40.0, y: at.1 + 20.0, t: 1.0 });
         }
+    }
+
+    /// For a picture: the raptors in a row on open ground, full grown, then him, then a hunter killer of each of Jon's four sets, all
+    /// facing up. Where the middle of the row is.
+    pub fn stage_lineup(&mut self, spot: u64) -> Option<(f32, f32)> {
+        let mut rng = Rng::new(spot);
+        let gap = 46.0;
+        let clear = |w: &World, x: f32, y: f32| (-6..=6).all(|i| (-1..=1).all(|j| {
+            let p = (x + i as f32 * 45.0, y + j as f32 * 45.0);
+            w.terrain.is_land(p.0, p.1) && w.takes_prints(p.0, p.1) > 0.0 && !w.indoors(p.0, p.1) && w.line_of_sight(x, y, p.0, p.1) && !w.rock_grid.any(p.0, p.1, 60.0, |i| dist(p.0, p.1, w.rocks[i].x, w.rocks[i].y) < w.rocks[i].r + 25.0)
+        }));
+        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| clear(self, p.0, p.1))?;
+        let him = self.spy.as_ref()?.id;
+        self.killers_leave();
+        self.creatures.retain(|c| c.id == him);
+        self.carcasses.clear();
+        let mut x = at.0 - gap * 3.5;
+        for sp in [VELO, DEINO, UTAH] {
+            let mut c = self.new_creature(sp, x, at.1, 1.0, true, false);
+            (c.age, c.stats) = (c.def().growth_s() * 1.3, [5.0; 6]);
+            self.creatures.push(c);
+            x += gap;
+        }
+        if let Some(s) = self.spy.as_mut() {
+            (s.x, s.y, s.aim) = (x, at.1, -std::f32::consts::FRAC_PI_2);
+            s.kit.loot.clear();
+        }
+        (self.creatures[0].x, self.creatures[0].y) = (x, at.1);
+        self.killers_wanted = HOW_MANY;
+        self.land_killers();
+        for _ in HOW_MANY..4 {
+            let mut c = self.new_creature(DEINO, x, at.1, SIZE, true, false);
+            (c.age, c.stats) = (c.def().growth_s() * 1.3, [10.0; 6]);
+            self.killer_ids.push(c.id);
+            self.creatures.push(c);
+        }
+        self.names.clear();
+        self.trees.retain(|q| dist(q.x, q.y, at.0, at.1) > 420.0);
+        for c in self.creatures.iter_mut() {
+            c.heading = -std::f32::consts::FRAC_PI_2;
+            c.state = State::Wandering;
+            if self.killer_ids.contains(&c.id) {
+                x += gap;
+                (c.x, c.y) = (x, at.1);
+            }
+        }
+        self.rebuild_index();
+        Some(at)
     }
 
     // ---------------------------------------------------------------- his hands on a trail cam

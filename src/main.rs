@@ -1136,6 +1136,9 @@ impl Game {
         if self.minds {
             killer_ui::draw_minds(&self.world, &self.cam, self.t);
         }
+        if self.view.ui_all_hidden {
+            return click;
+        }
         let press = killer_ui::draw_panel(&self.world, self.minds, click);
         // (while the island skips ahead on its own thread, what is done to this copy of it would be lost)
         let busy = self.ff_left > 0;
@@ -2330,6 +2333,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.with = game.world.spy.as_ref().map(|s| s.id);
             let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.12);
             (game.cam.zoom, game.cam.target_zoom) = (z, z);
+        }
+        // ISLA_LINEUP=<zoom> is the raptors and the four hunter killers in a row (with ISLA_HOUR=<0-24>; ISLA_SPOT=<n> tries another place)
+        if let Some(z) = std::env::var("ISLA_LINEUP").ok().and_then(|v| v.parse::<f32>().ok()) {
+            game.track_test();
+            let w = &mut game.world;
+            let h = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(12.0);
+            w.time = (w.time / sim::DAY_SECONDS).floor() * sim::DAY_SECONDS + sim::DAY_SECONDS * ((h - 6.0) / 24.0).rem_euclid(1.0);
+            if let Some(at) = w.stage_lineup(std::env::var("ISLA_SPOT").ok().and_then(|v| v.parse().ok()).unwrap_or(8)) {
+                (game.cam.x, game.cam.y) = at;
+            }
+            (game.cam.zoom, game.cam.target_zoom, game.with, game.minds, game.paused) = (z, z, None, false, true);
         }
         // ISLA_UI=menu shows the Interface menu; ISLA_UI=<digits> shows all but those parts (0-6, see UI_PART_NAMES);
         // ISLA_UI=all shows every part, including those hidden at the start;

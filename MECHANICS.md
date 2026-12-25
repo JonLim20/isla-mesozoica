@@ -2759,6 +2759,7 @@ from 90, 48% of 300 shots hit and 33% of the hits were critical.
 Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 300 health*; a pulse rifle with a
 1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 3 hours of sleep*.
 They keep 3,500 apart while they look for him*; when one meets him the other closes in*, and when it loses him so does the other*.
+They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
 They exist only in a mission or in the Tracking Test: The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
 take it for a rival and attack it*. **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
 

@@ -873,6 +873,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
 
     // Carcasses: a fallen body that is picked to the bone
+    crate::killer_ui::new_frame(world);
     for k in &world.carcasses {
         if !visible(k.x, k.y) {
             continue;
@@ -1176,6 +1177,9 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
     let frac = (k.meat / k.max).clamp(0.0, 1.0);
     let age = (k.age / (crate::sim::CARCASS_BEATS * crate::sim::BEAT)).clamp(0.0, 1.0);
     let seed = ((k.x * 0.37 + k.y * 0.71).abs() as u32).wrapping_mul(2_654_435_761);
+    let killer = crate::killer_ui::remains(k);
+    let row = if killer.is_some() { KILLER } else { row };
+    let [hn, bn, tn] = killer.unwrap_or([(seed >> 7) as usize % 4, (seed >> 3) as usize % 4, (seed >> 11) as usize % 3]);
     let (bl, _bw, neck0, _head0, _tail0, _biped) = body_dims(def.body);
     let h = k.heading;
     let fwd = vec2(h.cos(), h.sin());
@@ -1186,9 +1190,9 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
     let pool = Color::new(0.42 - 0.18 * age, 0.05 + 0.03 * age, 0.04 + 0.02 * age, 0.55 - 0.2 * age);
     draw_ellipse(s.x + side.x * r * 0.3 * flop, s.y + side.y * r * 0.3 * flop, body_len * (0.55 + 0.25 * age), r * (1.0 + 0.4 * age), h.to_degrees(), pool);
     let drawn = with(|pp| {
-        let torso = pp.get(row, TORSO + (seed >> 3) as usize % 4)?;
-        let head = pp.get(row, HEAD + (seed >> 7) as usize % 4)?;
-        let tail = pp.get(row, TAIL + (seed >> 11) as usize % 3)?;
+        let torso = pp.get(row, TORSO + bn)?;
+        let head = pp.get(row, HEAD + hn)?;
+        let tail = pp.get(row, TAIL + tn)?;
         let tex = |p: &Part| &pp.texs[p.tex];
         let k_ = body_len / torso.src.h;
         // drained of colour: greyed and darkened, more so as it ages; fading as it is eaten away
@@ -1196,7 +1200,7 @@ fn draw_parts_carcass(k: &Carcass, s: Vec2, r: f32, row: usize, t: f32) -> bool 
         let alpha = 0.5 + 0.5 * frac;
         let tint = Color::new(g * 0.92, g * 0.86, g * 0.84, alpha);
         // the tail lies limp: no swing, a slight bend to one side
-        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), def.body == Body::Stegosaurus, tint);
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k_, k_ * 0.95, 1.2 * flop, false, killer.is_none() && !matches!(def.body, Body::Ankylosaurus | Body::Stegosaurus), if killer.is_some() { crate::killer_ui::TAIL_WIDE } else { 3.0 }, def.body == Body::Stegosaurus, tint);
         if def.body == Body::Stegosaurus {
             draw_torso_rounded(tex(&torso), &torso, s, k_, h, tint);
         } else {
@@ -1443,7 +1447,7 @@ fn draw_leaf_litter(e: &Effect, cam: &Cam) {
 }
 
 /// Draw one part of the parts art centred on `centre`, `k` screen pixels per atlas pixel, turned by `rot`.
-fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot: f32, flip_x: bool, tint: Color) {
+pub(crate) fn draw_part(tex: &Texture2D, p: &crate::parts::Part, centre: Vec2, k: f32, rot: f32, flip_x: bool, tint: Color) {
     let (w, h) = (p.src.w * k, p.src.h * k);
     draw_texture_ex(
         tex,
@@ -1503,9 +1507,9 @@ const TAIL_TAPER: f32 = 1.45;
 /// wide feather fan or tail club keeps its own width) and, for plain tapering tails, slimmed where it is
 /// wider than that taper, so straight cone sides become a curve. The spine swings in a wave that grows toward
 /// the tip as the animal walks. On a see-through animal the part of the tail under the torso is left out, or
-/// it would show through the back (`rounded`: the torso is drawn by `draw_torso_rounded`).
+/// it would show through the back (`widest`: how many times its own width a slice may become; `rounded`: the torso is drawn by `draw_torso_rounded`).
 #[allow(clippy::too_many_arguments)]
-fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::Part, s: Vec2, h: f32, body_len: f32, k: f32, tk: f32, phase: f32, moving: bool, narrow: bool, rounded: bool, tint: Color) {
+fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::Part, s: Vec2, h: f32, body_len: f32, k: f32, tk: f32, phase: f32, moving: bool, narrow: bool, widest: f32, rounded: bool, tint: Color) {
     const N: usize = 18;
     // the tip ends where the old stiff tail's did; the extra length is the root hidden under the torso
     let len = tail.src.h * tk + (0.42 - TAIL_ROOT) * body_len;
@@ -1540,7 +1544,7 @@ fn draw_tail(tex: &Texture2D, tail: &crate::parts::Part, torso: &crate::parts::P
         // widen anywhere; narrow only where the picture is no wider than its root (a plain tapering tail),
         // never a feather fan or club that spreads wider than the root
         let lo = if narrow && own <= root_own { 0.72 } else { 1.0 };
-        let g = if own > 0.6 { (want / own).clamp(lo, 3.0) } else { 1.0 };
+        let g = if own > 0.6 { (want / own).clamp(lo, widest) } else { 1.0 };
         0.5 * cell_w * g
     };
     let v_at = |f: f32| (tail.src.y + 0.5 + (tail.src.h - 1.0) * f) / th;
@@ -1758,16 +1762,20 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
     with(|pp| {
         let look = c.look;
         let bucket = |v: f32, lo: f32, hi: f32| (((v - lo) / (hi - lo) * 4.0).floor() as i32).clamp(0, 3) as usize;
-        let torso = pp.get(row, TORSO + look.pattern as usize % 4)?;
-        let head = pp.get(row, HEAD + bucket(look.crest, 0.7, 1.4))?;
-        let tail = pp.get(row, TAIL + look_tail_col(look.tail))?;
+        // (a hunter killer has parts of its own, and is no brighter or longer in the tail than Jon drew it)
+        let killer = crate::killer_ui::build(c.id);
+        let [hn, bn, tn] = killer.unwrap_or([bucket(look.crest, 0.7, 1.4), look.pattern as usize % 4, look_tail_col(look.tail)]);
+        let row = if killer.is_some() { KILLER } else { row };
+        let torso = pp.get(row, TORSO + bn)?;
+        let head = pp.get(row, HEAD + hn)?;
+        let tail = pp.get(row, TAIL + tn)?;
         let tex = |p: &Part| &pp.texs[p.tex];
         let fwd = vec2(h.cos(), h.sin());
         let side = vec2(-h.sin(), h.cos());
         // one scale for all of an animal's parts (keeping the sheet's proportions): the torso spans the body
         let body_len = 2.0 * bl * r;
         let k = body_len / torso.src.h;
-        let lit = (0.84 + 0.14 * (look.light - 0.78) / 0.44).clamp(0.8, 1.0);
+        let lit = if killer.is_some() { 1.0 } else { (0.84 + 0.14 * (look.light - 0.78) / 0.44).clamp(0.8, 1.0) };
         let grey = if c.is_elder() { 0.9 } else { 1.0 };
         let alpha_k = if swimming { 0.6 } else { 1.0 };
         let pale = hurt::pallor(c);
@@ -1780,13 +1788,13 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
         let skin = Color::new(lift(torso.mean.r) * lit * grey, lift(torso.mean.g) * lit * grey, lift(torso.mean.b) * lit, alpha_k);
         // tail: a bending strip that starts well under the torso as wide as the torso is there and tapers
         // along a curve, so it flows out of the body instead of sticking out as a stiff cone
-        let tk = k * 0.95 * look.tail.clamp(0.9, 1.15);
+        let tk = k * 0.95 * if killer.is_some() { crate::killer_ui::TAIL_LONG } else { look.tail.clamp(0.9, 1.15) };
         // (Ankylosaurus' segmented club tail was never a cone: it is only widened, never narrowed; nor are
         // the spiky or feathered fourth tails on Jon's wave 2/3 sheet, rows 12 on, or the spikes get squeezed)
-        let spiky = row >= 12 && look_tail_col(look.tail) == 3;
+        let spiky = row >= 12 && (tn == 3 || killer.is_some());
         // (wave 3) nor any Stegosaurus tail: every one carries the thagomizer spikes
         let narrow = !matches!(c.def().body, Body::Ankylosaurus | Body::Stegosaurus) && !spiky;
-        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, c.def().body == Body::Stegosaurus, tint);
+        draw_tail(tex(&tail), &tail, &torso, s, h, body_len, k, tk, c.walk_phase, moving, narrow, if killer.is_some() { crate::killer_ui::TAIL_WIDE } else { 3.0 }, c.def().body == Body::Stegosaurus, tint);
         // painted legs and arms - hidden at the person's request (SHOW_LIMBS brings them back)
         if SHOW_LIMBS && !swimming {
             let (biped, hl, hw, fl, fw, feathered, sickle) = leg_style(c.def().body);
@@ -1822,12 +1830,15 @@ fn draw_parts_body(c: &Creature, s: Vec2, r: f32, h: f32, bl: f32, neck: f32, mo
             s + fwd * body_len * 0.42
         };
         // head: snout forward (the sheets draw heads snout-down), bobbing while it grazes
-        let hk = k * 0.78 * look.head.clamp(0.9, 1.12);
+        let hk = k * 0.78 * if killer.is_some() { 1.0 } else { look.head.clamp(0.9, 1.12) };
         let bob = if c.state == State::Grazing { (c.walk_phase * 0.5 + c.x).sin() * 0.06 * r } else { 0.0 };
         // (turned towards whatever has its attention: see head_turn)
         let ha = h + turn;
         let hc = neck_end + vec2(ha.cos(), ha.sin()) * (head.src.h * hk * 0.38 + bob);
         draw_part(tex(&head), &head, hc, hk, ha - std::f32::consts::FRAC_PI_2, false, tint);
+        if killer.is_some() {
+            crate::killer_ui::posed(c.id, [(TORSO + bn, s, k, up_fwd), (HEAD + hn, hc, hk, ha - std::f32::consts::FRAC_PI_2)]);
+        }
         Some((hc, head.src.w * hk * 0.5))
     })
     .flatten()
@@ -1912,6 +1923,7 @@ pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
     let pointed = hurt::pointed(gone.iter().copied(), cam);
     for c in gone {
         draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t), world.sunk_share(c));
+        crate::killer_ui::glow(world, c.id, t, 1.0);
     }
 }
 
@@ -1927,7 +1939,9 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
     let look = c.look;
     let mut s = cam.to_screen(c.x, c.y);
     // (Deinonychus are drawn a little smaller than their body size in the simulation, at the person's request)
-    let r = c.radius() * c.draw_scale() * z * if def.body == Body::Deinonychus { 0.86 } else { 1.0 };
+    // (a hunter killer isn't one of them)
+    let killer = crate::killer_ui::build(c.id).is_some();
+    let r = c.radius() * c.draw_scale() * z * if killer { crate::killer_ui::DRAWN } else if def.body == Body::Deinonychus { 0.86 } else { 1.0 };
     let mut body = vary(rgb(def.color), look.hue, look.light);
     let accent = vary(rgb(def.accent), look.hue * 0.5, look.light);
     let raptor = def.body == Body::Deinonychus;
@@ -1941,7 +1955,9 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
         // dusky, near-black hunters
         body = Color::new(body.r * 0.5 + 0.06, body.g * 0.45 + 0.05, body.b * 0.48 + 0.07, 1.0);
     }
-    if c.is_elder() {
+    if killer {
+        body = Color::new(0.50, 0.14, 0.12, 1.0);
+    } else if c.is_elder() {
         body = Color::new(body.r * 0.85 + 0.1, body.g * 0.85 + 0.1, body.b * 0.85 + 0.1, 1.0); // greying
     }
     if r < 2.2 {
