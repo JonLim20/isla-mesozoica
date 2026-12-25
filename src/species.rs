@@ -144,7 +144,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "dryosaurus", name: "Dryosaurus", role: "Small Drift Herbivore", diet: Diet::Herb,
         color: (0xa3, 0xb8, 0x6c), accent: (0x6d, 0x7f, 0x3e), scent: (163, 184, 108, 0.48),
-        base_radius: 8.0, max_speed: 66.0, max_health: 54.0, mass: 80.0, fearsome: 2.0, hunger_burn: 0.28, thirst_burn: 0.25,
+        base_radius: 8.0, max_speed: 69.0, max_health: 58.0, mass: 80.0, fearsome: 2.0, hunger_burn: 0.28, thirst_burn: 0.25,
         move_cost_mult: 0.34, vision: 255.0, initial_count: 52,
         growth_time: 90.0, breed_min_age: 90.0, breed_max_age: 820.0, lifespan: 1020.0,
         mating_call_range: 4600.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains],
@@ -193,7 +193,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "deinonychus", name: "Deinonychus", role: "Coordinated Pack Stalker", diet: Diet::Carn,
         color: (0x3c, 0x94, 0x72), accent: (0xe8, 0xad, 0x3c), scent: (232, 173, 60, 0.5),
-        base_radius: 10.0, max_speed: 94.0, max_health: 112.0, mass: 75.0, fearsome: 5.0, hunger_burn: 0.15, thirst_burn: 0.17,
+        base_radius: 10.0, max_speed: 94.0, max_health: 120.0, mass: 75.0, fearsome: 5.0, hunger_burn: 0.15, thirst_burn: 0.17,
         move_cost_mult: 0.30, vision: 390.0, initial_count: 48,
         growth_time: 110.0, breed_min_age: 110.0, breed_max_age: 1080.0, lifespan: 1320.0,
         mating_call_range: 9200.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, Plains],
@@ -231,7 +231,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "troodon", name: "Troodon", role: "Wary Clever Omnivore", diet: Diet::Omni,
         color: (0x9c, 0xa4, 0x8e), accent: (0xe2, 0xcf, 0x7a), scent: (200, 190, 120, 0.4),
-        base_radius: 6.5, max_speed: 84.0, max_health: 68.0, mass: 50.0, fearsome: 3.0, hunger_burn: 0.12, thirst_burn: 0.11,
+        base_radius: 6.5, max_speed: 88.0, max_health: 75.0, mass: 50.0, fearsome: 3.0, hunger_burn: 0.12, thirst_burn: 0.11,
         move_cost_mult: 0.22, vision: 430.0, initial_count: 18,
         growth_time: 80.0, breed_min_age: 80.0, breed_max_age: 820.0, lifespan: 1000.0,
         mating_call_range: 9000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Jungle, Plains, Highlands],
@@ -277,7 +277,7 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "protoceratops", name: "Protoceratops", role: "Dune Herd Browser", diet: Diet::Herb,
         color: (0xd2, 0xa8, 0x72), accent: (0x8c, 0x5c, 0x36), scent: (210, 168, 114, 0.45),
-        base_radius: 9.0, max_speed: 53.0, max_health: 112.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
+        base_radius: 9.0, max_speed: 55.0, max_health: 120.0, mass: 85.0, fearsome: 3.5, hunger_burn: 0.24, thirst_burn: 0.14,
         move_cost_mult: 0.3, vision: 250.0, initial_count: 40,
         growth_time: 70.0, breed_min_age: 70.0, breed_max_age: 760.0, lifespan: 940.0,
         mating_call_range: 5000.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Coast, Plains, Highlands],
@@ -364,12 +364,13 @@ pub const CARN: usize = 18;
 
 /// The pack-hunting raptors.
 /// Extra eggs a clutch may hold on top of `clutch_size`, each more likely the more plant food the
-/// island has (see the egg laying in sim.rs): Dryosaurus lay 3-6 and Parasaurolophus 3-5; every other
+/// island has (see the egg laying in sim.rs): Dryosaurus lay 3-6, Parasaurolophus 3-5 and Troodon 2-3; every other
 /// kind lays exactly its clutch size.
 pub fn clutch_extra(sp: usize) -> usize {
     match sp {
         DRYO => 3,
         PARA => 2,
+        TROO => 1,
         _ => 0,
     }
 }

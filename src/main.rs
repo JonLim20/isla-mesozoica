@@ -1622,6 +1622,10 @@ fn soak_inner(days: f32) {
         "dodged a heavier animal's blow: {}",
         (0..NSP).filter(|&s| w.probe.dodged[s] > 0).map(|s| format!("{} {}", tag(s), w.probe.dodged[s])).collect::<Vec<_>>().join("  ")
     );
+    println!(
+        "brought down while standing / running / fighting to the death / otherwise: {}",
+        (0..NSP).map(|s| { let f = w.probe.fell[s]; format!("{} {}/{}/{}/{}", tag(s), f[0], f[1], f[2], f[3]) }).collect::<Vec<_>>().join("  ")
+    );
     println!("bites at heavier quarry with 0/1/2/3+ pack-mates at it too: Dein {:?}  Utah {:?}", w.probe.pack_bites[0], w.probe.pack_bites[1]);
     let mut ps: Vec<(&&str, &PathStat)> = w.probe.path_stats.iter().collect();
     ps.sort_by(|a, b| b.1.walked.partial_cmp(&a.1.walked).unwrap());
