@@ -134,7 +134,7 @@ pub struct Opening {
     pub b: Option<usize>,
 }
 
-/// A window: glass long gone or too dirty to matter. It can be seen through, but nothing gets through it.
+/// A window: dirty glass. It can be seen through, but nothing gets through it. (Only the spy opens one, a crack: spy_smoke.rs.)
 #[derive(Clone, Copy, Debug)]
 pub struct Window {
     /// Which of the building's `walls()` it is in, and its middle, in the building's frame.
