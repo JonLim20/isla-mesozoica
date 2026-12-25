@@ -164,6 +164,16 @@ const LESSONS: &[Lesson] = &[
         steps: &[step(|_| "Point at the hunter and hold [G] to throw a smoke bomb. It stuns everything in the cloud for 2 seconds, and nothing can see you through it.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
     },
     Lesson {
+        id: "treed",
+        title: "Has it really gone?",
+        urgent: true,
+        when: |v| v.w.siege_lifts(),
+        // (it stays up whether the hunter meant it or not, or it would give the game away)
+        holds: |v| v.s.kit.up.is_some(),
+        knows: 0,
+        steps: &[step(|v| format!("It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves, and search the bushes with the binoculars: [{}].", v.key(Slot::Hold(Tool::Binoculars))), |v| v.s.glassing(), Point::Bar(Slot::Hold(Tool::Binoculars)))],
+    },
+    Lesson {
         id: "steps",
         title: "First steps",
         urgent: false,
@@ -395,7 +405,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.night < 0.3 && v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         holds: |v| v.s.kit.up.is_some() || v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         knows: CLIMB,
-        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and only the biggest hunters can reach you there. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
+        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and only the biggest hunters can reach you there, though the others may wait below. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
     },
 ];
 

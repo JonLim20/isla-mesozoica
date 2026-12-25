@@ -403,6 +403,7 @@
 {"name": "rubble flints", "group": "spy", "value": "1-2 beside 12% of buildings", "estimated": true},
 {"name": "spy shards", "group": "spy", "value": "5, one after another (Jon); buildings of 2, 3, 3-5, 5-8, 6+ rooms; next one 3000 to 11000 away; chirp heard 150, +25 for each further one", "estimated": true},
 {"name": "spy tree and binoculars", "group": "spy", "value": "trees of radius 24 or more; 4 s to climb, costing 0.15 food and 0.25 water (half a drink); sight x1.6; binoculars x2.2, x1.5 up a tree", "estimated": true},
+{"name": "spy tree siege", "group": "spy", "value": "hunters too small to reach him rage 9 s + 1.3 x Aggression, watch 12 s + 3.5 x Intelligence (packs in turns of 12 s, up to three turns longer), then walk off; (Intelligence - 2) x 0.11, at most 0.65, that it creeps back and hides 90-250 from the tree for 20 s + 7 x Intelligence, and runs at him once he is 75 from the trunk; hit from the tree it runs out of bow range", "estimated": true},
 {"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
 {"name": "twigs come back", "group": "spy", "value": "about half of a picked place in 12 h, most in a day; 2,600 on the island", "estimated": true},
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},

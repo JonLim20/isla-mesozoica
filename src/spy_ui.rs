@@ -1871,13 +1871,13 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door or asleep; or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
         f.live = false;
         f.tips = Tips::new(false);
-        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| ("play", q.1));
+        let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
             "talk" | "choice" => {
@@ -1904,6 +1904,12 @@ impl Front {
             w.weather = Weather::Mild;
             if let Some(s) = w.spy.as_mut() {
                 s.kit.lamp_on = std::env::var("ISLA_LAMP").map_or(false, |v| v == "on");
+            }
+        }
+        if what == "siege" {
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+            for _ in 0..(secs * 60.0) as usize {
+                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
             }
         }
         if let Some(s) = &game.world.spy {
