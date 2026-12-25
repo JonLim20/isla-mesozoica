@@ -2588,7 +2588,7 @@ affects the animals.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
   footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; the ones without a use yet wait in
-  `assets/sounds/unused`. The radio voices, the Protoceratops and what used to be stand-ins (25 Dec 2026)
+  `assets/sounds/unused`. The radio voices, the Protoceratops, the T. rex's charging roar and what used to be stand-ins (25 Dec 2026)
   come from ElevenLabs by `tools/elevenlabs_sounds.py`, which keeps every prompt.
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
@@ -2695,6 +2695,8 @@ home" means: that is left open on purpose.
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
 - **The voices on the radio***: two pilots, a man and a woman, annoyed and tense; either may answer, picked at random for every line.
+- **The T. rex's roar***: a grown T. rex that charges at him gives a roar of its own, heard up to 3000 away. Not while it creeps up on him, once a hunt, and again only after
+  it has not charged for 60 s. Only a sound: no animal hears it.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
 - **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 stone*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
