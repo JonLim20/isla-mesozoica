@@ -71,16 +71,17 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
   is: a turn or a roll then takes him out of it. 50 damage*. The burn doesn't bleed.
 - After a miss it moves for 5 to 8 s before the next.
 - **It strikes and slips off.** Once one has hurt him, both hold back for 2 to 3 minutes: they get out of his sight, eat or lie low, and then have to find
-  him again (unless he comes within 90). One that took 60 damage in a fight, or got nowhere in 30 s, goes for 75 to 130 s. That is what makes a
-  meeting survivable: before it, nobody in the simulations lived more than a few minutes after the first.
+  him again (unless he comes within 90). One that took 42 damage in a fight, or got nowhere in 30 s, goes for 75 to 130 s. That is what makes a
+  meeting survivable. So he can drive one off with a few good shots, but killing it costs most of what he carries.
 - It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
   asleep or badly hurt.
 - **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. A thrown stone or an arrow sets it off. Two, each back after 3 hours.
 - **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
 - **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
 - It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
-- **It has 300 health*** and plates: a shot from in front does 35%, from elsewhere 60%, and in full while it charges the rifle, eats, sleeps or
-  is stunned, or on a critical. No shot does more than 100. Smoke stuns it as it does the big hunters.
+- **It has 300 health*** and plates: a shot from in front does 25%, from elsewhere 40%, and in full while it charges the rifle, eats, sleeps or
+  is stunned, or on a critical. No shot does more than 60. So it takes 10 shots of the revolver in front or 7 from behind, 27 or 17 of the rifle, and
+  at least 5 or 7 in the moments it is open. Smoke stuns it as it does the big hunters.
 - At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
 
 ## The rest of its life
@@ -104,7 +105,8 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, and *Their minds*, which draws each one's guesses (dots), last clue (ring) and goal (line).
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear` with `--screenshot` shows them;
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear` with `--screenshot` shows them
+  (`ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test.
 
 ## Checking it
@@ -115,7 +117,9 @@ ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
 python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
+python3 tools/hunt_sims.py runs --spared --seeds 1-8 --hunters 1,2       # other animals leave him alone (ISLA_SPARED=on)
 python3 tools/hunt_sims.py sum runs.jsonl
+python3 tools/read_track.py recording.json                               # a real run: what the hunters did, minute by minute
 ```
 
 The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only

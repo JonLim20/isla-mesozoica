@@ -317,7 +317,7 @@ impl World {
         let time: Vec<i32> = t.time.iter().map(|v| *v as i32).collect();
         let clues: Vec<String> = t.clues.iter().map(|c| format!("\"{:?}\": {}", c.0, c.1)).collect();
         println!(
-            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
+            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"food\": {}, \"both\": {:.0}, \"apart\": {:.0}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
             std::env::var("ISLA_KILLERS").map_or(2, |v| v.parse().unwrap_or(0)),
             s.end,
             s.fate,
@@ -327,7 +327,7 @@ impl World {
             s.shots,
             s.ammo_for(0) + s.ammo_for(1),
             t.first.map_or("null".into(), |f| format!("{:.1}", (f - t0) / 60.0)),
-            t.met, t.watched, t.pulses, t.pulse_hits, t.bites, t.harm, t.broke_off, t.fed, t.kills, t.yells, t.grenades, t.flares, t.cams, t.traps, t.zapped, t.told, t.lost, t.doors, t.stuck,
+            t.met, t.watched, t.pulses, t.pulse_hits, t.bites, t.harm, t.broke_off, t.fed, t.kills, t.yells, t.grenades, t.flares, t.cams, t.traps, t.zapped, t.told, t.lost, t.doors, t.stuck, t.for_food, t.both, t.apart,
             t.died.iter().map(|d| format!("{:.0} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
             t.led,
             t.rivals,
@@ -879,6 +879,61 @@ impl World {
                 }
                 check(lived >= tries * 3 / 4, format!("a {} that comes for it from {d:.0}: it lives through {lived} of {tries}, {:.0} health left, kills {felled}", SPECIES[sp].name, left / lived.max(1) as f32));
             }
+        }
+        if on(8) {
+            // they keep far apart while they look for him, whatever they both hear of him
+            let (mut both, mut apart) = (0.0, 0.0);
+            for k in 0..3u32 {
+                let mut w = World::alone(seed + k);
+                w.land_killers();
+                let mut rng = Rng::new(k as u64 + 5);
+                for _ in 0..6 {
+                    w.ticks(100.0, Orders::default());
+                    w.spare_him();
+                    // (a shard's news now and then, from somewhere he isn't)
+                    let p = loop { let p = (rng.range(2000.0, WORLD_W - 2000.0), rng.range(2000.0, WORLD_H - 2000.0)); if w.terrain.is_land(p.0, p.1) { break p; } };
+                    w.hunt_shard(p.0, p.1);
+                }
+                let y = &w.hunt.as_ref().unwrap().tally;
+                (both, apart) = (both + y.both, apart + y.apart);
+            }
+            check(apart > both * 0.75, format!("while both look for him they are over {:.0} apart {:.0}% of the time ({both:.0} s in all)", APART * 0.85, 100.0 * apart / both.max(1.0)));
+            // one meets him and the other closes in; the one loses him, and so has the other
+            let mut w = World::arena(seed);
+            w.land_killers();
+            let ids = w.killer_ids.clone();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let far = (0..32).map(|q| { let a = q as f32 * 0.196; (s.0 + a.cos() * 4000.0, s.1 + a.sin() * 4000.0) }).find(|q| q.0 > 500.0 && q.1 > 500.0 && q.0 < WORLD_W - 500.0 && q.1 < WORLD_H - 500.0 && w.terrain.is_land(q.0, q.1)).unwrap();
+            w.put_killer(ids[1], far);
+            w.put_killer(ids[0], (s.0 + 170.0, s.1));
+            let off = |w: &World| w.get(ids[1]).map_or(0.0, |c| dist(c.x, c.y, s.0, s.1));
+            let d0 = off(&w);
+            for _ in 0..30 {
+                // (it stays there and watches him, and can do him no harm)
+                w.put_killer(ids[0], (s.0 + 170.0, s.1));
+                w.hunter(ids[0]).arms.shoot_t = 9.0;
+                w.hunter(ids[0]).arms.grenades = 0;
+                w.hunter(ids[0]).since = 0.0;
+                w.hunter(ids[0]).lull = 0.0;
+                w.ticks(1.0, Orders::default());
+                w.me().health = 100.0;
+                w.spare_him();
+                let i = w.index[&w.spy.as_ref().unwrap().id];
+                w.creatures[i].health = 100.0;
+            }
+            let d1 = off(&w);
+            check(d1 < d0 - 900.0, format!("one has him in sight, and the other closes in: {d0:.0} away, 30 s later {d1:.0}"));
+            // he is gone from there: neither may know where to
+            let away = w.clearing(300.0);
+            w.set_down(away.0, away.1);
+            let gone = w.time;
+            w.ticks(20.0, Orders::default());
+            let late = w.hunt.as_ref().unwrap().killers.iter().map(|k| k.lead.map_or(0.0, |l| l.at - gone)).fold(-1e9f32, f32::max);
+            let near = w.hunt.as_ref().unwrap().killers.iter().any(|k| k.lead.map_or(false, |l| dist(l.x, l.y, away.0, away.1) < 400.0));
+            check(late < 2.0 && !near, format!("it loses him, and so has the other: the last either heard of him is from {late:.1} s after"));
+            w.ticks(200.0, Orders::default());
+            let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
+            check(p.len() == 2 && dist(p[0].0, p[0].1, p[1].0, p[1].1) > APART * 0.75, format!("and some minutes later they are far apart again: {:.0}", dist(p[0].0, p[0].1, p[1].0, p[1].1)));
         }
         if on(6) {
             // sleep: three hours in the day

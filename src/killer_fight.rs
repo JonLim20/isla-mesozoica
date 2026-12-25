@@ -544,6 +544,9 @@ impl World {
             q.alive = false;
             q.cause = "a hunter killer";
             h.tally.kills += 1;
+            if h.killers.iter().any(|k| k.id == c.id && k.plan == Plan::Prey(q.id)) {
+                h.tally.for_food += 1;
+            }
             self.creatures[j] = q;
             return;
         }

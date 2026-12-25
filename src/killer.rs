@@ -66,6 +66,10 @@ const HUNGRY: f32 = 45.0;
 const STARVED: f32 = 12.0;
 /// News this old no longer hurries it.
 const FRESH: f32 = 90.0;
+/// They keep this far apart while they look for him*. When one comes upon him the other closes in*, for as long as that is no older than
+/// this; if the one loses him so has the other*, and they part again.
+pub const APART: f32 = 3500.0;
+pub const JOINS: f32 = 60.0;
 /// What wounds leave of its pace at worst: its legs are half machine.
 const WOUNDED: f32 = 0.75;
 /// The squares of the map it plans its way on.
@@ -179,6 +183,15 @@ pub enum Plan {
     Sleep,
 }
 
+/// The other hunter killer, as this one knows it: where it is, whether this one leaves the ground there to it, and whether it is on his heels.
+#[derive(Clone, Copy)]
+struct Other {
+    x: f32,
+    y: f32,
+    first: bool,
+    hot: bool,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Killer {
     pub id: u32,
@@ -285,6 +298,11 @@ pub struct Tally {
     pub rivals: u32,
     /// What else came of it all: when, and what happened.
     pub scenes: Vec<(f32, String)>,
+    /// Of those it killed, the ones it hunted to eat; the rest were in its way or came for it.
+    pub for_food: u32,
+    /// Seconds both were looking for him with neither having met him just now, and how many of those they were far apart.
+    pub both: f32,
+    pub apart: f32,
     /// Seconds spent at each plan.
     pub time: [f32; 8],
     pub clues: Vec<(Sign, u32)>,
@@ -896,7 +914,6 @@ impl World {
 
     fn hunt_thinks(&mut self, h: &mut Hunt, dt: f32) {
         debug_assert!(self.spy.is_none());
-        let places: Vec<(u32, f32, f32)> = h.killers.iter().filter_map(|k| self.get(k.id)).map(|c| (c.id, c.x, c.y)).collect();
         for i in 0..h.killers.len() {
             let Some(c) = self.get(h.killers[i].id).copied() else { continue };
             let mut k = h.killers[i].clone_out();
@@ -912,11 +929,54 @@ impl World {
                 k.think_t = 0.5;
                 self.guess_on(h, &mut k, 0.5);
                 self.crosses_off(h, &mut k, &c);
-                let other = places.iter().find(|p| p.0 != k.id).map(|p| (p.1, p.2));
+                let other = self.other_one(h, &k, &c);
                 self.decide(h, &mut k, &c, other);
             }
             h.killers[i] = k;
         }
+        if let [a, b] = &h.killers[..] {
+            let now = self.time;
+            let looks = |k: &Killer| matches!(k.plan, Plan::Search | Plan::Trail(..) | Plan::House(_)) && k.seen.map_or(true, |g| now - g.at > 2.0 * JOINS);
+            if let (true, Some(p), Some(q)) = (looks(a) && looks(b), self.get(a.id), self.get(b.id)) {
+                h.tally.both += dt;
+                h.tally.apart += if dist(p.x, p.y, q.x, q.y) > APART * 0.85 { dt } else { 0.0 };
+            }
+        }
+    }
+
+    /// Where the other one is, and whether this one gives way to it: they keep far apart*, and the one with the better claim goes
+    /// where it likes. That is the one on his heels, or else nearer to the last sign of him; one that eats, sleeps or lies low has none.
+    /// Neither gives way while one of them has him, or had him just now: then both close in.*
+    fn other_one(&self, h: &Hunt, k: &Killer, c: &Creature) -> Option<Other> {
+        let now = self.time;
+        let q = h.killers.iter().find(|q| q.id != k.id)?;
+        let o = self.get(q.id)?;
+        let claim = |k: &Killer, c: &Creature| -> (u8, f32) {
+            let hot = matches!(k.plan, Plan::Fight | Plan::Trail(..) | Plan::House(_));
+            let busy = now < k.lull || matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_) | Plan::Sleep);
+            (if hot { 0 } else if busy { 2 } else { 1 }, k.lead.map_or(1e9, |l| dist(l.x, l.y, c.x, c.y)))
+        };
+        let (mine, its) = (claim(k, c), claim(q, o));
+        let met = [k.seen, q.seen].iter().flatten().any(|g| now - g.at < JOINS);
+        Some(Other { x: o.x, y: o.y, first: !met && (its < mine || its == mine && q.id < k.id), hot: its.0 == 0 })
+    }
+
+    /// Somewhere far enough from the other one, and where he may come out.
+    fn well_apart(&self, h: &mut Hunt, k: &Killer, c: &Creature, o: Other) -> (f32, f32) {
+        let mut best = (f32::MIN, (c.x, c.y));
+        for _ in 0..40 {
+            let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), APART * h.rng.range(1.08, 1.45));
+            let p = (o.x + a.cos() * r, o.y + a.sin() * r);
+            if !(300.0..WORLD_W - 300.0).contains(&p.0) || !(300.0..WORLD_H - 300.0).contains(&p.1) || !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.2 {
+                continue;
+            }
+            let n = k.guesses.iter().step_by(4).filter(|g| dist(g.x, g.y, p.0, p.1) < 1200.0).count() as f32;
+            let v = n * 60.0 - dist(p.0, p.1, c.x, c.y);
+            if v > best.0 {
+                best = (v, p);
+            }
+        }
+        best.1
     }
 
     /// Where he may be, `dt` seconds later.
@@ -966,8 +1026,10 @@ impl World {
     }
 
     /// What to do next.
-    fn decide(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, other: Option<(f32, f32)>) {
+    fn decide(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, other: Option<Other>) {
         let now = self.time;
+        let gives_way = other.filter(|o| o.first);
+        let close = gives_way.filter(|o| dist(o.x, o.y, c.x, c.y) < APART);
         let since = k.seen.map_or(1e9, |g| now - g.at);
         let news = k.lead.map_or(1e9, |l| now - l.at);
         let set = |k: &mut Killer, p: Plan| {
@@ -1036,6 +1098,11 @@ impl World {
                 k.pace = CHARGE;
                 return;
             }
+            // (and goes to its own part of the island meanwhile)
+            if let Some(o) = close {
+                self.parts(h, k, c, o);
+                return;
+            }
             k.goal = (c.x, c.y);
             k.pause = 2.0;
             return;
@@ -1052,7 +1119,7 @@ impl World {
         }
         k.pace = if news < FRESH { HASTE } else { CRUISE };
         // tracks
-        if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > 6.0 && self.finds_trail(h, k, c) {
+        if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > 6.0 && !close.map_or(false, |o| o.hot) && self.finds_trail(h, k, c) {
             return;
         }
         if let Plan::Trail(..) = k.plan {
@@ -1072,6 +1139,10 @@ impl World {
             set(k, Plan::Search);
         }
         k.combed.retain(|q| now - q.1 < 150.0);
+        if let Some(o) = close {
+            self.parts(h, k, c, o);
+            return;
+        }
         if let Some(b) = self.likely_house(k, c) {
             set(k, Plan::House(b));
             k.rooms.clear();
@@ -1113,17 +1184,39 @@ impl World {
         if best.1 != k.goal {
             k.goal = best.1;
         }
+        // (all it can think of is the other's ground: it waits at the edge of that, where he may come out)
+        if let Some(o) = gives_way.filter(|o| dist(o.x, o.y, k.goal.0, k.goal.1) < APART) {
+            k.goal = self.well_apart(h, k, c, o);
+        }
         k.since = 0.0;
+    }
+
+    /// It leaves this part of the island to the other one.
+    fn parts(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, o: Other) {
+        if dist(k.goal.0, k.goal.1, o.x, o.y) < APART * 1.02 || dist(k.goal.0, k.goal.1, c.x, c.y) < 80.0 {
+            k.goal = self.well_apart(h, k, c, o);
+        }
+        k.pace = HASTE;
+        k.pause = 0.0;
     }
 
     /// How good a place `p` is to go to: how many of its guesses will be round there when it arrives, for the time it takes.
     /// It leaves the ground round the other hunter to that one, unless it has fresh news.*
-    fn worth(&self, k: &Killer, c: &Creature, p: (f32, f32), other: Option<(f32, f32)>, news: f32) -> f32 {
+    fn worth(&self, k: &Killer, c: &Creature, p: (f32, f32), other: Option<Other>, news: f32) -> f32 {
         let t = dist(c.x, c.y, p.0, p.1) * 1.2 / k.pace.max(30.0);
         let ahead = t.min(150.0);
         let n = k.guesses.iter().step_by(3).filter(|g| dist(g.x + g.a.cos() * HIS_WALK * g.pace * ahead, g.y + g.a.sin() * HIS_WALK * g.pace * ahead, p.0, p.1) < 320.0).count() as f32;
-        let his = other.map_or(false, |o| dist(o.0, o.1, p.0, p.1) < 2600.0 && dist(o.0, o.1, p.0, p.1) < dist(c.x, c.y, p.0, p.1)) && news > 45.0;
-        (n + 0.05) / (35.0 + t) * if his { 0.3 } else { 1.0 }
+        let its = other.map_or(1.0, |o| {
+            let d = dist(o.x, o.y, p.0, p.1);
+            if o.first && d < APART {
+                0.01
+            } else if news > 45.0 && d < APART && d < dist(c.x, c.y, p.0, p.1) {
+                0.3
+            } else {
+                1.0
+            }
+        });
+        (n + 0.05) / (35.0 + t) * its
     }
 
     /// Prints under its nose: it sets off along them, one time in five the wrong way.
