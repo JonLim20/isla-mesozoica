@@ -232,8 +232,10 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
 
 // ---------------------------------------------------------------- the Tracking Test
 
-fn plan_words(k: &Killer) -> &'static str {
+fn plan_words(k: &Killer, now: f32) -> &'static str {
+    let resting = now < k.lull;
     match k.plan {
+        Plan::Search if resting => "lying low before it comes again",
         Plan::Search if k.pause > 0.0 => "looking about",
         Plan::Search if k.lead.is_some() => "going where he should be by now",
         Plan::Search => "searching, with nothing to go on",
@@ -242,6 +244,7 @@ fn plan_words(k: &Killer) -> &'static str {
         Plan::House(_) if k.pause > 0.0 => "listening outside a building",
         Plan::House(_) => "going through a building",
         Plan::Fight => "attacking",
+        Plan::Break if resting => "slipping off, to come again",
         Plan::Break => "getting away, hurt",
         Plan::Feed => "going to a body to eat",
         Plan::Prey(_) => "hunting for food",
@@ -362,7 +365,7 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     for (i, k) in h.killers.iter().enumerate() {
         let col = OWN[i % 2];
         let hp = world.get(k.id).map_or(0.0, |c| c.health / VIGOUR);
-        draw_text(&format!("Hunter {}: {}", i + 1, plan_words(k)), x + 12.0, y, 16.0, col);
+        draw_text(&format!("Hunter {}: {}", i + 1, plan_words(k, now)), x + 12.0, y, 16.0, col);
         y += 17.0;
         let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
         draw_text(&news, x + 12.0, y, 15.0, CREAM);

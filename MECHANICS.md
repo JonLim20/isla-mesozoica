@@ -2755,6 +2755,12 @@ waiting for the lift, and two were caught on a corner or between Ankylosauruses 
 in 10 to 24 minutes, 7 by boat and 5 by helicopter; before panic from gunfire it was 9 of 12. It eats, sleeps and makes nothing, so those are checked one by one in `kit` only. How dangerous it is for a person hasn't been judged. Standing still by a hunting T. rex he was killed 11 times in 12; dodging its first blow, 5. Fanned at a Brachiosaurus
 from 90, 48% of 300 shots hit and 33% of the hits were critical.
 
+### Hunter killers (Jon, 25 Dec 2026; numbers marked * are Jon's, the rest estimated)
+Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 300 health*; a pulse rifle with a
+1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 3 hours of sleep*.
+They exist only in a mission or in the Tracking Test: The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
+take it for a rival and attack it*. **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
+
 ### One more egg for the smaller prey (Jon, 24 Dec 2026)
 Seven kinds of prey smaller than Triceratops lay one more egg in every clutch. Triceratops, Brachiosaurus, the hunters and,
 by Jon's choice, Ankylosaurus and Struthiomimus are unchanged.

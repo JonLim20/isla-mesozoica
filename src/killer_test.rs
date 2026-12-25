@@ -38,12 +38,14 @@ struct Pilot {
     fights: u32,
     shots0: u32,
     near: f32,
+    hp: f32,
+    told: f32,
 }
 
 thread_local!(static PILOT: RefCell<Option<Pilot>> = RefCell::new(None));
 
 fn pilot(style: Style, seed: u32, until: f32) {
-    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9 }));
+    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9, hp: 100.0, told: 0.0 }));
 }
 
 pub(super) fn overdue(w: &World) -> bool {
@@ -64,6 +66,15 @@ pub(super) fn listens(w: &mut World) {
         let mut p = p.borrow_mut();
         let Some(p) = p.as_mut() else { return };
         let Some(s) = w.spy.as_ref() else { return };
+        if std::env::var("ISLA_SHOW").is_ok() {
+            let i = w.index.get(&s.id).map_or(0.0, |&i| w.creatures[i].health);
+            if (i - p.hp).abs() > 1.0 || p.told + 5.0 < w.time {
+                let near: Vec<String> = w.creatures.iter().filter(|q| q.target_id == Some(s.id) || q.irate_at == Some(s.id)).map(|q| format!("{} {:.0}{}", q.def().name, dist(q.x, q.y, s.x, s.y), if w.is_killer(q.id) { " KILLER" } else { "" })).collect();
+                println!("T {:.0} hp {i:.0} (was {:.0}) by '{}' bleed {:.2} bandages {} ({:.1}) ammo {} speed {:.0} stamina {:.1} hunters {:?} after him: {}", w.time, p.hp, s.by, s.bleeding, s.bandages, s.bandage_t, s.ammo_for(0) + s.ammo_for(1), w.index.get(&s.id).map_or(0.0, |&i| w.creatures[i].vx.hypot(w.creatures[i].vy)), s.stamina, w.hunt.as_ref().map(|h| h.killers.iter().filter_map(|k| w.get(k.id).map(|c| (format!("{:?}", k.plan), dist(c.x, c.y, s.x, s.y) as i32))).collect::<Vec<_>>()), near.join(", "));
+                p.told = w.time;
+            }
+            p.hp = i;
+        }
         for c in &s.cues {
             if let ("killer_charge", Some((x, y, reach))) = (c.name, c.at) {
                 if dist(x, y, s.x, s.y) < reach * 0.8 {
@@ -123,6 +134,15 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
                 o.dodge = true;
             }
         }
+        // (another animal at his throat comes first)
+        if s.strikes.iter().any(|q| !w.is_killer(q.0)) {
+            o.dodge = true;
+        }
+        if let Some(t) = w.after_him() {
+            if t.2 < 160.0 && seen.map_or(true, |q| q.1 > t.2) && !w.killer_ids.iter().any(|i| w.get(*i).map_or(false, |c| dist(c.x, c.y, t.0, t.1) < 2.0)) {
+                return false;
+            }
+        }
         let Some((id, d)) = seen else {
             // out of sight: hands to the wound, then on with it
             if s.bleeding > 0.0 && s.bandages > 0 && s.bandage_t <= 0.0 && now - p.heard > 2.0 {
@@ -174,7 +194,9 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
         o.look = Some((x + (toward + miss).cos() * d, y + (toward + miss).sin() * d));
         let gun = if s.ammo_for(0) > 0 && d < 220.0 { 0 } else if s.ammo_for(1) > 0 { 1 } else { 0 };
         o.tool = Some(if gun == 0 { Tool::Revolver } else { Tool::Rifle });
-        if has && bold {
+        // (after a few that rang off its plates he keeps the rest for when it is open, or close)
+        let open = charging || ((y - c.y).atan2(x - c.x) - c.heading).cos() < 0.36;
+        if has && bold && (p.style == Style::Fighter || open || d < 150.0) {
             o.fire = true;
             o.reload = s.loaded[gun] == 0;
         }

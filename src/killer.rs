@@ -71,6 +71,11 @@ const WOUNDED: f32 = 0.75;
 /// The squares of the map it plans its way on.
 const SQUARE: f32 = 120.0;
 
+/// Where it last had him.
+fn him_at(k: &Killer) -> (f32, f32) {
+    k.seen.map_or((-1e6, -1e6), |g| (g.x, g.y))
+}
+
 /// What a clue came from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Sign {
@@ -208,6 +213,10 @@ pub struct Killer {
     pub cams: u32,
     pub cam_t: f32,
     pub called: f32,
+    /// Until then it keeps away from him: it strikes, slips off, and comes back another way.
+    pub lull: f32,
+    /// The last blow to him that it has taken note of.
+    pub noted: f32,
     pub arms: Arms,
 }
 
@@ -283,6 +292,8 @@ pub struct Tally {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Hunt {
+    /// When one of them last hurt him.
+    pub struck: f32,
     pub killers: Vec<Killer>,
     pub prints: Vec<Print>,
     next_print: u32,
@@ -490,6 +501,8 @@ impl World {
                 cams: CAMS,
                 cam_t: self.time + rng.range(60.0, 240.0),
                 called: -1e9,
+                lull: 0.0,
+                noted: 0.0,
                 arms: Arms::default(),
             };
             k.guesses = (0..GUESSES).map(|_| self.anywhere(&mut rng)).collect();
@@ -497,7 +510,7 @@ impl World {
             killers.push(k);
         }
         self.rebuild_index();
-        self.hunt = Some(Box::new(Hunt { killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), land: None }));
     }
 
     /// Takes up a hunt from a saved run again.
@@ -964,7 +977,16 @@ impl World {
         let fit = c.health / VIGOUR;
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
-            if k.since < 9.0 || (since < 5.0 && k.since < 30.0) {
+            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED) {
+                // (far enough off, it waits)
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
+                    k.goal = self.way_off(h, k, c);
+                }
+                return;
+            }
+            if k.lull > now - 2.0 {
+                set(k, Plan::Search);
+            } else if k.since < 9.0 || (since < 5.0 && k.since < 30.0) {
                 if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 {
                     k.goal = self.way_off(h, k, c);
                 }
@@ -972,7 +994,7 @@ impl World {
             }
             set(k, Plan::Search);
         }
-        if since < 5.0 && (fit > 0.5 || since < 1.5) {
+        if since < 5.0 && (fit > 0.5 || since < 1.5) && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED)) {
             set(k, Plan::Fight);
             return;
         }
@@ -1002,6 +1024,18 @@ impl World {
         }
         if let Plan::Prey(_) | Plan::Feed = k.plan {
             set(k, Plan::Search);
+        }
+        // it lies low until it is time to come back
+        if now < k.lull && k.plan != Plan::Sleep {
+            if k.sees {
+                set(k, Plan::Break);
+                k.goal = self.way_off(h, k, c);
+                k.pace = CHARGE;
+                return;
+            }
+            k.goal = (c.x, c.y);
+            k.pause = 2.0;
+            return;
         }
         if k.plan == Plan::Sleep {
             if k.nap > 0.0 {

@@ -69,7 +69,10 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
 
 - **Pulse rifle***: it stands still for 1.5 s*, with a rising sound and a red line. The line follows him for 1.2 s and then stays where it
   is: a turn or a roll then takes him out of it. 50 damage*. The burn doesn't bleed.
-- After a miss it moves for 5 to 8 s before the next. After a hit or a bite it draws off for 9 to 13 s: his chance to break away or bandage.
+- After a miss it moves for 5 to 8 s before the next.
+- **It strikes and slips off.** Once one has hurt him, both hold back for 2 to 3 minutes: they get out of his sight, eat or lie low, and then have to find
+  him again (unless he comes within 90). One that took 60 damage in a fight, or got nowhere in 30 s, goes for 75 to 130 s. That is what makes a
+  meeting survivable: before it, nobody in the simulations lived more than a few minutes after the first.
 - It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
   asleep or badly hurt.
 - **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. A thrown stone or an arrow sets it off. Two, each back after 3 hours.

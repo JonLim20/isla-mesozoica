@@ -22,6 +22,12 @@ const STRAYS: f32 = 0.022;
 const MOVES_ON: (f32, f32) = (5.0, 8.0);
 const DRAWS_OFF: (f32, f32) = (9.0, 13.0);
 pub(super) const SIZES_UP: f32 = 2.5;
+/// It doesn't stay to be shot at. Once it has hurt him, been hurt (`SMARTS`), or got nowhere for `BOUT` seconds, it slips off out of
+/// his sight and leaves him be for so long (after a hit, or without one); then it has to find him again. Nearer than `CORNERED` it fights.
+const LULL_HIT: (f32, f32) = (120.0, 200.0);
+const LULL: (f32, f32) = (75.0, 130.0);
+const BOUT: f32 = 30.0;
+pub(super) const CORNERED: f32 = 90.0;
 /// How near it comes to him to shoot.
 const STANDS_OFF: (f32, f32) = (210.0, 330.0);
 /// Teeth and claws: what they do to him, to an animal, and how often.
@@ -193,6 +199,15 @@ impl World {
                 (c.vx, c.vy, c.speed_now) = (0.0, 0.0, 0.0);
                 k.arms.beam = None;
             } else {
+                if h.struck > k.noted {
+                    // one of them has hurt him: both give him room, and wait for what that did
+                    k.noted = h.struck;
+                    k.lull = self.time + h.rng.range(LULL_HIT.0, LULL_HIT.1);
+                    k.arms.smart = 0.0;
+                    if k.plan == Plan::Fight {
+                        self.breaks_off(h, &mut k, &c);
+                    }
+                }
                 self.minds_animals(h, &mut k, &mut c, dt);
                 let mut held = self.charges(h, &mut k, &mut c, dt);
                 let clear = !held && self.keeps_clear(&mut k, &c);
@@ -569,14 +584,17 @@ impl World {
         h.tally.first.get_or_insert(self.time);
         let Some(s) = self.spy.as_mut() else { return false };
         s.by = by;
-        if by.ends_with("rifle") {
-            // (a pulse sears what it hits: no bleeding)
+        if by != "hunter killer" {
+            // (a pulse, a shock and a blast sear what they hit: only its teeth make him bleed)
             s.bleeding = bled;
         }
         if dmg <= 0.0 {
             return false;
         }
         h.tally.harm += dmg;
+        if dmg > 15.0 {
+            h.struck = self.time;
+        }
         if let Some(d) = self.decoy.as_mut() {
             // (the decoy can't be hurt: see decoy.rs)
             d.harm += dmg;
@@ -669,9 +687,6 @@ impl World {
         }
         if b.at.is_none() {
             k.arms.shoot_t = if hit { h.rng.range(DRAWS_OFF.0, DRAWS_OFF.1) } else { h.rng.range(MOVES_ON.0, MOVES_ON.1) };
-            if hit {
-                k.arms.smart = SMARTS + 1.0; // (off to one side: see `fights`)
-            }
             k.arms.side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
             k.arms.spot_t = 0.0;
         } else {
@@ -691,18 +706,10 @@ impl World {
         let fit = c.health / VIGOUR;
         let night = sleep::night_depth(self.time_of_day());
         // had enough for the moment: off to one side, and a trap behind it
-        if k.arms.smart > SMARTS {
+        if k.arms.smart > SMARTS || k.since > BOUT {
             k.arms.smart = 0.0;
-            k.arms.beam = None;
-            k.arms.rush = 0.0;
-            self.drops_trap(h, k, c);
-            let a = to + std::f32::consts::PI + k.arms.side * h.rng.range(0.5, 1.2);
-            k.goal = (c.x + a.cos() * 260.0, c.y + a.sin() * 260.0);
-            if !self.terrain.is_land(k.goal.0, k.goal.1) {
-                k.goal = self.way_off(h, k, c);
-            }
-            k.arms.spot_t = 2.4;
-            k.pace = CHARGE;
+            k.lull = self.time + h.rng.range(LULL.0, LULL.1);
+            self.breaks_off(h, k, c);
             return false;
         }
         // dark, and he is hard to make out: a flare over him
@@ -754,7 +761,6 @@ impl World {
                     k.arms.rush = 0.0;
                     k.arms.bite_t = h.rng.range(6.0, 9.0);
                     k.arms.shoot_t = k.arms.shoot_t.max(6.0);
-                    k.arms.smart = SMARTS + 1.0;
                     k.arms.spot_t = 0.0;
                 }
                 return dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 4.0;

@@ -15,6 +15,10 @@ binoculars: look), middle click or V swings the machete, R reloads, 1 to 8 pick 
 Tab makes things, B sleeps, L is the headlamp, T finds you by the stars, M the map, P pauses, saves, and in the browser saves the run to a file (loaded from the start screen), K lists the keys (those of use at the moment are lit down the left side). The end screen shows your path across the island, the run in numbers and the life stories of the animals you killed. Runs are recorded (the play tracker, HANDOVER.md): F9 on the start, pause or end screen saves the recording to a file, F8 in play marks a moment, and F8 on the start or pause screen switches recording off. Tips come up when they are needed; Enter skips one, and the pause menu turns them off. See "The Spy's Tale" in MECHANICS.md. Tests:
 `--spy-test rules|kit|smoke|walk|run|guns`, and `ISLA_SPY=smoke|window|menu|talk|choice|land|play|dodge|giant|scan|map|dock|pause|heard|dead|won|camp|craft|sextant|fixes|heli|tree|door|barricade|asleep|worn|tip-<lesson>` (lessons are named in `src/spy_tips.rs`) with `--screenshot` (`ISLA_HOUR=<0-24>` sets the clock and `ISLA_LAMP=on` lights the headlamp; `ISLA_PAGE=lives` with dead or won shows the animals killed).
 
+**Hunter killers (on a branch, not yet on main).** Two cybernetic Deinonychus hunt the spy by what he leaves behind: footprints, shots, noise, blood, trail cams and what ordinary
+Deinonychus have seen. The first screen chooses none, one or two, and has a Tracking Test in which a decoy walks the island so that you can watch them track him.
+Everything about them, with how to test them and the art and sounds they still need, is in [docs/HUNTER_KILLERS.md](docs/HUNTER_KILLERS.md).
+
 The map uses the person's pixel-art sprite pack (assets/sprites) and all sound is the person's
 own generated recordings (assets/sounds); both are the person's own files, listed in CREDITS.md, and must not be
 redistributed. Press X to turn sound off. Press I to hide the interface, or O to choose which parts of it to show.
