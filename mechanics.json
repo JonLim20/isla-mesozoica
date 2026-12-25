@@ -413,7 +413,7 @@
 {"name": "spy sound marks", "group": "spy", "value": "top and bottom edges only, 1.7 s, the same edge again after 3 s, up to 0.16 rad out, for sounds of unseen animals further than 120 and more than 24 degrees above or below", "estimated": true},
 {"name": "T. rex roar at the spy", "group": "spy", "value": "when a grown one charges, once a hunt, again after 60 s without a charge; heard up to 3000", "source": "Jon, 25 Dec 2026; values estimated"},
 {"name": "radio voices", "group": "spy", "value": "two, picked at random for each line", "source": "Jon, 24 Dec 2026"},
-{"name": "spy end screen", "group": "spy", "value": "path, numbers and the lives of the animals he killed; 30 units to the metre; a hunt ends after 20 s left alone; passed close by: meat-eaters within 300; the island goes on after 45 s untouched", "estimated": true},
+{"name": "spy end screen", "group": "spy", "value": "path, numbers, the lives of the animals he killed, and the harms done to, fates and lives of those he hurt; 30 units to the metre; a hunt ends after 20 s left alone; passed close by: meat-eaters within 300; stays until dismissed; the last run can be opened again", "estimated": true},
 {"name": "spy smoke call", "group": "spy", "value": "each time a giant he has seen is after him within 320 and he has a smoke bomb", "estimated": true},
 {"name": "spy play tracker", "group": "spy", "value": "on by default (Jon); browser keeps the last 8 million letters", "estimated": false},
 {"name": "spy tips", "group": "spy", "value": "22 lessons, shown when needed; urgent ones at once, others in quiet moments; gone after 90 s if ignored, back after 150 s, at most 3 times a run", "estimated": true},

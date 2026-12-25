@@ -327,7 +327,7 @@ pub struct Cue {
 /// A bullet's path, for drawing: from, to, age.
 pub type Tracer = (f32, f32, f32, f32, f32);
 
-/// An animal he has killed: with what, where, from how far, and when.
+/// An animal he has killed or hurt: with what, where, from how far, and when, and how much of its health that took (0-1).
 #[derive(Clone, Copy)]
 pub struct Slain {
     pub id: u32,
@@ -337,6 +337,7 @@ pub struct Slain {
     pub y: f32,
     pub d: f32,
     pub t: f32,
+    pub lost: f32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -431,6 +432,9 @@ pub struct Spy {
     /// Those he has killed, for the end screen to pick up.
     #[serde(skip)]
     pub slain: Vec<Slain>,
+    /// And those he has hurt that live, for the same.
+    #[serde(skip)]
+    pub struck: Vec<Slain>,
     pub end: Option<End>,
     /// What became of him.
     pub fate: String,
@@ -842,6 +846,7 @@ impl World {
             shots: 0,
             kills: 0,
             slain: Vec::new(),
+            struck: Vec::new(),
             end: None,
             fate: String::new(),
             by: "",
@@ -1635,6 +1640,11 @@ impl World {
         }
     }
 
+    /// One bullet for animal `j`, for pictures and tests.
+    pub fn wing(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32) {
+        self.shoot(s, c, j, dmg, 0.0, false, Hit::Bullet);
+    }
+
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
     pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
@@ -1649,17 +1659,20 @@ impl World {
             self.creatures[j] = q;
             return;
         }
+        let had = q.health;
         q.health -= dmg * if q.sp != ANKY { 1.0 } else if bullet { ANKY_BULLETS } else { ANKY_REST };
+        let blow = Slain { id: q.id, sp: q.sp, how: how.cause(), x: q.x, y: q.y, d: dist(q.x, q.y, c.x, c.y), t: self.time, lost: (had - q.health.max(0.0)) / q.max_health() };
         q.hurt_t = 0.45;
         self.fx_as(Fx::BloodSpray, q.x, q.y, q.sp, angle, q.radius(), None);
         if q.health <= 0.0 {
             q.alive = false;
             q.cause = how.cause();
             s.kills += 1;
-            s.slain.push(Slain { id: q.id, sp: q.sp, how: q.cause, x: q.x, y: q.y, d: dist(q.x, q.y, c.x, c.y), t: self.time });
+            s.slain.push(blow);
             self.creatures[j] = q;
             return;
         }
+        s.struck.push(blow);
         self.hear(heard::HURT, q.x, q.y, q.sp);
         let ev = if crit { self.crit_injury(&mut q) } else { injure(&mut self.rng, &mut q, 12.0, dmg) };
         if ev == Some("broke a leg") {

@@ -310,15 +310,17 @@ impl World {
                 continue;
             }
             q.health -= q.max_health() * costs(fill) * TICK;
+            let blow = Slain { id: q.id, sp: q.sp, how: "smoke", x: q.x, y: q.y, d: dist(q.x, q.y, s.x, s.y), t: self.time, lost: costs(fill) * TICK };
             q.hurt_t = q.hurt_t.max(0.2);
             if q.health <= 0.0 {
                 q.alive = false;
                 q.cause = "smoke";
                 s.kills += 1;
-                s.slain.push(Slain { id: q.id, sp: q.sp, how: q.cause, x: q.x, y: q.y, d: dist(q.x, q.y, s.x, s.y), t: self.time });
+                s.slain.push(blow);
                 self.creatures[j] = q;
                 continue;
             }
+            s.struck.push(blow);
             if q.state != State::Fleeing {
                 self.startled(&mut q);
             }
