@@ -2587,8 +2587,9 @@ affects the animals.
   building (view zoomed in past 0.6 with its middle in a room; outdoor sound drops to 35%), and rain on its roof.
 - **Island and controls**: newcomers arriving, a species lost (no animals and no nests left), selecting, pausing, resuming, saving, and skipping to day or night.
 - `tools/prepare_sounds.py` trims the recordings, evens out their volume, joins up the loops and cuts the deep bass from small animals'
-  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; 175 more wait in `assets/sounds/unused`, 24 of them
-  stand-ins made by `tools/placeholder_sounds.py` (listed in `assets/sounds/PLACEHOLDERS.txt`).
+  footfalls. `build.rs` builds in every MP3 directly in `assets/sounds`; the ones without a use yet wait in
+  `assets/sounds/unused`. The radio voices, the Protoceratops and what used to be stand-ins (25 Dec 2026)
+  come from ElevenLabs by `tools/elevenlabs_sounds.py`, which keeps every prompt.
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
 Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
@@ -2693,6 +2694,7 @@ home" means: that is left open on purpose.
   square. It comes 6 hours (7.5 minutes) after the call, but not before he has been on the island two full days* (an hour), wakes him if he is asleep, and stays 3 hours*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
+- **The voices on the radio***: two pilots, a man and a woman, annoyed and tense; either may answer, picked at random for every line.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
 - **Bow** (6 twigs and 2 herbs*, an arrow 1 twig and 1 flint*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
