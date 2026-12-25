@@ -488,6 +488,19 @@ impl Tips {
         self.kept.on
     }
 
+    /// Whether there is a lesson of this name (for the transmissions, src/spy_mail.rs).
+    #[cfg(test)]
+    pub fn is_lesson(id: &str) -> bool {
+        LESSONS.iter().any(|l| l.id == id)
+    }
+
+    /// Whether the moment for lesson `id` is now, learned or not, and with tips on or off.
+    pub fn wanted(&self, id: &str, w: &World, bar: &[Slot; 8]) -> bool {
+        let Some(s) = w.spy.as_ref() else { return false };
+        let v = View { w, s, bar, sextant: false, night: dark(w), inside: w.indoors(s.x, s.y), hunter: w.hunter_seen(), did: 0, aim: s.aim, at: (s.x, s.y) };
+        LESSONS.iter().any(|l| l.id == id && (l.when)(&v))
+    }
+
     /// Off, or on again from the beginning.
     pub fn switch(&mut self) {
         self.kept = Kept { on: !self.kept.on, learned: Vec::new() };
