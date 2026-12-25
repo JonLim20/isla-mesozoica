@@ -590,7 +590,7 @@ impl World {
         if !s.kit.aloft() {
             return still;
         }
-        Orders { aim: o.aim, fire: o.fire, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, rock: o.rock, smoke: o.smoke, ..still }
+        Orders { aim: o.aim, fire: o.fire, scan: o.scan, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, rock: o.rock, smoke: o.smoke, ..still }
     }
 
     /// A step of everything in his pack.

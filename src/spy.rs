@@ -110,6 +110,10 @@ pub const GRID: f32 = 1058.0;
 /// A gunshot that leaves a hunter below this share of its health turns it, unless it is among the bravest (about one in ten).
 const TURNS: f32 = 0.45;
 const BRAVEST: f32 = 8.0;
+/// An Ankylosaurus against bullets (Jon): the share that does nothing at all, and what the rest do. Arrows and the machete, last.
+const ANKY_BLOCKS: f32 = 0.2;
+const ANKY_BULLETS: f32 = 0.8;
+const ANKY_REST: f32 = 0.6;
 /// Critical hits: how often a shot is one, how often when fanning the revolver, and how much more they hurt. Each leaves an
 /// injury: how often it is a minor one that bleeds, a serious one, or a broken leg (and otherwise a lost eye).
 const CRIT: f32 = 0.05;
@@ -137,7 +141,7 @@ const SCARED_HUNTER: f32 = SPECIES[VELO].base_radius;
 const ANGERS: f32 = 420.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Hit {
+pub(super) enum Hit {
     Bullet,
     Arrow,
     Blade,
@@ -191,6 +195,25 @@ pub enum Tool {
     Scanner,
     Bow,
     Binoculars,
+    /// The revolver in one hand and the scanner in the other. (Last, so that older runs still load.)
+    Both,
+}
+
+impl Tool {
+    /// What he holds once the button for `key` is pressed: the revolver and the scanner go together, and pressing either one's
+    /// button again puts that one away.
+    pub fn press(self, key: Tool) -> Tool {
+        match (self, key) {
+            (Tool::Revolver, Tool::Scanner) | (Tool::Scanner, Tool::Revolver) => Tool::Both,
+            (Tool::Both, Tool::Revolver) => Tool::Scanner,
+            (Tool::Both, Tool::Scanner) => Tool::Revolver,
+            _ => key,
+        }
+    }
+
+    pub fn has(self, one: Tool) -> bool {
+        self == one || (self == Tool::Both && matches!(one, Tool::Revolver | Tool::Scanner))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -221,6 +244,8 @@ pub struct Orders {
     pub crouch: bool,
     pub prone: bool,
     pub fire: bool,
+    /// The scanner's button when his other hand has the revolver, which the left button fires.
+    pub scan: bool,
     pub reload: bool,
     pub tool: Option<Tool>,
     pub bandage: bool,
@@ -430,7 +455,7 @@ impl Spy {
     /// The gun in his hand.
     pub fn gun(&self) -> Option<usize> {
         match self.tool {
-            Tool::Revolver => Some(0),
+            Tool::Revolver | Tool::Both => Some(0),
             Tool::Rifle => Some(1),
             _ => None,
         }
@@ -561,6 +586,7 @@ impl World {
             "aim" => s.aiming = true,
             "prone" => s.stance = Stance::Prone,
             "asleep" => (s.kit.asleep, s.kit.owed) = (true, 7.0),
+            "both" => s.tool = Tool::Both,
             "worn" => (s.kit.food, s.kit.wet, s.kit.owed, self.time) = (-0.1, -0.1, 7.5, (self.time / 45.0).floor() * 45.0 + 45.2),
             "dodge" => {
                 (s.dodged, s.bleeding, s.health) = (0.2, 40.0, 38.0);
@@ -1219,11 +1245,17 @@ impl World {
                 s.cue("ui_error", 0.3);
                 return;
             }
+            // (what stays in his hand goes on with what it was doing)
+            let (gun, scans) = (s.gun(), s.tool.has(Tool::Scanner));
             s.tool = t;
-            s.reload_t = 0.0;
-            s.scan_t = 0.0;
+            if s.gun() != gun {
+                s.reload_t = 0.0;
+            }
+            if !(scans && t.has(Tool::Scanner)) {
+                s.scan_t = 0.0;
+            }
             s.shot_cd = s.shot_cd.max(0.35);
-            s.cue(match t { Tool::Scanner => "locator_on", Tool::Binoculars => "binoculars", _ => "weapon_switch" }, 0.4);
+            s.cue(match t { Tool::Scanner | Tool::Both if !scans => "locator_on", Tool::Binoculars => "binoculars", _ => "weapon_switch" }, 0.4);
         }
         if o.bandage && s.bandage_t <= 0.0 {
             if s.bandages == 0 {
@@ -1458,11 +1490,20 @@ impl World {
     }
 
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
-    fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
+    pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
         self.startled(&mut q);
         q.stumble_t = 0.0;
-        q.health -= dmg * if q.sp == ANKY { 0.6 } else { 1.0 };
+        let bullet = how == Hit::Bullet;
+        if q.sp == ANKY && bullet && self.rng.chance(ANKY_BLOCKS) {
+            // its armour turns the bullet: no harm done, but it knows it was shot at
+            s.note("Its armour turned the bullet.");
+            (q.fx, q.fy) = (c.x, c.y);
+            self.enrage(&mut q, c);
+            self.creatures[j] = q;
+            return;
+        }
+        q.health -= dmg * if q.sp != ANKY { 1.0 } else if bullet { ANKY_BULLETS } else { ANKY_REST };
         q.hurt_t = 0.45;
         self.fx_as(Fx::BloodSpray, q.x, q.y, q.sp, angle, q.radius(), None);
         if q.health <= 0.0 {
@@ -1696,7 +1737,7 @@ impl World {
     /// The scanner: pings, room scans, the shard, and the radio.
     fn spy_scanner(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
         let here = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
-        if s.tool == Tool::Scanner && !s.shard.taken && !s.shard.found {
+        if s.tool.has(Tool::Scanner) && !s.shard.taken && !s.shard.found {
             let d = dist(c.x, c.y, s.shard.x, s.shard.y);
             s.ping_t -= dt;
             if d < PING_RANGE && s.ping_t <= 0.0 {
@@ -1732,7 +1773,7 @@ impl World {
                     }
                 }
             }
-        } else if s.tool == Tool::Scanner && o.fire && s.shot_cd <= 0.0 {
+        } else if s.tool.has(Tool::Scanner) && (o.scan || (o.fire && s.tool == Tool::Scanner)) && s.shot_cd <= 0.0 {
             s.shot_cd = 0.4;
             if s.shard.taken {
                 self.spy_radio(s);

@@ -2665,6 +2665,8 @@ home" means: that is left open on purpose.
 - **Guns**: revolver 5 shots, 120 damage, range 260, 35 rounds at most*; rifle 30, 45 damage, range 620, 60 at most*. He lands with 10 and 30. Steadier crouched and prone,
   worse on the move. Nothing dodges a bullet*. 80% of hits bleed. A shot that leaves a hunter below 45% of its health turns it, unless its Aggression is 8 or more*;
   otherwise it comes for him. Great plant-eaters may come for him too, the rest run.
+- **Ankylosaurus armour***: it turns one bullet in five (`ANKY_BLOCKS`), aimed shots too: no harm, but it knows it was shot at. The rest do 20% less (`ANKY_BULLETS`; until 25 Dec every bullet did 40% less).
+  Arrows and the machete still do 40% less. Fights between animals are not affected.
 - **Critical hits**: 5% of hits* (`CRIT`), 3 times the damage* and always an injury*: 75% minor with bleeding, 15% serious, 6% a broken leg, 4% a lost eye*.
 - **Second ways of firing** (right mouse button, held*). *Rifle*: he takes aim; the world goes quiet, his cone narrows to about a third and the sights close up. After 2 s the
   shot goes off when the button is let go (or on a left click), and is critical if it hits*. Each needs a fresh 2 s; sprinting, rolling or being hurt spoils it*.
@@ -2679,6 +2681,8 @@ home" means: that is left open on purpose.
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.
 - **Tools**: 1 revolver*, 2 bow*, 3 rifle*, 4 scanner, 5 binoculars, 6 bandage, 7 food, 8 water; places on the toolbar are swapped by clicking two of them in the pause menu, and kept*. The middle
   mouse button (or V) swings the machete*. E uses, holding E makes a door stronger, H searches the room*, F takes apart, G tap throws a stone and hold a smoke bomb*, Tab makes things, L headlamp, B sleeping bag, T stars.
+- **Revolver and scanner together*** (`Tool::Both`, `Tool::press`): with one in hand, the other's button adds it; pressing either one's button again puts that one away*. The left button fires and Q scans
+  or radios (Q also works with the scanner alone, as does the left button). Any other tool puts both away. The pose is put together from Jon's action sheet.
 - **The scanner** pings faster and louder the nearer the shard, within half the island and only in his hand; further off it shows a wavering arc*. Each room must be scanned (1.5 s) before
   the shard shows*. He lands about 4500 to 12000 from the first.
 - **Five shards** come one after another*: taking one brings up the next, in a building he has had none from, 3000 to 11000 away where there is one. The buildings get harder*: 2 rooms, 3, 3 to 5, 5 to 8, then 6
