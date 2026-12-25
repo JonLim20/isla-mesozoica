@@ -334,8 +334,8 @@ impl World {
                 near.iter()
                     .filter_map(|&j| self.creatures.get(j as usize))
                     .filter(|o| o.alive && o.id != c.id && o.speed_now > 10.0 && self.view_share(c.x, c.y, o.x, o.y) > 0.0)
-                    .map(|o| (o.x, o.y, dist(c.x, c.y, o.x, o.y)))
-                    .filter(|o| o.2 < 260.0)
+                    .map(|o| (o.x, o.y, dist(c.x, c.y, o.x, o.y), 260.0 * self.noticed(c, o)))
+                    .filter(|o| o.2 < o.3)
                     .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap())
                     .map(|o| (o.0, o.1))
             }

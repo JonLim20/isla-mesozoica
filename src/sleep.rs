@@ -364,7 +364,7 @@ impl World {
         near.iter().any(|&j| {
             let o = &self.creatures[j as usize];
             let loud = matches!(o.state, State::Hunting | State::Fleeing | State::Vendetta | State::Duelling | State::Mobbing) || (o.radius() > 15.0 && o.speed_now > 12.0);
-            loud && o.alive && o.id != c.id && (o.group.is_none() || o.group != c.group) && dist(c.x, c.y, o.x, o.y) < reach * (o.radius() / 14.0).clamp(0.5, 1.3)
+            loud && o.alive && o.id != c.id && (o.group.is_none() || o.group != c.group) && dist(c.x, c.y, o.x, o.y) < reach * (o.radius() / 14.0).clamp(0.5, 1.3) * self.noticed(c, o)
         })
     }
 

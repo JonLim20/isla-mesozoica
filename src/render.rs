@@ -44,6 +44,8 @@ impl Drop for FadeGuard {
 }
 /// How solid a creature is drawn: a sneaking hunter is a little see-through.
 pub const SNEAK_OPACITY: f32 = 0.5;
+/// And a Deinosuchus sunk in a river or lake is very faint (where it swims, parts of it are fainter still).
+const SUNK_OPACITY: f32 = 0.25;
 fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
     macroquad::shapes::draw_line(x1, y1, x2, y2, thickness, faded(color))
 }
@@ -941,7 +943,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         let shown = c.radius() * c.draw_scale() * z >= 4.5;
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
         let selected = view.selected == Some(c.id);
-        draw_creature(c, cam, t, selected, selected || pointed == Some(c.id), turn);
+        draw_creature(c, cam, t, selected, selected || pointed == Some(c.id), turn, world.sunk_share(c));
     }
     if world.spy.is_some() {
         crate::spy_ui::draw_spy(world, cam, t);
@@ -1907,14 +1909,17 @@ pub fn draw_recalled(world: &World, cam: &Cam, t: f32) {
     let gone: Vec<&Creature> = s.spotted.iter().filter(|q| world.time - q.1 < crate::sim::spy::RECALLS).filter_map(|q| world.get(q.0)).filter(|c| c.alive && !world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).collect();
     let pointed = hurt::pointed(gone.iter().copied(), cam);
     for c in gone {
-        draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t));
+        draw_creature(c, cam, t, false, pointed == Some(c.id), head_turn(world, c, t), world.sunk_share(c));
     }
 }
 
-/// `marked`: with the drops over it that say how badly it is hurt (see src/hurt.rs).
-fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, turn: f32) {
+/// `marked`: with the drops over it that say how badly it is hurt (see src/hurt.rs). `sunk`: how far it is hidden in the water (0-1).
+fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, turn: f32, sunk: f32) {
     // a sneaking hunter is drawn a little see-through (solid again the moment it charges)
-    let _fade = (c.state == State::Sneaking).then(|| FadeGuard::new(SNEAK_OPACITY));
+    // (and a Deinosuchus in the water is barely there at all, attacking or not)
+    let solid = if c.state == State::Sneaking { SNEAK_OPACITY } else { 1.0 };
+    let solid = solid + (SUNK_OPACITY - solid) * sunk;
+    let fade = (solid < 1.0).then(|| FadeGuard::new(solid));
     let def = c.def();
     let z = cam.zoom;
     let look = c.look;
@@ -2464,6 +2469,8 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
             draw_circle(s.x, s.y - r * 1.6 - 4.0, 3.5, col);
         }
     }
+    // (what the player picked out stays easy to see)
+    drop(fade);
     if marked {
         hurt::draw_mark(c, s.x, s.y - r * 1.6 - 14.0, z, t);
     }

@@ -2749,6 +2749,19 @@ Nothing else was changed to make up for it, and at Jon's wish no balance test wa
 clutches let Parasaurolophus overgraze the island and starve Psittacosaurus (see "Clutches" above), before breeding was
 judged on food in the home range.
 
+### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
+While a Deinosuchus is in a river, a lake or a filled pond:
+- **To the player** it is drawn very faint: 25% solid*, 15% where the water is deep enough to swim*, fading over the first bit of depth at the bank. This holds
+  while it attacks too, and in The Spy's Tale. The ring round a selected animal and the injury drops stay solid. (`SUNK_OPACITY` in `src/render.rs`.)
+- **To every other kind of animal** all the distances at which it is noticed are 10% of what they were (`SUNK_NOTICE` in `src/sim.rs`): sight, scent and hearing,
+  by day and by night, for prey looking out for danger, hunters sizing it up or hunting it, animals with a phobia of it, neighbours whose space it is in, and sleepers it would have woken.
+  It multiplies what lying in wait already did (x0.4). An animal it touches, or has just bitten, knows it is there*, and one that sees it strike still remembers the place.
+- Its own kind notices it as before, so grown ones still keep apart and find mates. The spy's own senses and the sounds it makes are unchanged.
+- On land nothing has changed.
+
+Only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
+Deinosuchus against 46, 26, 35 and 32, which is within chance. Animals killed by Deinosuchus rose on every island, from 210 to 369 in all. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.

@@ -97,6 +97,11 @@ pub fn aquatic(sp: usize) -> bool {
     matches!(sp, BARY | DSUC)
 }
 
+/// (Jon, 25 Dec 2026) How much of the distance at which other kinds notice a Deinosuchus is left while it is in the water.
+pub const SUNK_NOTICE: f32 = 0.1;
+/// Water this deep (0-1) hides all of it from the player: anything but the very edge.
+const SUNK_DEPTH: f32 = 0.04;
+
 /// (wave 2) The animals that live on ground plants and count as grazing mouths in the breeding checks:
 /// plant-eaters (not Brachiosaurus, which browse trees) and Struthiomimus, a flock-living omnivore that
 /// lives mostly on plants and seeds. Struthiomimus also faces the grazers' breeding check, not the
@@ -3159,11 +3164,37 @@ impl World {
         false
     }
 
+    /// Whether `o` is a Deinosuchus in a river, a lake or a filled pond.
+    fn sunk(&self, o: &Creature) -> bool {
+        o.sp == DSUC
+            && match self.terrain.water_at(o.x, o.y) {
+                Water::None => false,
+                Water::Seasonal => self.ponds_active(),
+                _ => true,
+            }
+    }
+
+    /// How far it has faded from the player's view: 0 on land to 1.
+    pub fn sunk_share(&self, o: &Creature) -> f32 {
+        if self.sunk(o) { (o.depth / SUNK_DEPTH).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// How much of the usual distance is left at which `c` notices `o`, by eye, ear or nose: less for a
+    /// Deinosuchus in the water, except to its own kind.
+    pub fn noticed(&self, c: &Creature, o: &Creature) -> f32 {
+        if o.sp != c.sp && self.sunk(o) { SUNK_NOTICE } else { 1.0 }
+    }
+
     /// Whether hunter `c` can see `o` right now: in range (half range into cover), not behind a hill,
     /// foliage, a boulder or a wall; anything within 60 of it is smelled and heard anyway, unless a wall is between
     /// them. Through a window it sees less far.
     pub fn can_see(&self, c: &Creature, o: &Creature, vision: f32) -> bool {
         let d = dist(c.x, c.y, o.x, o.y);
+        // (one sunk in the water goes unnoticed until almost touched)
+        let sunk = self.noticed(c, o);
+        if sunk < 1.0 && d > (vision * sunk).max(c.radius() + o.radius() + 18.0) {
+            return false;
+        }
         let close = d < 60.0 + o.radius();
         if self.smoke_hides(c, o) {
             return false;
@@ -3249,11 +3280,8 @@ impl World {
             _ => 1.0,
         };
         let ears = (60.0 + 10.0 * prey.stat(ALE)) * quiet * (1.0 + 0.3 * downwind);
-        if asleep {
-            ears * (1.15 - 0.4 * prey.sleep_need / 100.0)
-        } else {
-            r.max(ears)
-        }
+        let notice = if asleep { ears * (1.15 - 0.4 * prey.sleep_need / 100.0) } else { r.max(ears) };
+        notice * self.noticed(prey, pred)
     }
 
     // ---------------------------------------------------------------- update
@@ -5301,7 +5329,7 @@ impl World {
             let feared = near
                 .iter()
                 .map(|&j| &self.creatures[j as usize])
-                .filter(|o| o.alive && c.is_phobic(o.sp) && dist(c.x, c.y, o.x, o.y) < vision * 0.6 && self.view_of(&c, o) > 0.0)
+                .filter(|o| o.alive && c.is_phobic(o.sp) && dist(c.x, c.y, o.x, o.y) < vision * 0.6 * self.noticed(&c, o) && self.view_of(&c, o) > 0.0)
                 .min_by(|a, b| dist(c.x, c.y, a.x, a.y).partial_cmp(&dist(c.x, c.y, b.x, b.y)).unwrap())
                 .map(|o| (o.x, o.y));
             if let Some((fx, fy)) = feared {
@@ -7063,7 +7091,7 @@ impl World {
             }
             let d = dist(c.x, c.y, o.x, o.y);
             // only with no wall between them: one in the next room, or on the other side of a window, is not in its space
-            if d < space && intruder.map_or(true, |b| d < b.1) && !self.wall_between(c.x, c.y, o.x, o.y) {
+            if d < space * self.noticed(c, o) && intruder.map_or(true, |b| d < b.1) && !self.wall_between(c.x, c.y, o.x, o.y) {
                 intruder = Some((j as usize, d));
             }
         }
@@ -9028,6 +9056,7 @@ impl World {
                     } else {
                         (c.radius() + o.radius()) * 2.5 + 20.0
                     };
+                    let reach = reach * self.noticed(c, o);
                     let od = dist(c.x, c.y, o.x, o.y).max(1.0);
                     if od < reach {
                         let w = 1.0 - od / reach;
@@ -9524,6 +9553,41 @@ mod might_tests {
         assert!(!w.fears(&a[CARN], &a[UTAH]));
         // giants ignore a lone raptor; small prey don't
         assert!(!w.fears(&a[BRACH], &a[DEINO]) && !w.fears(&a[ANKY], &a[UTAH]) && w.fears(&a[DRYO], &a[VELO]));
+    }
+
+    #[test]
+    fn a_deinosuchus_in_the_water_goes_unnoticed() {
+        let mut w = World::new(3);
+        let cells = |w: &World, wet: bool| {
+            (0..GRID_W * GRID_H)
+                .map(|i| (((i % GRID_W) as f32 + 0.5) * CELL_SIZE, ((i / GRID_W) as f32 + 0.5) * CELL_SIZE))
+                .filter(|p| w.terrain.is_land(p.0, p.1) && if wet { matches!(w.terrain.water_at(p.0, p.1), Water::River | Water::Lake) } else { w.terrain.water_at(p.0, p.1) == Water::None })
+                .step_by(97)
+                .take(60)
+                .collect::<Vec<_>>()
+        };
+        for wet in [true, false] {
+            for (x, y) in cells(&w, wet) {
+                let mut croc = avg(&mut w, DSUC);
+                (croc.x, croc.y, croc.depth) = (x, y, w.terrain.depth_at(x, y));
+                let mut prey = avg(&mut w, PARA);
+                (prey.x, prey.y) = (x + 100.0, y);
+                let share = w.noticed(&prey, &croc);
+                assert_eq!(share, if wet { 0.1 } else { 1.0 });
+                let own = avg(&mut w, DSUC);
+                assert_eq!(w.noticed(&own, &croc), 1.0, "its own kind still finds it");
+                assert_eq!(w.sunk_share(&croc) > 0.0, wet);
+                let vision = prey.vision();
+                if wet {
+                    assert!(!w.can_see(&prey, &croc, vision) && w.notice_range(&prey, &croc, 100.0) < 100.0);
+                    // (what lies against it is noticed all the same, unless a wall or smoke is between them)
+                    prey.x = x + 20.0;
+                    assert_eq!(w.can_see(&prey, &croc, vision), w.view_of(&prey, &croc) > 0.0);
+                } else {
+                    assert!(w.notice_range(&prey, &croc, 100.0) > 60.0);
+                }
+            }
+        }
     }
 
     #[test]
