@@ -991,7 +991,6 @@ impl Front {
             o.interact = is_key_pressed(KeyCode::E);
         }
         (o.rock, o.smoke) = tap(&mut self.g_t, KeyCode::G);
-        o.search = is_key_pressed(KeyCode::H);
         o.scan = is_key_pressed(KeyCode::Q);
         o.take_apart = is_key_pressed(KeyCode::F);
         o.lamp = is_key_pressed(KeyCode::L);
@@ -1159,12 +1158,12 @@ impl Front {
             gauge(gx, y + 114.0, 82.0, 8.0, f, col);
         }
         // his pack
-        let mut lines = vec![format!("Twigs {}/{}   Stones {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
+        let mut lines = vec![format!("Twigs {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, k.smoke)];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
         if k.raw > 0 {
-            lines.push(format!("Raw meat {}", k.raw));
+            lines.push(format!("Raw meat {} (food {}/{})", k.raw, k.raw + k.rations, kit::MOST_FOOD));
         }
         lines.push(format!("Lamp {:.0}%{}   Batteries {}", k.lamp * 100.0, if k.lamp_on { " on" } else { "" }, k.spare));
         let ph = lines.len() as f32 * 20.0 + 14.0;
@@ -1225,7 +1224,7 @@ impl Front {
                     draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 26.0, Color::new(0.46, 0.50, 0.36, 1.0));
                     draw_rectangle(c.x - 15.0, c.y - 12.0, 30.0, 5.0, Color::new(0.68, 0.70, 0.62, 1.0));
                     draw_rectangle(c.x - 9.0, c.y - 2.0, 18.0, 9.0, linen);
-                    format!("x {}", k.rations)
+                    format!("{} / {}", k.rations, kit::MOST_FOOD)
                 }
                 Slot::Water => {
                     draw_rectangle(c.x - 5.0, c.y - 18.0, 10.0, 7.0, Color::new(0.68, 0.70, 0.72, 1.0));
@@ -1241,7 +1240,7 @@ impl Front {
         // busy hands
         let mid = slots[3].x + slots[3].w + 3.0;
         let cooking = k.fires.iter().find(|f| f.cook > 0.0 && dist(f.x, f.y, s.x, s.y) < kit::FIRE_NEAR);
-        let busy = if let Some(j) = k.job { Some((j.name(), 1.0 - j.left / j.total)) } else if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if s.search_t > 0.0 { Some(("Searching", 1.0 - s.search_t / SEARCH_SECS)) } else if let Some(f) = cooking { Some((if k.raw > 0 { "Cooking" } else { "Boiling" }, 1.0 - f.cook / kit::COOK_SECS)) } else { None };
+        let busy = if let Some(j) = k.job { Some((j.name(), 1.0 - j.left / j.total)) } else if s.reload_t > 0.0 { Some(("Reloading", 1.0 - s.reload_t / 3.0)) } else if s.bandage_t > 0.0 { Some(("Bandaging", 1.0 - s.bandage_t / 3.0)) } else if s.scan_t > 0.0 { Some(("Scanning", 1.0 - s.scan_t / SCAN_SECS)) } else if let Some(f) = cooking { Some((if k.raw > 0 { "Cooking" } else { "Boiling" }, 1.0 - f.cook / kit::COOK_SECS)) } else { None };
         if let Some((what, f)) = busy {
             gauge(mid - 90.0, y0 - 28.0, 180.0, 12.0, f, CYAN);
             mid_text(what, mid, y0 - 34.0, 18.0, CREAM);
@@ -1282,7 +1281,7 @@ impl Front {
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let help = [
-                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "H  search the room", "F  take apart, put out", "G  throw stone    hold G  smoke", "Tab  make things  M  map",
+                "WASD  move        Mouse  look", "Shift  sprint     Space  dodge", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "G  throw flint    hold G  smoke", "Tab  make things  M  map",
                 "L  headlamp       B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             panel(14.0, 54.0, 300.0, help.len() as f32 * 19.0 + 14.0);
@@ -1321,7 +1320,6 @@ impl Front {
         let keys = [
             ("E", "Pick up, use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
-            ("H", "Search the room", prompt.contains("[H]")),
             ("F", "Take apart", prompt.contains("[F]")),
             ("L", if k.lamp_on { "Lamp off" } else { "Lamp on" }, night > 0.4 && !k.lamp_on),
             ("B", "Sleep", k.owed > kit::OWES * 0.6 && !near),
@@ -1330,7 +1328,7 @@ impl Front {
             ("Space", "Roll clear", near && !s.swimming),
             ("V", "Machete", near || s.swimming),
             ("R", "Reload", short),
-            ("G", "Stone (hold: smoke)", near && !s.swimming),
+            ("G", "Flint (hold: smoke)", near && !s.swimming),
             ("Tab", "Make things", makes),
             ("M", "Map", false),
             ("T", "Find yourself by the stars", w.stars_out().is_ok()),
@@ -1414,6 +1412,10 @@ impl Front {
         } else if s.aimed > 0.0 {
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
             draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * s.aimed / STEADY, GOLD);
+        } else if s.fan_t > 0.0 {
+            // the revolver winding up: full, it fires every round
+            draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
+            draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * (s.fan_t / FAN_READY).min(1.0), GOLD);
         } else if self.gave_up.1 < 1.2 {
             let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
             line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
@@ -1561,7 +1563,7 @@ impl Front {
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
-            for (j, what) in ["herbs", "stones", "twigs"].iter().enumerate() {
+            for (j, what) in ["herbs", "flint", "twigs"].iter().enumerate() {
                 let j = 2 - j;
                 if cost[j] > 0 {
                     let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
@@ -2184,6 +2186,13 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
     for a in s.ammo.iter().filter(|a| world.spy_sees(a.x, a.y, 4.0)) {
         let p = cam.to_screen(a.x, a.y);
         draw_ellipse(p.x + 1.5 * z, p.y + 2.5 * z, 8.0 * z, 5.0 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+        if a.gun == WRAP {
+            // a roll of bandage, its end loose
+            draw_rectangle(p.x, p.y + 2.5 * z, 9.0 * z, 2.5 * z, Color::from_rgba(214, 208, 188, 255));
+            draw_circle(p.x, p.y, 5.5 * z, Color::from_rgba(236, 230, 212, 255));
+            draw_circle(p.x, p.y, 2.0 * z, Color::from_rgba(150, 140, 120, 255));
+            continue;
+        }
         draw_rectangle(p.x - 7.0 * z, p.y - 4.5 * z, 14.0 * z, 9.0 * z, Color::from_rgba(92, 98, 62, 255));
         draw_rectangle(p.x - 7.0 * z, p.y - 4.5 * z, 14.0 * z, 2.5 * z, Color::from_rgba(122, 128, 84, 255));
         draw_rectangle(p.x - 1.5 * z, p.y - 2.0 * z, 3.0 * z, 5.0 * z, Color::from_rgba(214, 170, 72, 255));

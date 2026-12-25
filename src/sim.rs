@@ -6067,6 +6067,12 @@ impl World {
         if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut | State::Answering) {
             self.detour_round_predators(&mut c);
         }
+        // (shut in a room and wanting out, it goes for the door: only where the spy is, see spy_doors.rs)
+        let mut frac = frac;
+        if let Some(at) = self.breaks_out(&c) {
+            (c.tx, c.ty) = at;
+            frac = frac.max(0.5);
+        }
         self.move_creature(&mut c, frac, dt);
         c.tx = goal_x;
         c.ty = goal_y;
