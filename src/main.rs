@@ -285,7 +285,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -505,6 +505,8 @@ struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     skip: Option<Skip>,
     teller: Teller,
+    /// This is the island that the last run of The Spy's Tale was on, so what becomes of the animals he hurt can still be seen.
+    spys: bool,
 }
 
 /// What the storyteller has already told the person watching.
@@ -547,6 +549,7 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             skip: None,
             teller: Teller::default(),
+            spys: false,
         }
     }
 
@@ -895,6 +898,7 @@ impl Game {
         self.view.window = Window::None;
         self.speed = meta.speed.min(SPEEDS.len() - 1);
         self.ff_left = 0;
+        self.spys = false;
         self.job = None;
         self.runs.clear();
         self.view.notice = None;
@@ -907,6 +911,7 @@ impl Game {
     /// The Living Island takes over the island the spy died on, just as he left it.
     fn outlive_spy(&mut self) {
         self.world.spy = None;
+        self.spys = true;
         self.speed = 0;
         self.acc = 0.0;
         self.cam.target_zoom = self.cam.zoom.clamp(self.cam.min_zoom, self.cam.max_zoom);
@@ -914,6 +919,7 @@ impl Game {
         self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
         let kept = read_save_bytes().is_some();
         self.world.push_log(format!("The island goes on without the spy. F6 saves it{}", if kept { ", in place of the island you saved before" } else { "" }), (200, 230, 255));
+        self.world.push_log("\"Your last run\", in the menu, opens the end screen again".into(), (200, 230, 255));
     }
 
     fn update(&mut self, inp: &Input, dt: f32) {
@@ -2584,6 +2590,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
         game.apply(click, &hud);
         // (the warning's New island button; the island is replaced at the start of the next frame)
         new_island |= hud.new_island;
+        if hud.last_run {
+            front = spy_ui::Front::review(&mut game);
+        }
         frame += 1;
 
         // ISLA_TIP=<0-6> draws that stat's tooltip into the picture (for checking it)

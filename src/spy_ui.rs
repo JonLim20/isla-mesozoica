@@ -16,6 +16,7 @@ use std::collections::HashMap;
 mod ending;
 #[path = "spy_mail.rs"]
 mod mail;
+pub use ending::last_run;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
 const CREAM: Color = Color::new(0.95, 0.91, 0.80, 1.0);
@@ -231,6 +232,8 @@ enum Stage {
     Talk,
     Play,
     Over,
+    /// The end screen of the last run, opened again.
+    Last,
 }
 
 /// What the main loop should do after a frame of this.
@@ -297,6 +300,9 @@ pub struct Front {
     /// His run as the end screen tells it, and that screen.
     journey: ending::Journey,
     end: ending::Page,
+    report: Option<ending::Report>,
+    /// The end screen was opened again from The Living Island.
+    from_island: bool,
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32)>,
     heard_on: bool,
@@ -318,7 +324,8 @@ fn touch_only() -> bool {
 impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        ending::look_for_last();
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, g_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -375,7 +382,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -474,6 +481,7 @@ impl Front {
             Stage::Talk => self.talk_frame(game, dt),
             Stage::Play => self.play_frame(game, dt),
             Stage::Over => self.over_frame(game, dt),
+            Stage::Last => self.last_frame(game),
         };
         // the tracker (before the sounds are played, which empties the list of them)
         let at = match self.stage {
@@ -678,6 +686,16 @@ impl Front {
                     file_in();
                     return Next::Stay;
                 }
+            }
+        }
+        if !self.phone && last_run() {
+            let r = cards[0];
+            let b = Rect::new(r.x + (r.w - 300.0) * 0.5, (r.y + r.h + 10.0).min(sh - 46.0), 300.0, 40.0);
+            self.button(b, "Your last run", GOLD);
+            if free && self.t > 0.25 && over(b) && self.click() {
+                game.cues.push("ui_click");
+                self.open_last(game);
+                return Next::Stay;
             }
         }
         self.say_word(game, y0 - 2.0);
@@ -956,6 +974,7 @@ impl Front {
             self.sextant = None;
             let won = game.world.spy.as_ref().map_or(false, |s| s.end == Some(End::Extracted));
             game.cues.push(if won { "music_extracted" } else { "music_lost" });
+            self.report = None;
             self.go(Stage::Over);
         }
         Next::Stay
@@ -1050,8 +1069,8 @@ impl Front {
         let began = crate::clock::Instant::now();
         with_cores(|| world.spy_frame(orders, dt, || began.elapsed().as_secs_f32() < 0.03));
         self.track.sim = began.elapsed().as_secs_f32() * 1000.0;
-        let slain = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.slain));
-        self.journey.watch(&game.world, slain, dt);
+        let (slain, struck) = game.world.spy.as_mut().map_or(Default::default(), |s| (std::mem::take(&mut s.slain), std::mem::take(&mut s.struck)));
+        self.journey.watch(&game.world, slain, struck, dt);
         game.art.update(&game.world, dt);
     }
 
@@ -1693,9 +1712,9 @@ impl Front {
 
     /// The map: a grid of squares, the settlements, the roads and the dock. It never shows where he is.
     /// The map itself, its corner at (x0, y0) and `k` pixels to the unit: the land, the grid, the roads, the settlements and the dock.
-    fn draw_chart(&self, game: &Game, x0: f32, y0: f32, k: f32) {
+    fn draw_chart(&self, picture: &Texture2D, lay: &ending::Lay, x0: f32, y0: f32, k: f32) {
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
-        draw_texture_ex(&game.art.terrain, x0, y0, Color::new(0.86, 0.84, 0.78, 1.0), DrawTextureParams { dest_size: Some(vec2(WORLD_W * k, WORLD_H * k)), ..Default::default() });
+        draw_texture_ex(picture, x0, y0, Color::new(0.86, 0.84, 0.78, 1.0), DrawTextureParams { dest_size: Some(vec2(WORLD_W * k, WORLD_H * k)), ..Default::default() });
         let ink = Color::new(0.05, 0.08, 0.08, 0.32);
         let (cols, rows) = ((WORLD_W / GRID).ceil() as i32, (WORLD_H / GRID).ceil() as i32);
         for c in 0..=cols {
@@ -1714,31 +1733,22 @@ impl Front {
                 mid_text(&format!("{}", r + 1), x0 - 18.0, my + 6.0, 18.0, CREAM);
             }
         }
-        if let Some(n) = &game.world.nav {
-            for road in &n.ruins.roads {
-                for q in road.pts.windows(2) {
-                    let (a, b) = (at(q[0].0, q[0].1), at(q[1].0, q[1].1));
-                    draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(0.93, 0.88, 0.74, 0.75));
-                }
-            }
-            for s in &n.ruins.settlements {
-                let p = at(s.x, s.y);
-                let (name, r) = match s.site {
-                    Site::Port => ("Port", 8.0),
-                    Site::Town => ("Town", 8.0),
-                    Site::Airport => ("Airport", 6.5),
-                    Site::Village => ("", 5.0),
-                    Site::Outpost => ("", 3.5),
-                };
-                draw_rectangle(p.x - r - 1.0, p.y - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, Color::new(0.95, 0.92, 0.82, 1.0));
-                draw_rectangle(p.x - r, p.y - r, r * 2.0, r * 2.0, Color::new(0.42, 0.22, 0.16, 1.0));
-                if !name.is_empty() {
-                    label(name, p.x, p.y - r - 8.0, 18.0, CREAM);
-                }
+        for road in &lay.roads {
+            for q in road.windows(2) {
+                let (a, b) = (at(q[0].0, q[0].1), at(q[1].0, q[1].1));
+                draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(0.93, 0.88, 0.74, 0.75));
             }
         }
-        if let Some(b) = game.world.berth() {
-            let p = at(b.0 .0, b.0 .1);
+        for (x, y, name, r) in &lay.places {
+            let (p, r) = (at(*x, *y), *r);
+            draw_rectangle(p.x - r - 1.0, p.y - r - 1.0, r * 2.0 + 2.0, r * 2.0 + 2.0, Color::new(0.95, 0.92, 0.82, 1.0));
+            draw_rectangle(p.x - r, p.y - r, r * 2.0, r * 2.0, Color::new(0.42, 0.22, 0.16, 1.0));
+            if !name.is_empty() {
+                label(name, p.x, p.y - r - 8.0, 18.0, CREAM);
+            }
+        }
+        if let Some(b) = lay.dock {
+            let p = at(b.0, b.1);
             draw_circle(p.x, p.y, 6.0, Color::new(0.05, 0.08, 0.1, 1.0));
             draw_circle(p.x, p.y, 4.5, CYAN);
             label("Dock", p.x, p.y + 24.0, 17.0, CYAN);
@@ -1751,7 +1761,7 @@ impl Front {
         let k = ((sw - 110.0) / WORLD_W).min((sh - 130.0) / WORLD_H);
         let (x0, y0) = ((sw - WORLD_W * k) * 0.5 + 12.0, (sh - WORLD_H * k) * 0.5 + 10.0);
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
-        self.draw_chart(game, x0, y0, k);
+        self.draw_chart(&game.art.terrain, &ending::Lay::of(&game.world), x0, y0, k);
         if let Some(s) = &game.world.spy {
             if s.boat.map_or(false, |b| b.air) {
                 let p = at(s.hilltop.0, s.hilltop.1);
@@ -1907,7 +1917,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -1954,7 +1964,7 @@ impl Front {
         }
         if matches!(what, "dead" | "won") {
             f.journey = ending::Journey::made_up(&mut game.world);
-            f.end = ending::Page::showing(std::env::var("ISLA_PAGE").map_or(false, |v| v == "lives"));
+            f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, _ => 0 });
         }
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
@@ -2675,10 +2685,11 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
     let mut tail = b.get(end..)?;
     let (mut spy, marks): (Spy, Vec<(f32, f32)>) = bincode::deserialize_from(&mut tail).ok()?;
     // (a run from before there was smoke ends here, one from before 25 Dec 2026's end screen after the smoke, and one from
-    // before the transmissions after that)
+    // before the transmissions after that; the animals he hurt came last)
     spy.kit.air = bincode::deserialize_from(&mut tail).unwrap_or_default();
-    let journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    let mut journey: ending::Journey = bincode::deserialize_from(&mut tail).unwrap_or_default();
     let mail = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    journey.hurt = bincode::deserialize_from(&mut tail).unwrap_or_default();
     Some((spy, marks, journey, mail, island_from(b.get(16..end)?).ok()?))
 }
 

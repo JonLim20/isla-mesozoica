@@ -1,5 +1,5 @@
 // How a run ended, on screen: where the player went, what the run came to in numbers, and the lives of the animals he
-// killed (Jon, 25 Dec 2026). The `Journey` that is kept for it while he plays only watches: it changes nothing on the
+// killed or hurt (Jon, 25 Dec 2026). The `Journey` that is kept for it while he plays only watches: it changes nothing on the
 // island and draws no random numbers. It goes into his save, after everything else, so runs saved without one still open.
 
 use super::*;
@@ -16,10 +16,14 @@ const GAVE_UP: f32 = 20.0;
 const CLOSE: f32 = 300.0;
 /// Seconds it takes the path to be drawn.
 const DRAWS: f32 = 5.0;
-/// The end screen counts down to the island going on once nobody has touched anything for so long, and this is when the
-/// seconds begin to show.
-const GOES_ON: f32 = 45.0;
-const GOES_ON_SHOWS: f32 = 15.0;
+/// Seconds between two looks at what has become of the animals he hurt, and how long the smoke of a room counts as one harm.
+const FATES: f32 = 2.0;
+const SMOKED: f32 = 20.0;
+/// Seconds after the end when the run is written down, to be looked at again: by then the last kills have their stories.
+const FILED: f32 = 4.0;
+/// Where the end of the last run is kept, and the first bytes of it.
+const LAST_SLOT: u32 = 7;
+const LAST_MAGIC: &[u8; 8] = b"ISLALST1";
 
 /// A place on his path. `hunted` and `swam`: on the way to it.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -65,6 +69,44 @@ struct Killed {
     lines: Vec<(f32, String)>,
 }
 
+/// A harm he did to an animal that lived: when, with what, from how far, and the share of its health it took.
+#[derive(Clone, Serialize, Deserialize)]
+struct Blow {
+    t: f32,
+    how: String,
+    d: f32,
+    lost: f32,
+}
+
+impl Blow {
+    fn say(&self) -> String {
+        let far = if self.d / METRE < 3.0 || self.how == "smoke" { String::new() } else { format!(" from {:.0} metres", self.d / METRE) };
+        let took = (self.lost * 100.0).round().max(1.0);
+        match self.how.as_str() {
+            "smoke" => format!("The smoke of your fire took {took:.0}% of its health."),
+            how => format!("You hit it {}{far}: {took:.0}% of its health lost.", with(how)),
+        }
+    }
+}
+
+fn with(how: &str) -> &'static str {
+    match how {
+        "gunshot" => "with a bullet",
+        "arrow" => "with an arrow",
+        "smoke" => "with the smoke of your fire",
+        _ => "with the machete",
+    }
+}
+
+/// An animal he hurt and didn't kill: every harm he did it, and its life as far as it is known.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Hurt {
+    id: u32,
+    blows: Vec<Blow>,
+    dead: bool,
+    told: Killed,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Hunter {
     id: u32,
@@ -98,6 +140,11 @@ pub struct Journey {
     /// Every animal that has hunted him, and every meat-eater that has been near.
     hunters: Vec<u32>,
     passed: Vec<u32>,
+    /// (kept in his save by itself, after everything else, so that older runs still open)
+    #[serde(skip)]
+    pub hurt: Vec<Hurt>,
+    #[serde(skip)]
+    fates_t: f32,
     #[serde(skip)]
     last: Option<Last>,
     #[serde(skip)]
@@ -125,13 +172,16 @@ impl Journey {
         self.events.push(Event { t, x, y, at: self.path.len(), what, say });
     }
 
-    /// Every frame of a run, after it was played; `slain`: what he has killed since the last.
-    pub fn watch(&mut self, w: &World, slain: Vec<Slain>, dt: f32) {
+    /// Every frame of a run, after it was played; `slain` and `struck`: what he has killed and hurt since the last.
+    pub fn watch(&mut self, w: &World, slain: Vec<Slain>, struck: Vec<Slain>, dt: f32) {
         let Some(s) = &w.spy else { return };
         let t = w.time;
         if self.path.is_empty() {
             self.path.push(Place { x: s.x, y: s.y, hunted: false, swam: false });
             self.event(t, s.x, s.y, What::Landed, if t - s.landed < 5.0 { "You landed here".into() } else { "Your path is known from here".into() });
+        }
+        for k in struck {
+            self.harm(w, k);
         }
         for k in slain {
             let name = w.name_of(k.id, k.sp);
@@ -139,6 +189,10 @@ impl Journey {
             self.slain.push((k, 0.0));
         }
         self.bury(w, dt);
+        self.fates_t += dt;
+        if self.fates_t > FATES {
+            self.follow(w);
+        }
         let mut l = self.last.take().unwrap_or(Last { t, x: s.x, y: s.y, look_t: 0.0, health: s.health, hurt: s.hurt, dodged: s.dodged, shards: s.secured.len(), asleep: s.kit.asleep.then_some(t), called: s.boat.is_some(), ended: false });
         if l.ended {
             self.last = Some(l);
@@ -223,6 +277,15 @@ impl Journey {
         for i in prey {
             w.fell(&mut s, &c, i);
         }
+        let hit: Vec<usize> = (0..w.creatures.len()).filter(|&i| w.creatures[i].alive && w.creatures[i].id != s.id).skip(9).step_by(41).take(5).collect();
+        for (n, i) in hit.into_iter().enumerate() {
+            for _ in 0..n % 2 + 1 {
+                w.wing(&mut s, &c, i, 30.0);
+            }
+        }
+        for k in std::mem::take(&mut s.struck) {
+            j.harm(w, k);
+        }
         let slain = std::mem::take(&mut s.slain);
         for (n, k) in slain.into_iter().enumerate() {
             let p = j.path[(n * 61 + 40).min(j.path.len() - 1)];
@@ -233,6 +296,7 @@ impl Journey {
         w.spy = Some(s);
         w.step(DT);
         j.bury(w, 0.0);
+        j.follow(w);
         j.last = Some(Last { t: w.time, x: at.0, y: at.1, look_t: 0.0, health: 0.0, hurt: 0.0, dodged: 0.0, shards: 0, asleep: None, called: true, ended: true });
         j
     }
@@ -279,12 +343,58 @@ impl Journey {
                 wait.push((k, age + dt));
                 continue;
             }
-            let o = w.obituary(k.id).unwrap_or_default();
+            let mut o = w.obituary(k.id).unwrap_or_default();
             let d = k.d / METRE;
-            let how = format!("You killed it {}{}.", match k.how { "gunshot" => "with a bullet", "arrow" => "with an arrow", "smoke" => "with the smoke of your fire", _ => "with the machete" }, if d < 3.0 { String::new() } else { format!(" from {d:.0} metres") });
+            let how = format!("You killed it {}{}.", with(k.how), if d < 3.0 { String::new() } else { format!(" from {d:.0} metres") });
+            // (what he did to it before that belongs to its story)
+            if let Some(i) = self.hurt.iter().position(|h| h.id == k.id) {
+                weave(&mut o.lines, &self.hurt.remove(i).blows);
+            }
             self.killed.push(Killed { sp: k.sp as u8, name: w.name_of(k.id, k.sp), sort: o.sort, how, life: o.life, left: o.left, lines: o.lines });
         }
         self.slain = wait;
+    }
+
+    /// He has hurt an animal, and it lives.
+    fn harm(&mut self, w: &World, k: Slain) {
+        let i = self.hurt.iter().position(|h| h.id == k.id).unwrap_or_else(|| {
+            let told = Killed { sp: k.sp as u8, name: w.name_of(k.id, k.sp), sort: String::new(), how: String::new(), life: String::new(), left: String::new(), lines: Vec::new() };
+            self.hurt.push(Hurt { id: k.id, blows: Vec::new(), dead: false, told });
+            self.hurt.len() - 1
+        });
+        let blows = &mut self.hurt[i].blows;
+        match blows.last_mut() {
+            Some(b) if k.how == "smoke" && b.how == "smoke" && k.t - b.t < SMOKED => b.lost += k.lost,
+            _ => blows.push(Blow { t: k.t, how: k.how.into(), d: k.d, lost: k.lost }),
+        }
+        self.fates_t = FATES;
+    }
+
+    /// What has become of those he hurt, as far as the island knows by now.
+    pub(super) fn follow(&mut self, w: &World) {
+        self.fates_t = 0.0;
+        for h in self.hurt.iter_mut().filter(|h| !h.dead) {
+            if self.slain.iter().any(|k| k.0.id == h.id) {
+                continue;
+            }
+            let (n, last) = (h.blows.len(), h.blows.last().map_or(0.0, |b| b.t));
+            let did = format!("You hurt it {}", match n { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") });
+            let end = w.stories.lives.get(&h.id).and_then(|l| l.end).map(|e| e.t);
+            let q = w.get(h.id);
+            if q.is_none() && end.is_none() && w.stories.lives.contains_key(&h.id) {
+                continue; // (its story hears of its death in a moment)
+            }
+            h.dead = q.is_none();
+            h.told.how = match (q, end) {
+                (Some(q), _) => format!("{did}. It is alive, with {:.0}% of its health.", (q.health / q.max_health() * 100.0).clamp(1.0, 100.0)),
+                (None, Some(t)) => format!("{did}. It died {} later.", match (((t - last) / DAY_SECONDS * 1440.0) as u32, hours(t - last)) { (0 | 1, _) => "a minute".into(), (m, _) if m < 60 => format!("{m} minutes"), (_, h) => h }),
+                (None, None) => format!("{did}. It is dead, and nobody saw how."),
+            };
+            if let Some(mut o) = w.obituary(h.id) {
+                weave(&mut o.lines, &h.blows);
+                h.told = Killed { sp: h.told.sp, name: w.name_of(h.id, h.told.sp as usize), sort: o.sort, how: std::mem::take(&mut h.told.how), life: o.life, left: if h.dead { o.left } else { String::new() }, lines: o.lines };
+            }
+        }
     }
 
     /// What the run came to, for the end screen.
@@ -305,12 +415,19 @@ impl Journey {
             ("Bites rolled clear of", count(self.rolled as usize, "", "").trim().into()),
             ("Shots fired", s.shots.to_string()),
             ("Animals killed", s.kills.to_string()),
+            ("Animals hurt, not killed", self.hurt.len().to_string()),
             ("Indoors", of(self.indoors)),
             ("Crouched or lying", of(self.low)),
             ("Up trees", of(self.aloft)),
             ("Slept", if self.asleep > 0.0 { hours(self.asleep) } else { "not at all".into() }),
         ]
     }
+}
+
+/// Puts what he did to an animal among the moments of its life.
+fn weave(lines: &mut Vec<(f32, String)>, blows: &[Blow]) {
+    lines.extend(blows.iter().map(|b| (b.t, b.say())));
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
 }
 
 /// A stretch of the island's time: "2 days 5 h", "7 h".
@@ -329,59 +446,218 @@ fn clock(t: f32) -> String {
     if t >= 3600 { format!("{} h {} min", t / 3600, t / 60 % 60) } else if t >= 60 { format!("{} min {} s", t / 60, t % 60) } else { format!("{t} s") }
 }
 
-/// Where the end screen is: which page, which animal and how far down its story, and for how long nobody has touched it.
+/// Where the end screen is: which page (0 his path, 1 those he killed, 2 those he hurt), which animal and how far down its story.
 #[derive(Default)]
 pub struct Page {
-    lives: bool,
+    tab: usize,
     which: usize,
     down: f32,
-    idle: f32,
-    mouse: (f32, f32),
+    /// The run is written down, to be opened again.
+    filed: bool,
+    /// A button that would lose the island he is watching has been pressed once.
+    sure: Option<usize>,
 }
 
 impl Page {
-    pub fn showing(lives: bool) -> Page {
-        Page { lives, ..Page::default() }
+    pub fn showing(tab: usize) -> Page {
+        Page { tab, ..Page::default() }
     }
 }
 
+/// What the map shows of an island besides the land: its roads, its settlements (place, name, size of the mark) and the dock.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Lay {
+    pub roads: Vec<Vec<(f32, f32)>>,
+    pub places: Vec<(f32, f32, String, f32)>,
+    pub dock: Option<(f32, f32)>,
+}
+
+impl Lay {
+    pub fn of(w: &World) -> Lay {
+        let mark = |s: Site| match s {
+            Site::Port => ("Port", 8.0),
+            Site::Town => ("Town", 8.0),
+            Site::Airport => ("Airport", 6.5),
+            Site::Village => ("", 5.0),
+            Site::Outpost => ("", 3.5),
+        };
+        let (roads, places) = w.nav.as_ref().map_or(Default::default(), |n| (n.ruins.roads.iter().map(|r| r.pts.clone()).collect(), n.ruins.settlements.iter().map(|s| (s.x, s.y, mark(s.site).0.to_string(), mark(s.site).1)).collect()));
+        Lay { roads, places, dock: w.berth().map(|b| b.0) }
+    }
+}
+
+/// The end of a run as it is kept, once the island may be gone: how it ended, the numbers and the map.
+#[derive(Serialize, Deserialize)]
+pub struct Report {
+    won: bool,
+    head: String,
+    rows: Vec<(String, String)>,
+    lay: Lay,
+    picture: (u16, u16, Vec<u8>),
+    /// The map as it is drawn (none: that of the island in the game).
+    #[serde(skip)]
+    drawn: Option<Texture2D>,
+}
+
+/// Whether there is a last run to look at (it is asked every frame, so it isn't read every time).
+static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn last_run() -> bool {
+    KEPT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Asked once, at the start.
+pub fn look_for_last() {
+    KEPT.store(read_slot(LAST_SLOT).map_or(false, |b| b.starts_with(LAST_MAGIC)), std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Front {
+    /// From The Living Island: the end screen of the last run again, if it can be read.
+    pub fn review(game: &mut Game) -> Option<Front> {
+        let mut f = Front::new(false);
+        f.from_island = true;
+        f.open_last(game);
+        (f.stage == Stage::Last).then_some(f)
+    }
+
+    /// Opens the end screen of the last run.
+    pub(super) fn open_last(&mut self, game: &mut Game) {
+        let read = read_slot(LAST_SLOT).filter(|b| b.starts_with(LAST_MAGIC)).and_then(|b| bincode::deserialize::<(Report, Journey, Vec<Hurt>)>(&b[8..]).ok());
+        let Some((mut r, journey, hurt)) = read.filter(|q| q.0.picture.2.len() == q.0.picture.0 as usize * q.0.picture.1 as usize * 3) else {
+            KEPT.store(false, std::sync::atomic::Ordering::Relaxed);
+            self.word = ("The last run was kept by another version of the game and can't be opened.", game.t);
+            game.world.push_log(self.word.0.into(), (255, 190, 170));
+            return;
+        };
+        let rgba: Vec<u8> = r.picture.2.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        let t = Texture2D::from_rgba8(r.picture.0, r.picture.1, &rgba);
+        t.set_filter(FilterMode::Linear);
+        r.drawn = Some(t);
+        self.report = Some(r);
+        self.journey = journey;
+        self.journey.hurt = hurt;
+        self.end = Page { filed: true, ..Page::default() };
+        // (the island has gone on, and with it the animals he hurt)
+        if self.from_island && game.spys {
+            self.journey.follow(&game.world);
+            self.file();
+        }
+        self.go(Stage::Last);
+    }
+
+    /// Writes the end of the run down.
+    fn file(&mut self) {
+        let Some(r) = &self.report else { return };
+        let mut out = LAST_MAGIC.to_vec();
+        if self.live && bincode::serialize_into(&mut out, &(r, &self.journey, &self.journey.hurt)).is_ok() && write_slot(LAST_SLOT, &out) {
+            KEPT.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.end.filed = true;
+    }
+
     pub(super) fn over_frame(&mut self, game: &mut Game, dt: f32) -> Next {
         show_mouse(true);
         self.step(game, &Orders::default(), dt);
         self.draw_island(game);
-        let (sw, sh) = (screen_width(), screen_height());
         let Some(s) = &game.world.spy else { return Next::NewIsland { land: false } };
         let won = s.end == Some(End::Extracted);
-        let a = (self.t / 1.5).min(1.0);
-        draw_rectangle(0.0, 0.0, sw, sh, if won { Color::new(0.02, 0.07, 0.08, 0.86 * a) } else { Color::new(0.10, 0.02, 0.02, 0.84 * a) });
+        let rows = self.journey.sums(&game.world, s).into_iter().map(|(a, b)| (a.to_string(), b)).collect();
+        match &mut self.report {
+            Some(r) => r.rows = rows,
+            None => self.report = Some(Report { won, head: format!("{} on day {}, {}", s.fate, game.world.day(), clock_text(game.world.time_of_day())), rows, lay: Lay::of(&game.world), picture: game.art.small.clone(), drawn: None }),
+        }
         if self.t < 1.2 {
-            self.end = Page { lives: self.end.lives && !self.live, ..Page::default() };
+            self.shade(won);
+            self.end = Page { tab: if self.live { 0 } else { self.end.tab }, ..Page::default() };
             return Next::Stay;
         }
-        mid_text(if won { "EXTRACTED" } else { "YOU DIED" }, sw * 0.5, 58.0, 56.0, if won { GOLD } else { RED });
-        mid_text(&format!("{} on day {}, {}", s.fate, game.world.day(), clock_text(game.world.time_of_day())), sw * 0.5, 86.0, 22.0, CREAM);
-
-        // a hand on the mouse or the keys puts off the island's going on
-        let mouse = mouse_position();
-        if mouse != self.end.mouse || mouse_wheel().1 != 0.0 || is_mouse_button_down(MouseButton::Left) || get_last_key_pressed().is_some() {
-            self.end.idle = 0.0;
+        if !self.end.filed && self.t > FILED {
+            self.file();
         }
-        self.end.mouse = mouse;
-        self.end.idle += dt;
+        // it stays until something is chosen
+        let mut names = Vec::new();
+        if !won {
+            names.push(("The island goes on", KeyCode::Enter));
+        }
+        names.push(("Try again on a new island", if won { KeyCode::Enter } else { KeyCode::F5 }));
+        names.push(("Main menu", KeyCode::Escape));
+        let picked = self.end_page(game, &names).map(|k| k + won as usize);
+        if picked.is_some() {
+            // (as it is now, with the latest of those he hurt)
+            self.journey.follow(&game.world);
+            self.file();
+        }
+        match picked {
+            Some(0) => {
+                // the game is over, but not the island: it goes on in The Living Island
+                game.outlive_spy();
+                Next::Leave
+            }
+            Some(k) => Next::NewIsland { land: k == 1 },
+            None => Next::Stay,
+        }
+    }
 
-        // the two pages
-        let n = self.journey.killed.len();
-        let top = if n > 0 {
-            let names = ["Your path [1]".to_string(), format!("The {} you killed [2]", if n == 1 { "animal".into() } else { format!("{n} animals") })];
-            for (k, name) in names.iter().enumerate() {
-                let r = Rect::new(sw * 0.5 - 285.0 + k as f32 * 290.0, 100.0, 280.0, 36.0);
-                self.button(r, name, GOLD);
-                if self.end.lives == (k == 1) {
-                    draw_rectangle(r.x, r.y + r.h, r.w, 3.0, GOLD);
+    /// The end screen of the last run again, over The Living Island (which stands still) or the choice of modes.
+    pub(super) fn last_frame(&mut self, game: &mut Game) -> Next {
+        show_mouse(true);
+        draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
+        if !self.from_island {
+            if self.end_page(game, &[("Back", KeyCode::Escape)]).is_some() {
+                self.report = None;
+                self.journey = Default::default();
+                self.menu();
+            }
+            return Next::Stay;
+        }
+        let ask = |k: usize, s: &'static str| if self.end.sure == Some(k) { "Leave this island? Press again" } else { s };
+        let names = [("Back to the island", KeyCode::Escape), (ask(1, "Try again on a new island"), KeyCode::F5), (ask(2, "Main menu"), KeyCode::M)];
+        match self.end_page(game, &names) {
+            Some(0) => Next::Leave,
+            // (the island he has been watching is lost, unless it was saved)
+            Some(k) if self.end.sure == Some(k) => {
+                self.from_island = false;
+                Next::NewIsland { land: k == 1 }
+            }
+            Some(k) => {
+                self.end.sure = Some(k);
+                Next::Stay
+            }
+            None => Next::Stay,
+        }
+    }
+
+    fn shade(&self, won: bool) {
+        let a = if self.stage == Stage::Last { 1.0 } else { (self.t / 1.5).min(1.0) };
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), if won { Color::new(0.02, 0.07, 0.08, 0.86 * a) } else { Color::new(0.10, 0.02, 0.02, 0.84 * a) });
+    }
+
+    /// The pages of the end screen, with these buttons under them and the one for the recording. Which was picked.
+    fn end_page(&mut self, game: &mut Game, buttons: &[(&'static str, KeyCode)]) -> Option<usize> {
+        let (sw, sh) = (screen_width(), screen_height());
+        let Some(r) = self.report.take() else { return Some(0) };
+        self.shade(r.won);
+        mid_text(if r.won { "EXTRACTED" } else { "YOU DIED" }, sw * 0.5, 58.0, 56.0, if r.won { GOLD } else { RED });
+        mid_text(&r.head, sw * 0.5, 86.0, 22.0, CREAM);
+
+        // the pages
+        let count = |n: usize, what: &str| format!("The {} you {what}", if n == 1 { "animal".into() } else { format!("{n} animals") });
+        let (killed, hurt) = (self.journey.killed.len(), self.journey.hurt.len());
+        let tabs: Vec<(usize, String)> = [(0, "Your path".to_string(), 1), (1, count(killed, "killed"), killed), (2, count(hurt, "hurt"), hurt)].into_iter().filter(|t| t.2 > 0).map(|t| (t.0, t.1)).collect();
+        if !tabs.iter().any(|t| t.0 == self.end.tab) {
+            self.end.tab = 0;
+        }
+        let top = if tabs.len() > 1 {
+            let wide = ((sw - 50.0) / tabs.len() as f32 - 10.0).min(280.0);
+            let x0 = (sw - tabs.len() as f32 * (wide + 10.0) + 10.0) * 0.5;
+            for (k, (tab, name)) in tabs.iter().enumerate() {
+                let b = Rect::new(x0 + k as f32 * (wide + 10.0), 100.0, wide, 36.0);
+                self.button(b, &format!("{name} [{}]", k + 1), GOLD);
+                if self.end.tab == *tab {
+                    draw_rectangle(b.x, b.y + b.h, b.w, 3.0, GOLD);
                 }
-                if over(r) && self.click() || self.key([KeyCode::Key1, KeyCode::Key2][k]) {
-                    self.end.lives = k == 1;
+                if over(b) && self.click() || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3][k]) {
+                    (self.end.tab, self.end.which, self.end.down) = (*tab, 0, 0.0);
                     game.cues.push("ui_click");
                 }
             }
@@ -390,66 +666,52 @@ impl Front {
             110.0
         };
         let area = Rect::new(30.0, top, sw - 60.0, sh - 96.0 - top);
-        if self.end.lives && n > 0 {
-            self.draw_lives(game, area);
+        if self.end.tab == 0 {
+            self.draw_path(game, &r, area);
         } else {
-            self.draw_path(game, area);
+            let j = std::mem::take(&mut self.journey);
+            let list: Vec<(&Killed, &'static str)> = if self.end.tab == 1 { j.killed.iter().map(|q| (q, "")).collect() } else { j.hurt.iter().map(|h| (&h.told, if h.dead { "died" } else { "alive" })).collect() };
+            self.draw_lives(game, area, &list);
+            self.journey = j;
         }
 
         // what next
-        let mut names: Vec<(String, KeyCode)> = Vec::new();
-        if !won {
-            let left = (GOES_ON - self.end.idle).max(0.0);
-            names.push((if left < GOES_ON_SHOWS { format!("The island goes on ({:.0})", left.ceil()) } else { "The island goes on".into() }, KeyCode::Enter));
-        }
-        names.push(("Try again on a new island".into(), if won { KeyCode::Enter } else { KeyCode::F5 }));
-        names.push(("Main menu".into(), KeyCode::Escape));
+        let mut names = buttons.to_vec();
         if self.track.can_save() {
-            names.push(("Save the recording [F9]".into(), KeyCode::F9));
+            names.push(("Save the recording [F9]", KeyCode::F9));
         }
         let wide = ((sw - 60.0) / names.len() as f32 - 12.0).min(300.0);
         let x0 = (sw - names.len() as f32 * (wide + 12.0) + 12.0) * 0.5;
         let mut picked = None;
         for (k, (name, key)) in names.iter().enumerate() {
-            let r = Rect::new(x0 + k as f32 * (wide + 12.0), sh - 80.0, wide, 44.0);
-            self.button(r, name, GOLD);
-            if over(r) && self.click() || self.key(*key) {
-                picked = Some(k + won as usize);
+            let b = Rect::new(x0 + k as f32 * (wide + 12.0), sh - 80.0, wide, 44.0);
+            self.button(b, name, GOLD);
+            // (not the click that opened it)
+            if self.t > 0.25 && (over(b) && self.click() || self.key(*key)) {
+                picked = Some(k);
+                game.cues.push("ui_click");
             }
         }
         mid_text(self.track.says(), sw * 0.5, sh - 14.0, 17.0, DIM);
-        if !won && self.live && self.end.idle >= GOES_ON {
-            picked = picked.or(Some(0));
+        self.report = Some(r);
+        if picked == Some(buttons.len()) {
+            self.track.save();
+            return None;
         }
-        if picked.is_some() {
-            game.cues.push("ui_click");
-        }
-        match picked {
-            Some(0) => {
-                // the game is over, but not the island: it goes on in The Living Island
-                game.outlive_spy();
-                Next::Leave
-            }
-            Some(3) => {
-                self.track.save();
-                Next::Stay
-            }
-            Some(k) => Next::NewIsland { land: k == 1 },
-            None => Next::Stay,
-        }
+        picked
     }
 
     /// The island, his way across it and what happened where, with the run in numbers beside it.
-    fn draw_path(&self, game: &Game, area: Rect) {
+    fn draw_path(&self, game: &Game, r: &Report, area: Rect) {
         let j = &self.journey;
         let side = 440.0f32.min(area.w * 0.42);
         let k = ((area.w - side - 50.0) / WORLD_W).min((area.h - 24.0) / WORLD_H);
         let (w, h) = (WORLD_W * k, WORLD_H * k);
         let (x0, y0) = (area.x + (area.w - w - side - 50.0) * 0.5 + 24.0, area.y + 22.0);
-        self.draw_chart(game, x0, y0, k);
+        self.draw_chart(r.drawn.as_ref().unwrap_or(&game.art.terrain), &r.lay, x0, y0, k);
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
         // (drawn as he went)
-        let shown = if self.live { ((self.t - 1.2) / DRAWS).clamp(0.0, 1.0) } else { 1.0 };
+        let shown = if self.live && self.stage == Stage::Over { ((self.t - 1.2) / DRAWS).clamp(0.0, 1.0) } else { 1.0 };
         let upto = ((j.path.len() as f32 * shown).ceil() as usize).max(1);
         for back in [true, false] {
             for q in j.path[..upto.min(j.path.len())].windows(2) {
@@ -465,8 +727,8 @@ impl Front {
             What::Landed | What::Shard(_) => 1,
             What::Out | What::Died => 2,
         };
-        for r in 0..3 {
-            for e in j.events.iter().filter(|e| e.at <= upto && rank(e) == r) {
+        for n in 0..3 {
+            for e in j.events.iter().filter(|e| e.at <= upto && rank(e) == n) {
                 let p = at(e.x, e.y);
                 let dot = |r: f32, c: Color| {
                     draw_circle(p.x, p.y, r + 1.5, Color::new(0.03, 0.05, 0.05, 1.0));
@@ -508,8 +770,7 @@ impl Front {
             text(&s, x + 8.0, y + 18.0, 18.0, CREAM);
         }
         // the numbers
-        let Some(s) = &game.world.spy else { return };
-        let rows = j.sums(&game.world, s);
+        let rows = &r.rows;
         let step = ((h - 62.0) / rows.len() as f32).clamp(19.0, 30.0);
         let size = if step < 22.0 { 17.0 } else { 19.0 };
         let x = x0 + w + 30.0;
@@ -528,9 +789,9 @@ impl Front {
         text("Crosses are animals you killed. Point at a mark to read it.", x, y + 22.0, 15.0, DIM);
     }
 
-    /// The animals he killed, and the life of the one that is picked.
-    fn draw_lives(&mut self, game: &mut Game, area: Rect) {
-        let n = self.journey.killed.len();
+    /// Animals he killed or hurt (each with a word on how it is), and the life of the one that is picked.
+    fn draw_lives(&mut self, game: &mut Game, area: Rect, all: &[(&Killed, &'static str)]) {
+        let n = all.len();
         let was = self.end.which;
         if self.key(KeyCode::Down) || self.key(KeyCode::Right) {
             self.end.which = (self.end.which + 1) % n;
@@ -544,12 +805,13 @@ impl Front {
         let fits = ((area.h / row) as usize).max(1);
         // (a long list moves along with the one picked)
         let first = (self.end.which + 1).saturating_sub(fits);
-        for (k, q) in self.journey.killed.iter().enumerate().skip(first).take(fits) {
+        for (k, (q, state)) in all.iter().enumerate().skip(first).take(fits) {
             let r = Rect::new(x, area.y + (k - first) as f32 * row, list, row - 4.0);
             let on = k == self.end.which;
             draw_rectangle(r.x, r.y, r.w, r.h, if on { Color::new(0.24, 0.22, 0.14, 1.0) } else if over(r) { Color::new(0.16, 0.20, 0.18, 1.0) } else { Color::new(0.07, 0.10, 0.09, 0.9) });
             draw_circle(r.x + 15.0, r.y + r.h * 0.5, 6.0, rgb(SPECIES[q.sp as usize].color));
             text(&q.name, r.x + 30.0, r.y + 19.0, 18.0, if on { GOLD } else { CREAM });
+            text(state, r.x + r.w - 42.0, r.y + 18.0, 15.0, if *state == "died" { RED } else { DIM });
             if over(r) && self.click() {
                 self.end.which = k;
             }
@@ -559,7 +821,7 @@ impl Front {
             game.cues.push("ui_click");
         }
         // its life
-        let q = &self.journey.killed[self.end.which];
+        let q = all[self.end.which].0;
         let (px, pw) = (x + list + 14.0, wide - list - 14.0);
         panel(px, area.y, pw, area.h);
         let mut lines: Vec<(f32, String, f32, Color)> = Vec::new();
@@ -623,10 +885,18 @@ mod tests {
                 // (round by the four quarters, so that no wall holds him up for long)
                 let go = [(1.0, 0.3), (-0.3, 1.0), (-1.0, -0.3), (0.3, -1.0)][k / 100 % 4];
                 w.spy_frame(&Orders { go, ..Default::default() }, 1.0 / 30.0, || false);
-                let slain = std::mem::take(&mut w.spy.as_mut().unwrap().slain);
+                if k == 300 {
+                    // and another is hurt
+                    let mut s = w.spy.take().unwrap();
+                    let c = *w.get(s.id).unwrap();
+                    let i = (0..w.creatures.len()).filter(|&i| w.creatures[i].alive && w.creatures[i].id != s.id).max_by(|&a, &b| w.creatures[a].health.total_cmp(&w.creatures[b].health)).unwrap();
+                    w.wing(&mut s, &c, i, 40.0);
+                    w.spy = Some(s);
+                }
+                let (slain, struck) = { let s = w.spy.as_mut().unwrap(); (std::mem::take(&mut s.slain), std::mem::take(&mut s.struck)) };
                 w.spy.as_mut().unwrap().health = 100.0;
                 if let Some(j) = j.as_deref_mut() {
-                    j.watch(&w, slain, 1.0 / 30.0);
+                    j.watch(&w, slain, struck, 1.0 / 30.0);
                 }
             }
             (w.creatures.len(), w.creatures.iter().map(|c| c.x as f64 + c.y as f64).sum::<f64>())
@@ -637,6 +907,10 @@ mod tests {
         let q = &j.killed[0];
         println!("{} / {} / {} / {} / {} / {:?}", q.name, q.sort, q.how, q.life, q.left, q.lines);
         assert!(q.life.contains("shot by you") && !q.lines.is_empty(), "{} {:?}", q.life, q.lines);
+        assert_eq!(j.hurt.len(), 1);
+        let h = &j.hurt[0];
+        println!("{} / {} / {} / {:?}", h.told.name, h.told.how, h.told.life, h.told.lines);
+        assert!(h.told.how.starts_with("You hurt it once. It ") && h.told.lines.iter().any(|l| l.1.starts_with("You hit it with a bullet")), "{} {:?}", h.told.how, h.told.lines);
         assert!(j.path.len() > 5 && j.went > 200.0, "{} {}", j.path.len(), j.went);
         // it goes through his save, and one saved without it still opens
         let b = bincode::serialize(&j).unwrap();
