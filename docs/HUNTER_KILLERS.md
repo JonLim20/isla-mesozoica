@@ -131,6 +131,58 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
+## What the simulations showed (25 Dec 2026)
+
+A stand-in player walks to the five shards and waits for the lift. He reacts only to what he could see or hear, but he never crafts, eats or picks up ammunition,
+sometimes gets stuck, and is a poorer player than a person. **So compare the rows with each other and don't read them as how hard the game is.** Few missions
+stand behind each row, so small differences mean nothing.
+
+**The whole game, 8 islands, a careful and an ordinary player on each (16 missions a row)**
+
+| | No hunters | One hunter | Two hunters |
+|---|---|---|---|
+| Got away | 5 | 1 | 0 |
+| Died | 5 | 15 | 14 |
+| of these by a hunter's own weapons | - | 1 | 1 |
+| Stand-in got stuck | 6 | 0 | 2 |
+| Middle length of a mission | 44 min | 32 min | 24 min |
+| First met one after (middle) | - | 14.5 min | 11.6 min |
+| Never met one | - | 4 | 1 |
+| Meetings an hour | - | 5.8 | 6.6 |
+| Health lost to them an hour | - | 111 | 144 |
+
+**Only the hunters dangerous (`--spared`), 4 islands, both players (8 missions a row)**
+
+| | One hunter | Two hunters |
+|---|---|---|
+| Got away | 6 | 2 |
+| Died | 0 | 4 |
+| Stand-in got stuck | 2 | 2 |
+| Health lost to them an hour | 60 | 138 |
+
+- **One or two?** One hunter by itself is survivable. Two are about twice as dangerous, and with the ordinary dinosaurs on top the stand-in never got away. The hunters seldom
+  kill him themselves: they wound him, use up his ammunition and draw others, and an ordinary dinosaur finishes him. Whether one or two is more *fun* no
+  simulation can say: Jon has to play both.
+- **Along Jon's own recorded routes** (5 missions, once with one and once with two; the stand-in walks his steps and shoots back): one hunter never found him in 3 of 5 and
+  killed him once; two missed him in 1 of 5 and killed him twice.
+- **Other animals.** Each hunter kills about 8 in a mission, a little under half of them to eat; the rest are in its way or come for it. That takes a sixth of its time. In the last
+  29 missions with two hunters, 3 of the 58 were killed by a T. rex or a Carnotaurus.
+- **Scenes that came about by themselves:** a T. rex and a Carnotaurus coming for a hunter in the middle of its fight with him, and biting it; pulses meant for him hitting an
+  Ankylosaurus, a T. rex, a Utahraptor and a Carnotaurus; Utahraptors and Velociraptors drawn by the noise finishing him; hunters killed by a Triceratops, a Deinosuchus and a Brachiosaurus they had taken on.
+- **Keeping apart:** while both looked for him they were nearly 3,000 or more apart 93% of the time.
+- **Tuning that came of this:** at first nobody got away. Hence the strike and the slipping off, the pause both take after hurting him, and no two charging at once. Along Jon's
+  routes one was often shot dead at the first meeting, with as few as 7 bullets, so the plates were made much stronger (none has been shot dead since).
+- **Two mistakes found and put right:** a hungry hunter could pick him as prey from 1,100 away without having seen him (part 0 now checks this hungry as well); and
+  letters flickered for a frame in the browser.
+
+The one-hunter rows were run just before the rule about keeping apart, which does nothing with one hunter (a mission run again came out the same).
+
+**Not tested:** nobody has played it yet. The browser version was only started (a mission and the Tracking Test, in Chromium); it hasn't been run on a phone, with sound, or for long.
+How much the hunters slow the game was not measured by itself; the simulated missions with them ran no slower than those without.
+
+**If it is too hard or too easy**, change these first: `LULL_HIT` and `LULL` (how long they keep off), `APART` and `JOINS` (when the second one comes), `PLATES`, `BACK` and `WORST` (how hard to
+kill), `EYES` and `HEARS_GUNS`. A recording of a real run, read with `tools/read_track.py`, is worth more than any of the tables above.
+
 ## Art and sounds still to be made (for Jon)
 
 Everything drawn now is a placeholder: Jon's own Deinonychus with metal drawn over it in code, and simple shapes for the rest.
