@@ -769,7 +769,7 @@ impl World {
         let mut spots: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
         for s in &nav.ruins.settlements {
             let n = match s.site {
-                Site::Town | Site::Port => AMMO_IN_TOWN,
+                Site::Town | Site::Port | Site::Airport => AMMO_IN_TOWN,
                 Site::Village => 1 + self.rng.below(2),
                 Site::Outpost => self.rng.chance(AMMO_IN_OUTPOST) as usize,
             };

@@ -179,6 +179,8 @@ animals can use" in MECHANICS.md. Options:
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:
   `island`, `harbour`, `pier`, `port`, `town`, `village:<n>`, `outpost:<n>` or a building (`factory`, `drydock`, `hospital`, `hotel`,
   `clinic`, `school`, `warehouse`, ...). `ISLA_SIZE=1600x1200` sets the picture's size.
+- `ISLA_AIRPORT=on` (preview, off by default) adds a small airport town with a layout that varies; the view is `airport`, and
+  `ISLA_ROOFS=1` keeps the roofs on in close pictures. `ISLA_AIRPORT_SAY=1` with `--ruins-stats` names each layout.
 - `--ruins-stats <n>` lays out n islands and checks each one (overlaps, water, doors open, rooms reachable).
 - `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier` checks how animals manage in buildings.
 - `cargo build --features size2` (or `size4`) makes the island 2 or 4 times the area, for trials; `ISLA_ANIMALS=<n>`

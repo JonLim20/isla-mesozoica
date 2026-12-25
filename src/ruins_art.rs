@@ -35,7 +35,129 @@ fn seen(cam: &Cam, x: f32, y: f32, r: f32) -> bool {
 
 /// Roofs are drawn from far off, and lifted away close up so that the animals inside can be seen.
 fn roofs(cam: &Cam) -> bool {
-    cam.zoom < 0.3
+    cam.zoom < 0.3 || std::env::var("ISLA_ROOFS").is_ok()
+}
+
+/// On the ground of the airport town (preview).
+fn at_airport(r: &Ruins, x: f32, y: f32) -> bool {
+    r.settlements.iter().any(|s| s.site == Site::Airport && { let q = turn(x - s.x, y - s.y, -s.angle); q.0.abs() < s.hw + 60.0 && q.1.abs() < s.hh + 60.0 })
+}
+
+/// Paint on the runways, and the aircraft left behind on the apron.
+fn airfield(r: &Ruins, cam: &Cam) {
+    let z = cam.zoom;
+    let paint = |a: (f32, f32), b: (f32, f32), w: f32, k: f32| {
+        let (p, q) = (cam.to_screen(a.0, a.1), cam.to_screen(b.0, b.1));
+        draw_line(p.x, p.y, q.x, q.y, (w * z).max(0.7), Color::new(0.93, 0.92, 0.86, k));
+    };
+    for road in r.roads.iter().filter(|q| q.street && q.width > 80.0) {
+        let n = road.pts.len();
+        let (a, b) = (road.pts[0], road.pts[n - 1]);
+        let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.0);
+        let (ux, uy) = ((b.0 - a.0) / d, (b.1 - a.1) / d);
+        let p = |u: f32, v: f32| (a.0 + ux * u - uy * v, a.1 + uy * u + ux * v);
+        let mut rng = Rng::new((a.0 as u64) * 71 + a.1 as u64);
+        if road.width < 150.0 {
+            // piano keys at each end, a broken centre line, thin edges
+            let h = road.width * 0.5;
+            for e in [22.0, d - 72.0] {
+                let mut v = -h + 13.0;
+                while v < h - 8.0 {
+                    paint(p(e, v), p(e + 50.0, v), 6.5, 0.72);
+                    v += 13.0;
+                }
+            }
+            let mut u = 110.0;
+            while u < d - 120.0 {
+                if rng.chance(0.85) {
+                    paint(p(u, 0.0), p(u + 46.0, 0.0), 5.0, 0.62);
+                }
+                u += 84.0;
+            }
+            // grass along the joints, and tyre marks where they came down
+            for _ in 0..(d / 16.0) as usize {
+                let (u, v) = (rng.range(0.0, d), rng.range(-h, h));
+                let q = p(u, v);
+                let s = cam.to_screen(q.0, q.1);
+                draw_circle(s.x, s.y, (rng.range(3.0, 11.0) * z).max(0.4), Color::new(0.36, 0.47, 0.25, 0.75));
+            }
+            for _ in 0..8 {
+                let (u, v) = (rng.range(90.0, d * 0.3), rng.range(-16.0, 16.0));
+                for u in [u, d - u - 90.0] {
+                    let (a, b) = (p(u, v), p(u + 90.0, v + 2.0));
+                    let (a, b) = (cam.to_screen(a.0, a.1), cam.to_screen(b.0, b.1));
+                    draw_line(a.x, a.y, b.x, b.y, 4.0 * z, Color::new(0.1, 0.1, 0.1, 0.3));
+                }
+            }
+        } else {
+            // the apron: slabs, lead-in lines and what never took off
+            let h = road.width * 0.5;
+            let mut u = 60.0;
+            while u < d {
+                let (a, b) = (p(u, -h), p(u, h));
+                let (a, b) = (cam.to_screen(a.0, a.1), cam.to_screen(b.0, b.1));
+                draw_line(a.x, a.y, b.x, b.y, (1.6 * z).max(0.4), Color::new(0.3, 0.32, 0.27, 0.5));
+                u += 60.0;
+            }
+            let mut u = 90.0 + rng.range(0.0, 60.0);
+            while u < d - 80.0 {
+                if rng.chance(0.72) {
+                    let q = p(u, rng.range(-0.18, 0.18) * h);
+                    let big = rng.chance(0.4);
+                    let paint = [c(206, 84, 62), c(58, 116, 150), c(214, 168, 66), c(92, 134, 96)][rng.below(4)];
+                    plane(cam, q.0, q.1, uy.atan2(ux) + std::f32::consts::FRAC_PI_2 * if rng.chance(0.5) { 1.0 } else { -1.0 } + rng.range(-0.5, 0.5), if big { 1.25 } else { 0.8 }, big, rng.chance(0.3), paint);
+                }
+                u += rng.range(150.0, 210.0);
+            }
+        }
+    }
+    // one that did not quite stop
+    if let Some(road) = r.roads.iter().find(|q| q.street && q.width > 100.0 && q.width < 110.0) {
+        let (a, b) = (road.pts[road.pts.len() - 1], road.pts[0]);
+        let d = (b.0 - a.0).hypot(b.1 - a.1).max(1.0);
+        let (ux, uy) = ((b.0 - a.0) / d, (b.1 - a.1) / d);
+        plane(cam, a.0 + ux * 260.0 + uy * 30.0, a.1 + uy * 260.0 - ux * 30.0, uy.atan2(ux) + 2.5, 1.35, true, true, c(206, 84, 62));
+    }
+}
+
+/// An old propeller aeroplane from above (placeholder: animals walk over it, like the furniture).
+fn plane(cam: &Cam, x: f32, y: f32, a: f32, k: f32, twin: bool, broken: bool, paint: Color) {
+    let z = cam.zoom;
+    let s = |u: f32, v: f32, d: f32| { let q = turn(u * k, v * k, a); cam.to_screen(x + q.0 + d, y + q.1 + d * 1.2) };
+    let shape = |d: f32, body: Color, trim: Color| {
+        let four = |p: [(f32, f32); 4], col: Color| quad(p.map(|q| s(q.0, q.1, d)), col);
+        four([(18.0, 0.0), (10.0, -74.0), (-6.0, -74.0), (-12.0, 0.0)], body);
+        four([(17.0, -48.0), (10.0, -74.0), (-6.0, -74.0), (-9.0, -48.0)], trim);
+        if !broken {
+            four([(18.0, 0.0), (10.0, 74.0), (-6.0, 74.0), (-12.0, 0.0)], body);
+            four([(17.0, 48.0), (10.0, 74.0), (-6.0, 74.0), (-9.0, 48.0)], trim);
+        } else {
+            four([(18.0, 0.0), (15.0, 30.0), (-4.0, 38.0), (-12.0, 0.0)], body);
+            four([(-14.0, 52.0), (-20.0, 88.0), (-34.0, 84.0), (-32.0, 50.0)], body);
+        }
+        four([(-44.0, 0.0), (-50.0, -26.0), (-60.0, -26.0), (-60.0, 0.0)], trim);
+        four([(-44.0, 0.0), (-50.0, 26.0), (-60.0, 26.0), (-60.0, 0.0)], trim);
+        four([(40.0, -7.5), (40.0, 7.5), (-58.0, 3.0), (-58.0, -3.0)], body);
+        four([(40.0, -7.5), (52.0, -3.0), (52.0, 3.0), (40.0, 7.5)], trim);
+        if twin {
+            for v in [-26.0, 26.0] {
+                if v < 0.0 || !broken {
+                    four([(29.0, v - 5.0), (29.0, v + 5.0), (2.0, v + 4.0), (2.0, v - 4.0)], trim);
+                }
+            }
+        }
+    };
+    let dark = Color::new(0.0, 0.0, 0.0, 0.16);
+    shape(8.0, dark, dark);
+    shape(0.0, c(218, 218, 208), paint);
+    let q = [(34.0, -5.0), (34.0, 5.0), (25.0, 6.0), (25.0, -6.0)].map(|p| s(p.0, p.1, 0.0));
+    quad(q, c(62, 84, 96));
+    if z > 0.1 {
+        for (u, v) in if twin { vec![(31.0, -26.0), (31.0, if broken { -26.0 } else { 26.0 })] } else { vec![(53.0, 0.0)] } {
+            let (p, q) = (s(u, v - 13.0, 0.0), s(u + 2.0, v + 13.0, 0.0));
+            draw_line(p.x, p.y, q.x, q.y, (2.6 * k * z).max(0.8), c(66, 62, 58));
+        }
+    }
 }
 
 /// Everything under the animals.
@@ -47,10 +169,13 @@ pub fn draw_ground(world: &World, cam: &Cam) {
         pier(p, cam);
     }
     let wide = |w: f32| (w * z).max(if w > 40.0 { 2.6 } else { 1.8 });
-    for (edge, only_bridges) in [(true, false), (false, false), (true, true), (false, true)] {
-        for road in r.roads.iter().filter(|q| q.bridge == only_bridges) {
+    // (runways and aprons go over any road that runs into them)
+    for (edge, only_bridges, field) in [(true, false, false), (false, false, false), (true, false, true), (false, false, true), (true, true, false), (false, true, false)] {
+        for road in r.roads.iter().filter(|q| q.bridge == only_bridges && (q.street && q.width > 80.0) == field) {
             let w = wide(road.width) + if edge { (7.0 * z).max(1.0) } else { 0.0 };
+            let tarmac = road.street && road.width > 80.0;
             let col = match (road.bridge, edge) {
+                (false, _) if tarmac => if edge { c(104, 106, 92) } else if road.width > 150.0 { c(158, 156, 146) } else { c(92, 94, 96) },
                 (true, true) => c(70, 66, 62),
                 (true, false) => c(150, 143, 132),
                 (false, true) => c(96, 92, 80),
@@ -62,13 +187,14 @@ pub fn draw_ground(world: &World, cam: &Cam) {
                 }
                 let (a, b) = (cam.to_screen(q[0].0, q[0].1), cam.to_screen(q[1].0, q[1].1));
                 draw_line(a.x, a.y, b.x, b.y, w, col);
-                if !road.bridge {
+                if !road.bridge && !tarmac {
                     draw_circle(a.x, a.y, w * 0.5, col);
                     draw_circle(b.x, b.y, w * 0.5, col);
                 }
             }
         }
     }
+    airfield(r, cam);
     // cracks, potholes and grass coming through
     if z > 0.25 {
         for road in &r.roads {
@@ -526,13 +652,41 @@ pub fn draw_roofs(world: &World, cam: &Cam) {
             Kind::Warehouse | Kind::Factory | Kind::DryDock | Kind::FishMarket => c(128, 142, 150),
             Kind::HarbourOffice => c(186, 190, 182),
             Kind::BoatShed | Kind::NetStore => c(94, 112, 116),
+            Kind::Terminal => c(222, 220, 208),
+            Kind::Hangar => [c(104, 136, 142), c(150, 158, 152)][(b.x as usize) % 2],
+            Kind::ControlTower => c(228, 226, 216),
         };
+        // the airport's houses are prefabs under painted tin, not tiles
+        let col = if b.kind == Kind::House && at_airport(r, b.x, b.y) { [c(112, 160, 158), c(206, 202, 186), c(148, 170, 186), c(214, 178, 104)][(b.x as usize) % 4] } else { col };
         let dark = Color::new(col.r * 0.72, col.g * 0.72, col.b * 0.72, 1.0);
         for q in &b.rooms {
             block(b, cam, q.x0 - 7.0, q.y0 - 7.0, q.x1 + 7.0, q.y1 + 7.0, dark);
         }
         for q in &b.rooms {
             block(b, cam, q.x0 - 3.0, q.y0 - 3.0, q.x1 + 3.0, q.y1 + 3.0, col);
+        }
+        let (hw, hh) = (b.w * 0.5, b.h * 0.5);
+        match b.kind {
+            Kind::Hangar => {
+                // ribs over a rounded roof
+                block(b, cam, -hw, -hh, -hw * 0.55, hh, Color::new(0.0, 0.0, 0.0, 0.16));
+                block(b, cam, -hw * 0.2, -hh, hw * 0.2, hh, Color::new(1.0, 1.0, 1.0, 0.16));
+                for i in 1..6 {
+                    let v = -hh + b.h * i as f32 / 6.0;
+                    block(b, cam, -hw, v - 2.0, hw, v + 2.0, Color::new(0.0, 0.0, 0.0, 0.22));
+                }
+            }
+            Kind::Terminal => {
+                block(b, cam, -hw, hh - 16.0, hw, hh + 3.0, c(86, 150, 170));
+                block(b, cam, -hw * 0.3, -hh * 0.35, hw * 0.3, hh * 0.35, c(196, 92, 66));
+            }
+            Kind::ControlTower => {
+                let p = cam.to_screen(b.x, b.y);
+                draw_circle(p.x + 16.0 * cam.zoom, p.y + 20.0 * cam.zoom, 40.0 * cam.zoom, Color::new(0.0, 0.0, 0.0, 0.25));
+                draw_circle(p.x, p.y, 40.0 * cam.zoom, c(52, 92, 112));
+                draw_circle(p.x, p.y, 30.0 * cam.zoom, c(206, 84, 62));
+            }
+            _ => {}
         }
         let mut rng = Rng::new((b.x as u64) * 131 + b.y as u64);
         for q in &b.rooms {
@@ -561,6 +715,7 @@ pub fn draw_labels(world: &World, cam: &Cam) {
             let (name, size) = match s.site {
                 Site::Port => ("PORT TOWN", 30.0),
                 Site::Town => ("INLAND TOWN", 30.0),
+                Site::Airport => ("AIRPORT TOWN", 30.0),
                 Site::Village => ("village", 22.0),
                 Site::Outpost => ("outpost", 18.0),
             };
@@ -601,6 +756,7 @@ pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
     let at = match what {
         "port" => site(Site::Port),
         "town" => site(Site::Town),
+        "airport" => site(Site::Airport),
         "village" => site(Site::Village),
         "outpost" => site(Site::Outpost),
         _ => None,
