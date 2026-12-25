@@ -1,8 +1,8 @@
-// The play tracker: TEMPORARY, for tuning The Spy's Tale. Off until the player switches it on (F8), it writes down where
-// the spy goes, which keys are pressed and what happens to him, for Claude to read back with tools/read_track.py.
+// The play tracker of The Spy's Tale. On unless the player switches it off (F8), it writes down where the spy goes, which
+// keys are pressed and what happens to him, to be saved to a file after a run and read back with tools/read_track.py.
+// (What the player himself is shown of his run is kept apart from it, in src/spy_end.rs.)
 //
-// It only watches: it changes nothing on the island and draws no random numbers. To take it out again, see "Taking the play
-// tracker out" in docs/HANDOVER.md; every line of it elsewhere is marked TRACKER.
+// It only watches: it changes nothing on the island and draws no random numbers.
 //
 // The recording is one JSON object a line. Each has `r`, seconds since the recording began, `t`, the island's own clock in
 // seconds (it runs faster while he sleeps), and `e`, what it is; the rest depends on that.
@@ -20,6 +20,10 @@ const PACK_EVERY: f32 = 10.0;
 const HAND_OVER: f32 = 15.0;
 /// How far off an animal is put down as near him.
 const NEARBY: f32 = 700.0;
+/// An animal that takes him up again within this many seconds never let him go.
+const LETS_GO: f32 = 2.0;
+/// Seconds the key for marking a moment is told at the start of a run.
+const TELLS: f32 = 20.0;
 
 /// The screens over the island.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -50,6 +54,8 @@ struct Hunter {
     since: f32,
     near: f32,
     seen: bool,
+    /// When it was last after him.
+    last: f32,
 }
 
 /// What was last seen of him.
@@ -220,24 +226,25 @@ impl Recorder {
         for (id, sp, d, seen, state) in &after {
             if let Some(h) = self.hunters.get_mut(id) {
                 h.near = h.near.min(*d);
+                h.last = t;
                 if *seen && !h.seen {
                     h.seen = true;
                     let late = t - h.since;
                     self.put(t, "hunter_seen", json!({ "id": id, "sp": SPECIES[*sp].name, "d": r1(*d), "after": r1(late) }));
                 }
             } else {
-                self.hunters.insert(*id, Hunter { sp: *sp, since: t, near: *d, seen: *seen });
+                self.hunters.insert(*id, Hunter { sp: *sp, since: t, near: *d, seen: *seen, last: t });
                 self.put(t, "hunter", json!({ "id": id, "sp": SPECIES[*sp].name, "d": r1(*d), "seen": seen, "state": state }));
             }
         }
-        let mut gone: Vec<u32> = self.hunters.keys().copied().filter(|id| !after.iter().any(|a| a.0 == *id)).collect();
+        let mut gone: Vec<u32> = self.hunters.iter().filter(|(id, h)| t - h.last > LETS_GO || !w.get(**id).map_or(false, |q| q.alive)).map(|h| *h.0).collect();
         gone.sort_unstable();
         for id in gone {
             let h = self.hunters.remove(&id).unwrap();
             let q = w.get(id);
             let dead = q.map_or(true, |q| !q.alive);
             let d = q.map(|q| r1(dist(q.x, q.y, s.x, s.y)));
-            self.put(t, "hunter_off", json!({ "id": id, "sp": SPECIES[h.sp].name, "secs": r1(t - h.since), "nearest": r1(h.near), "d": d, "seen": h.seen, "dead": dead }));
+            self.put(t, "hunter_off", json!({ "id": id, "sp": SPECIES[h.sp].name, "secs": r1(h.last - h.since), "nearest": r1(h.near), "d": d, "seen": h.seen, "dead": dead }));
         }
 
         // blows, dodges and wounds
@@ -359,6 +366,8 @@ pub struct Tracker {
     hand_t: f32,
     /// Something to say of it, and for how much longer.
     word: (&'static str, f32),
+    /// For how long the key for marking has been shown.
+    told: f32,
     /// Milliseconds the last step of the simulation took.
     pub sim: f32,
 }
@@ -392,7 +401,7 @@ fn presses() -> Vec<String> {
 
 impl Tracker {
     pub fn new() -> Tracker {
-        Tracker { on: read_slot(TRACK_SLOT).is_some(), rec: Recorder::default(), hand_t: 0.0, word: ("", 0.0), sim: 0.0 }
+        Tracker { on: read_slot(TRACK_SLOT).map_or(true, |b| b != b"off"), rec: Recorder::default(), hand_t: 0.0, word: ("", 0.0), told: 0.0, sim: 0.0 }
     }
 
     fn switch(&mut self, w: &World, on: bool) {
@@ -401,7 +410,28 @@ impl Tracker {
             self.hand_over();
         }
         self.on = on;
-        write_slot(TRACK_SLOT, if on { b"on" } else { b"" });
+        write_slot(TRACK_SLOT, if on { b"on" } else { b"off" });
+    }
+
+    /// Whether there is a recording to be saved to a file (on a computer it is one already).
+    pub fn can_save(&self) -> bool {
+        self.on && kept()
+    }
+
+    pub fn save(&mut self) {
+        self.hand_over();
+        track_file();
+    }
+
+    /// What there is to say of it on the end screen.
+    pub fn says(&self) -> &'static str {
+        if self.word.1 > 0.0 {
+            self.word.0
+        } else if self.on && !cfg!(target_arch = "wasm32") {
+            "The recording of this run is beside the game: isla_spy_track.jsonl"
+        } else {
+            ""
+        }
     }
 
     /// Passes on what has been written down so far.
@@ -420,7 +450,8 @@ impl Tracker {
         if at == At::Elsewhere {
             return;
         }
-        let panel_up = at != At::Play || screens.paused;
+        // (the end screen has buttons of its own)
+        let panel_up = at == At::Menu || screens.paused;
         if self.on && live {
             if at == At::Menu {
                 self.rec.leave(w, "to the menu");
@@ -442,13 +473,16 @@ impl Tracker {
         }
         self.word.1 -= dt;
         match track_said() {
-            1 => self.word = ("Saved. Attach the file in the project.", 8.0),
+            1 => self.word = ("The recording is saved to a file.", 8.0),
             2 => self.word = ("The file wasn't saved.", 8.0),
             _ => {}
         }
         let sw = screen_width();
         let key = live && is_key_pressed(KeyCode::F8);
         if !panel_up {
+            if at == At::Over {
+                return;
+            }
             if key && !self.on {
                 self.switch(w, true);
                 self.word = ("Play tracker on", 3.0);
@@ -457,11 +491,15 @@ impl Tracker {
                 self.hand_over();
                 self.word = ("Moment marked", 2.0);
             }
-            if self.on {
-                let s = if self.word.1 > 0.0 { self.word.0 } else { "F8: mark this moment" };
+            if self.on && self.word.1 <= 0.0 && self.told > TELLS {
+                // (after that only the light)
+                draw_circle(282.0, 28.0, 4.0, Color { a: 0.7, ..DOT });
+            } else if self.on {
+                self.told += dt;
+                let s = if self.word.1 > 0.0 { self.word.0 } else { "Recording. F8 marks a moment" };
                 let m = measure_text(s, None, 16, 1.0);
                 // (beside the clock)
-                let x = 222.0;
+                let x = 294.0;
                 draw_rectangle(x - 22.0, 16.0, m.width + 34.0, 24.0, Color::new(0.04, 0.07, 0.07, 0.6));
                 draw_circle(x - 9.0, 28.0, 5.0, DOT);
                 text(s, x, 33.0, 16.0, PALE);
@@ -481,13 +519,13 @@ impl Tracker {
         let say = if self.word.1 > 0.0 {
             self.word.0
         } else if !self.on && where_to == 0 {
-            "Records how you play, for Claude to read"
+            "Writes down how you play, to look back on"
         } else if where_to == 2 {
-            "Claude can read what is recorded so far"
+            "Also in this page's own store"
         } else if !cfg!(target_arch = "wasm32") {
             "Kept beside the game: isla_spy_track.jsonl"
         } else {
-            "Kept in this browser: save it for Claude"
+            "Kept in this browser until you save it"
         };
         text(say, x + 14.0, y + 56.0, 16.0, PALE);
         if can_save && (pressed(Rect::new(x + 32.0, y + 68.0, wide - 42.0, 28.0), "Save the recording   [F9]") && live || live && is_key_pressed(KeyCode::F9)) {
@@ -511,7 +549,7 @@ pub fn save_file() {
 /// What became of it. Told once.
 pub fn saved() -> Option<&'static str> {
     match track_said() {
-        1 => Some("The play recording is saved. Attach the file in the project."),
+        1 => Some("The play recording is saved to a file."),
         2 => Some("The play recording wasn't saved."),
         _ => None,
     }

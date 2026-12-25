@@ -2646,7 +2646,7 @@ to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eat
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
   He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
-  after 12 s on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
+  after 45 s untouched on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
 - **Saving**: one run is kept, written down on landing, every 20 s, on leaving (P, Save and leave) and as the window or tab closes or is hidden. Carry on, on the start screen, takes it up; it is gone when he dies
   or gives up, and starting another mission asks first. In the browser the run can also be saved to a file (P) and loaded from the start screen* (a stopgap until there is an app; a file can bring back
   a run lost to death). A run doesn't survive a change to what is saved: bump `SPY_MAGIC` in `src/spy_ui.rs` when `Spy` or `Kit` changes. The game then says so and leaves the old run alone until a new one starts.
@@ -2714,6 +2714,12 @@ home" means: that is left open on purpose.
 - **Finding himself**: the map never shows where he is*. On a clear night T lines up two stars, and the better the aim the smaller the ring drawn on the map; high ground sharpens it.
 - **At windows** (Jon's*; the numbers are not): awake in a room, he may be noticed through its windows by a hungry hunter of Deinonychus' size or more* within 340 outside, the sooner the nearer, the more alert and the more he shows (a lit lamp). Lying down he is below the sill and never
   seen, crouched at 0.3 of the chance, and out of line with the window not at all. It then comes for him, door or no door, and he is told. Standing 130 from one he was noticed in 16 of 20 tries of 20 s, crouched in 7 (`seen_through_windows`).
+- **Smoke and windows** (Jon's*; the numbers are not; `src/spy_smoke.rs`): E cracks open the window he faces, or shuts it*, from either side; all are shut when he lands. Nothing gets through an open one but air. A fire indoors fills its
+  room with smoke*, the smaller the room the sooner*: with every way out shut, one of 2,000 floor chokes after 3 s and kills him after 11, a middling one (5,200) after 7 and 17, one of 8,000 after 10 and 22; the great halls never fill. It passes through open
+  doorways and windows, so it spreads through a house and clears by any way to the street; one window is enough to keep the smoke of a fire at a quarter or less, and a shut room clears by itself only in minutes. Smoke thicker than half costs everything in the room 4 to 14% of
+  its full health a second, dinosaurs included*. Animals drop what they are doing and make for the way out. It dims his sight, hides what is in it beyond 45, and wakes him. `World::choking` tells whether an animal is being harmed.
+  *Smells*: from a room, blood, raw meat and cooking reach hunters outside only by an open doorway or window (0.7 left for each further room), and an open window lets out his own smell too*, at 0.4 of their reach (about 170, 285 downwind). They come to that window or door. Walls and shut windows
+  hold it all in, but not the light of the fire, which still draws big hunters at half its reach.
 - **What E will do** is marked with gold corners and a name* (`spy_focus`); what he can't carry more of is passed over. The keys are listed down the left side, those of use at the moment lit gold* (`keys_now`); K shows them all.
 - **Doors**: 50% open, 25% shut, 25% missing*, besides the gaps the ruins already have. He opens and shuts them (E), fills an ordinary doorway with a barricade (3 twigs, 10 s, noisy*; a pale one shows where it would go*, red if something is in the way) and makes a door or barricade
   stronger (3 twigs, 5 s*). F takes them down (10 s, 15 s if stronger*). A hunter that knows he is inside hits the door: 4 blows break it, 8 a strengthened one*, one every 1.6 s; damage stays until mended*.
@@ -2723,17 +2729,22 @@ home" means: that is left open on purpose.
   than 24 degrees above or below him on the screen, two faint curves show for 1.7 s at the top or bottom edge, because those two couldn't be told apart by ear. The sides are left to
   the ears. The marks are kept vague: all alike whatever made the sound and however far, up to 9 degrees out, one at a time on each edge, and the same edge not again for 3 s. Nothing
   within 120 (the ripples tell of that), nor while he sleeps. The pause menu switches them off (F2), which is remembered. They also show with the sound off (X). They only watch.
-- **Tips** (`src/spy_tips.rs`): 22 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, smoke with a hunter within 170,
+- **Tips** (`src/spy_tips.rs`): 23 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, a room filling with smoke, a smoke bomb with a hunter within 170,
   ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
   bandages, the noise of a shot, aimed fire, the solar charger, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
-  Urgent ones (hunter, wound, empty gun, smoke) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
+  Urgent ones (hunter, wound, empty gun, smoke bomb, smoke in a room) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
   One nobody takes up goes after 90 s, or when he walks away from what it is about, and comes back after 150 s or more, at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
-- **Play tracker** (temporary, asked for by Jon; off until F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
-  It only watches and changes nothing. F8 during play marks a moment. `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
+- **The end screen** (Jon's*, `src/spy_end.rs`; won or lost): his path on the map, drawn as he went, red where he was hunted and blue where he swam, with the shards, wounds, sleeps, kills and the call marked (point at a mark to read it);
+  the run in numbers (30 units count as a metre; a hunt is over when the hunter has left him alone for 20 s; "passed close by" is meat-eaters within 300 that never hunted him); and a page with the life story of every
+  animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow, blade or a room full of smoke count, not deaths later from bleeding. The record is kept in his save, so a run carried on has all of it. It only watches.
+  The island goes on by itself after 45 s in which nobody touches the mouse or keys (it was 12 s).
+- **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and a smoke bomb left, a ring marks it and "Point at it, hold G: SMOKE stuns it" shows beside him. Not in water, up a tree or with tips off.
+- **Play tracker** (Jon's*; on unless switched off with F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
+  It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
 - **To come**: the words and voices of the five recordings, which are Jon's to write.
 
-Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
+Tests: `--spy-test rules|kit|smoke|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk
 to all five shards and out worked on 9 of 10 islands (seeds 3 to 12): the five took 14 to 23 minutes of plain walking, and it was off the island at 60, when the two days were up. On the tenth it had all five and
 found no way onto the pier. With animals about, 3 of 6 got out (seeds 3 to 8); one was killed
 waiting for the lift, and two were caught on a corner or between Ankylosauruses with all or four of them. Before the other four shards were added, a simple-minded stand-in with a perfect aim, which stops to fire at whatever comes, got out on 12 of 12 (seeds 3 to 14)

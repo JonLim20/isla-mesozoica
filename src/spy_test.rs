@@ -1,9 +1,10 @@
-// Checks of The Spy's Tale on a real island (ISLA_SEED), without a window: `--spy-test walk|run|guns|rules|kit`.
+// Checks of The Spy's Tale on a real island (ISLA_SEED), without a window: `--spy-test walk|run|guns|rules|kit|smoke`.
 // (guns takes a quarter of the species at a time: ISLA_PART=0-3.)
 //   walk   he goes on foot from the landing to the shard, scans room after room, radios, and boards the boat; nothing can kill him
 //   run    the same with the island as dangerous as it is, played by a simple-minded stand-in (what became of him, and when)
 //   guns   what shots do to the animals around, and which way each kind goes
 //   kit    bow, machete, stones, smoke, panic, crafting, fires, food, water, sleep, lamp, charger, doors, nests, trees, stars, helicopter, scent, saving
+//   smoke  windows, smoke in rooms small and large, what it does to him and to animals, and what smells get out
 //   rules  dodging, bleeding, bandages, stances, getting up, ammunition, a missed boat, and death
 use super::spy::kit::Craft;
 use super::spy::*;
@@ -20,7 +21,7 @@ impl World {
         self.move_spy(&o, STEP);
         self.step(STEP);
         self.after_spy_step();
-        crate::track::stand_in(self, STEP, o.go != (0.0, 0.0)); // TRACKER
+        crate::track::stand_in(self, STEP, o.go != (0.0, 0.0));
         self.spy.as_mut().unwrap().cues.clear();
     }
 
@@ -325,7 +326,8 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
-            _ => println!("walk, run, guns, rules or kit"),
+            "smoke" => World::smoke_test(seed),
+            _ => println!("walk, run, guns, rules, kit or smoke"),
         }
     }
 
@@ -362,6 +364,201 @@ impl World {
         let s = self.me();
         (s.x, s.y) = (x, y);
         self.rebuild_index();
+    }
+
+    /// Rooms with a window on the street that he can stand at: building, room, window, floor space.
+    fn window_rooms(&self) -> Vec<(usize, usize, usize, f32)> {
+        let nav = self.nav.clone().unwrap();
+        let mut out: Vec<(usize, usize, usize, f32)> = Vec::new();
+        for (b, h) in nav.ruins.buildings.iter().enumerate() {
+            for (k, o) in nav.windows[b].iter().enumerate().filter(|(_, o)| o.out != 0) {
+                let (u, v) = if o.vertical { (o.x - 6.0 * o.out as f32, o.y) } else { (o.x, o.y - 6.0 * o.out as f32) };
+                let p = h.to_world(u, v);
+                if let Some((_, r)) = nav.room_at(p.0, p.1).filter(|q| q.0 == b && !out.iter().any(|p| (p.0, p.1) == *q)) {
+                    out.push((b, r, k, h.rooms[r].w() * h.rooms[r].h()));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.3.total_cmp(&b.3));
+        out
+    }
+
+    /// Puts him at window `k` of room `r`, facing it, with a fire in the room and every opening of the room open or shut.
+    fn by_window(&mut self, (b, r, k): (usize, usize, usize), open: bool, lit: bool) {
+        let nav = self.nav.clone().unwrap();
+        let h = &nav.ruins.buildings[b];
+        let ways: Vec<(usize, usize)> = h.openings.iter().enumerate().filter(|(_, o)| o.a == r || o.b == Some(r)).map(|(j, _)| (b, j)).collect();
+        self.set_doors(&ways, open, false);
+        let (o, m) = (nav.windows[b][k], h.rooms[r].mid());
+        let (u, v) = if o.vertical { (o.x - 16.0 * o.out as f32, o.y) } else { (o.x, o.y - 16.0 * o.out as f32) };
+        let (p, w, f) = (h.to_world(u, v), h.to_world(o.x, o.y), h.to_world(m.0, m.1));
+        self.set_down(p.0, p.1);
+        let s = self.me();
+        s.aim = (w.1 - p.1).atan2(w.0 - p.0);
+        s.kit.loot.clear();
+        s.ammo.clear();
+        if lit {
+            s.kit.fires.push(kit::Fire::lit(f.0, f.1));
+        }
+    }
+
+    fn smoke_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, detail: String| {
+            bad += !ok as i32;
+            println!("{} {what}: {detail}", if ok { "ok  " } else { "FAIL" });
+        };
+        let none = Orders::default();
+        let tap = Orders { interact: true, ..none };
+        let base = World::alone(seed);
+        let rooms = base.window_rooms();
+        let part = |f: f32| rooms[((rooms.len() - 1) as f32 * f) as usize];
+        println!("{} rooms with a window on the street; floor {:.0} / {:.0} / {:.0} / {:.0} / {:.0} (least, quarter, middle, three quarters, most)", rooms.len(), part(0.0).3, part(0.25).3, part(0.5).3, part(0.75).3, part(1.0).3);
+        // shut in with a fire: the bigger the room, the longer he has
+        let mut lasted = Vec::new();
+        for f in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let q = part(f);
+            let mut w = base.clone();
+            w.by_window((q.0, q.1, q.2), false, true);
+            let (mut haze, mut choke, mut dead) = (999.0f32, 999.0f32, 999.0f32);
+            for t in 0..(240.0 / STEP) as usize {
+                w.tick(none);
+                let (t, s) = (t as f32 * STEP, w.me());
+                if s.kit.air.here > smoke::HAZE { haze = haze.min(t) }
+                if s.kit.air.here >= smoke::CHOKES { choke = choke.min(t) }
+                if s.end.is_some() { dead = t; break }
+            }
+            println!("     floor {:>6.0}: noticed after {haze:.0} s, choking {choke:.0} s, dead {dead:.0} s ({})", q.3, w.me().fate);
+            lasted.push((dead, w.me().fate.clone()));
+        }
+        check("a shut room suffocates him, a small one sooner", lasted.windows(2).all(|p| p[0].0 <= p[1].0 + 0.1) && lasted[2].0 < 60.0 && lasted[0].1 == "Suffocated by smoke", format!("{:?}", lasted.iter().map(|l| l.0.round()).collect::<Vec<_>>()));
+        // a window opened in time, in many rooms; and one opened when he is choking
+        let (mut safe, mut late, mut n, mut thick, mut said) = (0, 0, 0, 0.0f32, 0);
+        for q in rooms.iter().step_by((rooms.len() / 14).max(1)) {
+            let mut w = base.clone();
+            w.by_window((q.0, q.1, q.2), false, true);
+            w.ticks(1.0, none);
+            said += (w.spy_prompt().map_or(false, |p| p.contains("Crack the window")) && w.spy_focus().map_or(false, |f| f.1 == "Window")) as i32;
+            w.tick(tap);
+            w.ticks(60.0, none);
+            n += 1;
+            thick = thick.max(w.me().kit.air.here);
+            safe += (w.me().health > 99.0 && w.me().kit.air.open.len() == 1) as i32;
+            let mut w = base.clone();
+            w.by_window((q.0, q.1, q.2), false, true);
+            for _ in 0..(300.0 / STEP) as usize {
+                w.tick(none);
+                if w.me().kit.air.here >= 0.6 { break }
+            }
+            w.tick(tap);
+            w.ticks(15.0, none);
+            late += (w.me().end.is_none() && w.me().kit.air.here < smoke::CHOKES) as i32;
+        }
+        check("an open window keeps the air fit", safe == n && said == n && late == n, format!("of {n} rooms: E offered it in {said}, unhurt in {safe} (thickest {thick:.2}); opened late, he lived in {late}"));
+        // shut again it fills up; the fire out, it clears through the window
+        let q = part(0.4);
+        let mut w = base.clone();
+        w.by_window((q.0, q.1, q.2), false, true);
+        w.tick(tap);
+        w.ticks(10.0, none);
+        let clear = w.me().kit.air.here;
+        w.tick(tap);
+        let mut full = 0.0;
+        for _ in 0..(120.0 / STEP) as usize {
+            w.tick(none);
+            full = w.me().kit.air.here;
+            if full > 0.6 { break }
+        }
+        w.tick(tap);
+        w.me().kit.fires.clear();
+        w.ticks(40.0, none);
+        check("shut again, and aired", clear < 0.3 && full > 0.6 && w.me().kit.air.here < 0.05, format!("open {clear:.2}, shut {full:.2}, open with the fire out {:.2}", w.me().kit.air.here));
+        // asleep by a fire, the smoke wakes him
+        let mut w = base.clone();
+        w.by_window((q.0, q.1, q.2), false, true);
+        w.me().kit.owed = 5.0;
+        w.me().kit.asleep = true;
+        w.ticks(30.0, none);
+        check("smoke wakes him", !w.me().kit.asleep, format!("asleep {}", w.me().kit.asleep));
+        // animals in there with the fire, doors shut and doors open (he watches from far off)
+        for (sp, name) in [(DRYO, "Dryosaurus"), (DEINO, "Deinonychus"), (VELO, "Velociraptor")] {
+            let (mut broke, mut out, mut n) = (0, 0, 0);
+            for q in rooms.iter().filter(|q| (3000.0..12000.0).contains(&q.3)).step_by(24).take(10) {
+                n += 1;
+                for open in [false, true] {
+                    let mut w = base.clone();
+                    let home = (w.me().x, w.me().y);
+                    w.by_window((q.0, q.1, q.2), open, true);
+                    let (x, y) = (w.me().x, w.me().y);
+                    let nav = w.nav.clone().unwrap();
+                    // (a way out all the way to the street, or none)
+                    let all: Vec<(usize, usize)> = (0..nav.ruins.buildings[q.0].openings.len()).map(|k| (q.0, k)).collect();
+                    w.set_doors(&all, open, false);
+                    w.set_down(home.0, home.1);
+                    let id = w.spawn(sp, x, y, 1.0, true, None);
+                    let c = w.creatures.last_mut().unwrap();
+                    c.age = c.def().growth_s() * 1.5;
+                    c.health = c.max_health();
+                    (c.hunger, c.thirst, c.fatigue) = (90.0, 90.0, 0.0);
+                    w.rebuild_index();
+                    if open {
+                        // (the smoke already there: it has to run for it)
+                        w.me().kit.air.rooms.push(smoke::Smoky { room: (q.0, q.1), fill: 0.7 });
+                    }
+                    w.ticks(60.0, none);
+                    let left = w.get(id).map(|c| (c.x, c.y));
+                    let clear = left.map_or(false, |p| w.nav.as_ref().unwrap().room_at(p.0, p.1).map_or(true, |r| w.spy.as_ref().unwrap().kit.air.fill(r) < smoke::CHOKES));
+                    if open { out += clear as i32 } else { broke += clear as i32 }
+                }
+            }
+            check(name, n > 2 && broke * 10 >= n * 6 && out * 10 >= n * 8, format!("of {n} rooms: shut in, broke out in time {broke}, got away with the doors open {out}"));
+        }
+        // what a hungry hunter outside the window smells in 12 s, 130 off and 300 off, with the wind towards it
+        let mut came = [0; 5];
+        let mut n = 0;
+        // (nothing built or wet where the hunter stands, and no other house in between)
+        let nav = base.nav.clone().unwrap();
+        let clear = |q: &&(usize, usize, usize, f32)| {
+            let (o, h) = (nav.windows[q.0][q.2], &nav.ruins.buildings[q.0]);
+            let off = |d: f32| { let d = d * o.out as f32; if o.vertical { h.to_world(o.x + d, o.y) } else { h.to_world(o.x, o.y + d) } };
+            let (a, z) = (off(8.0), off(130.0));
+            !base.wall_between(a.0, a.1, z.0, z.1) && base.footing(z.0, z.1) && base.terrain.depth_at(z.0, z.1) < 0.1
+        };
+        let some: Vec<_> = rooms.iter().filter(clear).collect();
+        for q in some.iter().step_by((some.len() / 12).max(1)) {
+            n += 1;
+            for (k, (window, reek, hours)) in [(false, 1.0, 0), (true, 1.0, 0), (false, 0.0, 0), (true, 0.0, 0), (true, 0.0, 1)].into_iter().enumerate() {
+                let mut w = base.clone();
+                w.rng = Rng::new(n as u64 * 77 + 5);
+                w.by_window((q.0, q.1, q.2), false, false);
+                w.me().stance = Stance::Prone;
+                if window {
+                    w.tick(tap);
+                }
+                let nav = w.nav.clone().unwrap();
+                let (o, h) = (nav.windows[q.0][q.2], &nav.ruins.buildings[q.0]);
+                let d = if hours == 0 { 130.0 } else { 300.0 } * o.out as f32;
+                let (x, y) = if o.vertical { h.to_world(o.x + d, o.y) } else { h.to_world(o.x, o.y + d) };
+                let at = h.to_world(o.x, o.y);
+                let id = w.spawn(CARN, x, y, 1.0, true, None);
+                let c = w.creatures.last_mut().unwrap();
+                c.age = c.def().growth_s() * 1.5;
+                c.health = c.max_health();
+                (c.hunger, c.thirst, c.fatigue) = (50.0, 90.0, 0.0);
+                w.rebuild_index();
+                let mut hit = false;
+                for _ in 0..(12.0 / STEP) as usize {
+                    w.me().kit.reek = reek * 40.0;
+                    let l = dist(x, y, at.0, at.1);
+                    w.wind_now = ((x - at.0) / l, (y - at.1) / l);
+                    w.tick(none);
+                    hit |= w.get(id).map_or(false, |c| c.heed == Heed::Meal || c.target_id.is_some());
+                }
+                came[k] += hit as i32;
+            }
+        }
+        check("smells get out by an open window only", came[1] * 10 >= n * 8 && came[0] * 5 <= n && came[3] * 10 >= n * 5 && came[2] * 5 <= n, format!("of {n} Carnotaurus: cooking, window shut {}, open {}; only himself, shut {}, open {}, and from 300 off {}", came[0], came[1], came[2], came[3], came[4]));
+        println!("{}", if bad == 0 { "all well".into() } else { format!("{bad} FAILED") });
     }
 
     fn kit_test(seed: u32) {
@@ -992,13 +1189,23 @@ impl World {
         check("the mother", angry[0] >= 7 && angry[1] == 0, format!("angry {} of 10 times beside it, {} far away", angry[0], angry[1]));
         // how animals take his coming close
         let mut said = Vec::new();
+        // (on open ground)
+        let mut rng = Rng::new(seed as u64 + 5);
+        let open = (0..20000).map(|_| (rng.range(1000.0, WORLD_W - 1000.0), rng.range(1000.0, WORLD_H - 1000.0))).find(|p| {
+            (0..80).all(|k| {
+                let (a, r) = (k as f32 * 0.79, 50.0 + 5.0 * k as f32);
+                let q = (p.0 + a.cos() * r, p.1 + a.sin() * r);
+                w.terrain.is_land(q.0, q.1) && w.terrain.depth_at(q.0, q.1) <= 0.0 && !w.indoors(q.0, q.1)
+            })
+        }).unwrap_or((x0, y0));
         let (mut backed, mut turned) = (0, 0);
         for sp in [DRYO, PARA, STEG, TRIC, VELO] {
             let (mut off, mut mad) = (0, 0);
             for i in 0..40 {
                 let mut w2 = World::alone(seed);
                 w2.rng = Rng::new(i * 31 + 7);
-                let (x, y) = (w2.me().x, w2.me().y);
+                let (x, y) = open;
+                w2.set_down(x, y);
                 let r = SPECIES[sp].base_radius;
                 let id = w2.spawn(sp, x + 45.0 + r, y, 1.0, true, None);
                 let c = w2.creatures.last_mut().unwrap();
@@ -1241,8 +1448,9 @@ impl World {
         // a hungry T. rex: with and without a dodge
         for dodge in [false, true] {
             let (mut deaths, mut saved, mut n) = (0, 0, 0);
-            for k in 0..12 {
+            for k in 0..48 {
                 let mut w = World::alone(seed + k % 2);
+                w.rng = Rng::new(k as u64 * 57 + 11);
                 let Some(q) = w.put_near(TREX, k as f32 * 0.52, 120.0) else { continue };
                 let id = w.spy.as_ref().unwrap().id;
                 {

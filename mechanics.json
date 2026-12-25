@@ -394,6 +394,8 @@
 {"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day on the move, x0.6 standing still, x0.8 crouched; empty: slower, shaky, 3 / 5 health an hour; 7 h sleep (Jon), none left: eyes fall shut every 45 s; river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy lamp and charger", "group": "spy", "value": "6 h a battery, one spare, 12 h of sun to charge (Jon); seen from about twice as far", "estimated": true},
 {"name": "spy doors", "group": "spy", "value": "50% open, 25% shut, 25% missing; 4 blows, 8 if strengthened (Jon); a blow every 1.6 s", "estimated": true},
+{"name": "spy smoke in rooms", "group": "spy", "value": "a fire fills 400 floor units a second in a shut room (Jon: the smaller the sooner); above half full it costs him and every animal there 4 to 14% of full health a second; an opening clears 85 x its width x the fill", "estimated": true},
+{"name": "spy smells from a room", "group": "spy", "value": "only by open doorways and windows he has opened (Jon); x0.7 per further room; his own body smell 0.4 of cooking's reach, by open windows only", "estimated": true},
 {"name": "spy seen through windows", "group": "spy", "value": "by hungry hunters of Deinonychus' size or more (Jon) within 340: up to 0.12 a second, x0.3 crouched, never lying down", "estimated": true},
 {"name": "rubble stones", "group": "spy", "value": "1-2 beside 12% of buildings", "estimated": true},
 {"name": "spy shards", "group": "spy", "value": "5, one after another (Jon); buildings of 2, 3, 3-5, 5-8, 6+ rooms; next one 3000 to 11000 away; chirp heard 150, +25 for each further one", "estimated": true},
@@ -404,6 +406,9 @@
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call but not before two full days on the island, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
 {"name": "spy sound marks", "group": "spy", "value": "top and bottom edges only, 1.7 s, the same edge again after 3 s, up to 0.16 rad out, for sounds of unseen animals further than 120 and more than 24 degrees above or below", "estimated": true},
+{"name": "spy end screen", "group": "spy", "value": "path, numbers and the lives of the animals he killed; 30 units to the metre; a hunt ends after 20 s left alone; passed close by: meat-eaters within 300; the island goes on after 45 s untouched", "estimated": true},
+{"name": "spy smoke call", "group": "spy", "value": "each time a giant he has seen is after him within 320 and he has a smoke bomb", "estimated": true},
+{"name": "spy play tracker", "group": "spy", "value": "on by default (Jon); browser keeps the last 8 million letters", "estimated": false},
 {"name": "spy tips", "group": "spy", "value": "22 lessons, shown when needed; urgent ones at once, others in quiet moments; gone after 90 s if ignored, back after 150 s, at most 3 times a run", "estimated": true},
 {"name": "lakes", "group": "terrain", "value": "1, 2 or 3 an island (30%, 40%, 30%; three at most: Jon), 500-900 cells the first and 400-750 the others, at least 600 units across, 0.2 deeper a cell from the shore", "estimated": true},
 {"name": "Deinosuchus hidden in the water", "group": "behaviour", "value": "(Jon, 25 Dec 2026) in a river, lake or filled pond other kinds notice it at 10% of the usual distance by sight, scent and hearing (its own kind as before); drawn 25% solid, 15% where it swims (the opacities are estimated)", "estimated": false}

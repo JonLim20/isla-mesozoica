@@ -95,21 +95,19 @@ PR #14 (old soak notes) was closed on 22 Dec 2026: its results predate all three
 4. **First message:** ask Claude to read the docs, confirm it can build and run a short soak, and list the open items.
    Don't have two threads change the simulation at the same time: PRs #26 and #27 clashed that way.
 
-## The play tracker (temporary)
-Jon asked on 24 Dec 2026 for a tracker he can switch on so that Claude can study how he plays The Spy's Tale. F8, or the button in
-the top right corner of the start, pause and end screens, switches it on and off; it stays as he left it. While it is on, F8 during
-play marks a moment to look at. It records only in The Spy's Tale, and only watches (a test checks that the island comes out the same).
-- **Claude's copy (claude.ai):** the recording goes by itself, every 15 seconds, to the page's own store, collection `plays`, which only
-  the page's owner can read or write. Save what `db_query` gives to a file for the reader.
-- **GitHub Pages:** it stays in the browser until "Save the recording" (F9 on those screens) writes a file.
-- **Desktop:** `isla_spy_track.jsonl` beside the save.
+## The play tracker
+Asked for by Jon on 24 Dec 2026 as a temporary aid for studying how he plays The Spy's Tale; since 25 Dec 2026 a lasting part of the game, and
+on by default. F8, or the button in the top right corner of the start and pause screens, switches it off and on; it stays as the player left it.
+F8 during play marks a moment to look at. It records only in The Spy's Tale, and only watches (a test checks that the island comes out the same).
+What the end screen shows (path, numbers, lives of the killed) doesn't come from it but from the `Journey` in `src/spy_end.rs`, which is always kept.
+- **GitHub Pages, and anybody but the owner on claude.ai:** it stays in the browser until "Save the recording" (F9 on the start, pause and end screens) writes a file.
+- **Claude's copy (claude.ai), for its owner:** the recording also goes by itself, every 15 seconds, to the page's own store, collection `plays`,
+  which only the page's owner can read or write. Save what `db_query` gives to a file for the reader. Keep `db` and `downloads` in the page's declaration.
+- **Desktop:** `isla_spy_track.jsonl` beside the save (it is only ever added to: delete it when it gets large).
+- **How much is kept:** in a browser the last 8 million letters, about 5 hours of play; the oldest pieces go first. Each piece is stored under its own key.
 - **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
 
 From The Living Island (where a lost run ends up) the "Save the play recording" button beside the time skips hands over the same file, if this browser holds one.
-
-**Taking the play tracker out:** delete `src/track.rs` and `tools/read_track.py`, every place marked TRACKER in `src/main.rs`, `src/render.rs`,
-`src/spy_ui.rs`, `src/spy_test.rs` and `web/index.html` (`grep -rn TRACKER src web`), with the `track` field of `Front`, and the lines
-about it in README, MECHANICS, CLAUDE.md and here; then take `db` out of the claude.ai page's declaration.
 
 ## Publishing on GitHub Pages
 `.github/workflows/pages.yml` builds the browser version on every PR (as a check) and publishes it on every

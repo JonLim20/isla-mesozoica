@@ -145,7 +145,9 @@ pub struct End {
     pub kills: u32,
 }
 
-const ENDS: [&str; 9] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other"];
+/// (the spy's own ways of killing come after "other", so that the places of the older ones hold in old saves)
+const OTHER: usize = 8;
+const ENDS: [&str; 13] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other", "gunshot", "arrow", "machete", "smoke"];
 
 /// What was last seen of an animal, to notice what has changed.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -183,6 +185,15 @@ pub struct Life {
     pub moments: Vec<Moment>,
     pub end: Option<End>,
     last: Last,
+}
+
+/// A life looked back on: who it was, what stood out, whom it leaves, and what happened when.
+#[derive(Default)]
+pub struct Obituary {
+    pub sort: String,
+    pub life: String,
+    pub left: String,
+    pub lines: Vec<(f32, String)>,
 }
 
 /// Something worth telling: what happened, to whom, and how much it matters (0-100+).
@@ -607,7 +618,7 @@ impl World {
             let hunt = s.hunts.remove(&d.id);
             let by = killer.or_else(|| hunt.filter(|h| d.cause == "wounds" && h.bites > 0).map(|h| (h.by, h.by_sp)));
             let (by, by_sp) = by.unwrap_or((NOBODY, 0));
-            let cause = ENDS.iter().position(|&e| e == d.cause).unwrap_or(ENDS.len() - 1) as u8;
+            let cause = ENDS.iter().position(|&e| e == d.cause).unwrap_or(OTHER) as u8;
             let last = left[d.sp] == 0 && !gone[d.sp];
             gone[d.sp] = true;
             // how much its past makes of its death
@@ -871,6 +882,10 @@ impl World {
                     ("old age", _) => "died of old age".into(),
                     ("starvation", _) => "starved".into(),
                     ("thirst", _) => "died of thirst".into(),
+                    ("gunshot", _) => "was shot by the spy".into(),
+                    ("arrow", _) => "was killed by the spy with an arrow".into(),
+                    ("machete", _) => "was killed by the spy with a machete".into(),
+                    ("smoke", _) => "suffocated in the smoke of the spy's fire".into(),
                     ("wounds", Some(b)) => format!("died of the wounds {} gave {}", b, him),
                     ("wounds", None) => format!("died of {} wounds", his),
                     ("killed by its prey", Some(b)) => format!("was killed by {} own prey, {}", his, b),
@@ -995,6 +1010,24 @@ impl World {
             out = "Nothing out of the ordinary has happened yet.".into();
         }
         out.trim().to_string()
+    }
+
+    /// The life of an animal the spy has killed, told to him.
+    pub fn obituary(&self, id: u32) -> Option<Obituary> {
+        let l = self.stories.lives.get(&id)?;
+        let you = |s: String| s.replace("the spy's", "your").replace("the spy", "you");
+        let end = l.end.map_or(self.time, |e| e.t);
+        let left: Vec<String> = self.heirs(id).into_iter().take(4).map(|(o, what)| format!("{} {} {}", pronouns(l.male).2, what, self.get(o).map_or(String::new(), |c| self.name_of(o, c.sp)))).collect();
+        Some(Obituary {
+            sort: cap(&self.sort(l, end)) + ".",
+            life: you(self.life_summary(l)),
+            left: match left.split_last() {
+                None => "It leaves no family or companions living.".into(),
+                Some((one, [])) => format!("It leaves behind {one}."),
+                Some((last, rest)) => format!("It leaves behind {} and {last}.", rest.join(", ")),
+            },
+            lines: l.moments.iter().map(|m| (m.t, you(self.moment_line(l, m)))).collect(),
+        })
     }
 
     /// Who could carry on the story of an animal that has died: its living young, then their young, then its

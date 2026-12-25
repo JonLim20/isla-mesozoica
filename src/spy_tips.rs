@@ -306,8 +306,17 @@ const LESSONS: &[Lesson] = &[
             ),
             step(|_| "[Tab] and choose Fire. It is laid in front of you. Rain puts out a fire in the open.".into(), |v| v.by_fire(), Point::Nothing),
             step(|v| format!("Stand by the fire and press [E] to {}", match (v.s.kit.raw > 0, v.foul()) { (true, true) => "cook the meat and boil the water.", (true, false) => "cook the meat.", _ => "boil the water." }), |v| v.did & COOK != 0, Point::Nothing),
-            step(|_| "Stay beside it for 10 seconds. A fire keeps small animals away but draws big hunters, most of all at night. [F] puts it out.".into(), |v| !v.foul() && v.s.kit.raw == 0, Point::Nothing),
+            step(|_| "Stay beside it for 10 seconds. A fire keeps small animals away but draws big hunters, most of all at night. Indoors, open a window or the smoke will choke you. [F] puts it out.".into(), |v| !v.foul() && v.s.kit.raw == 0, Point::Nothing),
         ],
+    },
+    Lesson {
+        id: "choke",
+        title: "The room is filling with smoke",
+        urgent: true,
+        when: |v| v.s.kit.air.here > smoke::HAZE,
+        holds: |v| v.s.kit.air.here > smoke::HAZE,
+        knows: 0,
+        steps: &[step(|_| "It will suffocate you, and any animal in here. Face a window and press [E] to crack it open, put the fire out with [F], or get out. An open window also lets the smell of you and your cooking out to predators.".into(), |v| v.s.kit.air.here < smoke::HAZE, Point::Nothing)],
     },
     Lesson {
         id: "flask",

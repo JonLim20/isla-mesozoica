@@ -15,6 +15,9 @@ pub mod kit;
 /// Doors, barricades, and what batters them.
 #[path = "spy_doors.rs"]
 pub mod doors;
+/// Windows, and smoke in rooms.
+#[path = "spy_smoke.rs"]
+pub mod smoke;
 use kit::{Craft, Kit};
 
 /// Health when unhurt.
@@ -153,7 +156,7 @@ const BOLD: f32 = 6.0;
 /// `BOLD` may turn on him this close to its skin: so often a second for each point over it.
 const GIVES_ROOM: f32 = 95.0;
 const TOO_CLOSE: f32 = 50.0;
-const TURNS_ON_HIM: f32 = 0.02;
+const TURNS_ON_HIM: f32 = 0.01;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hit {
@@ -317,6 +320,18 @@ pub struct Cue {
 /// A bullet's path, for drawing: from, to, age.
 pub type Tracer = (f32, f32, f32, f32, f32);
 
+/// An animal he has killed: with what, where, from how far, and when.
+#[derive(Clone, Copy)]
+pub struct Slain {
+    pub id: u32,
+    pub sp: usize,
+    pub how: &'static str,
+    pub x: f32,
+    pub y: f32,
+    pub d: f32,
+    pub t: f32,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spy {
     pub id: u32,
@@ -398,6 +413,9 @@ pub struct Spy {
     pub landed: f32,
     pub shots: u32,
     pub kills: u32,
+    /// Those he has killed, for the end screen to pick up.
+    #[serde(skip)]
+    pub slain: Vec<Slain>,
     pub end: Option<End>,
     /// What became of him.
     pub fate: String,
@@ -526,13 +544,22 @@ impl World {
         s.notes.clear();
         let mut at = (s.x, s.y);
         match what {
-            "aim" | "dodge" | "dead" | "prone" | "play" => {
+            "aim" | "dodge" | "giant" | "dead" | "prone" | "play" => {
                 // near the biggest hunter on open ground
                 if let Some(q) = self.creatures.iter().filter(|q| q.sp == TREX && q.is_adult() && !self.indoors(q.x, q.y)).next().copied() {
-                    let d = if what == "dodge" { 48.0 } else { 260.0 };
+                    let d = if what == "dodge" { 48.0 } else if what == "giant" { 170.0 } else { 260.0 };
                     if let Some(k) = (0..24).map(|k| k as f32 * 0.26).find(|a| self.terrain.is_land(q.x + a.cos() * d, q.y + a.sin() * d) && self.line_of_sight(q.x, q.y, q.x + a.cos() * d, q.y + a.sin() * d)) {
                         at = (q.x + k.cos() * d, q.y + k.sin() * d);
                         s.aim = (q.y - at.1).atan2(q.x - at.0);
+                        if what == "giant" {
+                            let j = self.index[&q.id];
+                            let q = &mut self.creatures[j];
+                            (q.target_id, q.committed_to, q.state) = (Some(s.id), Some(s.id), State::Hunting);
+                            (q.last_seen_x, q.last_seen_y, q.search_t, q.hunt_rest) = (at.0, at.1, 15.0, 0.0);
+                            (q.hunger, q.thirst, q.heading) = (30.0, 100.0, (at.1 - q.y).atan2(at.0 - q.x));
+                            s.aware = true;
+                            s.spotted.push((q.id, self.time));
+                        }
                     }
                 }
                 s.tool = Tool::Rifle;
@@ -541,6 +568,32 @@ impl World {
                 at = (s.shard.x + 14.0, s.shard.y + 6.0);
                 s.aim = 2.8;
                 s.shard.found = what == "scan";
+            }
+            "smoke" | "window" => {
+                // a fire in a room of middling size with one doorway and a window on the street, shut or open
+                let nav = self.nav.clone().unwrap();
+                let find = nav.ruins.buildings.iter().enumerate().flat_map(|(b, h)| nav.windows[b].iter().enumerate().map(move |(k, o)| (b, h, k, o))).find_map(|(b, h, k, o)| {
+                    let r = h.rooms.iter().position(|r| o.out != 0 && o.x > r.x0 - 1.0 && o.x < r.x1 + 1.0 && o.y > r.y0 - 1.0 && o.y < r.y1 + 1.0)?;
+                    let (q, ways) = (&h.rooms[r], h.openings.iter().filter(|o| o.a == r || o.b == Some(r)).count());
+                    (h.rooms.len() > 1 && ways == 1 && q.w().min(q.h()) > 70.0 && q.w().max(q.h()) < 130.0).then_some((b, r, k))
+                });
+                if let Some((b, r, k)) = find {
+                    let h = &nav.ruins.buildings[b];
+                    let (o, m) = (nav.windows[b][k], h.rooms[r].mid());
+                    for (j, _) in h.openings.iter().enumerate().filter(|(_, o)| o.a == r || o.b == Some(r)) {
+                        self.set_door(b, j, false, false);
+                    }
+                    let w = h.to_world(o.x, o.y);
+                    let l = dist(o.x, o.y, m.0, m.1).max(1.0);
+                    at = h.to_world(o.x + (m.0 - o.x) / l * 24.0, o.y + (m.1 - o.y) / l * 24.0);
+                    s.aim = (w.1 - at.1).atan2(w.0 - at.0);
+                    let f = h.to_world(m.0 + (m.0 - o.x) * 0.3, m.1 + (m.1 - o.y) * 0.3);
+                    s.kit.fires.push(kit::Fire::lit(f.0, f.1));
+                    s.kit.air.rooms.push(smoke::Smoky { room: (b, r), fill: if what == "smoke" { 0.6 } else { 0.3 } });
+                    if what == "window" {
+                        s.kit.air.open.push((b, k));
+                    }
+                }
             }
             "dock" => {
                 if let Some(b) = self.berth() {
@@ -769,6 +822,7 @@ impl World {
             landed: self.time,
             shots: 0,
             kills: 0,
+            slain: Vec::new(),
             end: None,
             fate: String::new(),
             by: "",
@@ -846,7 +900,7 @@ impl World {
         let Some(s) = &self.spy else { return 0.0 };
         let own = s.kit.eyes() * if !s.glassing() { 1.0 } else if s.kit.aloft() { GLASSES_ALOFT } else { GLASSES };
         if self.indoors(s.x, s.y) {
-            return if s.kit.lamp_on { SIGHT_ROOM * 1.5 } else { SIGHT_ROOM } * own;
+            return if s.kit.lamp_on { SIGHT_ROOM * 1.5 } else { SIGHT_ROOM } * own * (1.0 - 0.6 * s.kit.air.here);
         }
         // (his headlamp, or a fire close by, holds off half the dark or so)
         let lit = if s.kit.lamp_on { 0.4 } else if s.kit.by_fire(s.x, s.y, 130.0) { 0.6 } else { 1.0 };
@@ -1009,6 +1063,19 @@ impl World {
         self.creatures.iter().filter(after).map(|q| dist(q.x, q.y, s.x, s.y) - q.radius()).min_by(f32::total_cmp)
     }
 
+    /// The nearest giant after him that he knows of and could still reach with a smoke bomb: where it is. (For the screen.)
+    pub fn giant_coming(&self) -> Option<(f32, f32)> {
+        let s = self.spy.as_ref().filter(|s| s.aware && s.end.is_none() && !s.swimming && !s.kit.asleep && s.kit.up.is_none())?;
+        let near = |q: &Creature| dist(q.x, q.y, s.x, s.y);
+        self.creatures
+            .iter()
+            .filter(|q| q.alive && q.is_carn() && q.target_id == Some(s.id) && s.recalls(q.id, self.time) && near(q) < kit::THROW + 40.0)
+            .filter(|q| crate::audio::weight_class(q.def().base_radius) == 3 && q.growth() > 0.8 && !s.dazed.iter().any(|d| d.0 == q.id))
+            .filter(|q| !self.wall_between(q.x, q.y, s.x, s.y) && !self.smoke_between(q.x, q.y, s.x, s.y))
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .map(|q| (q.x, q.y))
+    }
+
     /// Whether he has seen that he is hunted.
     pub(super) fn spy_unaware(&self) -> bool {
         self.spy.as_ref().map_or(true, |s| !s.aware)
@@ -1107,7 +1174,9 @@ impl World {
         self.spy_boat(&mut s, &c, o);
         self.spy_finds(&mut s, o);
         self.spy_doors(&mut s, &c, o, dt);
+        self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
+        self.spy_air(&mut s, &mut c, dt);
 
         s.health = c.health;
         (s.x, s.y) = (c.x, c.y);
@@ -1537,6 +1606,15 @@ impl World {
         self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
     }
 
+    /// Animal `j` falls to his rifle, whatever it was (for tests and pictures).
+    pub fn fell(&mut self, s: &mut Spy, c: &Creature, j: usize) {
+        for _ in 0..100 {
+            if self.creatures[j].alive {
+                self.shoot(s, c, j, 1e6, 0.0, false, Hit::Bullet);
+            }
+        }
+    }
+
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
     pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
@@ -1558,6 +1636,7 @@ impl World {
             q.alive = false;
             q.cause = how.cause();
             s.kills += 1;
+            s.slain.push(Slain { id: q.id, sp: q.sp, how: q.cause, x: q.x, y: q.y, d: dist(q.x, q.y, c.x, c.y), t: self.time });
             self.creatures[j] = q;
             return;
         }
@@ -1981,7 +2060,7 @@ impl World {
             let g = s.ammo[k].gun;
             return Some(if g == WRAP { "[E] Take the bandage".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
         }
-        self.door_prompt(s).or_else(|| self.kit_prompt(s))
+        self.door_prompt(s).or_else(|| self.window_prompt(s)).or_else(|| self.kit_prompt(s))
     }
 
     /// What E would act on now, in the order of `spy_prompt`: the things, each with how wide it is, and what to call them.
@@ -2003,6 +2082,10 @@ impl World {
             let h = &self.nav.as_ref()?.ruins.buildings[b];
             let (x, y) = h.to_world(h.openings[k].x, h.openings[k].y);
             return Some((vec![(x, y, h.openings[k].width * 0.5 + 4.0)], if h.openings[k].breach { "Doorway" } else { "Door" }));
+        }
+        if let Some((b, k)) = self.window_at_hand(s, s.x, s.y) {
+            let (x, y) = self.window_place(b, k)?;
+            return Some((vec![(x, y, self.nav.as_ref()?.windows[b][k].width * 0.5 + 3.0)], "Window"));
         }
         self.kit_focus(s)
     }
@@ -2111,7 +2194,7 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
+        s.fate = if s.by.is_empty() { if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

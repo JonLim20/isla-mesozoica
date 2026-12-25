@@ -258,7 +258,7 @@ miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (
 }});
 // F6 / F9: the island save is kept in this browser's own storage (IndexedDB)
 const SaveStore = (() => {
-  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar, 4 the tips already learned; 3 is never stored, see put; 5, TRACKER: whether the play tracker is on; 6 whether the sound marks are off)
+  // (kept beside the island: 1 The Spy's Tale's run, 2 its toolbar, 4 the tips already learned; 3 is never stored, see put; 5 whether the play tracker is on; 6 whether the sound marks are off)
   const KEYS = ['island', 'spy', 'spy-toolbar', null, 'spy-tips', 'spy-tracking', 'spy-sound-marks'];
   const cached = KEYS.map(() => null);
   let db = null;
@@ -294,7 +294,7 @@ const SaveStore = (() => {
       return true;
     } catch (e) { return false; }
   }
-  // TRACKER: any one thing under a key of its own
+  // any one thing under a key of its own
   const read = (key) => new Promise(res => {
     try {
       const q = db.transaction('saves').objectStore('saves').get(key);
@@ -304,7 +304,15 @@ const SaveStore = (() => {
   function keep(key, value) {
     try { const tx = db.transaction('saves', 'readwrite'); tx.objectStore('saves').put(value, key); if (tx.commit) tx.commit(); } catch (e) {}
   }
-  return { init, put, get: (k = 0) => cached[k], read, keep };
+  const drop = (key) => { try { db.transaction('saves', 'readwrite').objectStore('saves').delete(key); } catch (e) {} };
+  // everything whose key begins so
+  const all = (prefix) => new Promise(res => {
+    try {
+      const q = db.transaction('saves').objectStore('saves').getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'));
+      q.onsuccess = () => res(q.result); q.onerror = () => res([]);
+    } catch (e) { res([]); }
+  });
+  return { init, put, get: (k = 0) => cached[k], read, keep, drop, all };
 })();
 // A run of The Spy's Tale as a file. It is written as JSON, one of the kinds of file claude.ai lets a page save.
 const RunFile = (() => {
@@ -350,17 +358,27 @@ const RunFile = (() => {
   };
   return { out, hand, pick: () => input.click(), said: () => { const s = said; said = 0; return s; } };
 })();
-// TRACKER, temporary: what the play tracker writes down (src/track.rs) is kept in this browser, in pieces. On claude.ai
-// each piece also goes to the page's own store, `plays`, which only the page's owner can read or write; elsewhere the
-// player saves it to a file. Nothing is sent anywhere unless the tracker is switched on.
+// What the play tracker of The Spy's Tale writes down (src/track.rs; F8 switches it off) is kept in this browser, in pieces, each
+// under a key of its own. On claude.ai each piece also goes to the page's own store, `plays`, which only the page's owner
+// can read or write; anywhere else, and for anybody else, it stays here until the player saves it to a file.
 const PlayTracker = (() => {
   const MOST = 8e6;   // letters kept here; the oldest go first
+  const KEY = 'spy-track:';
   const visit = Date.now();
   let pieces = [], n = 0, said = 0, busy = false, refused = !(window.claude && claude.use);
+  const store = (p) => SaveStore.keep(KEY + p.id, p);
   async function init() {
-    const old = await SaveStore.read('spy-track');
-    if (Array.isArray(old)) pieces = old.concat(pieces);
+    const old = await SaveStore.all(KEY);
+    // (until 25 Dec 2026 they were all under one key)
+    const older = await SaveStore.read('spy-track');
+    if (Array.isArray(older)) { older.forEach(store); SaveStore.drop('spy-track'); old.push(...older); }
+    pieces = old.sort((a, b) => a.visit - b.visit || a.n - b.n).concat(pieces);
+    trim();
     if (pieces.some(p => !p.sent)) send();
+  }
+  function trim() {
+    let size = pieces.reduce((s, p) => s + p.text.length, 0);
+    while (size > MOST && pieces.length > 1) { const p = pieces.shift(); size -= p.text.length; SaveStore.drop(KEY + p.id); }
   }
   async function send() {
     if (busy || refused) return;
@@ -371,7 +389,7 @@ const PlayTracker = (() => {
       else for (let p; (p = pieces.find(p => !p.sent));) {
         await db.collection('plays').doc(p.id).set({ visit: p.visit, n: p.n, at: p.at, text: p.text });
         p.sent = true;
-        SaveStore.keep('spy-track', pieces);
+        if (pieces.includes(p)) store(p);
       }
     } catch (e) {
       // (a hiccup is tried again soon; somebody else's page is not)
@@ -381,10 +399,10 @@ const PlayTracker = (() => {
   }
   function add(text) {
     n += 1;
-    pieces.push({ id: visit + '-' + String(n).padStart(5, '0'), visit, n, at: new Date().toISOString(), text });
-    let size = pieces.reduce((s, p) => s + p.text.length, 0);
-    while (size > MOST && pieces.length > 1) size -= pieces.shift().text.length;
-    SaveStore.keep('spy-track', pieces);
+    const p = { id: visit + '-' + String(n).padStart(5, '0'), visit, n, at: new Date().toISOString(), text };
+    pieces.push(p);
+    store(p);
+    trim();
     send();
   }
   async function file() {
@@ -493,7 +511,7 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     return;
   }
   await saveReady;
-  PlayTracker.init();   // TRACKER
+  PlayTracker.init();
   // the click starts the game, which lets the browser play sound and gives the canvas the keyboard
   bar.style.display = 'none'; status.textContent = ''; play.style.display = 'inline-block';
   play.onclick = function () {

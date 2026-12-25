@@ -10,6 +10,8 @@ const HOLDS_MORE: u32 = 8;
 /// How often each animal strikes it before giving up*, and how long between blows.
 const GIVES_UP: u32 = 4;
 const BLOW_GAP: f32 = 1.6;
+/// How near a battered door has to be to wake him and be told of.
+const HEARS_BLOWS: f32 = 900.0;
 /// How long one shut in rests before it tries the door again.
 const TRIES_AGAIN: f32 = 20.0;
 /// Twigs for a barricade, for making a door or barricade stronger, and what each of the two gives back taken down.*
@@ -77,7 +79,9 @@ impl World {
                 }
             }
         }
-        best.map(|q| (q.1, q.2))
+        // (a window he faces that is nearer comes first)
+        let window = best.and_then(|_| self.window_faced(s, x, y));
+        best.filter(|q| window.map_or(true, |w| q.0 <= w.2)).map(|q| (q.1, q.2))
     }
 
     /// The doorway a barricade would go in if he pressed E now, or is going in: which, whether nothing is in the way, and how
@@ -278,13 +282,13 @@ impl World {
         let mut blows: Vec<(usize, usize, usize, (f32, f32))> = Vec::new();
         let mut now: Vec<Batter> = Vec::new();
         for (j, q) in self.creatures.iter().enumerate() {
-            if !q.alive || q.id == s.id || (q.x - c.x).abs() > 1200.0 || (q.y - c.y).abs() > 1200.0 {
+            if !q.alive || q.id == s.id || (((q.x - c.x).abs() > 1200.0 || (q.y - c.y).abs() > 1200.0) && !(q.state == State::Fleeing && s.kit.air.fill(nav.room_at(q.x, q.y).unwrap_or((usize::MAX, 0))) >= smoke::CHOKES)) {
                 continue;
             }
             let own = nav.room_at(q.x, q.y);
             let after = here.filter(|_| (q.siege.left > 0.0 && !q.siege.hidden && !q.siege.vigil && q.target_id == Some(s.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id))).filter(|_| !nav.can_get_to(q, c.x, c.y)).map(|h| h.0);
             // (shut in, and wanting out)
-            let trapped = own.filter(|&h| Self::wants_out(nav, q, h) && nav.fits[h.0][h.1] < indoors::shoulder(q)).map(|h| h.0);
+            let trapped = own.filter(|&h| Self::wants_out(nav, q, h) && nav.way_out(q).is_none()).map(|h| h.0);
             let leaving = after.is_none();
             let Some(b) = after.or(trapped) else { continue };
             let h = &nav.ruins.buildings[b];
@@ -323,14 +327,17 @@ impl World {
             self.creatures[j].lunge_t = 0.35;
             self.creatures[j].heading = (at.1 - self.creatures[j].y).atan2(at.0 - self.creatures[j].x);
             s.cue_at(if big { "door_hit_large" } else if small { "door_scratch" } else { "door_hit_small" }, 1.0, at.0, at.1, 1600.0);
-            s.kit.alarm = true;
+            let near = dist(at.0, at.1, c.x, c.y) < HEARS_BLOWS;
+            s.kit.alarm |= near;
             let d = Self::know_door(s, b, k);
             d.hits += 1;
             if d.hits >= d.holds() {
                 *d = Door { b, k, hits: 0, strong: false, barricade: false };
                 self.set_door(b, k, false, true);
                 s.cue_at("door_break", 1.0, at.0, at.1, 2200.0);
-                s.note("The door is down!");
+                if near {
+                    s.note("The door is down!");
+                }
                 // those that wanted in can come in now; one too big for the doorway, or tired of doors, stands over it
                 let nav = self.nav.clone().unwrap();
                 let half = nav.ruins.buildings[b].openings[k].width * 0.5 - 2.0;

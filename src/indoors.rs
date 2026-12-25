@@ -697,6 +697,13 @@ impl Nav {
         (at, away.1.atan2(away.0) + h.angle)
     }
 
+    /// Just outside the nearest street door that `c`, in a room, can get out by.
+    pub(super) fn way_out(&self, c: &Creature) -> Option<(f32, f32)> {
+        let (b, r) = self.room_at(c.x, c.y)?;
+        let sh = self.squeeze(c);
+        self.doors[b].iter().filter(|d| d.fits[r] >= sh).map(|d| d.at).min_by(|p, q| dist(p.0, p.1, c.x, c.y).total_cmp(&dist(q.0, q.1, c.x, c.y)))
+    }
+
     /// Whether `c` could walk to (x, y), as far as doors go.
     pub fn can_get_to(&self, c: &Creature, x: f32, y: f32) -> bool {
         let w = self.width_to(x, y);

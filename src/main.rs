@@ -12,7 +12,7 @@ mod spatial;
 mod species;
 mod spy_tips;
 mod spy_ui;
-mod track; // TRACKER
+mod track;
 mod audio;
 mod clock;
 mod sprites;
@@ -1133,7 +1133,6 @@ impl Game {
         if h.load_game {
             self.load_game();
         }
-        // TRACKER
         if h.save_track {
             track::save_file();
         }
@@ -2360,7 +2359,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             if is_quit_requested() {
                 if let Some(f) = front.as_mut() {
                     f.keep(&mut game);
-                    f.track.hand_over(); // TRACKER
+                    f.track.hand_over();
                 }
                 break;
             }
