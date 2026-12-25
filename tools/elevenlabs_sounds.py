@@ -45,7 +45,7 @@ EFFECTS = {
     "protoceratops_courtship": (1, 1.6, PROTO + "a soft low purring rumble with gentle beak clicks." + ONE),
     "protoceratops_young_call": (2, 0.8, BABY + "two tiny contented croaking chirps." + ONE),
     "protoceratops_young_lost": (2, 1.3, BABY + "pleading creaky yelps, repeated, calling for its mother." + ONE),
-    # an extra roar beside the ones it has, still to be given its moment in the game
+    # for when it charges at the spy, beside the roars it has
     "trex_roar": (2, 4.0, "Enormous apex predator dinosaur, a terrifying guttural roar from deep in a huge chest: starts as a wet rattling throat growl, swells into a savage, ragged, bone-shaking roar with deep sub-bass, and ends in a long menacing snarl." + ONE),
     "arrow_land_ground": (3, 0.5, "An arrow thuds into hard earth and its shaft quivers." + DRY),
     "arrow_land_wall": (3, 0.8, "An arrow clatters off a concrete wall and drops, sharp and attention-grabbing." + DRY),

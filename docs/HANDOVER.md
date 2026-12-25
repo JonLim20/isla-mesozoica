@@ -68,9 +68,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
    (23 Dec 2026; "Raptor packs bite harder together"): no harm seen, Deinonychus lost on 4 of 24 (was 7, within chance). Watch Stegosaurus (lost on 4 of 24, was 1). Use about 24 islands to judge such changes; 8 mislead. Agreed follow-up: replace the fixed neighbour limits in `breeding_room` (`crowd_limit`) with things an
    animal can sense; simply removing them lets Troodon explode. Species that can't last may be switched off, keeping
    their art and code.
-3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). 175 clips wait in `assets/sounds/unused` for
-   life stories, small game, music and the spy mode. 24 of them are stand-ins made in code
-   (`assets/sounds/PLACEHOLDERS.txt`: smoke bombs, stunned animals, arrow landings, grappling hook, nest, thrown rock) until Jon records them.
+3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). Clips without a use yet wait in `assets/sounds/unused` for
+   life stories, small game and music. The stand-ins are gone: new sounds can be made with `tools/elevenlabs_sounds.py` (needs an ElevenLabs key).
    The five shard recordings need his script first: the words go in `assets/shard_recordings.json`, the sounds in `assets/sounds` as `shard_recording_1.mp3` to `_5`.
 4. **Phone performance check** before release, with 650-950 animals.
 5. **Suggested next, for Jon to decide:** play and other calm-time behaviour, and young learning from their mothers.
