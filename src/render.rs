@@ -513,6 +513,8 @@ pub struct HudOut {
     pub toggle: Option<u8>,
     pub save_game: bool,
     pub load_game: bool,
+    /// TRACKER: hand over the recording of the player's last runs as a file.
+    pub save_track: bool,
     /// Skip ahead (the time buttons), or stop a skip under way.
     pub skip: Option<SkipTo>,
     pub stop_skip: bool,
@@ -3477,6 +3479,10 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             out.skip = Some(*k);
         }
         tx += w + 6.0;
+    }
+    // TRACKER: a run that ended here left its recording behind
+    if crate::track::kept() && button(Rect::new(tx + 8.0, ty, 200.0, 22.0), "Save the play recording", click, &mut out) {
+        out.save_track = true;
     }
     let oy = ty;
     if view.show_resources {
