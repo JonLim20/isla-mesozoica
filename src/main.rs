@@ -1366,6 +1366,18 @@ fn terrain_stats(n: u32) {
     }
 }
 
+/// `--lake-stats <n>`: the lakes on islands 1 to n, biggest first (cells / of them deep enough to swim in /
+/// widest open water in cells), without setting anything out on the islands. ISLA_SEED=<n>: that one alone.
+fn lake_stats(n: u32) {
+    let one: Option<u32> = std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok());
+    for seed in one.map_or(1..=n, |s| s..=s) {
+        let t = Terrain::generate_natural(seed);
+        let lakes: Vec<String> = t.lakes().iter().map(|l| format!("{}/{}/{:.0}", l.0, l.1, l.2)).collect();
+        let c = |k: Water| t.water.iter().filter(|&&x| x == k).count();
+        println!("seed {:<4} river {:5} lake {:5} pond {:4} | {}", seed, c(Water::River), c(Water::Lake), c(Water::Seasonal), lakes.join(" "));
+    }
+}
+
 fn soak_inner(days: f32) {
     // ISLA_SEED=<n> starts a different island (for testing balance across several)
     let mut w = World::new(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(20261217));
@@ -1845,6 +1857,10 @@ fn main() {
             }
             "--terrain-stats" if i + 1 < args.len() => {
                 terrain_stats(args[i + 1].parse().unwrap_or(10));
+                return;
+            }
+            "--lake-stats" if i + 1 < args.len() => {
+                lake_stats(args[i + 1].parse().unwrap_or(20));
                 return;
             }
             "--ruins-stats" if i + 1 < args.len() => {

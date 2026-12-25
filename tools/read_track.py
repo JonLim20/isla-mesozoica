@@ -228,7 +228,8 @@ def draw(runs, out):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, 'ground.png')
             if os.path.exists(game) and subprocess.run([game, '--terrain-png', str(f['seed']), p], capture_output=True).returncode == 0:
-                # (--terrain-png writes the picture upside down)
+                # (--terrain-png writes the picture upside down; for a run played before 25 Dec 2026, when islands
+                # got more lakes, set ISLA_LAKES=off)
                 im = Image.open(p).convert('RGB').transpose(Image.Transpose.FLIP_TOP_BOTTOM).resize(size)
         im = Image.blend(im, Image.new('RGB', size, (20, 25, 30)), 0.35)
         z = size[0] / w

@@ -69,6 +69,8 @@ proportions of biomes, water and resources (see MECHANICS.md). `--terrain-stats 
 the reference, `--terrain-png <seed> file.png` draws one, and `ISLA_TERRAIN=classic` uses the earlier
 generator (whose seed-20261217 island is the reference; the balance tests in MECHANICS.md before this were
 run on classic islands).
+An island has one to three lakes, each big enough to be a barrier. `--lake-stats <n>` lists them for n islands and
+`ISLA_LAKES=off` makes the islands from before that (also for maps of older play recordings).
 **Wave 1 of the next update** (see `docs/NEXT_UPDATE_PLAN.md` and MECHANICS.md): nine kinds of ground plant
 and conifers, each easier for some species to digest; more rain ponds out on the plains; water needs and
 habitat use per species; risky drinking places; small game (lizards, small mammals, frogs, beetles and

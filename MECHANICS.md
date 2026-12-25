@@ -846,7 +846,7 @@ for seed 20261217, the one the tests and screenshots use).
     quantiles, `src/ref_elev_q.in`), keeping the island's own order. So land (45.8% of the map), beaches
     (elevation < 0.232) and highlands (> 0.56) come out the same.
   - One landmass: stray islets are sunk and the heights matched again, until only one island is left.
-  - Lakes: the hollow depth that floods as many cells as the reference's lakes (556), between 0.004 and
+  - Lakes (superseded 25 Dec 2026, see "One to three lakes" below): the hollow depth that floods as many cells as the reference's lakes (556), between 0.004 and
     0.12 (the reference uses 0.010).
   - Rivers: the gathering of rain that gives as many river cells as the reference (3598); widths scale
     with it (the reference: 340, wider past 1600 and 6000).
@@ -2753,6 +2753,37 @@ by Jon's choice, Ankylosaurus and Struthiomimus are unchanged.
 Nothing else was changed to make up for it, and at Jon's wish no balance test was run. To watch: an earlier trial of fixed bigger
 clutches let Parasaurolophus overgraze the island and starve Psittacosaurus (see "Clutches" above), before breeding was
 judged on food in the home range.
+
+### One to three lakes on an island (Jon, 25 Dec 2026)
+Jon: more than one lake adds to the feel of the island "as a scary barrier to cross", three at most.
+- **Before:** every island shared out one fixed amount of lake water (833 cells) over whatever hollows it had. More
+  than one lake did happen, but it made each smaller: on 40 islands only 5 had a second lake of 300 cells or more.
+- **Now** (`lay_lakes` in `terrain.rs`, natural generator): an island has 1, 2 or 3 lakes (30%, 40%, 30%) and no
+  other pools. The first is given 500-900 cells, the others 400-750. The land's own hollows of 300 cells or more are
+  flooded first, each to its own size; the rest are sunk into the levellest of 1500 places tried inland, with a ragged
+  outline, water at the lowest point of the ground round it and gently rising banks. A sunk lake keeps 45 cells
+  (2250 units) from the others and at least 10 from the sea. Every lake is at least about 12 cells (600 units) across.
+- A lake gets deeper by 0.2 a cell from its shore (or as deep as its hollow, if that is more), so anyone crossing the
+  middle has to swim (depth over 0.5) from the third cell.
+- The amounts and sizes are estimates; Jon asked only for a chance of more than one and a maximum of three.
+- Rivers, seasonal ponds and the share of jungle are still matched to the reference. Lake water is no longer: more
+  lakes mean more water, and a little more fish and drinking places.
+- 120 islands (`--lake-stats 120`): 36 with one lake, 50 with two, 34 with three; 301-896 cells each (middle 619),
+  11-30 cells across at the widest (middle 18), 301-2290 cells in all (mean 1222, 1.4% of the land). Fresh water
+  6.9-7.9% of land on 6 islands. 40 islands: settlements as before (173 buildings an island both ways, 6.1 villages
+  against 6.3, every pier reachable). The Spy's Tale stand-in got all the way out on 12 of 12 (an island without
+  animals; `--spy-test walk`).
+- `--lake-stats <n>` lists the lakes of islands 1 to n (`ISLA_SEED=<n>`: one island). `ISLA_LAKES=off` (desktop) makes
+  the islands as they were before, cell for cell: use it for maps of play recordings made before this change
+  (`tools/read_track.py --map`). Saves and missions keep their own island. The classic generator is unchanged.
+- **Balance, 8 islands (801-808), 12.5 days, no newcomers, without -> with the new lakes** (before "Deinosuchus hidden in the
+  water" went in): species lost per island 0.75 -> 0.75. Survived: Protoceratops 6 -> 8, T. rex and Troodon 7 -> 8;
+  Oviraptor, Struthiomimus, Deinosuchus and Pachycephalosaurus 8 -> 7; the other twelve the same. Late averages: Protoceratops
+  65 -> 99, Troodon 22 -> 38, Deinosuchus 26 -> 33, Oviraptor 114 -> 82, Deinonychus 43 -> 35. With 8 islands all of
+  these are within chance; watch Oviraptor and Deinonychus.
+- **Together with the hidden Deinosuchus**, 4 of those islands (801-804), new lakes alone -> both: species lost per island
+  0.25 -> 0.5, Parasaurolophus' late average 53 -> 28 (lost on one), Struthiomimus 59 -> 119, Deinosuchus 37 -> 36. Too
+  few islands to be sure, but watch Parasaurolophus.
 
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:
