@@ -53,7 +53,12 @@ hunter is. So the longer it goes without news, the wider it searches.
 | Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
 | Trail cam | It saw or heard him, or somebody switched it off* |
 | Fire, barricade | Smoke from a fire; a door blocked from inside |
-| The other's call* | When one meets him, the other knows |
+| The other's call* | When one meets him it calls every few seconds, and the other knows where he is for as long as the first can see him |
+
+**The two of them*.** While they look for him they keep 3,500 apart (`APART`), eight times as far as either can see. Each knows where the other is. When both
+want the same ground, the one on his heels, or else the one nearer to the last sign of him, goes there; the other leaves it, and waits where he may come out. So a
+shard taken brings one, while the other covers the country round it. When one meets him the other closes in*, however far off it is. When the one loses him, so has
+the other*: both then have only the place where he was last seen, and a minute later (`JOINS`) they part again.
 
 **Footprints.** Mud and sand hold them 600 s, grass 240 s; rain wears them out three times as fast. Crouching halves that and
 sprinting doubles it. **Roads*, paving, floors, rock, the Highlands and water take none.** A hunter follows a trail at 55 against his walk of 45, so
@@ -112,7 +117,7 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-7 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl

@@ -31,7 +31,7 @@ all three of its waves are built, so don't build them again.
   end). Use several seeds; a day is now 30 minutes, so
   `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
 - The Spy's Tale: `--spy-test rules|kit|smoke|walk|run|guns`; pictures with `ISLA_SPY=<scene>`. The dialogue is Jon's: never reword it.
-- Hunter killers: `--spy-test hunters` (`ISLA_PART=0-7`), `hunt-sim`, `hunt-decoy`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. **On a branch only: Jon said not to put them on main yet (25 Dec 2026).**
+- Hunter killers: `--spy-test hunters` (`ISLA_PART=0-8`), `hunt-sim`, `hunt-decoy`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. **On a branch only: Jon said not to put them on main yet (25 Dec 2026).**
 - Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier`; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.

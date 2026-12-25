@@ -365,7 +365,7 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     for (i, k) in h.killers.iter().enumerate() {
         let col = OWN[i % 2];
         let hp = world.get(k.id).map_or(0.0, |c| c.health / VIGOUR);
-        draw_text(&format!("Hunter {}: {}", i + 1, plan_words(k, now)), x + 12.0, y, 16.0, col);
+        draw_text(&format!("Hunter {}: {}", i + 1, if world.keeps_apart(k) { "leaving that ground to the other one" } else { plan_words(k, now) }), x + 12.0, y, 16.0, col);
         y += 17.0;
         let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
         draw_text(&news, x + 12.0, y, 15.0, CREAM);

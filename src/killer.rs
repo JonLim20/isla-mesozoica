@@ -961,6 +961,12 @@ impl World {
         Some(Other { x: o.x, y: o.y, first: !met && (its < mine || its == mine && q.id < k.id), hot: its.0 == 0 })
     }
 
+    /// Whether this one just now keeps to its own part of the island because of the other. (For the Tracking Test.)
+    pub fn keeps_apart(&self, k: &Killer) -> bool {
+        let (Some(h), Some(c)) = (&self.hunt, self.get(k.id)) else { return false };
+        k.plan == Plan::Search && self.other_one(h, k, c).map_or(false, |o| o.first && dist(o.x, o.y, k.goal.0, k.goal.1) < APART * 1.5 && k.lead.map_or(false, |l| dist(l.x, l.y, o.x, o.y) < APART * 1.5))
+    }
+
     /// Somewhere far enough from the other one, and where he may come out.
     fn well_apart(&self, h: &mut Hunt, k: &Killer, c: &Creature, o: Other) -> (f32, f32) {
         let mut best = (f32::MIN, (c.x, c.y));
