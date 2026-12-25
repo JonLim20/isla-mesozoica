@@ -1824,6 +1824,9 @@ pub struct PathStat {
 
 #[derive(Clone, Default)]
 pub struct Probe {
+    /// Animals brought down by a hunter, by what they were doing: standing their ground, running, fighting to the
+    /// death, anything else.
+    pub fell: [[u32; 4]; NSP],
     /// Times a hunter sprang clear of a fight it was losing.
     pub sprang_clear: [u32; NSP],
     /// Blows from a heavier animal that each species sprang clear of.
@@ -5639,7 +5642,7 @@ impl World {
                         self.next_id += 1;
                         // original egg laying (L1916-1931): incubation 36 + 0.9 x radius (stretched with
                         // life); no extra egg or shorter cooldowns for a scarce species (no minimums)
-                        // Dryosaurus and Parasaurolophus lay bigger clutches when the island can feed the
+                        // Dryosaurus, Parasaurolophus and Troodon lay bigger clutches when the island can feed the
                         // young: each extra egg (up to clutch_extra) comes with a chance that rises from none
                         // while plant food is only just enough for every grazer to breed on (CLUTCH_PLENTY)
                         // to certain when there is twice that. Fixed
@@ -8848,6 +8851,13 @@ impl World {
                 if killed {
                     self.stats.kills += 1;
                     self.history.on_kill(c.sp, prey.sp);
+                    let how = match prey.state {
+                        State::Defending => 0,
+                        State::Fleeing => 1,
+                        State::Vendetta => 2,
+                        _ => 3,
+                    };
+                    self.probe.fell[prey.sp][how] += 1;
                     let hour = self.hour() as usize + 6;
                     self.probe.kills_hour[hour % 24] += 1;
                     if self.night() > 0.5 {

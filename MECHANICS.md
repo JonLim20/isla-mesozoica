@@ -2855,6 +2855,56 @@ While a Deinosuchus is in a river, a lake or a filled pond:
 Only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
 Deinosuchus against 46, 26, 35 and 32, which is within chance. Animals killed by Deinosuchus rose on every island, from 210 to 369 in all. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
 
+### Protoceratops, Troodon and Deinonychus hold on (Jon, 25 Dec 2026; values estimated)
+Small stat changes only; no animal behaves differently.
+
+| | top speed | health | eggs |
+|---|---|---|---|
+| Protoceratops | 53 -> 55 | 112 -> 120 | |
+| Troodon | 84 -> 88 | 68 -> 75 | 2 -> 2, or 3 when food is plentiful |
+| Deinonychus | | 112 -> 120 | |
+| Dryosaurus | 66 -> 69 | 54 -> 58 | |
+
+- **Troodon's third egg** comes as Dryosaurus' and Parasaurolophus' extra eggs do: chance 0 at 480 food per mouth in the mother's home range, 1 at 960.
+- **Dryosaurus** was boosted because it paid for the other three: without its boost it survived on only 27 of 33 islands (48 of 48 before).
+- **How they die.** On 8 islands of the game before this, most Protoceratops caught by a hunter died running, not standing their ground, and so
+  did most Troodon. The soak report now counts this for every species ("brought down while standing / running / ...").
+
+Test: seeds 1001-1048, 12.5 days, recolonisation off. "Average" is the mean number alive over the last 100 hours.
+
+| | Survived before (of 48) | after (of 48) | Average before | after |
+|---|---|---|---|---|
+| Protoceratops | 40 | 46 | 58 | 88 |
+| Troodon | 39 | 47 | 24 | 44 |
+| Deinonychus | 44 | 46 | 24 | 34 |
+| Dryosaurus | 48 | 48 | 72 | 82 |
+| Species lost per island | 0.71 | 0.35 | | |
+
+- Every other species survived on 45 or more of the 48. Chance alone: the three averages and species lost, p 0.01 or less; survival, Troodon p 0.02,
+  Protoceratops p 0.09, Deinonychus within chance.
+- **Fresh islands** (2001-2024, old game against new, not used while tuning). Only Troodon's gain showed again, and it is unlikely to be chance.
+  Protoceratops and Deinonychus were already doing well there and did not change.
+
+| | Survived before (of 24) | after (of 24) | Average before | after |
+|---|---|---|---|---|
+| Troodon | 17 | 23 | 21 | 49 |
+| Protoceratops | 23 | 23 | 78 | 79 |
+| Deinonychus | 23 | 23 | 30 | 32 |
+| Dryosaurus | 23 | 24 | 70 | 96 |
+| Oviraptor | 23 | 20 | 120 | 105 |
+| Species lost per island | 0.96 | 0.75 | | |
+
+- To watch: Oviraptor (its drop is within chance, p 0.35; on 1001-1048 it survived on 47 of 48) and Troodon booms (up to 173 on one island).
+- Not tested: longer than 12.5 days, with recolonisation on, or by hand in a browser or on a phone.
+- **Tried and left out** (each on for half of 32 islands, late average with it minus without it, +- standard error):
+  - Protoceratops closing ranks and helping a bitten herd-mate: -43 +- 15 Protoceratops.
+  - Protoceratops moving off sooner (wary from 1.5x as far, at 70% speed): -27 +- 16, and lost on 2 islands of 16 against none.
+  - Troodon remembering places of danger and hiding in undergrowth: -16 +- 5 Troodon. The two were tried together only.
+  - Deinonychus packs of under 4 grown members leaving costly prey alone: +15 +- 6 Deinonychus in one round, -2 +- 4 in the next.
+  - Protoceratops speed and health up by 8-10%: about 110 alive, twice as many as before.
+  - A third egg in every Troodon clutch: +49 +- 10 Troodon, up to 146 on an island, with 0.81 species lost per island against 0.50 (within chance).
+  - Not tried: Protoceratops standing only when the herd can hold. It would make them run more, which is how most already die.
+
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
 1-4: speed x1/x2/x4/x8. N: skip to nighttime (22:43) by day, to daytime (06:43) from sunset (22:00) to sunrise (06:00). M: skip 1 day. Comma: 6 hours. Full stop: 1 hour. T: scent trails. Tab: next of the species.
