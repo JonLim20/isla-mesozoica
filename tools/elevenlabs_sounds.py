@@ -46,7 +46,8 @@ EFFECTS = {
     "protoceratops_young_call": (2, 0.8, BABY + "two tiny contented croaking chirps." + ONE),
     "protoceratops_young_lost": (2, 1.3, BABY + "pleading creaky yelps, repeated, calling for its mother." + ONE),
     # for when it charges at the spy, beside the roars it has
-    "trex_roar": (2, 4.0, "Enormous apex predator dinosaur, a terrifying guttural roar from deep in a huge chest: starts as a wet rattling throat growl, swells into a savage, ragged, bone-shaking roar with deep sub-bass, and ends in a long menacing snarl." + ONE),
+    "trex_roar_1": (1, 4.0, "An enraged Tyrannosaurus rex explodes into a furious full-power roar at its prey: instantly loud, harsh, distorted and screaming with rage, deep guttural chest bass under a tearing ragged edge, jaws snapping shut at the end." + ONE),
+    "trex_roar_2": (1, 4.0, "Terrifying monster-sized theropod charging: explosive angry roar with heavy gurgling saliva rattle, deep sub-bass and a harsh screaming top, relentless and hateful, ending in heavy enraged snorts." + ONE),
     "arrow_land_ground": (3, 0.5, "An arrow thuds into hard earth and its shaft quivers." + DRY),
     "arrow_land_wall": (3, 0.8, "An arrow clatters off a concrete wall and drops, sharp and attention-grabbing." + DRY),
     "grapple_throw": (2, 1.5, "A metal grappling hook is thrown on a rope, whirring briefly, then bites into a tree branch with a woody clunk as the rope pulls tight." + DRY),
