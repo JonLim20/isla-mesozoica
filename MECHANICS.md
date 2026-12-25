@@ -2646,7 +2646,7 @@ to be reworded) in `assets/spys_tale_dialogue.json`. What he carries, makes, eat
 home" means: that is left open on purpose.
 - **The spy** stands in the simulation as an animal the size of a man, so hunters see, stalk, chase and lose him by the rules they use on their prey.
   He isn't counted, leaves no carcass and enters no history. 100 health*. Death ends the run*, and the same island, as he left it, goes on in The Living Island*: by itself
-  after 12 s on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
+  after 45 s untouched on the death screen, unless a new island or the menu is chosen. That doesn't touch an island saved earlier; only F6 does.
 - **Saving**: one run is kept, written down on landing, every 20 s, on leaving (P, Save and leave) and as the window or tab closes or is hidden. Carry on, on the start screen, takes it up; it is gone when he dies
   or gives up, and starting another mission asks first. In the browser the run can also be saved to a file (P) and loaded from the start screen* (a stopgap until there is an app; a file can bring back
   a run lost to death). A run doesn't survive a change to what is saved: bump `SPY_MAGIC` in `src/spy_ui.rs` when `Spy` or `Kit` changes. The game then says so and leaves the old run alone until a new one starts.
@@ -2729,8 +2729,13 @@ home" means: that is left open on purpose.
   Urgent ones (hunter, wound, empty gun, smoke) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
   One nobody takes up goes after 90 s, or when he walks away from what it is about, and comes back after 150 s or more, at most twice in a run. Enter skips a step. What is learned is kept from run to run (not in the run's own save); the pause menu turns tips off (F4), and on again from the beginning.
   They only watch, and change nothing on the island. New landings show the list of keys (K) only once the first lesson is learned or tips are off.
-- **Play tracker** (temporary, asked for by Jon; off until F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
-  It only watches and changes nothing. F8 during play marks a moment. `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
+- **The end screen** (Jon's*, `src/spy_end.rs`; won or lost): his path on the map, drawn as he went, red where he was hunted and blue where he swam, with the shards, wounds, sleeps, kills and the call marked (point at a mark to read it);
+  the run in numbers (30 units count as a metre; a hunt is over when the hunter has left him alone for 20 s; "passed close by" is meat-eaters within 300 that never hunted him); and a page with the life story of every
+  animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow or blade count, not deaths later from bleeding. The record is kept in his save, so a run carried on has all of it. It only watches.
+  The island goes on by itself after 45 s in which nobody touches the mouse or keys (it was 12 s).
+- **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and a smoke bomb left, a ring marks it and "Point at it, hold G: SMOKE stuns it" shows beside him. Not in water, up a tree or with tips off.
+- **Play tracker** (Jon's*; on unless switched off with F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
+  It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
 - **To come**: the words and voices of the five recordings, which are Jon's to write.
 
 Tests: `--spy-test rules|kit|walk|run|guns` (`ISLA_SEED`; guns takes `ISLA_PART=0-3`), `ISLA_SPY=<scene>` with `--screenshot` (scenes in `Front::stage`). With no animals about, a scripted walk

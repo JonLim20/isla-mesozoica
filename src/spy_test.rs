@@ -20,7 +20,7 @@ impl World {
         self.move_spy(&o, STEP);
         self.step(STEP);
         self.after_spy_step();
-        crate::track::stand_in(self, STEP, o.go != (0.0, 0.0)); // TRACKER
+        crate::track::stand_in(self, STEP, o.go != (0.0, 0.0));
         self.spy.as_mut().unwrap().cues.clear();
     }
 

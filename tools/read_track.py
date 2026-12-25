@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads a recording of the play tracker (src/track.rs) and says what happened in it. TEMPORARY, with the tracker.
+"""Reads a recording of the play tracker (src/track.rs) and says what happened in it.
 
     python3 tools/read_track.py recording.json [more files] [--map out.png] [--timeline]
 
