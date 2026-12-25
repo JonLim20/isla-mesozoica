@@ -195,7 +195,7 @@ Seen from above like the rest of the island, transparent background (PNG), light
 
 | # | Picture | What it should show |
 |---|---|---|
-| 1 | **Hunter killer, parts sheet** (most important) | One row of the same 20 parts, in the same order and layout, as the dinosaurs in `assets/sprites/source/new_species_parts.png`. An evolved Deinonychus: dark, lean, steel plates along the spine and hips, one red mechanical eye, cables at the neck, metal lower legs and killing claw |
+| 1 | **Hunter killer, parts sheet** (most important) | One row of 12 parts, in the same order as the dinosaurs in `assets/sprites/source/new_species_parts.png`: four heads, four bodies, four tails. No arms or legs, because the game doesn't draw them (`SHOW_LIMBS` in `src/render.rs`). An evolved Deinonychus: dark, lean, steel plates along the spine and hips, one red mechanical eye, cables at the neck |
 | 2 | Pulse rifle for its back | A long rifle on a swivel mount, pointing right, by itself so that it can turn. A second picture with the barrel glowing red |
 | 3 | Damaged hunter killer (if you like) | The same row with plates torn off and sparks, for when it is under half health |
 | 4 | Trail cam | A small camera on three legs, seen from above, lens to the right. Three versions: working (green light), alarmed (red light), switched off (dark) |
