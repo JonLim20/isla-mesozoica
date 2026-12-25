@@ -589,7 +589,7 @@ impl World {
                 }
                 let share = hits as f32 / shots.max(1) as f32;
                 let right = match how { 0 => share > 0.75, 1 => share > 0.5, 2 => share < 0.4, _ => share < 0.12 };
-                check(shots > 20 && right, format!("pulse on one who {name}: {hits} of {shots} hit"));
+                check(shots > 10 && right, format!("pulse on one who {name}: {hits} of {shots} hit"));
             }
             // T. rex: held for good
             let mut w = World::arena(seed);

@@ -93,7 +93,8 @@ pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
     let Some(h) = &world.hunt else { return };
     for k in &h.killers {
         let Some(c) = world.get(k.id) else { continue };
-        let seen = world.watching() || world.spy_sees(c.x, c.y, c.radius());
+        // (as the animal itself: in sight, or seen a moment ago)
+        let seen = world.watching() || world.spy.as_ref().map_or(false, |s| s.recalls(c.id, world.time)) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale());
         if seen {
             metal(cam.to_screen(c.x, c.y), cam.zoom * c.radius() * c.draw_scale() * 0.86, c.heading, k.arms.beam.map(|b| b.t / CHARGING), t);
         }
@@ -101,7 +102,6 @@ pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
             let s = cam.to_screen(c.x, c.y);
             draw_text("z z z", s.x + 12.0, s.y - 18.0 - 3.0 * (t * 2.0).sin(), 18.0, CREAM);
         }
-        // one stunned (by his smoke)
     }
     for &(id, _) in &world.stunned {
         let Some(c) = world.get(id).filter(|c| world.spy_sees(c.x, c.y, c.radius())) else { continue };
@@ -168,8 +168,8 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
     for f in &h.show.flares {
         let s = at(f.x, f.y);
         let a = (f.t / 0.4).min(1.0) * ((FLARE_SECS - f.t) / 3.0).clamp(0.0, 1.0);
-        for k in 0..7 {
-            draw_circle(s.x, s.y, FLARE_R * z * (1.0 - k as f32 * 0.14), Color::new(1.0, 0.72, 0.45, 0.045 * a));
+        for k in 0..12 {
+            draw_poly(s.x, s.y, 48, FLARE_R * z * (1.0 - k as f32 * 0.083), 0.0, Color::new(1.0, 0.72, 0.45, 0.012 * a));
         }
         let up = s.y - 60.0 * z * (1.0 - f.t / FLARE_SECS);
         draw_line(s.x, up, s.x + (t * 3.0).sin() * 4.0, up - 22.0 * z, 2.0 * z, Color::new(0.8, 0.8, 0.8, 0.4 * a));
@@ -308,11 +308,11 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
         _ => return None,
     };
     let (sw, sh) = (screen_width(), screen_height());
-    let w = 330.0f32.min(sw - 16.0);
+    let w = 372.0f32.min(sw - 16.0);
     let scenes: Vec<&(f32, String)> = h.tally.scenes.iter().rev().take(if sh > 760.0 { 6 } else { 3 }).collect();
-    let high = 232.0 + h.killers.len() as f32 * 62.0 + scenes.len() as f32 * 17.0;
-    let (x, y0) = ((sw - w) * 0.5, 58.0);
-    // (out of the way of the island's own panels: in the middle at the top)
+    let high = 246.0 + h.killers.len() as f32 * 62.0 + scenes.len() as f32 * 17.0;
+    // (under the island's own buttons, at the left)
+    let (x, y0) = (8.0, 134.0);
     let all = Rect::new(x, y0, w, high);
     draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
     draw_rectangle_lines(all.x, all.y, all.w, all.h, 2.0, with(GOLD, 0.5));
@@ -341,8 +341,10 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     button(Rect::new(x + 12.0 + bw * 0.5 + g * 0.5, y, bw * 0.5 - g * 0.5, 28.0), "Move him far away", false, Press::Away);
     y += 34.0;
     let q = (bw - 4.0 * g) / 5.0;
+    draw_text("Make him sleep", x + 12.0, y + 12.0, 15.0, CREAM);
+    y += 18.0;
     for (k, hours) in [1.0f32, 3.0, 5.0, 7.0].iter().enumerate() {
-        button(Rect::new(x + 12.0 + k as f32 * (q + g), y, q, 28.0), &if k == 0 { format!("Sleep {hours:.0} h") } else { format!("{hours:.0} h") }, false, Press::Sleep(*hours));
+        button(Rect::new(x + 12.0 + k as f32 * (q + g), y, q, 28.0), &format!("{hours:.0} h"), false, Press::Sleep(*hours));
     }
     button(Rect::new(x + 12.0 + 4.0 * (q + g), y, q, 28.0), "Wake", d.sleep > 0.0, Press::Wake);
     y += 34.0;
@@ -350,7 +352,7 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     for n in 1..=2usize {
         button(Rect::new(x + 12.0 + (n - 1) as f32 * (q + g), y, q, 28.0), if n == 1 { "1 hunter" } else { "2 hunters" }, world.killers_wanted == n, Press::Hunters(n));
     }
-    button(Rect::new(x + 12.0 + 2.0 * (q + g), y, q, 28.0), "What they know", minds, Press::Minds);
+    button(Rect::new(x + 12.0 + 2.0 * (q + g), y, q, 28.0), "Their minds", minds, Press::Minds);
     y += 48.0;
     if d.sleep > 0.0 {
         draw_text(&format!("Asleep for {:.1} hours more", d.sleep / 75.0), x + 12.0, y - 2.0, 16.0, GOLD);

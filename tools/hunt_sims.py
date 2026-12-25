@@ -11,7 +11,7 @@ are after him.
 find an ordinary player who takes no care. Each run is a process of its own and takes a minute or two.
 """
 import argparse, json, os, statistics as st, subprocess, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 GAME = os.environ.get('ISLA_GAME') or os.path.join(os.path.dirname(__file__), '..', 'target', 'release', 'isla_mesozoica')
 
@@ -28,7 +28,8 @@ def play(job):
 def play_all(jobs, n, out):
     rows = []
     with ThreadPoolExecutor(n) as pool:
-        for row in pool.map(play, jobs):
+        for done in as_completed([pool.submit(play, j) for j in jobs]):
+            row = done.result()
             rows.append(row)
             if out:
                 with open(out, 'a') as f:

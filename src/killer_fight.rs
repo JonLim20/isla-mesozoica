@@ -17,12 +17,15 @@ const PULSE_DRAWS: f32 = 2600.0;
 const PULSE_SCARES: f32 = 420.0;
 /// How far its aim strays (radians).
 const STRAYS: f32 = 0.022;
-/// Between a pulse and the next at him: it moves first.
-const MOVES_ON: (f32, f32) = (2.6, 4.6);
+/// Between a pulse and the next at him: it moves first. After one that hit, or a bite, it draws off for longer, to see what that did
+/// before it risks his guns again: his chance to break away or see to himself. And it sizes him up before the first.
+const MOVES_ON: (f32, f32) = (5.0, 8.0);
+const DRAWS_OFF: (f32, f32) = (9.0, 13.0);
+pub(super) const SIZES_UP: f32 = 2.5;
 /// How near it comes to him to shoot.
 const STANDS_OFF: (f32, f32) = (210.0, 330.0);
 /// Teeth and claws: what they do to him, to an animal, and how often.
-const BITES_HIM: f32 = 30.0;
+const BITES_HIM: f32 = 25.0;
 const BITES: f32 = 46.0;
 const BITE_GAP: f32 = 0.72;
 /// Its plates: what is left of a shot from in front, and from any other side; and the most one shot can do.
@@ -147,6 +150,13 @@ pub struct Trap {
     pub x: f32,
     pub y: f32,
     pub t: f32,
+}
+
+impl Nade {
+    /// One on its way. (For pictures.)
+    pub fn at(from: (f32, f32), to: (f32, f32), t: f32) -> Nade {
+        Nade { from, x: to.0, y: to.1, t, beeped: 9 }
+    }
 }
 
 /// What they have out in the world, and what is to be seen of it.
@@ -554,9 +564,15 @@ impl World {
     /// Harm to him from one of their weapons. True if it landed.
     fn hurts_him(&mut self, h: &mut Hunt, dmg: f32, by: &'static str) -> bool {
         let Some(id) = self.spy.as_ref().map(|s| s.id) else { return false };
+        let bled = self.spy.as_ref().map_or(0.0, |s| s.bleeding);
         let dmg = self.on_spy(id, DEINO, dmg);
+        h.tally.first.get_or_insert(self.time);
         let Some(s) = self.spy.as_mut() else { return false };
         s.by = by;
+        if by.ends_with("rifle") {
+            // (a pulse sears what it hits: no bleeding)
+            s.bleeding = bled;
+        }
         if dmg <= 0.0 {
             return false;
         }
@@ -629,11 +645,13 @@ impl World {
         self.says("killer_pulse", 1.0, c.x, c.y, 4000.0);
         k.arms.fired = self.time;
         let him = self.spy.as_ref().map(|s| s.id);
+        let mut hit = false;
         let id = struck.map(|j| self.creatures[j].id);
         if let Some(j) = struck {
             if id == him {
                 if self.hurts_him(h, PULSE, "hunter killer's pulse rifle") {
                     h.tally.pulse_hits += 1;
+                    hit = true;
                     self.says("killer_hit", 0.9, hx, hy, 900.0);
                 }
             } else {
@@ -650,7 +668,10 @@ impl World {
             self.spy = Some(s);
         }
         if b.at.is_none() {
-            k.arms.shoot_t = h.rng.range(MOVES_ON.0, MOVES_ON.1);
+            k.arms.shoot_t = if hit { h.rng.range(DRAWS_OFF.0, DRAWS_OFF.1) } else { h.rng.range(MOVES_ON.0, MOVES_ON.1) };
+            if hit {
+                k.arms.smart = SMARTS + 1.0; // (off to one side: see `fights`)
+            }
             k.arms.side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
             k.arms.spot_t = 0.0;
         } else {
@@ -731,8 +752,9 @@ impl World {
                     self.hurts_him(h, BITES_HIM, "hunter killer");
                     // in, and out again
                     k.arms.rush = 0.0;
-                    k.arms.bite_t = h.rng.range(2.2, 3.4);
-                    k.arms.shoot_t = k.arms.shoot_t.max(1.6);
+                    k.arms.bite_t = h.rng.range(6.0, 9.0);
+                    k.arms.shoot_t = k.arms.shoot_t.max(6.0);
+                    k.arms.smart = SMARTS + 1.0;
                     k.arms.spot_t = 0.0;
                 }
                 return dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 4.0;

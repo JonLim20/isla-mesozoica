@@ -2311,6 +2311,20 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             _ => {}
         }
+        // ISLA_TRACK=<minutes> is the Tracking Test after so long, with a shard taken half way
+        if let Some(m) = std::env::var("ISLA_TRACK").ok().and_then(|v| v.parse::<f32>().ok()) {
+            game.track_test();
+            let n = (m * 60.0 / DT) as usize;
+            for k in 0..n {
+                if k == n / 2 {
+                    game.world.decoy_shard();
+                }
+                game.world.go_on(DT);
+            }
+            game.with = game.world.spy.as_ref().map(|s| s.id);
+            let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.12);
+            (game.cam.zoom, game.cam.target_zoom) = (z, z);
+        }
         // ISLA_UI=menu shows the Interface menu; ISLA_UI=<digits> shows all but those parts (0-6, see UI_PART_NAMES);
         // ISLA_UI=all shows every part, including those hidden at the start;
         // ISLA_UI=none hides the whole interface (for checking the art)

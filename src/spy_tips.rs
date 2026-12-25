@@ -138,6 +138,15 @@ const LESSONS: &[Lesson] = &[
         steps: &[step(|v| format!("Get clear, then press [{}] for a bandage. It stops the bleeding and gives back some health. It takes 3 seconds, and being hurt again spoils it.", v.key(Slot::Bandage)), |v| v.did & BANDAGE != 0, Point::Bar(Slot::Bandage))],
     },
     Lesson {
+        id: "pulse",
+        title: "A hunter killer is aiming at you",
+        urgent: true,
+        when: |v| v.w.killer_aims(),
+        holds: |v| v.w.killer_seen().is_some(),
+        knows: DODGE,
+        steps: &[step(|_| "Its red line follows you, then stops moving just before it fires. Turn or press [Space] to roll at that moment, or put a wall between you. After a hit it draws off for a while.".into(), |v| v.did & DODGE != 0, Point::Nothing)],
+    },
+    Lesson {
         id: "hunted",
         title: "Something is hunting you",
         urgent: true,
@@ -163,6 +172,15 @@ const LESSONS: &[Lesson] = &[
         holds: |v| v.s.kit.smoke > 0 && v.hunter.is_some(),
         knows: SMOKE,
         steps: &[step(|_| "Point at the hunter and hold [G] to throw a smoke bomb. It stuns everything in the cloud for 2 seconds, and nothing can see you through it.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
+    },
+    Lesson {
+        id: "tracks",
+        title: "You are leaving tracks",
+        urgent: false,
+        when: |v| v.w.hunt.as_ref().map_or(false, |h| h.prints.len() > 12) && v.s.secured.len() > 0,
+        holds: |v| v.w.hunt.is_some(),
+        knows: 0,
+        steps: &[step(|_| "Hunter killers follow footprints, and they know where you were when you took that shard. Roads, rock and water take no prints. Crouching with [C] leaves fainter ones.".into(), |v| v.w.takes_prints(v.s.x, v.s.y) <= 0.0 || v.s.stance != Stance::Standing, Point::Nothing)],
     },
     Lesson {
         id: "steps",

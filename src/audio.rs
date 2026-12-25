@@ -289,7 +289,7 @@ impl Audio {
     /// One of a sound's takes.
     fn take(&mut self, name: &str) -> Option<Rc<Clip>> {
         let r = self.roll();
-        let takes = self.bank.get(name)?;
+        let takes = self.bank.get(name).or_else(|| self.bank.get(stand_in(name)?))?;
         takes.get((r * takes.len() as f32) as usize % takes.len().max(1)).cloned()
     }
 
@@ -693,6 +693,34 @@ impl Audio {
 }
 
 /// Every name the game plays, for checking that none is missing.
+/// The hunter killers' sounds aren't recorded yet: each is played by one there is. A file with the name on the left (as
+/// `killer_laser_1.mp3`) in assets/sounds takes its place by itself. See docs/HUNTER_KILLERS.md for what each should be.
+pub const STAND_INS: [(&str, &str); 19] = [
+    ("killer_contact", "utahraptor_threat"),
+    ("killer_chatter", "deinonychus_pack"),
+    ("killer_hurt", "utahraptor_hurt"),
+    ("killer_retreat", "utahraptor_alarm"),
+    ("killer_laser", "radio_call"),
+    ("killer_yell", "trex_roar"),
+    ("killer_charge", "scan_room"),
+    ("killer_pulse", "gun_echo_open"),
+    ("killer_hit", "bone_break"),
+    ("killer_flare", "smoke_burst"),
+    ("killer_rush", "utahraptor_pack"),
+    ("killer_trap", "charger_place"),
+    ("killer_death", "utahraptor_death"),
+    ("cam_alert", "shard_chirp"),
+    ("cam_off", "battery_low"),
+    ("trap_zap", "battery_low"),
+    ("grenade_throw", "smoke_throw"),
+    ("grenade_beep", "ui_click"),
+    ("grenade_blast", "rifle_fire"),
+];
+
+fn stand_in(name: &str) -> Option<&'static str> {
+    STAND_INS.iter().find(|s| s.0 == name).map(|s| s.1)
+}
+
 fn wanted() -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for (sp, d) in SPECIES.iter().enumerate() {
@@ -785,6 +813,13 @@ pub fn spatial_demo(file: &str, round: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_stand_in_is_a_sound_there_is() {
+        for (name, by) in STAND_INS {
+            assert!(FILES.iter().any(|(n, _)| without_take(n) == by), "{name} is played by {by}, which isn't there");
+        }
+    }
 
     #[test]
     fn only_a_giant_after_him_looms() {

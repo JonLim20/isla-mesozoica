@@ -1,0 +1,121 @@
+# The hunter killers (The Spy's Tale)
+
+Asked for by Jon on 25 Dec 2026. **On the branch `claude/project-thread-8snunl` only: Jon said not to put it on `main` yet.** Don't
+merge it, and don't publish it over the shared build, until he says so. Everything needed to carry on from another account is here.
+
+Numbers marked * are Jon's. All others are first values, tuned with the simulations below, for him to change after playing.
+
+## What they are
+
+Two* evolved Deinonychus* with cybernetics and a pulse rifle on their backs*. They exist only in a mission or in the Tracking Test. Their one
+purpose is to find the spy and kill him*, but each puts its own survival first*. They are loners, not a pack*.
+
+They are never told where he is, except at the moment he takes a shard*. Everything else they work out from clues. In the code only one
+function, `hunt_senses`, may look at the spy; the part that decides (`hunt_thinks`) runs with him taken out of the world, and a test
+checks that they walk exactly the same way wherever he is, as long as he leaves no clue.
+
+## Where the code is
+
+| File | What it holds |
+|---|---|
+| `src/killer.rs` | The mind: clues, footprints, guesses, plans, finding the way, trail cams, talking to Deinonychus, sleep |
+| `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off |
+| `src/killer_ui.rs` | How it all looks (placeholders), and the Tracking Test's screen |
+| `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
+| `src/killer_test.rs` | The checks and the stand-in players |
+| `tools/hunt_sims.py` | Plays many missions at once and sums them up |
+
+`src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs` is a child of `killer.rs`. Every number is a named constant
+at the top of its file, with a comment. The rest of the game touches them in few places: search for `hunt_`, `killer` and `decoy`.
+
+`World::hunt` (a `Hunt`) is all of it: the two `Killer`s, footprints, cams, what is in the air (`Show`) and the count of what happened (`Tally`).
+The hunters' bodies are ordinary `Creature`s of kind Deinonychus whose ids are in `World::killer_ids`. They are not counted among the
+animals, and `update_creature` leaves them alone. Without a mission `hunt` is empty and no random number is drawn, so The Living Island
+plays out exactly as before.
+
+Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hunters sense; they think, with him taken out; they act.
+
+## How one finds him
+
+**Guesses.** Each hunter keeps 240 guesses of where he may be, which walk about as he might. A clue moves a share of them to where it
+points; looking at a place and not seeing him removes those there. It goes where they are thickest, weighed against how far that is and where the other
+hunter is. So the longer it goes without news, the wider it searches.
+
+| Clue | What it says |
+|---|---|
+| Sees him | 430 far by day, about half in the dark. Walls, rocks, plants, hills and smoke hide him; so do crouching and lying down. It takes a moment to be sure |
+| A shard is taken* | His exact place, to both |
+| Gunshot* | Heard up to 7,000 away, the further off the vaguer |
+| Other noise | Footsteps, doors, smashing: 1.5 times as well as an animal hears |
+| Footprints* | One every 45 on ground that takes them; read within 60. The direction is read right 4 times in 5 |
+| Blood | Where he bleeds, on any ground |
+| Wounded* and dead animals | Bullet wounds say he was somewhere near |
+| Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
+| Trail cam | It saw or heard him, or somebody switched it off* |
+| Fire, barricade | Smoke from a fire; a door blocked from inside |
+| The other's call* | When one meets him, the other knows |
+
+**Footprints.** Mud and sand hold them 600 s, grass 240 s; rain wears them out three times as fast. Crouching halves that and
+sprinting doubles it. **Roads*, paving, floors, rock, the Highlands and water take none.** A hunter follows a trail at 55 against his walk of 45, so
+it gains slowly, and it loses the trail at a road or a stream and has to cast about.
+
+**Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
+A barricaded door it breaks, or it throws a grenade through a window.
+
+**Trail cams*.** At most five each*, seldom put out, by settlements and where it lost him. One turns once in 20 s, sees 200 and
+hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes to look*.
+
+## How one fights him
+
+- **Pulse rifle***: it stands still for 1.5 s*, with a rising sound and a red line. The line follows him for 1.2 s and then stays where it
+  is: a turn or a roll then takes him out of it. 50 damage*. The burn doesn't bleed.
+- After a miss it moves for 5 to 8 s before the next. After a hit or a bite it draws off for 9 to 13 s: his chance to break away or bandage.
+- It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
+  asleep or badly hurt.
+- **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. A thrown stone or an arrow sets it off. Two, each back after 3 hours.
+- **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
+- **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
+- It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
+- **It has 300 health*** and plates: a shot from in front does 35%, from elsewhere 75%, and in full while it charges the rifle, eats, sleeps or
+  is stunned, or on a critical. No shot does more than 120. Smoke stuns it as it does the big hunters.
+- At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
+
+## The rest of its life
+
+- **Hunger**: that of any Deinonychus*. It eats and hunts when it has no fresh news of him, never in the middle of a fight with him*.
+- **Healing***: from a body, 13 health a second and its wounds with it, until it is whole.
+- **Sleep**: 3 hours a day*.
+- **Hunting**: anything* but Deinonychus and the hidden Deinosuchus. With its teeth it beats a Carnotaurus* and loses to a T. rex* and a Brachiosaurus*.
+- **The rifle on animals**: 50* and a stun of 2 s*, and it fires every 1.5 s, so a T. rex on its own is held for good*. Each shot is heard 2,600 away and
+  draws curious dinosaurs*.
+- **The yell***: reaches 4,171 (a ninth of the map*). Parasaurolophus and Utahraptor size and smaller run*. Used to clear a body it wants, at most every 170 s.
+- **Rivals***: a T. rex or Carnotaurus that sees one fighting within 900 may take it for a rival and attack it: 55% likely at middling
+  Aggression, 9 points more or less for each point of Aggression.
+- **Deinonychus***: neither ever attacks the other.
+
+## Trying it
+
+- The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
+- **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
+  animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
+  hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, and *Their minds*, which draws each one's guesses (dots), last clue (ring) and goal (line).
+  "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
+  island with a decoy on it can't be saved.
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear` with `--screenshot` shows them;
+  `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test.
+
+## Checking it
+
+```
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-7 runs one part
+ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
+ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
+python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
+python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
+python3 tools/hunt_sims.py sum runs.jsonl
+```
+
+The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only
+when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
+A recording made with the play tracker is private to whoever played it: keep it out of the repository.
+

@@ -25,8 +25,8 @@ pub const HOW_MANY: usize = 2;
 /// Health.* (What a bullet does to it: see `armour` in killer_fight.rs.)
 pub const VIGOUR: f32 = 300.0;
 /// Paces: crossing the island, with fresh news of him, on a trail (he walks at 45), and in a fight.
-const CRUISE: f32 = 58.0;
-const HASTE: f32 = 74.0;
+const CRUISE: f32 = 48.0;
+const HASTE: f32 = 68.0;
 const TRAILING: f32 = 55.0;
 pub(super) const CHARGE: f32 = 94.0;
 /// How far it sees by day, what the dark leaves of that, and half the angle.
@@ -396,6 +396,11 @@ fn gauss(r: &mut Rng) -> f32 {
 }
 
 impl Hunt {
+    /// How brightly a flare lights a place: 0 to 1.
+    pub fn flare_at(&self, x: f32, y: f32) -> f32 {
+        self.show.flares.iter().map(|f| (1.6 - 1.6 * dist(f.x, f.y, x, y) / fight::FLARE_R).clamp(0.0, 1.0) * ((fight::FLARE_SECS - f.t) / 2.0).clamp(0.0, 1.0)).fold(0.0, f32::max)
+    }
+
     /// Puts something down for the end of the run, unless it is what was put down last.
     pub(super) fn scene(&mut self, now: f32, what: String) {
         if self.tally.scenes.len() < 60 && self.tally.scenes.iter().rev().take(3).all(|s| s.1 != what || now - s.0 > 40.0) {
@@ -752,6 +757,8 @@ impl World {
                 q.seen = Some(Glimpse { x: him.x, y: him.y, vx: him.vx, vy: him.vy, aim, at: now, open: busy || sleeping, weak });
                 h.tally.watched += 0.1;
                 if new {
+                    let q = &mut h.killers[k].arms;
+                    q.shoot_t = q.shoot_t.max(fight::SIZES_UP);
                     h.tally.met += 1;
                     if h.tally.first.is_none() {
                         h.tally.first = Some(now);
@@ -1375,6 +1382,61 @@ impl World {
         }
     }
 
+    /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
+    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints).
+    pub fn stage_hunt(&mut self, what: &str) {
+        let Some(s) = self.spy.as_ref().map(|s| (s.id, s.x, s.y)) else { return };
+        if self.killer_ids.is_empty() {
+            return;
+        }
+        // open ground
+        let mut rng = Rng::new(8);
+        let clear = |w: &World, x: f32, y: f32| (0..12).all(|k| { let a = k as f32 * 0.5236; [70.0, 150.0].iter().all(|r| { let p = (x + a.cos() * r, y + a.sin() * r); w.terrain.is_land(p.0, p.1) && w.takes_prints(p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1) }) });
+        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && clear(self, p.0, p.1)).unwrap_or((s.1, s.2));
+        let i = self.index[&s.0];
+        (self.creatures[i].x, self.creatures[i].y) = at;
+        let j = self.index[&self.killer_ids[0]];
+        (self.creatures[j].x, self.creatures[j].y) = (at.0 + 150.0, at.1 - 35.0);
+        self.creatures[j].heading = std::f32::consts::PI - 0.23;
+        if let Some(s) = self.spy.as_mut() {
+            (s.x, s.y, s.aim) = (at.0, at.1, -0.2);
+            s.aware = true;
+        }
+        let ids = [s.0, self.killer_ids[0]];
+        self.creatures.retain(|c| ids.contains(&c.id) || self.killer_ids.contains(&c.id) || dist(c.x, c.y, at.0, at.1) > 500.0);
+        let mut friend = 0;
+        if what == "hunter-peace" {
+            let mut d = self.new_creature(DEINO, at.0 + 60.0, at.1 + 110.0, 1.0, true, false);
+            d.age = d.def().growth_s() * 1.3;
+            d.heading = -1.0;
+            friend = d.id;
+            self.creatures.push(d);
+        }
+        self.rebuild_index();
+        let now = self.time;
+        let Some(h) = self.hunt.as_mut() else { return };
+        let k = &mut h.killers[0];
+        k.seen = Some(Glimpse { x: at.0, y: at.1, vx: 0.0, vy: 0.0, aim: -0.2, at: now, open: false, weak: false });
+        k.plan = Plan::Fight;
+        k.notice = 1.0;
+        match what {
+            "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23 }),
+            "hunter-peace" => h.show.lasers.push((ids[1], friend, 0.2)),
+            _ => {
+                h.show.nades.push(Nade::at((at.0 + 150.0, at.1 - 35.0), (at.0 + 90.0, at.1 + 95.0), 1.2));
+                h.show.traps.push(Trap { x: at.0 + 65.0, y: at.1 - 90.0, t: 3.0 });
+                h.cams.push(TrailCam { x: at.0 + 185.0, y: at.1 + 60.0, a: 2.6, owner: ids[1], off: false, alert: 0.0 });
+                k.arms.shoot_t = 9.0;
+                for n in 0..7 {
+                    h.prints.push(Print { n: n + 1, x: at.0 + 45.0 * n as f32, y: at.1 + 14.0 * (n as f32 * 1.1).sin(), t: now, age: 30.0 * (7 - n) as f32, life: PRINT_GRASS, a: 0.1, blood: n == 6 });
+                }
+            }
+        }
+        if what == "hunter-night" {
+            h.show.flares.push(Flare { x: at.0 + 40.0, y: at.1 + 20.0, t: 1.0 });
+        }
+    }
+
     // ---------------------------------------------------------------- his hands on a trail cam
 
     /// The trail cam within his reach.
@@ -1397,6 +1459,11 @@ impl World {
     pub fn cam_seen(&self) -> Option<(f32, f32)> {
         let s = self.spy.as_ref()?;
         self.hunt.as_ref()?.cams.iter().filter(|q| !q.off && dist(q.x, q.y, s.x, s.y) < 420.0 && self.spy_sees(q.x, q.y, 5.0)).map(|q| (q.x, q.y)).next()
+    }
+
+    /// One in his sight is taking aim at him.
+    pub fn killer_aims(&self) -> bool {
+        self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.arms.beam.map_or(false, |b| b.at.is_none()) && self.get(k.id).map_or(false, |c| self.spy_sees(c.x, c.y, c.radius()))))
     }
 
     /// The hunter killers he can see now, or saw a moment ago.

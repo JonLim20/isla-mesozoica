@@ -1918,6 +1918,9 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
+        if what.starts_with("hunter") {
+            game.world.stage_hunt(what);
+        }
         // (ISLA_HOUR=<0-24> sets the clock, and ISLA_LAMP=on lights his lamp)
         if let Some(h) = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()) {
             let w = &mut game.world;
@@ -2069,7 +2072,10 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
 fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let night = night_depth(world.time_of_day());
     let dark = if world.indoors(s.x, s.y) { UNSEEN_ROOM.max(UNSEEN * night) } else { UNSEEN_DAY + (UNSEEN - UNSEEN_DAY) * night };
-    let lit = s.kit.lamp_on || s.kit.by_fire(s.x, s.y, 130.0);
+    // (a hunter's flare over him takes the dark off everything near)
+    let flare = world.hunt.as_ref().map_or(0.0, |h| h.flare_at(s.x, s.y));
+    let dark = dark * (1.0 - 0.55 * flare);
+    let lit = s.kit.lamp_on || s.kit.by_fire(s.x, s.y, 130.0) || flare > 0.3;
     let to = (world.spy_sight(), world.spy_angle(), dark, if lit { 0.0 } else { night });
     // (going in at a door, or raising the rifle, his sight closes in rather than jumps)
     let mut g = GAIT.get();
