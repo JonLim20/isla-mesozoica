@@ -127,6 +127,8 @@ pub(super) const BOAT_COMES_AGAIN: f32 = DAY_SECONDS * 0.5;
 pub(super) const BOAT_STAYS: f32 = DAY_SECONDS * 0.125;
 /// How long it takes to come in or go out of sight.
 pub const BOAT_SAIL: f32 = 25.0;
+/// A pack's call to hunt him reaches members this near him. (Those further off can't know where he is.)
+const PACK_CALL: f32 = 1000.0;
 /// The map's grid.
 pub const GRID: f32 = 1058.0;
 /// A gunshot that leaves a hunter below this share of its health turns it, unless it is among the bravest (about one in ten).
@@ -562,6 +564,13 @@ fn turn_between(a: f32, b: f32) -> f32 {
 impl World {
     pub fn is_spy(&self, id: u32) -> bool {
         self.spy.as_ref().map_or(false, |s| s.id == id)
+    }
+
+    /// Its pack is after him, but it is too far off to have heard: it goes on as if it were alone.
+    pub(super) fn out_of_call(&self, c: &Creature, group: usize) -> bool {
+        self.groups[group].hunt_target.map_or(false, |id| {
+            self.is_spy(id) && c.target_id != Some(id) && self.get(id).map_or(false, |s| dist(c.x, c.y, s.x, s.y) > PACK_CALL)
+        })
     }
 
     /// Sets a scene for a picture (see `Front::stage`).

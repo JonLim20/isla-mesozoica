@@ -5505,7 +5505,7 @@ impl World {
                     // (one already asleep sleeps on until its sleep is over)
                     // a tight-knit pack hunts as one: when the pack goes after a quarry, every grown member
                     // that isn't full or spent joins in (and wakes for it, unless very tired)
-                    let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some());
+                    let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some() && !self.out_of_call(&c, gi));
                     let worn_out = c.fatigue > 88.0 && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
                     // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
                     // forages for small game and scraps below, rather than chasing herds until it drops
@@ -8044,6 +8044,8 @@ impl World {
     }
 
     fn carn_hunt(&mut self, c: &mut Creature, dt: f32, frac: &mut f32, group: Option<usize>) -> bool {
+        // (one too far off to hear its pack's call to hunt the player hunts for itself: spy.rs)
+        let group = group.filter(|&gi| !self.out_of_call(c, gi));
         let def = c.def();
         let radius = c.radius();
         let vision = c.vision() * self.vision_mult();
