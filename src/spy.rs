@@ -156,7 +156,7 @@ const BOLD: f32 = 6.0;
 /// `BOLD` may turn on him this close to its skin: so often a second for each point over it.
 const GIVES_ROOM: f32 = 95.0;
 const TOO_CLOSE: f32 = 50.0;
-const TURNS_ON_HIM: f32 = 0.01;
+const TURNS_ON_HIM: f32 = 0.03;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Hit {

@@ -1215,7 +1215,7 @@ impl World {
                 let mut worst = false;
                 for _ in 0..(10.0 / STEP) as usize {
                     w2.tick(none);
-                    worst |= w2.get(id).map_or(false, |c| c.irate_at == Some(me));
+                    worst |= w2.get(id).map_or(false, |c| c.irate_at == Some(me) && c.state == State::Vendetta);
                 }
                 mad += worst as u32;
                 off += w2.get(id).map_or(false, |c| dist(c.x, c.y, x, y) > 90.0 + r) as u32;
