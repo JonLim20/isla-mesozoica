@@ -406,6 +406,9 @@
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call but not before two full days on the island, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
 {"name": "spy sound marks", "group": "spy", "value": "top and bottom edges only, 1.7 s, the same edge again after 3 s, up to 0.16 rad out, for sounds of unseen animals further than 120 and more than 24 degrees above or below", "estimated": true},
+{"name": "spy end screen", "group": "spy", "value": "path, numbers and the lives of the animals he killed; 30 units to the metre; a hunt ends after 20 s left alone; passed close by: meat-eaters within 300; the island goes on after 45 s untouched", "estimated": true},
+{"name": "spy smoke call", "group": "spy", "value": "each time a giant he has seen is after him within 320 and he has a smoke bomb", "estimated": true},
+{"name": "spy play tracker", "group": "spy", "value": "on by default (Jon); browser keeps the last 8 million letters", "estimated": false},
 {"name": "spy tips", "group": "spy", "value": "22 lessons, shown when needed; urgent ones at once, others in quiet moments; gone after 90 s if ignored, back after 150 s, at most 3 times a run", "estimated": true},
 {"name": "lakes", "group": "terrain", "value": "1, 2 or 3 an island (30%, 40%, 30%; three at most: Jon), 500-900 cells the first and 400-750 the others, at least 600 units across, 0.2 deeper a cell from the shore", "estimated": true},
 {"name": "Deinosuchus hidden in the water", "group": "behaviour", "value": "(Jon, 25 Dec 2026) in a river, lake or filled pond other kinds notice it at 10% of the usual distance by sight, scent and hearing (its own kind as before); drawn 25% solid, 15% where it swims (the opacities are estimated)", "estimated": false}

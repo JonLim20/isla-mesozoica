@@ -298,6 +298,7 @@ impl World {
                 q.alive = false;
                 q.cause = "smoke";
                 s.kills += 1;
+                s.slain.push(Slain { id: q.id, sp: q.sp, how: q.cause, x: q.x, y: q.y, d: dist(q.x, q.y, s.x, s.y), t: self.time });
                 self.creatures[j] = q;
                 continue;
             }

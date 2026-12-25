@@ -41,7 +41,7 @@ const BLADE_GAP: f32 = 0.7;
 /// The same swimming, when every swing is slower.
 const BLADE_GAP_WET: f32 = 1.0;
 /// Throwing a stone or a smoke bomb. How far a landing startles prey, and how far hunters hear it.
-const THROW: f32 = 280.0;
+pub const THROW: f32 = 280.0;
 const ROCK_STARTLES: f32 = 150.0;
 const ROCK_HEARD: f32 = 420.0;
 const ARROW_STARTLES: f32 = 70.0;
