@@ -63,6 +63,15 @@ const SCENT_THROUGH_SMOKE: f32 = 260.0;
 pub const FIRE_LASTS: f32 = 6.0 * HOUR;
 const TWIG_ADDS: f32 = 2.0 * HOUR;
 pub const FIRE_NEAR: f32 = 55.0;
+/// A fire is at least this far from any wall.
+const FIRE_CLEAR: f32 = 16.0;
+pub const DOUSES: &str = "[F] Put the fire out";
+/// Well rested: so long at rest by a fire, as near as this, lifts his pace and his stamina this much for so long after he leaves.
+pub const SNUG_AFTER: f32 = 3.0 * HOUR;
+pub const SNUG_LASTS: f32 = 3.0 * HOUR;
+const SNUG_NEAR: f32 = 120.0;
+pub const FRESH_LEGS: f32 = 1.1;
+pub const FRESH_WIND: f32 = 1.25;
 pub const COOK_SECS: f32 = 10.0;
 pub const FIRE_KEEPS_OFF: f32 = 190.0;
 const FIRE_DRAWS: [f32; 2] = [350.0, 900.0];
@@ -176,6 +185,25 @@ impl Spy {
         } else {
             "The lair is gone: 3 sticks from it."
         });
+    }
+}
+
+/// Rest by a fire, and the good it does him. (Saved after his other things, like the air, so that older runs can still be read.)
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+pub struct Snug {
+    /// How long he has rested by a fire.
+    pub rest: f32,
+    /// How long he is still well rested, and whether he has left the place and the time is running.
+    pub left: f32,
+    gone: bool,
+    /// Resting now.
+    pub now: bool,
+}
+
+impl Snug {
+    /// `by` when he is well rested, or 1.
+    pub fn lifts(&self, by: f32) -> f32 {
+        if self.left > 0.0 { by } else { 1.0 }
     }
 }
 
@@ -325,6 +353,8 @@ pub struct Kit {
     /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
     #[serde(skip)]
     pub air: smoke::Air,
+    #[serde(skip)]
+    pub snug: Snug,
 }
 
 impl Kit {
@@ -371,6 +401,7 @@ impl Kit {
             swung: 100.0,
             bow_cd: 0.0,
             air: smoke::Air::default(),
+            snug: Snug::default(),
         }
     }
 
@@ -402,12 +433,12 @@ impl Kit {
     pub fn wind(&self) -> f32 {
         let [food, wet, tired] = self.wants();
         // (never so little that he can't get his breath back)
-        ((1.0 - 0.4 * food - 0.5 * wet) * (1.0 - 0.4 * tired) * if self.ill > 0.0 { 0.6 } else { 1.0 }).max(0.35)
+        ((1.0 - 0.4 * food - 0.5 * wet) * (1.0 - 0.4 * tired) * if self.ill > 0.0 { 0.6 } else { 1.0 }).max(0.35) * self.snug.lifts(FRESH_WIND)
     }
 
     pub fn legs(&self) -> f32 {
         let [food, wet, tired] = self.wants();
-        1.0 - 0.25 * tired - 0.12 * food - 0.12 * wet
+        (1.0 - 0.25 * tired - 0.12 * food - 0.12 * wet) * self.snug.lifts(FRESH_LEGS)
     }
 
     pub fn eyes(&self) -> f32 {
@@ -813,7 +844,76 @@ impl World {
         }
     }
 
+    /// Where a fire before him goes: in the room he is in, and clear of its walls. None: there is no space for one.
+    fn fire_place(&self, s: &Spy, c: &Creature) -> Option<(f32, f32)> {
+        let (x, y) = Self::before_him(s, c);
+        let Some(nav) = &self.nav else { return Some((x, y)) };
+        if let Some(room) = nav.room_at(c.x, c.y) {
+            return Some(Self::off_walls(nav, room, x, y));
+        }
+        (0..=4).map(|k| 1.0 - k as f32 * 0.25).map(|f| (c.x + (x - c.x) * f, c.y + (y - c.y) * f)).find(|p| nav.room_to_stand(p.0, p.1) >= FIRE_CLEAR && nav.room_at(p.0, p.1).is_none() && !self.wall_between(c.x, c.y, p.0, p.1))
+    }
+
+    fn off_walls(nav: &indoors::Nav, (b, r): (usize, usize), x: f32, y: f32) -> (f32, f32) {
+        let h = &nav.ruins.buildings[b];
+        let q = &h.rooms[r];
+        let (u, v) = h.to_local(x, y);
+        let (mx, my) = (FIRE_CLEAR.min(q.w() * 0.5), FIRE_CLEAR.min(q.h() * 0.5));
+        let (nu, nv) = (u.max(q.x0 + mx).min(q.x1 - mx), v.max(q.y0 + my).min(q.y1 - my));
+        if (nu, nv) == (u, v) { (x, y) } else { h.to_world(nu, nv) }
+    }
+
+    /// Whether F would put a fire out here.
+    pub(super) fn can_douse(&self, s: &Spy, x: f32, y: f32) -> bool {
+        matches!(self.to_undo(s, x, y), Some(Undo::Douse(_)))
+    }
+
+    /// Whether he looks at a fire in reach more squarely than at `other`.
+    pub(super) fn faces_fire(&self, s: &Spy, x: f32, y: f32, other: (f32, f32)) -> bool {
+        let off = |p: (f32, f32)| turn_between((p.1 - y).atan2(p.0 - x), s.aim).abs();
+        s.kit.fires.iter().any(|f| f.left > 0.0 && dist(f.x, f.y, x, y) < FIRE_NEAR && off((f.x, f.y)) < 0.6 && off((f.x, f.y)) < off(other) && !self.wall_between(f.x, f.y, x, y))
+    }
+
+    /// Resting by a fire.
+    fn by_the_fire(&self, s: &mut Spy, c: &Creature, dt: f32) {
+        let by = s.kit.fires.iter().any(|f| f.left > 0.0 && dist(f.x, f.y, c.x, c.y) < SNUG_NEAR && !self.wall_between(f.x, f.y, c.x, c.y));
+        let inside = self.indoors(c.x, c.y);
+        let still = s.kit.asleep || (!s.moving && !s.swimming && s.kit.up.is_none());
+        let q = &mut s.kit.snug;
+        q.now = by && still;
+        if q.now {
+            q.rest = (q.rest + dt).min(SNUG_AFTER);
+        } else if !by {
+            q.rest = (q.rest - dt).max(0.0);
+        }
+        if q.now && q.rest >= SNUG_AFTER {
+            let new = q.left <= 0.0;
+            (q.left, q.gone) = (SNUG_LASTS, false);
+            if new {
+                s.note("Well rested: quicker on your feet, with more breath, until 3 hours after you leave.");
+            }
+        } else if q.left > 0.0 {
+            q.gone |= !by && !inside;
+            if q.gone {
+                q.left -= dt;
+                if q.left <= 0.0 {
+                    q.left = 0.0;
+                    s.note("You no longer feel well rested.");
+                }
+            }
+        }
+    }
+
     fn burn(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+        self.by_the_fire(s, c, dt);
+        // (one lit in a wall, before that was looked to, moves out into its room)
+        if let Some(nav) = &self.nav {
+            for f in &mut s.kit.fires {
+                if let Some(room) = nav.room_at(f.x, f.y) {
+                    (f.x, f.y) = Self::off_walls(nav, room, f.x, f.y);
+                }
+            }
+        }
         let night = sleep::night_depth(self.time_of_day());
         for i in 0..s.kit.fires.len() {
             let mut f = s.kit.fires[i];
@@ -1091,7 +1191,11 @@ impl World {
             return;
         }
         if matches!(k, Craft::Fire | Craft::Charger) {
-            let (x, y) = Self::before_him(s, c);
+            let place = if k == Craft::Fire { self.fire_place(s, c) } else { Some(Self::before_him(s, c)) };
+            let Some((x, y)) = place else {
+                s.note("Too close to the wall.");
+                return;
+            };
             if !self.terrain.is_land(x, y) || self.terrain.depth_at(x, y) > 0.02 || self.wall_between(c.x, c.y, x, y) {
                 s.note("Not there.");
                 return;
@@ -1120,6 +1224,7 @@ impl World {
         let (x, y) = Self::before_him(s, c);
         match k {
             Craft::Fire => {
+                let (x, y) = self.fire_place(s, c).unwrap_or((x, y));
                 s.kit.fires.push(Fire::lit(x, y));
                 s.cue("fire_light", 0.8);
             }
@@ -1425,7 +1530,7 @@ impl World {
             Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
-            Undo::Douse(_) => "[F] Put the fire out",
+            Undo::Douse(_) => DOUSES,
             Undo::Stones(_) => "[F] Take the flint back",
             Undo::Den(_) => "[F] Take the lair apart (sticks)",
             Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",

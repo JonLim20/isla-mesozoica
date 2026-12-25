@@ -11,6 +11,11 @@ use super::*;
 const GIVES_OFF: f32 = 400.0;
 /// How fast smoke goes through an opening, for each unit of its width; and what gets out through the cracks of a shut room, a second.
 const DRAWS: f32 = 85.0;
+/// The same between two rooms through an open doorway: rooms joined by one soon share their air, so that a window open in one airs
+/// the other too.
+const SHARES: f32 = 425.0;
+/// The flow is worked out in this many parts a tick, or small rooms would slosh.
+const PARTS: usize = 5;
 const SEEPS: f32 = 1.0 / 90.0;
 /// How thick it must be to be noticed, to choke (0-1), and to hide things.
 pub const HAZE: f32 = 0.3;
@@ -152,6 +157,9 @@ impl World {
         }
         let (b, k, _) = self.window_faced(s, x, y)?;
         let at = self.window_place(b, k)?;
+        if self.faces_fire(s, x, y, at) {
+            return None;
+        }
         let off = |p: (f32, f32)| turn_between((p.1 - y).atan2(p.0 - x), s.aim).abs();
         match self.at_hand_place(s, x, y) {
             // (something at his feet comes first)
@@ -246,21 +254,30 @@ impl World {
         houses.dedup();
         let mut moved: Vec<((usize, usize), f32)> = Vec::new();
         for &b in &houses {
-            let fill = |r: usize| rooms.iter().find(|q| q.room == (b, r)).map_or(0.0, |q| q.fill);
-            for (_, _, width, sides, _) in self.gaps(&s.kit.air.open, b) {
-                let flow = DRAWS * width * TICK;
-                match sides {
-                    [Some(p), Some(q)] if p != q => {
-                        // (no more than would level the two)
-                        let (a, z) = (area((b, p)), area((b, q)));
-                        let go = (fill(p) - fill(q)) * flow.min(0.4 * a * z / (a + z));
-                        moved.push(((b, p), -go / a));
-                        moved.push(((b, q), go / z));
+            let was: Vec<f32> = (0..nav.ruins.buildings[b].rooms.len()).map(|r| rooms.iter().find(|q| q.room == (b, r)).map_or(0.0, |q| q.fill)).collect();
+            let mut fill = was.clone();
+            let gaps = self.gaps(&s.kit.air.open, b);
+            for _ in 0..PARTS {
+                let mut go = vec![0.0f32; fill.len()];
+                for &(_, _, width, sides, window) in &gaps {
+                    let part = width * TICK / PARTS as f32;
+                    match sides {
+                        [Some(p), Some(q)] if p != q => {
+                            // (no more than would level the two)
+                            let (a, z) = (area((b, p)), area((b, q)));
+                            let n = (fill[p] - fill[q]) * (part * if window { DRAWS } else { SHARES }).min(0.2 * a * z / (a + z));
+                            go[p] -= n / a;
+                            go[q] += n / z;
+                        }
+                        [Some(p), None] | [None, Some(p)] => go[p] -= fill[p] * (part * DRAWS / area((b, p))).min(0.2),
+                        _ => {}
                     }
-                    [Some(p), None] | [None, Some(p)] => moved.push(((b, p), -fill(p) * (flow / area((b, p))).min(0.4))),
-                    _ => {}
+                }
+                for (f, g) in fill.iter_mut().zip(go) {
+                    *f = (*f + g).max(0.0);
                 }
             }
+            moved.extend((0..fill.len()).filter(|&r| fill[r] != was[r]).map(|r| ((b, r), fill[r] - was[r])));
         }
         for (room, what) in moved {
             match rooms.iter_mut().find(|q| q.room == room) {
