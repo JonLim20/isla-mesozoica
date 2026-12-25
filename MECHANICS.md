@@ -2760,7 +2760,7 @@ While a Deinosuchus is in a river, a lake or a filled pond:
 - On land nothing has changed.
 
 Only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
-Deinosuchus against 46, 26, 35 and 32, which is within chance. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
+Deinosuchus against 46, 26, 35 and 32, which is within chance. Animals killed by Deinosuchus rose on every island, from 210 to 369 in all. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
 
 ## Controls (estimated)
 WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: release. Space: pause.
