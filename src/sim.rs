@@ -2054,6 +2054,9 @@ pub struct World {
     pub killers_wanted: usize,
     #[serde(skip)]
     pub stunned: Vec<(u32, f32)>,
+    /// For the simulations: other animals leave him alone, so that the hunter killers are measured by themselves.
+    #[serde(skip)]
+    pub spared: bool,
     /// The Tracking Test's decoy in his place (see decoy.rs).
     #[serde(skip)]
     pub decoy: Option<Box<spy::decoy::Decoy>>,
@@ -2174,6 +2177,7 @@ impl World {
             killers_wanted: spy::killer::HOW_MANY,
             stunned: Vec::new(),
             decoy: None,
+            spared: false,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -7863,7 +7867,7 @@ impl World {
     /// Which prey a hunter will take: the original rules (L1710-1727) plus very aggressive packs
     /// tackling adult Ankylosaurus.
     fn valid_prey(&self, c: &Creature, o: &Creature, pack_hunt: bool) -> bool {
-        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) || (self.decoy.is_some() && self.is_spy(o.id)) {
+        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) || ((self.spared || self.decoy.is_some()) && self.is_spy(o.id)) {
             return false;
         }
         // how the hunter's side (the pack, on a pack hunt) measures up to this animal

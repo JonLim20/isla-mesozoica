@@ -196,6 +196,8 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
         o.tool = Some(if gun == 0 { Tool::Revolver } else { Tool::Rifle });
         // (after a few that rang off its plates he keeps the rest for when it is open, or close)
         let open = charging || ((y - c.y).atan2(x - c.x) - c.heading).cos() < 0.36;
+        // (and some he keeps for the beasts)
+        let has = has && (p.style == Style::Fighter || s.ammo_for(0) + s.ammo_for(1) > 15 || d < 70.0);
         if has && bold && (p.style == Style::Fighter || open || d < 150.0) {
             o.fire = true;
             o.reload = s.loaded[gun] == 0;
@@ -278,6 +280,8 @@ impl World {
             return;
         }
         w.land_killers();
+        // ISLA_SPARED=on: other animals leave him alone, to measure the hunters by themselves
+        w.spared = std::env::var("ISLA_SPARED").is_ok();
         let t0 = w.time;
         pilot(style, seed, t0 + 95.0 * 60.0);
         let mut left = "";
@@ -490,11 +494,15 @@ impl World {
                     let p = w.clearing(150.0);
                     w.set_down(p.0, p.1);
                 }
-                w.ticks(240.0, Orders::default());
-                (w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>(), w.hunt.as_ref().unwrap().tally.clues.len())
+                // (the weather is rolled with the dice of the whole island, which fall differently when he is elsewhere)
+                for _ in 0..(240.0 / STEP) as usize {
+                    w.weather = Weather::Mild;
+                    w.tick(Orders::default());
+                }
+                (w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>(), w.hunt.as_ref().unwrap().tally.clues.clone())
             };
             let (p, q) = (go(false), go(true));
-            check(p.0 == q.0 && p.1 + q.1 == 0, format!("without a clue they go the same way wherever he is ({:.0},{:.0} and {:.0},{:.0})", p.0[0].0, p.0[0].1, q.0[0].0, q.0[0].1));
+            check(p.0 == q.0 && p.1.is_empty() && q.1.is_empty(), format!("without a clue they go the same way wherever he is ({:.0},{:.0} and {:.0},{:.0})", p.0[0].0, p.0[0].1, q.0[0].0, q.0[0].1));
 
             // tracks
             let mut w = World::arena(seed);

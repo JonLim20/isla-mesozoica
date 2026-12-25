@@ -971,6 +971,9 @@ impl World {
     /// have killed him then still leaves a bad wound.
     pub(super) fn on_spy(&mut self, id: u32, by: usize, dmg: f32) -> f32 {
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return dmg };
+        if self.spared && by != DEINO {
+            return 0.0;
+        }
         s.by = SPECIES[by].name;
         if s.dodge_t <= 0.0 {
             return dmg;

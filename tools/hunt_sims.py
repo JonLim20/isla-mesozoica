@@ -99,6 +99,7 @@ def main():
     a.add_argument('--styles', default=None)
     a.add_argument('--hunters', default='2', help='off, 1 or 2; several with commas')
     a.add_argument('--linger', default='300')
+    a.add_argument('--spared', action='store_true', help='other animals leave him alone: the hunters by themselves')
     a.add_argument('--tries', type=int, default=3)
     a.add_argument('--jobs', type=int, default=os.cpu_count())
     a.add_argument('--out')
@@ -106,6 +107,8 @@ def main():
     if a.what == 'sum':
         return total([json.loads(l) for f in a.files for l in open(f)])
     many = [{'ISLA_KILLERS': v} for v in a.hunters.split(',')]
+    if a.spared:
+        many = [{**m, 'ISLA_SPARED': 'on'} for m in many]
     if a.what == 'runs':
         lo, hi = (a.seeds.split('-') + [a.seeds])[:2]
         jobs = [('hunt-sim', s, {'ISLA_PLAYER': p, 'ISLA_LINGER': a.linger, **m}, {}) for m in many for s in range(int(lo), int(hi) + 1) for p in (a.styles or 'careful,ordinary,fighter').split(',')]

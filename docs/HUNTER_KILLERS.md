@@ -79,8 +79,8 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
 - **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
 - **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
 - It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
-- **It has 300 health*** and plates: a shot from in front does 35%, from elsewhere 75%, and in full while it charges the rifle, eats, sleeps or
-  is stunned, or on a critical. No shot does more than 120. Smoke stuns it as it does the big hunters.
+- **It has 300 health*** and plates: a shot from in front does 35%, from elsewhere 60%, and in full while it charges the rifle, eats, sleeps or
+  is stunned, or on a critical. No shot does more than 100. Smoke stuns it as it does the big hunters.
 - At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
 
 ## The rest of its life
@@ -121,4 +121,51 @@ python3 tools/hunt_sims.py sum runs.jsonl
 The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
+
+## Art and sounds still to be made (for Jon)
+
+Everything drawn now is a placeholder: Jon's own Deinonychus with metal drawn over it in code, and simple shapes for the rest.
+
+### Pictures
+Seen from above like the rest of the island, transparent background (PNG), light from the top left, in the style of `new_species_parts.png`.
+
+| # | Picture | What it should show |
+|---|---|---|
+| 1 | **Hunter killer, parts sheet** (most important) | One row of the same 20 parts, in the same order and layout, as the dinosaurs in `assets/sprites/source/new_species_parts.png`. An evolved Deinonychus: dark, lean, steel plates along the spine and hips, one red mechanical eye, cables at the neck, metal lower legs and killing claw |
+| 2 | Pulse rifle for its back | A long rifle on a swivel mount, pointing right, by itself so that it can turn. A second picture with the barrel glowing red |
+| 3 | Damaged hunter killer (if you like) | The same row with plates torn off and sparks, for when it is under half health |
+| 4 | Trail cam | A small camera on three legs, seen from above, lens to the right. Three versions: working (green light), alarmed (red light), switched off (dark) |
+| 5 | Shock trap | A flat round trap with four prongs. Two versions: dark, and lit blue |
+| 6 | Grenade | Small and round with a red light. Two versions: light off, light on |
+| 7 | Flare | A burning flare on a small parachute, and a soft round orange glow |
+| 8 | Pulse | A short red-white bolt pointing right, and a flash for where it hits |
+| 9 | Explosion | 6 to 8 frames in a row, about 190 units across in the game |
+| 10 | Electric sparks | 4 frames, for the shock trap and for stunned animals |
+| 11 | Boot print | One left and one right, and the same two in blood |
+| 12 | Portrait (if you like) | Its head from the side, for tips and the end screen |
+
+### Sounds
+MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them in `assets/sounds`; each then replaces its stand-in by itself (`STAND_INS` in `src/audio.rs`).
+
+| Name | Takes | What it should be | Stand-in now |
+|---|---|---|---|
+| `killer_contact` | 3 | It has found you: a raptor scream with a metallic, distorted edge. Loud, 1.5 to 2 s | Utahraptor threat |
+| `killer_chatter` | 5 | Short clicks, barks and radio-like growls during a fight, under 1 s | Deinonychus pack call |
+| `killer_yell` | 2 | The fearsome yell that clears the land: deep, long, carrying, 3 s | T. rex roar |
+| `killer_rush` | 2 | A snarl as it charges with its teeth, 1 s | Utahraptor pack call |
+| `killer_hurt` | 3 | A yelp mixed with sparks or grinding metal, under 1 s | Utahraptor hurt |
+| `killer_retreat` | 2 | A hissing, falling call as it slips away, 1 s | Utahraptor alarm |
+| `killer_death` | 1 | A last cry and machinery winding down, 2 to 3 s | Utahraptor death |
+| `killer_charge` | 1 | The rifle charging: a whine that rises for **exactly 1.5 s**, and holds its note for the last 0.3 s, when the aim is set | Room scan |
+| `killer_pulse` | 3 | The shot: a hard electric crack with a long echo | Gun echo |
+| `killer_hit` | 2 | The pulse hitting a body: a sizzle and a thump | Breaking bone |
+| `killer_laser` | 1 | The peaceful blue laser: a soft hum with a warble, 2.5 s | Radio call |
+| `killer_flare` | 1 | A flare fired and catching light, 1.5 s | Smoke burst |
+| `killer_trap` | 1 | A shock trap set down and arming: a click and a rising beep, 1.2 s | Charger |
+| `trap_zap` | 2 | An electric shock, 0.5 s | Battery |
+| `grenade_throw` | 1 | A pin and a throw, 0.5 s | Smoke throw |
+| `grenade_beep` | 1 | One short high beep (the game repeats it, faster and faster) | Button click |
+| `grenade_blast` | 2 | An explosion, 2 s | Rifle shot |
+| `cam_alert` | 1 | A trail cam that has seen you: two quick electronic chirps | Shard chirp |
+| `cam_off` | 1 | A small machine powering down, 0.7 s | Battery |
 

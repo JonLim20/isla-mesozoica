@@ -36,8 +36,8 @@ const BITES: f32 = 46.0;
 const BITE_GAP: f32 = 0.72;
 /// Its plates: what is left of a shot from in front, and from any other side; and the most one shot can do.
 pub const PLATES: f32 = 0.35;
-pub const BACK: f32 = 0.75;
-pub const WORST: f32 = 120.0;
+pub const BACK: f32 = 0.6;
+pub const WORST: f32 = 100.0;
 const FRONT: f32 = 1.15;
 /// A shot that does this much spoils its aim.
 const FLINCHES: f32 = 44.0;
