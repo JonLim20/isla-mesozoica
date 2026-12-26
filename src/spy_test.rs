@@ -10,6 +10,9 @@
 use super::spy::kit::Craft;
 use super::spy::*;
 use super::*;
+#[path = "killer_test.rs"]
+mod killer_test;
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -23,6 +26,7 @@ impl World {
         self.step(STEP);
         self.after_spy_step();
         crate::track::stand_in(self, STEP, o.go != (0.0, 0.0));
+        killer_test::listens(self);
         self.spy.as_mut().unwrap().cues.clear();
     }
 
@@ -65,7 +69,7 @@ impl World {
                 if cell < 20.0 && [(6.5, 0.0), (-6.5, 0.0), (0.0, 6.5), (0.0, -6.5)].iter().any(|q| self.wall_between(x, y, x + q.0, y + q.1)) {
                     continue;
                 }
-                let c = cost[k(p)] + (dx as f32).hypot(dy as f32) * (1.0 + 2.5 * self.terrain.depth_at(x, y));
+                let c = cost[k(p)] + (dx as f32).hypot(dy as f32) * (1.0 + 2.5 * self.terrain.depth_at(x, y)) * killer_test::prefers(self, x, y);
                 if c < cost[k(n)] {
                     cost[k(n)] = c;
                     from[k(n)] = k(p) as i32;
@@ -131,6 +135,9 @@ impl World {
             }
             if brave {
                 self.spy_reflexes(&mut o);
+                if killer_test::overdue(self) {
+                    return false;
+                }
             }
             self.tick(o);
             // (ISLA_SHOW=1: where he is every minute, and what is after him)
@@ -189,6 +196,9 @@ impl World {
 
     /// What a beginner does about something with teeth: shoots it while it comes, dodges at the last moment, bandages after.
     fn spy_reflexes(&mut self, o: &mut Orders) {
+        if killer_test::minds_killers(self, o) {
+            return;
+        }
         let threat = self.after_him();
         let s = self.spy.as_ref().unwrap();
         match threat.filter(|t| t.2 < 420.0) {
@@ -304,6 +314,9 @@ impl World {
     }
 
     pub fn spy_test(seed: u32, what: &str) {
+        if what.starts_with("hunt") {
+            return killer_test::main(seed, what);
+        }
         let mut w = World::new(seed);
         assert!(w.land_spy(), "no landing");
         match what {
@@ -1399,7 +1412,7 @@ impl World {
         w.tick(Orders { hold: true, ..face });
         w.ticks(5.3, face);
         let s = w.me();
-        let d = s.kit.doors.first().copied();
+        let d = s.kit.doors.last().copied();
         check("barricade", clear && walled && s.kit.twigs == 7 && d.map_or(false, |d| d.strong && d.barricade), format!("open before {clear}, shut after {walled}, {} twigs left, {d:?}", s.kit.twigs));
         // at a window: standing he is noticed, the more so with a small hunter's bigger cousins; low down he isn't
         let nav = w.nav.clone().unwrap();
@@ -1950,13 +1963,14 @@ impl World {
             }
         }
         check("bullets on an Ankylosaurus", (160..240).contains(&none_done) && least > 35.9 && most < 36.1, format!("{none_done} of 1000 turned, the rest took {least:.1} to {most:.1} of 45"));
-        // a hungry T. rex: with and without a dodge
-        for dodge in [false, true] {
-            let (mut deaths, mut saved, mut n) = (0, 0, 0);
+        // a hungry T. rex and a Deinonychus: standing still, a dodge the moment the blow starts, and one as late as a person's
+        // (in Jon's first eight recordings his first key came 0.1 to 0.5 s after a blow began)
+        for (sp, dodge) in [(TREX, None), (TREX, Some(0.0)), (TREX, Some(0.3)), (TREX, Some(0.45)), (DEINO, Some(0.0)), (DEINO, Some(0.3)), (DEINO, Some(0.45))] {
+            let (mut deaths, mut saved, mut hurt, mut n) = (0, 0, 0, 0);
             for k in 0..48 {
                 let mut w = World::alone(seed + k % 2);
                 w.rng = Rng::new(k as u64 * 57 + 11);
-                let Some(q) = w.put_near(TREX, k as f32 * 0.52, 120.0) else { continue };
+                let Some(q) = w.put_near(sp, k as f32 * 0.52, 120.0) else { continue };
                 let id = w.spy.as_ref().unwrap().id;
                 {
                     let i = w.index[&q];
@@ -1968,7 +1982,8 @@ impl World {
                 }
                 n += 1;
                 for _ in 0..600 {
-                                        w.tick(Orders { dodge: dodge && !w.spy.as_ref().unwrap().strikes.is_empty(), ..none });
+                    let now = dodge.map_or(false, |late| w.spy.as_ref().unwrap().strikes.iter().any(|s| s.1 >= late));
+                    w.tick(Orders { dodge: now, ..none });
                     let s = w.spy.as_ref().unwrap();
                     if s.dodged < 0.05 {
                         saved += 1;
@@ -1978,10 +1993,15 @@ impl World {
                         deaths += 1;
                         break;
                     }
+                    if dodge.is_some() && s.hurt < 0.05 {
+                        hurt += 1;
+                        break;
+                    }
                 }
             }
-            let ok = if dodge { saved * 2 >= n } else { deaths * 4 >= n * 3 };
-            check(if dodge { "T. rex, dodging" } else { "T. rex, standing still" }, ok, format!("of {n}: {deaths} killed, {saved} blows dodged"));
+            let ok = if dodge.is_some() { saved * 2 >= n } else { deaths * 4 >= n * 3 };
+            let how = dodge.map_or("standing still".into(), |late| format!("dodging after {late} s"));
+            check(&format!("{}, {how}", SPECIES[sp].name), ok, format!("of {n}: {deaths} killed, {hurt} hurt, {saved} blows dodged"));
         }
         // a wound bleeds until bandaged, then heals a little
         let mut w = World::alone(seed);

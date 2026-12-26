@@ -83,14 +83,25 @@ pub enum Kind {
     Died,
     /// Died, the last of its kind.
     Extinct,
+    /// A spiteful animal (spite.rs) that the spy got away from: into a rage, for the `n`th time, and along his footprints.
+    Rage,
+    /// It came up with him again.
+    RageMet,
+    /// It let him go, for the reason `n` (`LET_GO`).
+    RageOver,
+    /// It killed him.
+    RageKilled,
 }
+
+/// Why a spiteful animal let the spy go.
+pub const LET_GO: [&str; 9] = ["hunger", "hurt", "far", "pack", "mightier", "trail", "other", "gone", "robbed"];
 
 impl Kind {
     /// The sound of its nudge.
     pub fn sound(self) -> &'static str {
         match self {
             Kind::Hope | Kind::Young | Kind::Clutch => "story_birth",
-            Kind::Died | Kind::Extinct | Kind::Escaped | Kind::KilledFoe | Kind::KilledRival | Kind::BigKill | Kind::LostGround => "story_danger",
+            Kind::RageKilled | Kind::Died | Kind::Extinct | Kind::Escaped | Kind::KilledFoe | Kind::KilledRival | Kind::BigKill | Kind::LostGround => "story_danger",
             _ => "story_nudge",
         }
     }
@@ -143,6 +154,13 @@ pub struct End {
     pub x: f32,
     pub y: f32,
     pub kills: u32,
+}
+
+impl End {
+    /// Whether the spy killed it.
+    pub fn by_spy(&self) -> bool {
+        self.cause as usize > OTHER
+    }
 }
 
 /// (the spy's own ways of killing come after "other", so that the places of the older ones hold in old saves)
@@ -272,6 +290,8 @@ fn weight(k: Kind) -> f32 {
         Kind::FirstKill | Kind::BrokeLeg | Kind::KillCount | Kind::HeldOut | Kind::LostFriend => 40.0,
         Kind::Grown | Kind::Elder | Kind::Young | Kind::DroveOff | Kind::LegMended => 35.0,
         Kind::NearStarved | Kind::NearThirst | Kind::LostYoung | Kind::EggStolen => 25.0,
+        Kind::RageKilled => 95.0,
+        Kind::Rage | Kind::RageMet | Kind::RageOver => 65.0,
         Kind::Clutch | Kind::Friend | Kind::Vendetta | Kind::Fears | Kind::Outran => 15.0,
     }
 }
@@ -397,6 +417,16 @@ impl Life {
         v
     }
 
+    /// When the spy last got away from it, and it went after him.
+    pub fn raged_at(&self) -> Option<f32> {
+        self.moments.iter().rev().find(|m| m.kind == Kind::Rage).map(|m| m.t)
+    }
+
+    /// Whether it was in a rage at the spy at `t`: he had got away from it, or it had just come up with him, and it hadn't let him go.
+    fn raging(&self, t: f32) -> bool {
+        self.moments.iter().rev().find(|m| m.t <= t && matches!(m.kind, Kind::Rage | Kind::RageMet | Kind::RageOver | Kind::RageKilled)).map_or(false, |m| matches!(m.kind, Kind::Rage | Kind::RageMet))
+    }
+
     fn has(&self, k: Kind) -> bool {
         self.moments.iter().any(|m| m.kind == k)
     }
@@ -473,6 +503,15 @@ impl Stories {
         if prey != NOBODY {
             self.note(prey, Moment::new(Kind::Saved).with(c.id, c.sp).and(q.id, q.sp), 38.0 + 6.0 * odds);
         }
+    }
+
+    /// What a spiteful animal's rage at the spy has come to.
+    pub(super) fn rage(&mut self, id: u32, kind: Kind, why: &str) {
+        let n = match kind {
+            Kind::Rage => 1 + self.lives.get(&id).map_or(0, |l| l.moments.iter().filter(|m| m.kind == Kind::Rage).count()),
+            _ => LET_GO.iter().position(|w| *w == why).unwrap_or(6),
+        };
+        self.note(id, Moment::new(kind).count(n, 0), if kind == Kind::RageKilled { 95.0 } else { 45.0 });
     }
 
     pub(super) fn turned(&mut self, id: u32, foe: u32, foe_sp: usize) {
@@ -808,7 +847,10 @@ impl World {
     // ------------------------------------------------------------------ telling
 
     fn who(&self, id: u32, sp: u8) -> String {
-        if id == NOBODY { a_an(SPECIES[sp as usize].name) } else { self.name_of(id, sp as usize) }
+        match if id == NOBODY { a_an(SPECIES[sp as usize].name) } else { self.name_of(id, sp as usize) } {
+            n if n == "The spy" => "the spy".into(),
+            n => n,
+        }
     }
 
     /// What happened, as the rest of a sentence about `id`: "got away from Deinonychus #12 after 3 bites".
@@ -872,6 +914,22 @@ impl World {
             Kind::LastOfKind => format!("became the last {} on the island", kin),
             Kind::LastPair => format!("and {} became the last two {} on the island", who(), kin),
             Kind::LastPack => format!("belongs to the last group of {} on the island, {} strong", kin, n),
+            Kind::Rage if n > 1 => format!("was given the slip again, and went after the spy for the {} time, still burning with rage", nth(n)),
+            // (the spy is never "him" here: told to the player, "the spy" becomes "you")
+            Kind::Rage => "flew into a burning rage when the spy got away, and set out along the spy's footprints".into(),
+            Kind::RageMet => format!("caught up with the spy, {his} rage as hot as ever"),
+            Kind::RageOver => match LET_GO[n.min(LET_GO.len() - 1)] {
+                "hunger" => format!("gave up on the spy when hunger and thirst grew stronger than {his} rage"),
+                "hurt" => "gave up on the spy, too badly hurt to go on".into(),
+                "far" => format!("gave up on the spy after a long way, {his} rage burned out"),
+                "pack" => format!("gave up on the spy rather than leave {his} pack behind"),
+                "mightier" => format!("gave up on the spy when something mightier stood in {his} way"),
+                "trail" => format!("lost the spy's trail, and had to swallow {his} rage"),
+                "gone" => format!("never had {his} revenge: the spy got off the island"),
+                "robbed" => format!("never had {his} revenge: something else had killed the spy"),
+                _ => "gave up on the spy".into(),
+            },
+            Kind::RageKilled => format!("caught and killed the spy, and {his} rage was spent"),
             Kind::Died | Kind::Extinct => {
                 let by = (m.who != NOBODY).then(|| match m.who {
                     w if w == l.mother => format!("{} own mother, {}", his, who()),
@@ -893,6 +951,14 @@ impl World {
                     ("a fight to the death", Some(b)) => format!("was killed by {} in a fight to the death", b),
                     (_, Some(b)) => format!("was killed by {}", b),
                     _ => "died".into(),
+                };
+                // (one that still had it in for the spy)
+                let how: String = if !l.raging(m.t) {
+                    how
+                } else if how.contains("the spy") {
+                    format!("{how}, {his} rage still burning")
+                } else {
+                    format!("{how}, {his} rage at the spy still burning")
                 };
                 if m.kind == Kind::Extinct { format!("{}, the last {} on the island", how, kin) } else { how }
             }
@@ -932,6 +998,13 @@ impl World {
             v.push((45.0, self.moment_text(l, m)));
         } else if let Some(m) = find(Kind::BeatRival) {
             v.push((48.0, self.moment_text(l, m)));
+        }
+        if let Some(m) = find(Kind::RageKilled) {
+            v.push((95.0, self.moment_text(l, m)));
+        } else if let Some(m) = find(Kind::RageOver) {
+            v.push((58.0, format!("once hunted the spy in a burning rage, but {}", self.moment_text(l, m).replacen("gave up on the spy", "gave up", 1))));
+        } else if l.has(Kind::Rage) {
+            v.push((58.0, if l.end.is_some() { "had a burning rage at the spy".into() } else { "has a burning rage at the spy".into() }));
         }
         if l.escapes >= 2 {
             v.push(((30.0 + 8.0 * l.escapes as f32).min(85.0), format!("has survived being caught by hunters {}", times(l.escapes as usize))));
@@ -1145,6 +1218,7 @@ impl World {
             Kind::KilledRival | Kind::BeatRival | Kind::LostGround | Kind::Vendetta => format!("A fight for {}", name),
             Kind::FirstKill | Kind::BigKill | Kind::KillCount => format!("A hunt by {}", name),
             Kind::LostMother | Kind::LostMate | Kind::LostFriend | Kind::LostYoung | Kind::EggStolen => format!("A loss for {}", name),
+            Kind::Rage | Kind::RageMet | Kind::RageOver | Kind::RageKilled => format!("The rage of {}", name),
             Kind::Young | Kind::Clutch => format!("New life for {}", name),
             _ => name.clone(),
         };

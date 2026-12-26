@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::ruins::Site;
+use crate::sim::spy::killer::Hunt;
 use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
 use crate::sim::spy::*;
 use crate::spy_tips::{Point, Tips};
@@ -50,22 +51,28 @@ const KEEP_EVERY: f32 = 20.0;
 const FILE_SLOT: u32 = 3;
 /// How long the words of a recording stay up.
 const RECORDING_SHOWS: f32 = 10.0;
+const RECORDING_WIDE: f32 = 460.0;
 /// Holds something once the marks for sounds are switched off.
 const HEARD_SLOT: u32 = 6;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
+/// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
+const WIRE_TOP: f32 = 50.0;
 const HEARD_AGAIN: f32 = 3.0;
 const HEARD_STRONG: f32 = 0.55;
+const HEARD_PLAIN: (f32, f32, f32) = (0.93, 0.95, 0.86);
+const HEARD_METAL: (f32, f32, f32) = (1.0, 0.56, 0.48);
 /// Only the top and the bottom are marked, for the ears tell the sides: a sound must lie this far above or below him
 /// (the sine of its angle; 0.4 is 24 degrees). A mark is up to so many radians off from where the sound was.
 const HEARD_UP: f32 = 0.4;
 const HEARD_VAGUE: f32 = 0.16;
 /// Nearer than this the ripples beside him tell of it.
 const HEARD_NEAR: f32 = 120.0;
-/// Which way a sound lies, if it is to be marked: far enough above or below him, with no mark on that edge yet.
-fn heard_from(marks: &[(f32, f32)], dx: f32, dy: f32) -> Option<f32> {
+/// Which way a sound lies, if it is to be marked: far enough above or below him, with no mark of its kind on that edge yet.
+/// (`metal`: a hunter killer's, which are red.)
+fn heard_from(marks: &[(f32, f32, bool)], dx: f32, dy: f32, metal: bool) -> Option<f32> {
     let a = dy.atan2(dx);
-    (a.sin().abs() > HEARD_UP && marks.iter().all(|m| m.0.sin() * a.sin() < 0.0)).then_some(a)
+    (a.sin().abs() > HEARD_UP && marks.iter().all(|m| m.2 != metal || m.0.sin() * a.sin() < 0.0)).then_some(a)
 }
 
 /// What a place on the toolbar holds.
@@ -297,6 +304,8 @@ pub enum Next {
     Leave,
     /// A new island first, then a landing on it, or the choice of modes.
     NewIsland { land: bool },
+    /// To the Tracking Test, on the island at hand.
+    Track,
 }
 
 /// Something that would lose the mission left off earlier.
@@ -359,7 +368,7 @@ pub struct Front {
     /// The end screen was opened again from The Living Island.
     from_island: bool,
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
-    heard: Vec<(f32, f32)>,
+    heard: Vec<(f32, f32, bool)>,
     heard_on: bool,
 }
 
@@ -395,6 +404,8 @@ impl Front {
             self.go(Stage::Menu);
             return;
         }
+        game.world.begin_hunt();
+        game.wire = None;
         self.paused = false;
         self.map = false;
         self.marks.clear();
@@ -438,7 +449,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -508,11 +519,15 @@ impl Front {
 
     /// Back into a run left off earlier, in whatever trouble it was.
     fn carry_on(&mut self, game: &mut Game, b: &[u8]) -> bool {
-        let Some((spy, marks, journey, mail, island)) = run_from(b) else { return false };
+        let Some((spy, marks, journey, mail, hunt, island)) = run_from(b) else { return false };
         if !game.load_from(island) {
             return false;
         }
         game.world.spy = Some(Box::new(spy));
+        match hunt {
+            Ok(h) => game.world.resume_hunt(h),
+            Err(_) => game.world.hunt_afresh(),
+        }
         self.marks = marks;
         self.journey = journey;
         self.mail.begin(mail);
@@ -548,6 +563,7 @@ impl Front {
         };
         let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
+        self.track.music = sound.as_ref().and_then(|a| a.hunt_music());
         self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, &tips);
         if let Some(au) = sound.as_mut() {
             if self.live && is_key_pressed(KeyCode::X) {
@@ -578,15 +594,16 @@ impl Front {
                     (w.x, w.y)
                 },
             );
-            self.hear_out(game, &au.noted, if running { dt } else { 0.0 });
-            let loops = if running { game.world.spy_loops() } else { Vec::new() };
-            au.keep_on(&game.world, &loops);
+            au.hunt_sounds(&game.world, dt, running);
             for q in cues {
                 match q.at {
                     Some((x, y, reach)) => au.cue_at(q.name, &game.world, x, y, reach, q.volume),
                     None => au.cue(q.name, q.volume),
                 }
             }
+            self.hear_out(game, &au.noted, if running { dt } else { 0.0 });
+            let loops = if running { game.world.spy_loops() } else { Vec::new() };
+            au.keep_on(&game.world, &loops);
             if next == Next::Leave {
                 au.spot = None;
                 au.hush = 0.0;
@@ -599,37 +616,38 @@ impl Front {
     }
 
     /// Marks the sides on which he hears animals he can't see.
-    fn hear_out(&mut self, game: &Game, noted: &[(f32, f32)], dt: f32) {
+    fn hear_out(&mut self, game: &Game, noted: &[(f32, f32, bool)], dt: f32) {
         self.heard.iter_mut().for_each(|h| h.1 += dt);
         self.heard.retain(|h| h.1 < HEARD_AGAIN);
         let w = &game.world;
         let Some(s) = w.spy.as_ref().filter(|s| self.heard_on && dt > 0.0 && s.end.is_none() && !s.kit.asleep) else { return };
-        for &(x, y) in noted {
+        for &(x, y, metal) in noted {
             let p = game.cam.to_screen(x, y);
             let on_screen = p.x > 0.0 && p.y > 0.0 && p.x < screen_width() && p.y < screen_height();
             if dist(x, y, s.x, s.y) < HEARD_NEAR || (on_screen && w.spy_sees(x, y, 10.0)) {
                 continue;
             }
             let off = HEARD_VAGUE * (x * 0.37 + y * 0.73 + self.t * 9.1).sin();
-            if let Some(a) = heard_from(&self.heard, x - s.x, y - s.y) {
-                self.heard.push((a + off, 0.0));
+            if let Some(a) = heard_from(&self.heard, x - s.x, y - s.y, metal) {
+                self.heard.push((a + off, 0.0, metal));
             }
         }
     }
 
     /// Two short curves, like sound arriving, near the top or bottom of the screen. All are alike: they tell neither how far off it
-    /// was nor what.
+    /// was nor what, but that a hunter killer's are slightly red (Jon, 26 Dec 2026).
     fn draw_heard(&self, game: &Game) {
         let Some(s) = &game.world.spy else { return };
         let (sw, sh) = (screen_width(), screen_height());
         let at = game.cam.to_screen(s.x, s.y);
-        for &(a, t) in self.heard.iter().filter(|h| h.1 < HEARD_LASTS) {
+        for &(a, t, metal) in self.heard.iter().filter(|h| h.1 < HEARD_LASTS) {
             // (at the bottom, clear of the toolbar and the panels in the corners)
             let up = a.sin() < 0.0;
             let (y, x0, x1) = if up { (34.0, 60.0, sw - 60.0) } else { (sh - 122.0, 360.0, sw - 300.0) };
             let x = at.x + (y - at.y) * a.cos() / a.sin();
             let x = if x0 < x1 { x.clamp(x0, x1) } else { sw * 0.5 };
             let n = if up { -1.0 } else { 1.0 };
+            let col = if metal { HEARD_METAL } else { HEARD_PLAIN };
             let strong = HEARD_STRONG * (t / 0.15).min(1.0) * (1.0 - t / HEARD_LASTS).powf(0.8);
             for (back, half, k) in [(0.0, 46.0, 1.0f32), (13.0, 28.0, 0.7)] {
                 // (each thins out to its ends)
@@ -643,7 +661,7 @@ impl Front {
                     let (p, q) = (point(i), point(i + 1));
                     let thin = 1.0 - ((i as f32 + 0.5) / 8.0).powi(2);
                     draw_line(p.x, p.y, q.x, q.y, 7.0 * thin + 3.0, Color::new(0.03, 0.05, 0.06, strong * k * thin * 0.75));
-                    draw_line(p.x, p.y, q.x, q.y, 3.6 * thin + 0.6, Color::new(0.93, 0.95, 0.86, strong * k * thin));
+                    draw_line(p.x, p.y, q.x, q.y, 3.6 * thin + 0.6, Color::new(col.0, col.1, col.2, strong * k * thin));
                 }
             }
         }
@@ -752,6 +770,25 @@ impl Front {
             if free && self.t > 0.25 && over(b) && self.click() {
                 game.cues.push("ui_click");
                 self.open_last(game);
+                return Next::Stay;
+            }
+        }
+        // the Tracking Test, and how many hunters there are, for Jon to compare
+        {
+            let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
+            let w = ((sw - 44.0) * 0.5).min(300.0);
+            let left = Rect::new(sw * 0.5 - w - 6.0, y, w, 36.0);
+            let right = Rect::new(sw * 0.5 + 6.0, y, w, 36.0);
+            self.button(left, "Tracking Test", GOLD);
+            let n = game.world.killers_wanted;
+            self.button(right, &format!("Hunter killers: {}", ["none", "one", "two"][n.min(2)]), GOLD);
+            if free && self.t > 0.25 && ((over(left) && self.click()) || self.key(KeyCode::Key4)) {
+                game.cues.push("ui_click");
+                return Next::Track;
+            }
+            if free && self.t > 0.25 && over(right) && self.click() {
+                game.cues.push("ui_click");
+                game.world.killers_wanted = [2, 0, 1][n.min(2)];
                 return Next::Stay;
             }
         }
@@ -980,6 +1017,10 @@ impl Front {
         if !self.stopped() {
             self.step(game, &orders, dt);
         }
+        // (his first shard: they come, and Mission Control has word of it; or one is dead)
+        if let Some(wire) = crate::killer_ui::Wire::comes(&mut game.world) {
+            game.wire = Some(wire);
+        }
         self.gave_up.1 += dt;
         self.played.1 += if self.stopped() { 0.0 } else { dt };
         if let Some(n) = game.world.spy.as_ref().map(|s| s.secured.len()).filter(|&n| n != self.played.0) {
@@ -997,7 +1038,7 @@ impl Front {
             game.cues.extend(self.tips.watch(&game.world, &self.bar, self.map, self.sextant.is_some(), self.map || self.craft, dt));
         }
         // (a transmission waits until nothing else wants his eyes)
-        let quiet = !self.stopped() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
+        let quiet = !self.stopped() && game.wire.is_none() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
         if !self.stopped() && self.mail.watch(&game.world, &self.tips, &self.bar, quiet, dt) {
             game.cues.push("radio_call");
         }
@@ -1014,10 +1055,14 @@ impl Front {
             self.sight_stars(game);
             if !self.stopped() && !over_now {
                 let below = self.draw_mail_card(quiet);
-                self.draw_tip(game, below);
+                self.draw_tip(game, if game.wire.is_some() { below.max(WIRE_TOP + crate::killer_ui::WIRE_HIGH) } else { below });
                 self.cry_smoke(game);
             }
         }
+        if let Some(q) = game.wire.as_mut().filter(|_| !over_now) {
+            q.draw(&mut game.world, WIRE_TOP, if self.stopped() { 0.0 } else { dt });
+        }
+        game.wire = game.wire.take().filter(|q| !q.over());
         self.kept += dt;
         if (self.kept > KEEP_EVERY && !self.stopped() || page_leaving()) && !over_now {
             self.kept = 0.0;
@@ -1204,8 +1249,11 @@ impl Front {
         if s.end.is_none() {
             draw_smoke(&g.world, s, &g.cam, g.t);
             shade(&g.world, &g.cam, s, g.t);
+            crate::killer_ui::draw_views(&g.world, &g.cam);
+            crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
+            crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
         for &(x0, y0, x1, y1, age) in &s.tracers {
             let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
@@ -1215,6 +1263,7 @@ impl Front {
             }
         }
         self.focus(g);
+        self.first_shard(g);
         let at = g.cam.to_screen(s.x, s.y);
         let z = g.cam.zoom;
         // something moving where he can't see it: ripples at the edge of what he can, that never say what it is
@@ -1407,11 +1456,13 @@ impl Front {
             draw_rectangle(mid - m.width * 0.5 - 10.0, y0 - 44.0, m.width + 20.0, 28.0, Color::new(0.05, 0.08, 0.08, 0.8));
             mid_text(&p, mid, y0 - 24.0, 20.0, GOLD);
         }
-        // what he has just noticed
+        // what he has just noticed (under the message across the top and what was on the shard, while they show)
+        let top = if game.wire.is_some() { WIRE_TOP + crate::killer_ui::WIRE_HIGH + 8.0 } else { 12.0 };
+        let under = (top + self.recording_rows().map_or(0.0, |r| 44.0 + r.len() as f32 * 23.0) + 30.0).max(74.0);
         for (k, (n, age)) in s.notes.iter().rev().enumerate() {
             let a = (7.0 - age).clamp(0.0, 1.0);
             let m = measure_text(n, None, 20, 1.0);
-            let y = 74.0 + k as f32 * 30.0;
+            let y = under + k as f32 * 30.0;
             draw_rectangle(sw * 0.5 - m.width * 0.5 - 12.0, y - 20.0, m.width + 24.0, 28.0, Color::new(0.04, 0.07, 0.07, 0.75 * a));
             mid_text(n, sw * 0.5, y, 20.0, Color::new(CREAM.r, CREAM.g, CREAM.b, a));
         }
@@ -1435,7 +1486,7 @@ impl Front {
                 }
             }
         }
-        self.recording();
+        self.recording(top);
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let mut help = vec![
@@ -1450,7 +1501,7 @@ impl Front {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            self.keys_now(w, s, y - ph - 8.0);
+            self.keys_now(w, s, if game.wire.is_some() { top } else { 54.0 }, y - ph - 8.0);
         }
         // the sights
         if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -1516,8 +1567,8 @@ impl Front {
         mid_text(&if ready { "Smoke".to_string() } else { format!("{}:{:02}", m / 60, m % 60) }, c.x, foot, 16.0, if ready { CREAM } else { DIM });
     }
 
-    /// The keys he has, down the left side as far as `bottom`: lit are those of use to him now. (The tools have their numbers on the toolbar.)
-    fn keys_now(&self, w: &World, s: &Spy, bottom: f32) {
+    /// The keys he has, down the left side from `top` as far as `bottom`: lit are those of use to him now. (The tools have their numbers on the toolbar.)
+    fn keys_now(&self, w: &World, s: &Spy, top: f32, bottom: f32) {
         let k = &s.kit;
         let night = night_depth(w.time_of_day());
         let inside = w.indoors(s.x, s.y);
@@ -1547,14 +1598,14 @@ impl Front {
             keys.insert(0, ("I", if self.mail.unread() > 0 { "Read the transmission (pauses)" } else { "Transmissions (pauses)" }, self.mail.unread() > 0));
         }
         const ROW: f32 = 21.0;
-        let room = ((bottom - 54.0) / ROW).max(1.0) as usize;
+        let room = ((bottom - top) / ROW).max(1.0) as usize;
         let mut show: Vec<_> = keys.iter().collect();
         if show.len() > room {
             show.sort_by_key(|q| !(q.2 || q.0 == "K"));
             show.truncate(room);
         }
         for (j, (key, what, lit)) in show.into_iter().enumerate() {
-            let y = 54.0 + j as f32 * ROW;
+            let y = top + j as f32 * ROW;
             let kw = measure_text(key, None, 16, 1.0).width.max(9.0) + 10.0;
             let ww = measure_text(what, None, 16, 1.0).width;
             draw_rectangle(14.0, y, kw + ww + 16.0, ROW - 2.0, Color::new(0.04, 0.07, 0.07, if *lit { 0.82 } else { 0.42 }));
@@ -1592,6 +1643,27 @@ impl Front {
         text(name, x + 27.0, y + 17.0, 18.0, CREAM);
     }
 
+    /// What he feels about the first shard, under it, once it is marked out or he points at it. (Jon's words.)
+    fn first_shard(&self, g: &Game) {
+        let Some(s) = g.world.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep && s.secured.is_empty() && s.shard.found && !s.shard.taken) else { return };
+        let p = g.cam.to_screen(s.shard.x, s.shard.y);
+        let (mx, my) = mouse_position();
+        let near = dist(s.x, s.y, s.shard.x, s.shard.y) < crate::sim::spy::REACH;
+        if !g.world.killers_to_come() || !(near || self.live && dist(mx, my, p.x, p.y) < 20.0 * g.cam.zoom) {
+            return;
+        }
+        let w = 330.0f32.min(screen_width() - 20.0);
+        let rows = wrap_px(&crate::killer_ui::shard_words(), w - 28.0, 19);
+        let h = rows.len() as f32 * 23.0 + 18.0;
+        let x = (p.x - w * 0.5).clamp(10.0, screen_width() - w - 10.0);
+        let y = p.y + 13.0 * g.cam.zoom + 16.0;
+        draw_rectangle(x, y, w, h, Color::new(0.04, 0.07, 0.07, 0.86));
+        draw_rectangle(x, y, 3.0, h, CYAN);
+        for (k, row) in rows.iter().enumerate() {
+            text(row, x + 16.0, y + 25.0 + k as f32 * 23.0, 19.0, CREAM);
+        }
+    }
+
     /// Round the sights: how near the aimed rifle shot is, that it is ready, or that it was given up.
     fn steadiness(&self, s: &Spy, mx: f32, my: f32) {
         const R: f32 = 30.0;
@@ -1619,7 +1691,7 @@ impl Front {
             draw_circle_lines(mx, my, R, 5.0, Color::new(lit.r, lit.g, lit.b, 0.75 + 0.25 * beat));
             draw_circle(mx, my, 4.5, black(0.6));
             draw_circle(mx, my, 3.0, lit);
-            line("READY", y, 28.0, lit);
+            line("AIMED SHOT", y, 28.0, lit);
             line("Let go to fire. Change weapon to cancel.", y + 23.0, 18.0, CREAM);
         } else if s.aimed > 0.0 {
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
@@ -1634,14 +1706,20 @@ impl Front {
         }
     }
 
-    /// What was on the shard he has just picked up.
-    fn recording(&self) {
+    /// The words of that, in rows, while they show.
+    fn recording_rows(&self) -> Option<Vec<String>> {
         let (n, t) = self.played;
-        let Some(words) = self.recordings.get(n.wrapping_sub(1)).filter(|_| t < RECORDING_SHOWS) else { return };
-        let w = 460.0f32.min(screen_width() - 40.0);
-        let rows = wrap_px(words, w - 36.0, 19);
+        let words = self.recordings.get(n.wrapping_sub(1)).filter(|_| t < RECORDING_SHOWS)?;
+        Some(wrap_px(words, RECORDING_WIDE.min(screen_width() - 40.0) - 36.0, 19))
+    }
+
+    /// What was on the shard he has just picked up.
+    fn recording(&self, top: f32) {
+        let (n, t) = self.played;
+        let Some(rows) = self.recording_rows() else { return };
+        let w = RECORDING_WIDE.min(screen_width() - 40.0);
         let h = 44.0 + rows.len() as f32 * 23.0;
-        let (x, y) = ((screen_width() - w) * 0.5, 12.0 - (1.0 - (t / 0.3).min(1.0)) * (h + 20.0));
+        let (x, y) = ((screen_width() - w) * 0.5, top - (1.0 - (t / 0.3).min(1.0)) * (h + 20.0));
         panel(x, y, w, h);
         draw_rectangle(x, y, w, 4.0, CYAN);
         text(&format!("DATA SHARD {n} OF {SHARDS}: RECORDING"), x + 18.0, y + 28.0, 18.0, CYAN);
@@ -2076,7 +2154,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2100,6 +2178,24 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
+        if what == "spiteful" {
+            game.world.stage_spite();
+        }
+        if what == "first-shard" {
+            game.world.stage_spy("scan");
+        } else if what == "warning" || what == "hunter-dead" {
+            // (he has just taken it: ISLA_SECS seconds into the message)
+            game.world.stage_spy("scan");
+            game.world.spy_frame(&Orders { interact: true, ..Default::default() }, 1.0 / 60.0, || false);
+            if what == "hunter-dead" {
+                game.world.stage_fall();
+            }
+            game.wire = crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(9.0)));
+        } else if what == "roar" {
+            game.world.stage_roar();
+        } else if what.starts_with("hunter") {
+            game.world.stage_hunt(what);
+        }
         // (ISLA_HOUR=<0-24> sets the clock, and ISLA_LAMP=on lights his lamp)
         if let Some(h) = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse::<f32>().ok()) {
             let w = &mut game.world;
@@ -2123,7 +2219,7 @@ impl Front {
         }
         if matches!(what, "dead" | "won") {
             f.journey = ending::Journey::made_up(&mut game.world);
-            f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, _ => 0 });
+            f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, Ok("hunters") => 4, _ => 0 });
         }
         game.world.meter_sight();
         f.map = what == "map" || what == "fixes";
@@ -2138,7 +2234,7 @@ impl Front {
             f.tips.stage(tip, &mut game.world);
         }
         if what == "heard" {
-            f.heard = vec![(-0.75, 0.2), (1.3, 0.2)];
+            f.heard = vec![(-0.75, 0.2, false), (1.3, 0.2, true), (-1.9, 0.2, true)];
         }
         f.paused = what == "pause" || what == "mail-pause";
         if what.starts_with("mail") {
@@ -2309,7 +2405,10 @@ fn scanner(game: &Game, s: &Spy, x1: f32, y1: f32) {
 fn shade(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let night = night_depth(world.time_of_day());
     let dark = if world.indoors(s.x, s.y) { UNSEEN_ROOM.max(UNSEEN * night) } else { UNSEEN_DAY + (UNSEEN - UNSEEN_DAY) * night };
-    let lit = if s.kit.by_fire(s.x, s.y, 130.0) { 1.0 } else { s.kit.beam(world.time) };
+    // (a hunter's flare over him takes the dark off everything near)
+    let flare = world.hunt.as_ref().map_or(0.0, |h| h.flare_at(s.x, s.y));
+    let dark = dark * (1.0 - 0.55 * flare);
+    let lit = if s.kit.by_fire(s.x, s.y, 130.0) || flare > 0.3 { 1.0 } else { s.kit.beam(world.time) };
     let to = (world.spy_sight(), world.spy_angle(), dark, night * (1.0 - lit));
     // (going in at a door, or raising the rifle, his sight closes in rather than jumps)
     let mut g = GAIT.get();
@@ -2669,17 +2768,20 @@ fn sparkle(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let sight = world.spy_sight() * 1.3 + 20.0;
     for l in s.kit.loot.iter().filter(|l| l.what == Find::Herb && (l.x - s.x).abs() < sight && (l.y - s.y).abs() < sight && world.spy_sees(l.x, l.y, 4.0)) {
         let p = cam.to_screen(l.x, l.y);
-        for k in 0..6 {
-            // each lives 1.6 s, then shows up somewhere else
-            let u = t / 1.6 + k as f32 / 6.0 + (l.x * 0.37 + l.y * 0.73).fract();
-            let (turn, u) = (u.floor(), u.fract());
+        for k in 0..2 {
+            // each lives 1.6 s and shows up somewhere else 2.4 s later, faint and small (there were six, bright ones: Jon, 26 Dec 2026)
+            let u = t / 4.0 + k as f32 / 2.0 + (l.x * 0.37 + l.y * 0.73).fract();
+            let (turn, u) = (u.floor(), u.fract() * 2.5);
+            if u >= 1.0 {
+                continue;
+            }
             let a = l.x + k as f32 * 1.047 + turn * 2.4;
             let r = REEDS_W * (0.42 + 0.22 * (a * 5.3).sin());
             let (x, y) = (p.x + a.cos() * r * z, p.y + (a.sin() * r - REEDS_W * 0.36 - 5.0 * u) * z);
             let b = (u * std::f32::consts::PI).sin();
-            let (long, thin) = (((3.0 + 1.5 * (a * 3.1).sin()) * z).max(3.5) * b, (0.75 * z).max(1.0) * b);
-            draw_circle(x, y, long * 0.7, Color::new(1.0, 0.95, 0.55, 0.22 * b));
-            let col = Color::new(1.0, 0.99, 0.84, 0.95 * b);
+            let (long, thin) = (((2.4 + 1.0 * (a * 3.1).sin()) * z).max(2.8) * b, (0.6 * z).max(0.8) * b);
+            draw_circle(x, y, long * 0.7, Color::new(1.0, 0.95, 0.55, 0.12 * b));
+            let col = Color::new(1.0, 0.99, 0.84, 0.6 * b);
             for (dx, dy) in [(long, 0.0), (0.0, long)] {
                 let (nx, ny) = (if dx > 0.0 { 0.0 } else { thin }, if dx > 0.0 { thin } else { 0.0 });
                 draw_triangle(vec2(x - nx, y - ny), vec2(x + nx, y + ny), vec2(x + dx, y + dy), col);
@@ -2714,8 +2816,8 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
             Find::Herb => {
                 // (his drawing, standing in its pool, in a soft glow; `sparkle` adds the rest)
                 let (w, h) = (REEDS_W * z, REEDS_W * REEDS.h / REEDS.w * z);
-                let beat = 1.0 + 0.10 * (t * 2.2 + a).sin();
-                for (r, k) in [(0.95, 0.07), (0.74, 0.10), (0.54, 0.13)] {
+                let beat = 1.0 + 0.04 * (t * 1.4 + a).sin();
+                for (r, k) in [(0.95, 0.04), (0.74, 0.06), (0.54, 0.07)] {
                     draw_circle(p.x, p.y - h * 0.30, w * r * beat, Color::new(1.0, 0.95, 0.60, k));
                 }
                 draw_texture_ex(&bow_sheet(), p.x - w * 0.5, p.y - h * 0.82, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(REEDS), flip_x: a.sin() > 0.0, ..Default::default() });
@@ -2916,8 +3018,11 @@ fn draw_helicopter(p: Vec2, z: f32, t: f32, out: f32) {
 
 // ---------------------------------------------------------------- his save and his toolbar, kept apart from the island's
 
+/// Before the hunt in a saved run. To be changed whenever what a `Hunt` holds changes.
+const HUNT_MARK: [u8; 4] = *b"HK03";
+
 /// A run from its bytes: him, his marks on the map, where he has been, the transmissions he has had, and his island.
-fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Kept, (SaveMeta, World))> {
+fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Kept, Result<Option<Hunt>, ()>, (SaveMeta, World))> {
     if b.get(..8)? != SPY_MAGIC {
         return None;
     }
@@ -2934,7 +3039,29 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
     spy.kit.snug = bincode::deserialize_from(&mut tail).unwrap_or_default();
     spy.kit.smoke_t = bincode::deserialize_from(&mut tail).unwrap_or_default();
     spy.kit.without_charger();
-    Some((spy, marks, journey, mail, island_from(b.get(16..end)?).ok()?))
+    // (and a mission from before the hunter killers has none)
+    // (its first bytes say of which make it is; one that can't be read any more is begun afresh)
+    let hunt = match tail.get(..4) {
+        Some(m) if m == HUNT_MARK => {
+            tail = &tail[4..];
+            let mut h: Result<Option<Hunt>, ()> = bincode::deserialize_from(&mut tail).map_err(|_| ());
+            // (and after it the animals in a rage at him)
+            journey.spite = bincode::deserialize_from(&mut tail).unwrap_or_default();
+            // (and the bodies their rifles left aglow: none in a run from before 26 Dec 2026)
+            if let (Ok(Some(h)), Ok(Some(lit))) = (&mut h, bincode::deserialize_from::<_, Option<Vec<(f32, f32)>>>(&mut tail)) {
+                h.lit = lit;
+            }
+            if let (Ok(Some(h)), Ok(Some(files))) = (&mut h, bincode::deserialize_from::<_, Option<Vec<killer::file::File>>>(&mut tail)) {
+                h.files = files;
+            }
+            // (and the doors that were fast before he came)
+            spy.kit.before = bincode::deserialize_from(&mut tail).unwrap_or_default();
+            h
+        }
+        Some(m) if m[0] == 1 => Err(()),
+        _ => Ok(None),
+    };
+    Some((spy, marks, journey, mail, hunt, island_from(b.get(16..end)?).ok()?))
 }
 
 /// Said of a run that can't be read.
@@ -2954,13 +3081,15 @@ mod tests {
     #[test]
     fn only_sounds_above_or_below_are_marked() {
         // (y grows down the screen)
-        assert!(heard_from(&[], 0.0, -500.0).unwrap() < 0.0);
-        assert!(heard_from(&[], 300.0, 400.0).unwrap() > 0.0);
-        assert!(heard_from(&[], 500.0, 100.0).is_none() && heard_from(&[], -500.0, -100.0).is_none());
+        assert!(heard_from(&[], 0.0, -500.0, false).unwrap() < 0.0);
+        assert!(heard_from(&[], 300.0, 400.0, false).unwrap() > 0.0);
+        assert!(heard_from(&[], 500.0, 100.0, false).is_none() && heard_from(&[], -500.0, -100.0, false).is_none());
         // one at a time on each edge, however vague the mark
-        let top = [(heard_from(&[], 500.0, -230.0).unwrap() + HEARD_VAGUE, 0.0)];
-        assert!(heard_from(&top, 0.0, -500.0).is_none());
-        assert!(heard_from(&top, 0.0, 500.0).is_some());
+        let top = [(heard_from(&[], 500.0, -230.0, false).unwrap() + HEARD_VAGUE, 0.0, false)];
+        assert!(heard_from(&top, 0.0, -500.0, false).is_none());
+        // (a hunter killer's stands beside another's)
+        assert!(heard_from(&top, 0.0, -500.0, true).is_some());
+        assert!(heard_from(&top, 0.0, 500.0, false).is_some());
     }
 
     #[test]
@@ -2990,7 +3119,8 @@ mod tests {
         out.extend_from_slice(&island);
         out.extend_from_slice(&bincode::serialize(&(&**s, &vec![(5.0f32, 6.0f32)])).unwrap());
         println!("{} KB in {:.0} ms", out.len() / 1024, t.elapsed().as_secs_f32() * 1000.0);
-        let (spy, marks, _, _, (_, mut back)) = run_from(&out).unwrap();
+        let (spy, marks, _, _, hunt, (_, mut back)) = run_from(&out).unwrap();
+        assert!(matches!(hunt, Ok(None)));
         assert_eq!((spy.kit.twigs, spy.x, spy.y, spy.health, marks.len()), (7, s.x, s.y, s.health, 1));
         assert_eq!(spy.kit.loot.len(), s.kit.loot.len());
         // (a run from before there was smoke has no open windows; one from now keeps them)
@@ -3003,6 +3133,28 @@ mod tests {
         let mut full = out.clone();
         full.extend(bincode::serialize(&(&none, &mail::Kept::default(), &none.hurt, &snug)).unwrap());
         assert_eq!((run_from(&full).unwrap().0.kit.snug.left, run_from(&out).unwrap().0.kit.snug.left), (77.0, 0.0));
+        // the hunter killers after him go with it; those of an older make are begun afresh, as many as there were
+        full.extend(bincode::serialize(&0.0f32).unwrap());
+        w.land_killers();
+        let mut older = full.clone();
+        older.push(1);
+        older.extend([7; 40]);
+        full.extend(bincode::serialize(&(HUNT_MARK, &w.hunt)).unwrap());
+        let ids = |h: &Option<Hunt>| h.iter().flat_map(|h| h.killers.iter().map(|k| k.id)).collect::<Vec<_>>();
+        assert_eq!(ids(&run_from(&full).unwrap().4.unwrap()), w.killer_ids);
+        assert!(run_from(&older).unwrap().4.is_err());
+        let had = w.killer_ids.clone();
+        w.hunt = None;
+        w.killer_ids.clear();
+        // (none before he has a shard: that brings them)
+        w.hunt_afresh();
+        assert!(w.killer_ids.is_empty() && w.killers_to_come() && had.iter().all(|i| w.get(*i).is_none()));
+        w.land_killers();
+        assert_eq!(w.killer_ids.len(), had.len());
+        w.spy.as_mut().unwrap().secured.push(0);
+        w.hunt_afresh();
+        assert!(w.killer_ids.len() == had.len() && !w.killers_to_come());
+        w.spy.as_mut().unwrap().secured.clear();
         let doors = |w: &World| w.nav.as_ref().unwrap().ruins.buildings.iter().flat_map(|b| b.openings.iter().map(|o| (o.open, o.breach))).collect::<Vec<_>>();
         assert_eq!(doors(&w), doors(&back));
         back.spy = Some(Box::new(spy));

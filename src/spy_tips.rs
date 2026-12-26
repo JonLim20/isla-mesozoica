@@ -137,6 +137,15 @@ const LESSONS: &[Lesson] = &[
         steps: &[step(|v| format!("Get clear, then press [{}] for a bandage. It stops the bleeding and gives back some health. It takes 3 seconds, and being hurt again spoils it.", v.key(Slot::Bandage)), |v| v.did & BANDAGE != 0, Point::Bar(Slot::Bandage))],
     },
     Lesson {
+        id: "pulse",
+        title: "A hunter killer is aiming at you",
+        urgent: true,
+        when: |v| v.w.killer_aims(),
+        holds: |v| v.w.killer_seen().is_some(),
+        knows: DODGE,
+        steps: &[step(|_| "Its red line follows you, then stops moving just before it fires. Turn or press [Space] to roll at that moment, or put a wall between you. After a hit it draws off for a while.".into(), |v| v.did & DODGE != 0, Point::Nothing)],
+    },
+    Lesson {
         id: "hunted",
         title: "Something is hunting you",
         urgent: true,
@@ -172,6 +181,27 @@ const LESSONS: &[Lesson] = &[
         holds: |v| v.s.kit.up.is_some(),
         knows: 0,
         steps: &[step(|v| format!("It may have given up, or it may creep back and hide until you climb down. Listen for soft steps and rustling leaves, and search the bushes with the binoculars: [{}].", v.key(Slot::Hold(Tool::Binoculars))), |v| v.s.glassing(), Point::Bar(Slot::Hold(Tool::Binoculars)))],
+    },
+    Lesson {
+        id: "sneak",
+        title: "A hunter killer half sees you",
+        urgent: true,
+        when: |v| v.w.killer_wonders(),
+        holds: |v| v.w.killer_wonders() || v.w.killer_seen().is_some(),
+        knows: 0,
+        steps: &[step(|v| match v.s.stance {
+            Stance::Standing => "It sees only the way its head points. The sign over it fills as it makes you out, and turns red when it is sure. Crouch with [C], or lie flat with [Z], and get out of its view.",
+            _ => "It can make you out inside the lit area, just as you are now. Keep still or keep out of it, pass behind it, or throw a stone with [G] to turn its head.",
+        }.into(), |v| v.w.killer_seen().is_some() && !v.w.killer_wonders(), Point::Nothing)],
+    },
+    Lesson {
+        id: "tracks",
+        title: "You are leaving tracks",
+        urgent: false,
+        when: |v| v.w.hunt.as_ref().map_or(false, |h| !h.killers.is_empty() && h.prints.len() > 12) && v.s.secured.len() > 0,
+        holds: |v| v.w.hunt.as_ref().map_or(false, |h| !h.killers.is_empty()),
+        knows: 0,
+        steps: &[step(|_| "Hunter killers follow footprints, and they know where you were when you took that shard. Mud and sand show every step, grass only one here and there, and roads, rock and water none. Crouching with [C] leaves fainter ones.".into(), |v| v.w.takes_prints(v.s.x, v.s.y) <= 0.0 || v.s.stance != Stance::Standing, Point::Nothing)],
     },
     Lesson {
         id: "steps",

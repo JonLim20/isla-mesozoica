@@ -18,6 +18,12 @@ pub mod doors;
 /// Windows, and smoke in rooms.
 #[path = "spy_smoke.rs"]
 pub mod smoke;
+/// The hunter killers.
+#[path = "killer.rs"]
+pub mod killer;
+/// The Tracking Test.
+#[path = "decoy.rs"]
+pub mod decoy;
 // a hunter under his tree
 #[path = "spy_tree.rs"]
 pub mod tree;
@@ -44,8 +50,9 @@ const DODGE: f32 = 0.38;
 const DODGE_GAP: f32 = 1.4;
 const DODGE_SPEED: f32 = 190.0;
 /// How long an animal takes over a blow at him, once he is in its reach: the moment to dodge. What a dodge too late for a
-/// clean escape from a deadly blow costs.
-const WIND_UP: f32 = 0.42;
+/// clean escape from a deadly blow costs. (0.42 until 26 Dec 2026: in Jon's recordings none of the 11 blows that hit him was dodged,
+/// his first key coming 0.1 to 0.5 s after they began, and a dodge had to be pressed by about 0.4.)
+const WIND_UP: f32 = 0.6;
 const GRAZE: f32 = 35.0;
 /// How far he sees in front of him: by day, in the depth of night, and in a room. Half the angle of it, and how far he
 /// notices things all round.
@@ -80,6 +87,9 @@ const BANDAGE_HEALS: f32 = 25.0;
 /// What lies about indoors: how many rooms have a few rounds, and how many a bandage.
 const FINDS_AMMO: f32 = 1.0 / 6.0;
 const FINDS_BANDAGE: f32 = 1.0 / 12.0;
+/// The share of those bandages that are really there: 1 room in 20 has one. (Dropped after all else is drawn, so that a seed keeps
+/// the doors, sticks and flints it had when it was 1 in 12.)
+const BANDAGES_LEFT: f32 = 0.6;
 /// And a fresh battery for the headlamp.
 const FINDS_BATTERY: f32 = 1.0 / 25.0;
 /// How many rounds a find gives: for the revolver, or for the rifle (one or the other, as likely).
@@ -95,7 +105,7 @@ pub const WRAP: usize = GUNS.len();
 pub const CELL: usize = WRAP + 1;
 /// Scanning a room; reach of his hands.
 pub const SCAN_SECS: f32 = 1.5;
-const REACH: f32 = 34.0;
+pub const REACH: f32 = 34.0;
 /// Through a window: how often a second a hunter outside may notice him, and from how far at most.
 const NOTICES: f32 = 0.12;
 const WINDOW_FAR: f32 = 340.0;
@@ -117,10 +127,6 @@ const RETURNS: f32 = 0.12;
 const ILL_FITTING: f32 = 1.1;
 /// What each has on it, when it is recorded (assets/sounds; the words are in assets/shard_recordings.json).
 const RECORDINGS: [&str; SHARDS] = ["shard_recording_1", "shard_recording_2", "shard_recording_3", "shard_recording_4", "shard_recording_5"];
-/// The shards he carries chirp this often, and one is heard from this far, each further one from this much more.
-const CHIRPS: f32 = 9.0;
-const CHIRP_HEARD: f32 = 150.0;
-const CHIRP_MORE: f32 = 25.0;
 /// Nothing comes for him before he has been on the island this long.
 pub(super) const FIRST_LIFT: f32 = DAY_SECONDS * 2.0;
 /// The boat: how long after the call it comes at the soonest, how long after a second one, and how long it stays.
@@ -376,7 +382,7 @@ pub struct Spy {
     pub crit: (f32, f32, f32),
     pub stamina: f32,
     winded: bool,
-    up_t: f32,
+    pub up_t: f32,
     pub dodge_t: f32,
     dodge_cd: f32,
     dodge_to: (f32, f32),
@@ -395,6 +401,7 @@ pub struct Spy {
     /// The shard to be found next, taken only once it is the last; and the buildings the ones he has were in.
     pub shard: Shard,
     pub secured: Vec<usize>,
+    /// (Not used any more: the shards he carries are silent. Jon, 26 Dec 2026. Kept so that runs saved before then can be opened.)
     chirp_t: f32,
     /// Seconds until the radio has something to say again about calling too early.
     early_t: f32,
@@ -440,6 +447,9 @@ pub struct Spy {
     look_t: f32,
     pub landed: f32,
     pub shots: u32,
+    /// How much longer a shock trap holds his legs. (Too short to be worth saving.)
+    #[serde(skip)]
+    pub shocked: f32,
     pub kills: u32,
     /// Those he has killed, for the end screen to pick up.
     #[serde(skip)]
@@ -452,6 +462,9 @@ pub struct Spy {
     pub fate: String,
     #[serde(skip)]
     pub by: &'static str,
+    /// The animal that last bit him (0: something else).
+    #[serde(skip)]
+    pub by_id: u32,
     // (a blow leaves marks an animal carries for days; he has his own kind of wound instead)
     clean_bleed: f32,
     pub kit: Kit,
@@ -508,7 +521,7 @@ impl Spy {
         }
     }
 
-    fn cue(&mut self, name: &'static str, volume: f32) {
+    pub fn cue(&mut self, name: &'static str, volume: f32) {
         self.cues.push(Cue { name, volume, at: None });
     }
 
@@ -826,8 +839,9 @@ impl World {
         }
         (c.x, c.y) = (best.1, best.2);
         let ammo = self.strew_ammo();
-        let kit = self.pack_kit();
-        self.unhinge_doors();
+        let mut kit = self.pack_kit();
+        kit.doors = self.unhinge_doors();
+        kit.before = kit.doors.iter().map(|d| (d.b, d.k)).collect();
         let (hilltop, by_air) = (self.pick_hilltop(sx, sy), self.rng.chance(0.5));
         let (id, x, y) = (c.id, c.x, c.y);
         self.creatures.push(c);
@@ -896,12 +910,14 @@ impl World {
             look_t: 0.0,
             landed: self.time,
             shots: 0,
+            shocked: 0.0,
             kills: 0,
             slain: Vec::new(),
             struck: Vec::new(),
             end: None,
             fate: String::new(),
             by: "",
+            by_id: 0,
             clean_bleed: 0.0,
             kit,
             by_air: by_air && hilltop.is_some(),
@@ -986,7 +1002,9 @@ impl World {
                     let (x, y) = h.to_world(self.rng.range(room.x0, room.x1), self.rng.range(room.y0, room.y1));
                     let clear = [(12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0)].iter().all(|q| !nav.wall_between(x, y, x + q.0, y + q.1));
                     if clear && nav.room_at(x, y) == Some((b, r)) && self.terrain.depth_at(x, y) < 0.05 {
-                        ammo.push(Ammo { x, y, gun });
+                        if gun != WRAP || luck < FINDS_BANDAGE * BANDAGES_LEFT {
+                            ammo.push(Ammo { x, y, gun });
+                        }
                         break;
                     }
                 }
@@ -1030,6 +1048,9 @@ impl World {
 
     /// Whether he sees something of radius `r` at (x, y).
     pub fn spy_sees(&self, x: f32, y: f32, r: f32) -> bool {
+        if self.watching() {
+            return true;
+        }
         let Some(s) = &self.spy else { return false };
         let d = dist(s.x, s.y, x, y);
         if d < NEAR + r {
@@ -1104,9 +1125,12 @@ impl World {
 
     /// A blow about to land on `id`: what is left of it if that is the spy and he is rolling clear. A bite that would
     /// have killed him then still leaves a bad wound.
-    pub(super) fn on_spy(&mut self, id: u32, by: usize, dmg: f32) -> f32 {
+    pub(super) fn on_spy(&mut self, id: u32, by: usize, who: u32, dmg: f32) -> f32 {
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return dmg };
-        s.by = SPECIES[by].name;
+        if self.spared && by != DEINO {
+            return 0.0;
+        }
+        (s.by, s.by_id) = (SPECIES[by].name, who);
         if s.dodge_t <= 0.0 {
             return dmg;
         }
@@ -1127,7 +1151,7 @@ impl World {
     /// A plant- or egg-eater keeps its distance from a man, the less the longer its herd has known him. The small ones do it from
     /// further off; the bold among the big ones stand their ground. The small ones keep clear of his fires too.
     pub(super) fn shies_from_spy(&self, c: &Creature) -> Option<(f32, f32, f32)> {
-        let s = self.spy.as_ref()?;
+        let s = self.spy.as_ref().filter(|_| self.decoy.is_none())?;
         let small = c.def().base_radius <= SCARED_PREY;
         if c.id == s.id || c.is_carn() || s.end.is_some() || (!small && c.stat(AGG) >= BOLD) {
             return None;
@@ -1303,7 +1327,7 @@ impl World {
         c.group = None;
         if c.health <= 0.0 && s.end.is_none() {
             c.alive = false;
-            s.by = "";
+            (s.by, s.by_id) = ("", 0);
         }
         self.creatures[i] = c;
         self.spy = Some(s);
@@ -1319,7 +1343,9 @@ impl World {
         if let Some((lx, ly)) = o.look.filter(|l| dist(l.0, l.1, c.x, c.y) > 10.0) {
             s.aim = (ly - c.y).atan2(lx - c.x);
         }
-        let l = o.go.0.hypot(o.go.1);
+        s.shocked = (s.shocked - dt).max(0.0);
+        let held = s.shocked > 0.0;
+        let l = if held { 0.0 } else { o.go.0.hypot(o.go.1) };
         let go = if l > 0.01 { (o.go.0 / l, o.go.1 / l) } else { (0.0, 0.0) };
         s.moving = l > 0.01;
         s.swimming = c.depth > 0.5;
@@ -1361,7 +1387,7 @@ impl World {
                 s.winded = false;
             }
         }
-        if o.dodge && s.dodge_t <= 0.0 && s.dodge_cd <= 0.0 && s.stamina >= 1.5 && s.up_t <= 0.0 && s.stance != Stance::Prone && !s.swimming {
+        if o.dodge && !held && s.dodge_t <= 0.0 && s.dodge_cd <= 0.0 && s.stamina >= 1.5 && s.up_t <= 0.0 && s.stance != Stance::Prone && !s.swimming {
             s.dodge_t = DODGE;
             s.dodge_cd = DODGE_GAP;
             s.stamina -= 1.5;
@@ -1718,11 +1744,13 @@ impl World {
                     s.crit = (hx, hy, 0.0);
                 }
                 self.shoot(s, c, j, gun.damage * if crit { CRIT_DAMAGE } else { 1.0 }, a, crit, Hit::Bullet);
+                self.hunt_shot(j);
             }
             None => s.cue_at(if hit_wall { "bullet_hit_wall" } else { "bullet_hit_ground" }, 0.5, hx, hy, 1500.0),
         }
         self.near_misses(c, a, end, struck);
-        self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
+        self.hunt_hears(c.x, c.y, gun.draws, killer::Sign::Shot);
+        self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id), true);
     }
 
     /// Animal `j` falls to his rifle, whatever it was (for tests and pictures).
@@ -1741,6 +1769,10 @@ impl World {
 
     /// A bullet strikes animal `j` (no animal dodges one), or an arrow or the machete does.
     pub(super) fn shoot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, angle: f32, crit: bool, how: Hit) {
+        if self.is_killer(self.creatures[j].id) {
+            self.killer_shot(s, c, j, dmg, crit, how);
+            return;
+        }
         let mut q = self.creatures[j];
         self.startled(&mut q);
         q.stumble_t = 0.0;
@@ -1866,7 +1898,7 @@ impl World {
 
     /// Whether `id` is standing dazed.
     pub(super) fn is_dazed(&self, id: u32) -> bool {
-        self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == id))
+        self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == id)) || self.stunned.iter().any(|d| d.0 == id)
     }
 
     /// The injury a critical hit is sure to leave.
@@ -1890,7 +1922,7 @@ impl World {
     }
 
     /// It goes for the spy, to the death.
-    fn enrage(&mut self, q: &mut Creature, c: &Creature) {
+    pub(super) fn enrage(&mut self, q: &mut Creature, c: &Creature) {
         q.state = State::Vendetta;
         q.irate_at = Some(c.id);
         q.irate = 10.0;
@@ -1903,15 +1935,18 @@ impl World {
     }
 
     /// Everything in earshot of a shot at (x, y) makes up its mind: small animals bolt, great plant-eaters close by are
-    /// enraged, and the bigger hunters come to see.
-    fn gunshot(&mut self, s: &mut Spy, x: f32, y: f32, scares: f32, draws: f32, struck: Option<u32>) {
-        s.used_to.clear();
-        s.kit.sounds(draws, 1.2);
+    /// enraged, and the bigger hunters come to see. (`his`: he fired it. A hunter killer's shots and grenades are none of his noise,
+    /// and nothing blames him for them.)
+    fn gunshot(&mut self, s: &mut Spy, x: f32, y: f32, scares: f32, draws: f32, struck: Option<u32>, his: bool) {
+        if his {
+            s.used_to.clear();
+            s.kit.sounds(draws, 1.2);
+        }
         let me = Creature { x, y, ..self.creatures[self.index[&s.id]] };
         let mut told: Vec<u32> = Vec::new();
         for j in 0..self.creatures.len() {
             let mut q = self.creatures[j];
-            if !q.alive || q.id == s.id || Some(q.id) == struck {
+            if !q.alive || q.id == s.id || Some(q.id) == struck || self.is_killer(q.id) {
                 continue;
             }
             let d = dist(q.x, q.y, x, y);
@@ -1956,7 +1991,7 @@ impl World {
                     self.groups[gi].timer = 0.0;
                 }
             } else {
-                if d > ANGERS * ear || busy || q.growth() < 0.7 || self.view_of(&q, &me) <= 0.0 || !self.rng.chance(0.1 * q.stat(AGG)) {
+                if !his || d > ANGERS * ear || busy || q.growth() < 0.7 || self.view_of(&q, &me) <= 0.0 || !self.rng.chance(0.1 * q.stat(AGG)) {
                     continue;
                 }
                 self.startled(&mut q);
@@ -1971,14 +2006,20 @@ impl World {
         self.hunters_check(x, y, reach, 0.3, 70.0, false);
     }
 
+    /// Whether a hunter is hungrier than `hungry` and has nothing better to do.
+    fn looks_for_food(&self, q: &Creature, hungry: f32) -> bool {
+        q.alive && q.is_carn() && q.hunger < hungry && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(q) && !self.is_killer(q.id)
+            && !matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting)
+    }
+
     /// The same, with this chance each, if hungrier than `hungry`; or only those bigger than a Deinonychus.
     fn hunters_check(&mut self, x: f32, y: f32, reach: f32, chance: f32, hungry: f32, big: bool) {
+        self.hunt_hears(x, y, reach, if big { killer::Sign::Fire } else { killer::Sign::Noise });
         let mut near = Vec::new();
         self.creature_grid.query(x, y, reach * 1.4, &mut near);
         for &j in &near {
             let q = self.creatures[j as usize];
-            let open = q.alive && q.is_carn() && q.hunger < hungry && (!big || q.def().base_radius > SPECIES[DEINO].base_radius) && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(&q);
-            if !open || q.sp == DSUC || matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting) {
+            if !self.looks_for_food(&q, hungry) || big && q.def().base_radius <= SPECIES[DEINO].base_radius || q.sp == DSUC {
                 continue;
             }
             if dist(q.x, q.y, x, y) > reach * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y) || !self.rng.chance(chance) {
@@ -2007,17 +2048,6 @@ impl World {
             }
         }
         s.early_t -= dt;
-        if !s.secured.is_empty() {
-            // (they chirp now and then, for anything near to hear)
-            s.chirp_t -= dt;
-            if s.chirp_t <= 0.0 {
-                s.chirp_t = CHIRPS;
-                s.cue("shard_chirp", 0.3);
-                let loud = CHIRP_HEARD + CHIRP_MORE * (s.secured.len() - 1) as f32;
-                s.kit.sounds(loud, 0.8);
-                self.hunters_hear(c.x, c.y, loud);
-            }
-        }
         if s.scan_t > 0.0 {
             s.scan_t -= dt;
             if s.scan_t <= 0.0 {
@@ -2062,6 +2092,7 @@ impl World {
             s.cue("shard_pickup", 0.8);
             s.cue(RECORDINGS[n.min(SHARDS - 1)], 0.8);
             s.secured.push(s.shard.room.0);
+            self.hunt_shard(c.x, c.y);
             let next = if n + 1 < SHARDS { self.next_shard(&s.secured, indoors::shoulder(c) + 1.0, Some((c.x, c.y))) } else { None };
             match next {
                 Some(next) => {

@@ -16,6 +16,8 @@ use std::collections::HashMap;
 /// Seconds between two notes of where he is, and of what he carries.
 const EVERY: f32 = 0.5;
 const PACK_EVERY: f32 = 10.0;
+/// And between two notes of what the hunter killers are about.
+const KILLERS_EVERY: f32 = 1.0;
 /// Seconds between handing over what has been written.
 const HAND_OVER: f32 = 15.0;
 /// How far off an animal is put down as near him.
@@ -49,6 +51,8 @@ pub struct Frame {
     /// The sounds may be read (without a sound device they pile up).
     pub sounds: bool,
     pub zoom: f32,
+    /// The hunter killers' music that is playing.
+    pub music: Option<&'static str>,
 }
 
 struct Hunter {
@@ -86,6 +90,11 @@ pub struct Recorder {
     last: Option<Last>,
     hunters: HashMap<u32, Hunter>,
     blows: Vec<u32>,
+    /// The hunter killers: when they are next noted, and how many of the things that came of them have been.
+    kill_t: f32,
+    scenes: usize,
+    diary: usize,
+    music: Option<&'static str>,
     pos_t: f32,
     pack_t: f32,
     pack: Value,
@@ -109,6 +118,7 @@ fn job_name(w: Work) -> String {
         Work::Barricade(..) => "barricade".into(),
         Work::Reinforce(..) => "reinforce".into(),
         Work::Dismantle(..) => "dismantle".into(),
+        Work::Bash(..) => "bash a door in".into(),
         Work::Den(_) => "take nest apart".into(),
         w => format!("{w:?}").to_lowercase(),
     }
@@ -152,7 +162,8 @@ impl Recorder {
         self.blows.clear();
         self.pack = Value::Null;
         self.prompt.clear();
-        (self.pos_t, self.pack_t) = (0.0, 0.0);
+        (self.pos_t, self.pack_t, self.kill_t) = (0.0, 0.0, 0.0);
+        (self.scenes, self.diary) = w.hunt.as_ref().map_or((0, 0), |h| (h.tally.scenes.len(), h.diary.count()));
         self.from = (s.x, s.y);
         self.last = None;
         let sites: Vec<Value> = w.nav.as_ref().map_or(Vec::new(), |n| n.ruins.settlements.iter().map(|q| json!([format!("{:?}", q.site), r1(q.x), r1(q.y), r1(q.hw.max(q.hh))])).collect());
@@ -205,7 +216,7 @@ impl Recorder {
             }
         }
         if f.sounds {
-            let mut names: Vec<&str> = s.cues.iter().map(|c| c.name).filter(|n| !n.starts_with("spy_step") && *n != "locator_ping" && *n != "shard_chirp").collect();
+            let mut names: Vec<&str> = s.cues.iter().map(|c| c.name).filter(|n| !n.starts_with("spy_step") && *n != "locator_ping").collect();
             names.dedup();
             if !names.is_empty() {
                 self.put(t, "sound", json!({ "names": names }));
@@ -247,6 +258,33 @@ impl Recorder {
             let dead = q.map_or(true, |q| !q.alive);
             let d = q.map(|q| r1(dist(q.x, q.y, s.x, s.y)));
             self.put(t, "hunter_off", json!({ "id": id, "sp": SPECIES[h.sp].name, "secs": r1(h.last - h.since), "nearest": r1(h.near), "d": d, "seen": h.seen, "dead": dead }));
+        }
+
+        if f.music != self.music {
+            self.music = f.music;
+            self.put(t, "music", json!({ "now": f.music }));
+        }
+
+        // the hunter killers: where each is, what it is about, and whether it has him in sight
+        if let Some(h) = &w.hunt {
+            for (at, what) in h.tally.scenes.iter().skip(self.scenes) {
+                self.put(*at, "scene", json!({ "what": what }));
+            }
+            self.scenes = h.tally.scenes.len();
+            // (and what each of them has sensed, decided and done: killer_file.rs)
+            for q in h.diary.since(self.diary) {
+                self.put(q.t, "hk", json!({ "id": q.id, "what": q.what, "say": q.say, "x": r1(q.at.0), "y": r1(q.at.1), "d": r1(q.d) }));
+            }
+            self.diary = h.diary.count();
+            self.kill_t -= f.dt;
+            if self.kill_t <= 0.0 && !f.screens.paused {
+                self.kill_t = KILLERS_EVERY;
+                let all: Vec<Value> = h.killers.iter().filter_map(|k| w.get(k.id).map(|c| (k, c))).filter(|(_, c)| c.alive).map(|(k, c)| {
+                    let plan = format!("{:?}", k.plan);
+                    json!({ "id": k.id, "x": r1(c.x), "y": r1(c.y), "hp": r1(c.health), "plan": plan.split('(').next(), "sees": k.sees, "aims": k.arms.beam.is_some(), "keeps_off": t < k.lull, "notice": r1(k.notice), "tired": r1(k.tired()), "knows": k.lead.map(|l| json!([l.what.words(), r1(t - l.at), r1(l.x), r1(l.y)])), "d": r1(dist(c.x, c.y, s.x, s.y)) })
+                }).collect();
+                self.put(t, "killers", json!({ "all": all }));
+            }
         }
 
         // blows, dodges and wounds
@@ -344,6 +382,17 @@ impl Recorder {
         }
         if let Some(end) = s.end {
             self.ended = true;
+            // (and the file kept on each: killer_file.rs)
+            for (name, alive, say, lines) in w.killer_files() {
+                self.put(t, "hk_file", json!({ "name": name, "alive": alive, "say": say, "lines": lines.iter().map(|l| json!([r1(l.0), l.1])).collect::<Vec<_>>() }));
+            }
+            if let Some(h) = &w.hunt {
+                let y = &h.tally;
+                self.put(t, "hunt", json!({
+                    "killers": h.killers.len(), "first": y.first.map(|v| r1(v - s.landed)), "met": y.met, "in_sight": r1(y.watched), "pulses": y.pulses, "hits": y.pulse_hits, "bites": y.bites,
+                    "harm": r1(y.harm), "broke_off": y.broke_off, "lost_him": y.lost, "grenades": y.grenades, "flares": y.flares, "traps": y.traps, "zapped": y.zapped, "cams": y.cams, "cams_off": y.cams_off, "died": y.died,
+                }));
+            }
             self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len() }));
         }
         self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep });
@@ -372,6 +421,8 @@ pub struct Tracker {
     told: f32,
     /// Milliseconds the last step of the simulation took.
     pub sim: f32,
+    /// The hunter killers' music that is playing.
+    pub music: Option<&'static str>,
 }
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -403,7 +454,7 @@ fn presses() -> Vec<String> {
 
 impl Tracker {
     pub fn new() -> Tracker {
-        Tracker { on: read_slot(TRACK_SLOT).map_or(true, |b| b != b"off"), rec: Recorder::default(), hand_t: 0.0, word: ("", 0.0), told: 0.0, sim: 0.0 }
+        Tracker { on: read_slot(TRACK_SLOT).map_or(true, |b| b != b"off"), rec: Recorder::default(), music: None, hand_t: 0.0, word: ("", 0.0), told: 0.0, sim: 0.0 }
     }
 
     fn switch(&mut self, w: &World, on: bool) {
@@ -463,7 +514,7 @@ impl Tracker {
                     self.rec.put(w.time, "tip", json!({ "id": t.0, "step": t.1, "what": t.2 }));
                 }
                 let over = self.rec.ended;
-                self.rec.watch(w, &Frame { dt, sim: self.sim, screens, going, keys: presses(), sounds, zoom });
+                self.rec.watch(w, &Frame { dt, sim: self.sim, screens, going, keys: presses(), sounds, zoom, music: self.music });
                 if self.rec.ended && !over {
                     self.hand_over();
                 }

@@ -450,6 +450,7 @@ impl World {
                 None => "Hidden, waiting for its prey to come out".into(),
             },
             State::LyingInWait | State::Ambushing => "Waiting for something to come close".into(),
+            State::Investigating if self.tracks_him(c) => "Spiteful: following the tracks of the man who got away".into(),
             State::Investigating => "Heard something crying out: there may be a meal in it".into(),
             State::Answering => match named(c.heed_id) {
                 Some(n) => format!("{}, its young, is crying out", n),

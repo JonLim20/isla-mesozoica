@@ -156,6 +156,7 @@ pub mod engine {
     enum Order {
         Play { id: u32, clip: Arc<Vec<i16>>, middle: f32, heard: Heard, volumes: [f32; 2], looped: bool, sided: bool, asked: Instant },
         Set(u32, [f32; 2]),
+        Stop(u32),
     }
 
     thread_local! {
@@ -209,6 +210,11 @@ pub mod engine {
                             p.set_volume(&ctx, v);
                         }
                     }
+                }
+                Order::Stop(id) => {
+                    // (deleting a sound stops it)
+                    under.iter().filter(|u| u.id == id).flat_map(|u| &u.halves).for_each(|(s, _)| s.delete(&ctx));
+                    under.retain(|u| u.id != id);
                 }
             }
             let now = Instant::now();
@@ -395,7 +401,15 @@ pub mod engine {
                 self.set = v;
             }
         }
+
+        /// Over and done with, however much of it is left.
+        pub fn stop(self) {
+            order(Order::Stop(self.id));
+        }
     }
+
+    /// (Everything is at hand already: this is for the browser.)
+    pub fn fetch(_: &Clip) {}
 }
 
 /// Sounds playing in the browser: its own audio graph, set up in web/index.html (`Ears`).
@@ -405,6 +419,10 @@ pub mod engine {
 
     extern "C" {
         fn isla_ears_add(ptr: *const u8, len: u32) -> u32;
+        /// Music, which lies beside the game as a file of its own: its name and how many seconds it lasts.
+        fn isla_ears_far(ptr: *const u8, len: u32, secs: f32) -> u32;
+        fn isla_ears_fetch(clip: u32);
+        fn isla_ears_stop(playing: u32);
         /// Seconds it lasts, 0 while it is being decoded, -1 if it can't be.
         fn isla_ears_ready(clip: u32) -> f32;
         fn isla_ears_play(clip: u32, left: f32, right: f32, cutoff: f32, echo: f32, side: f32, pivot: f32, shelf: f32, looped: i32) -> u32;
@@ -423,7 +441,9 @@ pub mod engine {
     /// a while, give up on the stragglers.
     pub async fn load(files: &'static [(&'static str, &'static [u8])]) -> Vec<Option<Clip>> {
         const PATIENCE: f32 = 8.0;
-        let ids: Vec<u32> = files.iter().map(|(_, mp3)| unsafe { isla_ears_add(mp3.as_ptr(), mp3.len() as u32) }).collect();
+        let secs = |name: &str| crate::audio::SECONDS.iter().find(|s| s.0 == name).map_or(1.0, |s| s.1);
+        let add = |name: &str, mp3: &[u8]| unsafe { if mp3.is_empty() { isla_ears_far(name.as_ptr(), name.len() as u32, secs(name)) } else { isla_ears_add(mp3.as_ptr(), mp3.len() as u32) } };
+        let ids: Vec<u32> = files.iter().map(|(name, mp3)| add(name, mp3)).collect();
         let mut out: Vec<Option<Clip>> = files.iter().map(|_| None).collect();
         let mut last = crate::clock::Instant::now();
         loop {
@@ -465,6 +485,16 @@ pub mod engine {
                 self.set = v;
             }
         }
+
+        /// Over and done with, however much of it is left.
+        pub fn stop(self) {
+            unsafe { isla_ears_stop(self.id) };
+        }
+    }
+
+    /// Have it at hand: music is only fetched once it may be wanted.
+    pub fn fetch(clip: &Clip) {
+        unsafe { isla_ears_fetch(clip.0) };
     }
 }
 

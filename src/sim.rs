@@ -2047,6 +2047,25 @@ pub struct World {
     /// The player, in The Spy's Tale (see spy.rs). None on The Living Island.
     #[serde(skip)]
     pub spy: Option<Box<spy::Spy>>,
+    /// The hunter killers after him (see killer.rs), which animals they are, and the animals their weapons have stunned.
+    #[serde(skip)]
+    pub hunt: Option<Box<spy::killer::Hunt>>,
+    #[serde(skip)]
+    pub killer_ids: Vec<u32>,
+    /// How many a mission begins with.
+    #[serde(skip, default = "spy::killer::how_many")]
+    pub killers_wanted: usize,
+    /// He leaves a print at every step, not only here and there. (For comparison.)
+    #[serde(skip, default = "spy::killer::many_prints")]
+    pub many_prints: bool,
+    #[serde(skip)]
+    pub stunned: Vec<(u32, f32)>,
+    /// For the simulations: other animals leave him alone, so that the hunter killers are measured by themselves.
+    #[serde(skip)]
+    pub spared: bool,
+    /// The Tracking Test's decoy in his place (see decoy.rs).
+    #[serde(skip)]
+    pub decoy: Option<Box<spy::decoy::Decoy>>,
 }
 
 /// Run `f` (some steps of the island) on the simulation's pool of threads, one per CPU core, so the
@@ -2159,6 +2178,13 @@ impl World {
             routes: Default::default(),
             stories: Default::default(),
             spy: None,
+            hunt: None,
+            killer_ids: Vec::new(),
+            killers_wanted: spy::killer::HOW_MANY,
+            many_prints: spy::killer::many_prints(),
+            stunned: Vec::new(),
+            decoy: None,
+            spared: false,
         };
         for i in 0..w.terrain.water_points.len() {
             let wp = w.terrain.water_points[i];
@@ -2971,6 +2997,11 @@ impl World {
             if self.spy.as_ref().map_or(false, |s| s.id == c.id) {
                 continue; // (the player is nobody's kind)
             }
+            if self.killer_ids.contains(&c.id) {
+                // (nor are those that hunt him, but animals keep clear of them as of any hunter)
+                self.menace_grid.insert(i as u32, c.x, c.y);
+                continue;
+            }
             if c.alive {
                 self.counts[c.sp] += 1;
                 self.of_kind[c.sp].push(i as u32);
@@ -2994,7 +3025,7 @@ impl World {
     /// Living animals of each species.
     pub fn head_counts(&self) -> [u32; NSP] {
         let mut n = [0u32; NSP];
-        for c in self.creatures.iter().filter(|c| c.alive) {
+        for c in self.creatures.iter().filter(|c| c.alive && !self.killer_ids.contains(&c.id)) {
             n[c.sp] += 1;
         }
         n
@@ -3493,6 +3524,7 @@ impl World {
         for i in 0..self.creatures.len() {
             self.update_creature(i, dt);
         }
+        self.hunt_step(dt);
         let t3 = crate::clock::Instant::lap();
         self.prof[0] += (t1 - t0).as_secs_f64();
         self.prof[1] += (t2 - t1).as_secs_f64();
@@ -4838,7 +4870,7 @@ impl World {
 
     fn update_creature(&mut self, i: usize, dt: f32) {
         let mut c = self.creatures[i];
-        if !c.alive || self.is_spy(c.id) {
+        if !c.alive || self.is_spy(c.id) || self.is_killer(c.id) {
             return;
         }
         if self.is_dazed(c.id) {
@@ -5502,7 +5534,12 @@ impl World {
                     // Baryonyx fish first unless prey is right there (original L2043: preyDist > 190)
                     // (a hungry one goes for a small animal it can see rather than fish)
                     let ambush_range = if c.hunger < 50.0 { vision * 0.7 } else { 190.0 };
-                    if c.sp == BARY && (c.hunger < 75.0 || (c.state == State::Fishing && c.hunger < 97.0)) && !self.prey_within(&c, ambush_range) {
+                    // (The Spy's Tale) a spiteful one that lost him follows his tracks: spite.rs
+                    let tracks = self.tracks_him(&c);
+                    if tracks {
+                        decided = self.on_his_track(&mut c, &mut frac);
+                    }
+                    if !tracks && c.sp == BARY && (c.hunger < 75.0 || (c.state == State::Fishing && c.hunger < 97.0)) && !self.prey_within(&c, ambush_range) {
                         decided = self.bary_fish(&mut c, dt, &mut frac);
                     }
                     // (wave 2) Deinosuchus fishes (and scavenges at the water) only when nothing comes to drink
@@ -6115,6 +6152,8 @@ impl World {
             State::Resting => c.fatigue = (c.fatigue - 2.4 * dt).max(0.0),
             State::Sheltering | State::HoldingOut if frac <= 0.0 => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             State::Roused => {}
+            // (one that lies in wait for the player outside his door may do so for minutes: indoors.rs)
+            State::LyingInWait if c.siege.left > 0.0 && c.siege.hidden && c.target_id.map_or(false, |t| self.is_spy(t)) => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             // keeping watch wears an animal down a little
             State::GuardingNest | State::Sentry => c.fatigue = (c.fatigue + 0.2 * tire * dt).min(100.0),
             _ => c.fatigue = (c.fatigue + (0.3 + 0.5 * sf + 1.6 * sf * sf) * tire * dt).min(100.0),
@@ -6948,7 +6987,7 @@ impl World {
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
         self.hear(heard::HURT, o.x, o.y, o.sp);
         let Some(&oi) = self.index.get(&o.id) else { return true };
-        let dmg = self.on_spy(o.id, c.sp, dmg);
+        let dmg = self.on_spy(o.id, c.sp, c.id, dmg);
         let p = &mut self.creatures[oi];
         p.health -= dmg;
         p.hurt_t = 0.45;
@@ -7210,7 +7249,7 @@ impl World {
             // a full-strength blow (it was a quarter-strength shove); a contest, though, not a fight to
             // the death: it won't take the other below 15% of its health
             let dmg = c.damage() * blow_share(c.mass(), o.mass());
-            let dmg = self.on_spy(o.id, c.sp, dmg);
+            let dmg = self.on_spy(o.id, c.sp, c.id, dmg);
             let ang = (o.y - c.y).atan2(o.x - c.x);
             self.fx(Fx::Shove, o.x, o.y, c.sp, ang, o.radius());
             self.hear(heard::SHOVE, o.x, o.y, c.sp);
@@ -7866,7 +7905,7 @@ impl World {
     /// Which prey a hunter will take: the original rules (L1710-1727) plus very aggressive packs
     /// tackling adult Ankylosaurus.
     fn valid_prey(&self, c: &Creature, o: &Creature, pack_hunt: bool) -> bool {
-        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) {
+        if !o.alive || o.sp == c.sp || c.is_phobic(o.sp) || ((self.spared || self.decoy.is_some()) && self.is_spy(o.id)) {
             return false;
         }
         // how the hunter's side (the pack, on a pack hunt) measures up to this animal
@@ -8816,7 +8855,7 @@ impl World {
                     }
                 }
                 let attacker_r = radius;
-                let dmg = self.on_spy(tid, c.sp, dmg);
+                let dmg = self.on_spy(tid, c.sp, c.id, dmg);
                 let p = &mut self.creatures[ti];
                 p.health -= dmg;
                 p.hurt_t = 0.45;
@@ -9431,6 +9470,7 @@ impl World {
 
     fn handle_deaths(&mut self) {
         self.bury_spy();
+        self.bury_killers();
         let dead: Vec<Creature> = self.creatures.iter().filter(|c| !c.alive).copied().collect();
         if dead.is_empty() {
             return;
@@ -9439,6 +9479,10 @@ impl World {
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
             self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale() });
+            if let Some(h) = self.hunt.as_mut().filter(|_| c.cause == "a hunter killer") {
+                h.lit.retain(|p| self.carcasses.iter().any(|k| (k.x, k.y) == *p));
+                h.lit.push((c.x, c.y));
+            }
             self.stats.deaths += 1;
             self.hear(heard::DEATH, c.x, c.y, c.sp);
             self.hear(heard::FALL, c.x, c.y, c.sp);

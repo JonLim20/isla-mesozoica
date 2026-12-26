@@ -10,8 +10,11 @@ use macroquad::prelude::*;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// 12 rows on the first two sheets, then rows 12-18 on Jon's wave 2/3 sheet (dino_parts_new.png).
-pub const ROWS: usize = 19;
+/// 12 rows on the first two sheets, then rows 12-18 on Jon's wave 2/3 sheet (dino_parts_new.png), then his hunter killer.
+pub const ROWS: usize = 21;
+/// The hunter killer's parts, and the light of its green lamps on the same middles (hunter_killer.png).
+pub const KILLER: usize = 19;
+pub const KILLER_LIGHT: usize = 20;
 pub const COLS: usize = 20;
 pub const HEAD: usize = 0;
 pub const TORSO: usize = 4;
@@ -21,7 +24,7 @@ pub const TAIL: usize = 16;
 
 #[derive(Clone, Copy)]
 pub struct Part {
-    /// Which sheet it is on (0 the big parts sheet, 1 the Utahraptor sheet, 2 Jon's wave 2/3 sheet).
+    /// Which sheet it is on (0 the big parts sheet, 1 the Utahraptor sheet, 2 Jon's wave 2/3 sheet, 3 his hunter killer).
     pub tex: usize,
     pub src: Rect,
     /// Average colour (for drawing necks between the parts).
@@ -94,11 +97,13 @@ thread_local! {
 
 impl Parts {
     fn load() -> Parts {
-        let sheets: [(&[u8], &str); 3] = [
+        let sheets: [(&[u8], &str); 4] = [
             (include_bytes!("../assets/sprites/dino_parts.png"), include_str!("../assets/sprites/dino_parts.txt")),
             (include_bytes!("../assets/sprites/dino_parts_utah.png"), include_str!("../assets/sprites/dino_parts_utah.txt")),
             // Jon's wave 2/3 sheet (tools/cut_new_parts.py cuts it from assets/sprites/source/new_species_parts.png)
             (include_bytes!("../assets/sprites/dino_parts_new.png"), include_str!("../assets/sprites/dino_parts_new.txt")),
+            // Jon's hunter killer (tools/cut_hunter_parts.py cuts it from assets/sprites/source/hunter_killer_parts.png)
+            (include_bytes!("../assets/sprites/hunter_killer.png"), include_str!("../assets/sprites/hunter_killer.txt")),
         ];
         let mut texs = Vec::new();
         let mut cells = vec![None; ROWS * COLS];

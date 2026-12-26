@@ -23,6 +23,11 @@ pub const CHOKES: f32 = 0.5;
 const HIDES: f32 = 0.6;
 /// The share of its health anything loses a second where it only just chokes, and where the smoke is thickest.
 const COSTS: (f32, f32) = (0.04, 0.14);
+/// How far off smoke that comes out of a house is seen, by day and by night, at its thickest; how clever an animal must be to know what
+/// it means* (every hunter killer does*), and how often it looks.
+const SMOKE_SEEN: (f32, f32) = (900.0, 450.0);
+const CLEVER: f32 = 8.0;
+const LOOKS: f32 = 4.0;
 /// Seconds between one coughing fit and the next, and between one look at the air and the next.
 const COUGHS: f32 = 1.4;
 const TICK: f32 = 0.2;
@@ -49,6 +54,9 @@ pub struct Air {
     cough_t: f32,
     /// How thick it is where he stands.
     pub here: f32,
+    /// Until the animals next look up at the smoke.
+    #[serde(skip)]
+    look_t: f32,
 }
 
 impl Air {
@@ -118,8 +126,36 @@ impl World {
 
     /// Where smoke comes out of doors, and how thick it is there, for drawing.
     pub fn smoke_vents(&self) -> Vec<((f32, f32), f32)> {
-        let Some(s) = &self.spy else { return Vec::new() };
-        let air = &s.kit.air;
+        self.spy.as_ref().map_or(Vec::new(), |s| self.vents_of(&s.kit.air))
+    }
+
+    /// Whether an animal outdoors sees smoke that comes out there: it hangs over the roofs, so only a hill hides it.
+    pub(in crate::sim) fn sees_smoke(&self, q: &Creature, v: &((f32, f32), f32)) -> bool {
+        let night = sleep::night_depth(self.time_of_day());
+        let far = (SMOKE_SEEN.0 + (SMOKE_SEEN.1 - SMOKE_SEEN.0) * night) * (v.1 / HAZE).clamp(0.3, 1.0) * self.vision_mult();
+        dist(q.x, q.y, v.0 .0, v.0 .1) < far && self.line_of_sight(q.x, q.y, v.0 .0, v.0 .1)
+    }
+
+    /// The clever ones among the hungry hunters know what smoke from a house means*, and come to see.
+    fn smoke_draws(&mut self, air: &Air) {
+        for v in self.vents_of(air) {
+            let mut near = Vec::new();
+            self.creature_grid.query(v.0 .0, v.0 .1, SMOKE_SEEN.0, &mut near);
+            for j in near {
+                let q = self.creatures[j as usize];
+                if q.stat(INT) < CLEVER || !self.looks_for_food(&q, 70.0) || q.sp == DSUC || self.indoors(q.x, q.y) || !self.sees_smoke(&q, &v) || !self.rng.chance(0.25) {
+                    continue;
+                }
+                let at = self.near_point_land(v.0 .0, v.0 .1, 40.0);
+                let q = &mut self.creatures[j as usize];
+                (q.heed, q.heed_id, q.heed_at) = (Heed::Meal, 0, at);
+                q.heed_t = 15.0 + dist(q.x, q.y, at.0, at.1) / (q.def().max_speed * q.speed_mult() * 0.4).max(5.0);
+                q.hunt_rest = 0.0;
+            }
+        }
+    }
+
+    fn vents_of(&self, air: &Air) -> Vec<((f32, f32), f32)> {
         let mut out = Vec::new();
         for q in air.rooms.iter().filter(|q| q.fill > 0.04) {
             // (each room's own openings only)
@@ -193,7 +229,7 @@ impl World {
             s.kit.air.open.push(w);
             s.cue_at("door_open", 0.4, x, y, 400.0);
             let street = self.nav.as_ref().map_or(false, |n| n.windows[w.0][w.1].out != 0);
-            s.note(if street { "Window open. Smoke gets out, and so do smells." } else { "Window open, into the next room." });
+            s.note(if street { "Window open. Smoke gets out, where clever hunters see it, and so do smells." } else { "Window open, into the next room." });
         }
     }
 
@@ -210,6 +246,11 @@ impl World {
             s.kit.air.t -= TICK;
             self.drift(s, &nav);
             self.choke_animals(s, &nav);
+            s.kit.air.look_t -= TICK;
+            if s.kit.air.look_t <= 0.0 {
+                s.kit.air.look_t = LOOKS;
+                self.smoke_draws(&s.kit.air);
+            }
         }
         // and him
         let was = s.kit.air.here;

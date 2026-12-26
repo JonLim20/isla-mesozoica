@@ -12,6 +12,8 @@ pub const MOST_STONES: u32 = 8;
 pub const MOST_HERBS: u32 = 9;
 pub const MOST_ARROWS: u32 = 10;
 pub const MOST_FOOD: u32 = 5;
+/// Meals in his pack as he lands. (3 until 26 Dec 2026: in Jon's recordings he never had fewer than 2 left.)
+const LANDS_WITH: u32 = 2;
 pub const FLASK: u32 = 4;
 pub const MOST_BATTERIES: u32 = 2;
 /// What lies about the island for him to find.
@@ -271,8 +273,12 @@ pub enum Work {
     Eat,
     Drink,
     Fill,
-    /// A dinosaur's nest. (Last, so that older runs still load.)
+    /// A dinosaur's nest.
     Eggs(u32),
+    /// Taking a hunter killer's trail cam out. (Last, so that older runs still load.)
+    Cam(usize),
+    /// Bashing in a door that somebody else made fast.
+    Bash(usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -297,6 +303,8 @@ impl Job {
             Work::Eat => "Eating",
             Work::Drink => "Drinking",
             Work::Fill => "Filling the flask",
+            Work::Cam(_) => "Disabling the trail cam",
+            Work::Bash(..) => "Bashing the door in",
         }
     }
 }
@@ -351,6 +359,9 @@ pub struct Kit {
     pub clouds: Vec<Cloud>,
     pub flights: Vec<Flight>,
     pub doors: Vec<doors::Door>,
+    /// Those that were made fast before he came, for as long as they are. (Saved after the rest: spy_ui::pack.)
+    #[serde(skip)]
+    pub before: Vec<(usize, usize)>,
     pub(super) batters: Vec<doors::Batter>,
     /// His scent on the ground: where, and how old.
     trail: Vec<(f32, f32, f32)>,
@@ -393,7 +404,7 @@ impl Kit {
             arrows: 0,
             bow: false,
             smoke: 0,
-            rations: 3,
+            rations: LANDS_WITH,
             raw: 0,
             flask: FLASK,
             dirty: false,
@@ -418,6 +429,7 @@ impl Kit {
             clouds: Vec::new(),
             flights: Vec::new(),
             doors: Vec::new(),
+            before: Vec::new(),
             batters: Vec::new(),
             trail: Vec::new(),
             reek: 0.0,
@@ -561,6 +573,7 @@ enum Hand {
     Relight(usize),
     Fill,
     Climb(usize),
+    Cam(usize),
 }
 
 /// And F.
@@ -1043,6 +1056,7 @@ impl World {
                 Thrown::Rock => {
                     s.cue_at("rock_land", 0.9, x, y, 900.0);
                     self.knock(s.id, x, y, ROCK_STARTLES, ROCK_HEARD);
+                    self.trap_struck(x, y);
                 }
                 Thrown::Arrow(at, wall) | Thrown::Keen(at, wall) => {
                     let crit = matches!(f.what, Thrown::Keen(..));
@@ -1055,9 +1069,11 @@ impl World {
                             s.crit = (x, y, 0.0);
                         }
                         self.shoot(s, c, j, dmg, (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0), crit, Hit::Arrow);
+                        self.hunt_shot(j);
                     } else {
                         s.cue_at(if wall { "arrow_land_wall" } else { "arrow_land_ground" }, 0.8, x, y, 700.0);
                         self.knock(s.id, x, y, ARROW_STARTLES, ARROW_HEARD);
+                        self.trap_struck(x, y);
                     }
                     if self.rng.chance(ARROW_KEPT) && self.terrain.is_land(x, y) {
                         s.kit.loot.push(Loot { x, y, what: Find::Arrow });
@@ -1199,13 +1215,17 @@ impl World {
         j.noise_t -= dt;
         let loud = match j.work {
             Work::Barricade(..) | Work::Reinforce(..) => 300.0,
+            Work::Bash(..) => doors::BASH_HEARD,
             Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
             Work::Butcher => 120.0,
             _ => 0.0,
         };
         s.kit.sounds(loud, 0.2);
         if j.noise_t <= 0.0 {
-            j.noise_t = 1.5;
+            j.noise_t = if matches!(j.work, Work::Bash(..)) { doors::BASH_SECS / 3.0 } else { 1.5 };
+            if let (Work::Bash(..), true) = (j.work, j.left > 0.0) {
+                s.cue("door_hit_small", 0.9);
+            }
             if loud > 0.0 {
                 self.hunters_hear(c.x, c.y, loud);
             }
@@ -1238,6 +1258,7 @@ impl World {
                 s.cue("flask_fill", 0.6);
                 s.note("Flask full. Boil it at a fire before you drink.");
             }
+            Work::Cam(i) => self.cam_done(s, i),
             Work::Butcher => {
                 if let Some(k) = self.meat_at(c.x, c.y) {
                     self.carcasses[k].meat -= 12.0;
@@ -1261,7 +1282,7 @@ impl World {
                     s.nest_gives(true);
                 }
             }
-            Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) => self.door_done(s, c, j.work, b, k),
+            Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) | Work::Bash(b, k) => self.door_done(s, c, j.work, b, k),
             Work::Make(k) => self.made(s, c, k),
         }
     }
@@ -1380,6 +1401,7 @@ impl World {
                 s.cue("machete_hit", 0.8);
                 let a = s.aim;
                 self.shoot(s, c, j, BLADE_HURTS, a, false, Hit::Blade);
+                self.hunt_shot(j);
                 s.kit.reek = s.kit.reek.max(30.0);
             } else if self.meat_at(c.x, c.y).is_some() && !s.moving && !s.swimming {
                 if s.kit.raw + s.kit.rations >= MOST_FOOD {
@@ -1425,6 +1447,9 @@ impl World {
     fn at_hand(&self, s: &Spy, x: f32, y: f32) -> Option<Hand> {
         let k = &s.kit;
         let near = |a: f32, b: f32, r: f32| dist(a, b, x, y) < r && !self.wall_between(a, b, x, y);
+        if let Some(i) = self.cam_at_hand(s).filter(|_| dist(x, y, s.x, s.y) < 1.0) {
+            return Some(Hand::Cam(i));
+        }
         if let Some(i) = k.fires.iter().position(|f| near(f.x, f.y, FIRE_NEAR)) {
             let f = &k.fires[i];
             if f.left <= 0.0 {
@@ -1462,6 +1487,7 @@ impl World {
         Some(match self.at_hand(s, x, y)? {
             Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => (k.fires[i].x, k.fires[i].y),
             Hand::Climb(i) => (self.trees[i].x, self.trees[i].y),
+            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (q.x, q.y) }
             Hand::Fill => return None,
         })
     }
@@ -1516,6 +1542,7 @@ impl World {
                 s.cue("fire_light", 0.8);
             }
             Hand::Fill => s.kit.start(Work::Fill, 2.0),
+            Hand::Cam(i) => s.kit.start(Work::Cam(i), killer::CAM_SECS),
             Hand::Climb(i) => {
                 (c.x, c.y) = (self.trees[i].x, self.trees[i].y);
                 s.kit.up = Some(Climb { tree: i, t: 0.0, down: false });
@@ -1573,6 +1600,7 @@ impl World {
             Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a stick"),
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
             Hand::Fill => return None,
+            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (vec![(q.x, q.y, 12.0)], "Trail cam") }
             Hand::Climb(i) => (vec![(self.trees[i].x, self.trees[i].y, self.trees[i].r * 0.75)], "Climb"),
         })
     }
@@ -1594,6 +1622,7 @@ impl World {
             Hand::Feed(_) => "[E] Add a stick".into(),
             Hand::Relight(_) => "[E] Relight it (3 sticks)".into(),
             Hand::Fill => "[E] Fill the flask".into(),
+            Hand::Cam(_) => "[E] Disable the trail cam (2 seconds)".into(),
             Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
