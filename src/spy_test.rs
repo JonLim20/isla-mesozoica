@@ -1164,6 +1164,51 @@ impl World {
         w.ticks(1.0, Orders { wind: true, ..none });
         let crank = w.me().kit.heard();
         check("the noise meter", said.iter().zip([380.0, 190.0, 76.0, 28.5]).all(|(q, want)| (q.0 - want).abs() < 1.0 && q.1 == 0.0) && crank == 400.0, format!("running {:.0}, walking {:.0}, crouched {:.0}, crawling {:.0}, winding {crank:.0}; still after each {:?}", said[0].0, said[1].0, said[2].0, said[3].0, said.map(|q| q.1)));
+        // the visibility meter: what stance, the dark, the lamp, a thicket and smoke make of it
+        let mut w = World::alone(seed);
+        let day = (w.time / DAY_SECONDS).floor() * DAY_SECONDS;
+        let mut shown = |hour: f32, stance: Stance, lamp: bool| {
+            w.time = day + DAY_SECONDS * ((hour - 6.0) / 24.0).rem_euclid(1.0);
+            w.weather = Weather::Mild;
+            (w.me().stance, w.me().kit.lamp, w.me().kit.lamp_on) = (stance, 1.0, lamp);
+            w.ticks(0.5, none);
+            w.me().kit.shown
+        };
+        let (noon, low, flat) = (shown(12.0, Stance::Standing, false), shown(12.0, Stance::Crouched, false), shown(12.0, Stance::Prone, false));
+        let (dark, lit) = (shown(1.0, Stance::Standing, false), shown(1.0, Stance::Standing, true));
+        // (a real one at 0.8 and 1.3 of that distance, all round)
+        let far = shown(12.0, Stance::Standing, false);
+        let sees = |w: &World, d: f32| {
+            let me = *w.get(w.spy.as_ref().unwrap().id).unwrap();
+            (0..24).filter(|a| { let a = *a as f32 * 0.2618; let mut q = me; (q.id, q.sp, q.x, q.y) = (u32::MAX, CARN, me.x + a.cos() * d, me.y + a.sin() * d); w.can_see(&q, &me, w.plain_to_see()) }).count()
+        };
+        let (near_by, beyond) = (sees(&w, far * 0.8), sees(&w, far * 1.3));
+        check("a hunter sees as far as the meter says", near_by > 0 && beyond == 0, format!("from {near_by} of 24 sides at 0.8 of it, {beyond} at 1.3"));
+        // (rolling, he leaves the cloud's middle: put back there)
+        w.tick(Orders { dodge: true, ..none });
+        let puffs = w.me().kit.clouds.len();
+        w.ticks(0.6, none);
+        let s = w.me();
+        let rolled = s.kit.clouds.first().map_or(0.0, |q| dist(q.x, q.y, s.x, s.y));
+        if let Some((x, y)) = w.me().kit.clouds.first().map(|q| (q.x, q.y)) {
+            w.set_down(x, y);
+        }
+        w.ticks(0.3, none);
+        let smoked = w.me().kit.shown;
+        check("the visibility meter", (low / noon - 0.6).abs() < 0.02 && (flat / noon - 0.3).abs() < 0.02 && dark < noon * 0.8 && lit > dark * 1.8 && smoked < 1.0, format!("noon {noon:.0}, crouched {low:.0}, lying {flat:.0}, at night {dark:.0}, with the lamp {lit:.0}, in smoke {smoked:.0} ({puffs} cloud, rolled {rolled:.0} from it)"));
+        // in rooms with a window: nothing through shut doors and boards, further with the window's glass
+        let rooms = w.window_rooms();
+        let (mut n, mut less) = (0, 0);
+        for q in rooms.iter().take(12) {
+            w.by_window((q.0, q.1, q.2), false, false);
+            w.me().kit.clouds.clear();
+            w.me().stance = Stance::Standing;
+            w.ticks(0.3, none);
+            let plain = w.plain_to_see() * w.me().seen();
+            n += 1;
+            less += (w.me().kit.shown < plain - 1.0) as i32;
+        }
+        check("less to see of him indoors", n > 0 && less == n, format!("{less} of {n} rooms"));
         // smoke stuns for two seconds, giants too, and hides him from all but a nose downwind
         let mut w = World::alone(seed);
         w.wind_now = (1.0, 0.0);
