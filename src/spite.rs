@@ -194,4 +194,32 @@ impl World {
         *frac = if dist(c.x, c.y, c.tx, c.ty) < 12.0 { 0.0 } else { (TRAILING / (c.def().max_speed * c.speed_mult()).max(1.0)).min(0.65) };
         true
     }
+
+    /// A Carnotaurus on his track, for a picture (`ISLA_SPY=spiteful`): on the spot `hunter-gear` uses, the hunters sent away.
+    pub fn stage_spite(&mut self) {
+        self.stage_hunt("hunter-gear");
+        let Some(s) = self.spy.as_ref().map(|s| (s.x, s.y)) else { return };
+        let ids = self.killer_ids.clone();
+        self.creatures.retain(|c| !ids.contains(&c.id));
+        let mut c = self.new_creature(CARN, s.0 + 235.0, s.1 - 20.0, 1.0, true, false);
+        c.age = c.def().growth_s() * 1.3;
+        c.stats[AGG] = 9.0;
+        (c.hunger, c.thirst, c.heading) = (60.0, 90.0, std::f32::consts::PI);
+        (c.heed, c.heed_id, c.heed_at, c.heed_t) = (Heed::Meal, TRACKS, (s.0 + 190.0, s.1), 8.0);
+        c.state = State::Investigating;
+        let (id, now) = (c.id, self.time);
+        self.creatures.push(c);
+        self.rebuild_index();
+        if let Some(s) = self.spy.as_mut() {
+            s.stance = Stance::Prone;
+        }
+        self.tell_him(&c, "won't let you go: it is following your tracks");
+        if let Some(h) = self.hunt.as_mut() {
+            (h.cams, h.show, h.prints) = (Vec::new(), Show::default(), Vec::new());
+            for n in 0..4u32 {
+                h.prints.push(Print { n: n + 1, x: s.0 + 235.0 - 45.0 * n as f32, y: s.1 + 6.0 * (n as f32 * 1.7).sin(), t: now, age: 20.0, life: PRINT_GRASS, a: std::f32::consts::PI, blood: false });
+            }
+            h.grudges.push(Grudge { id, n: 1, a: std::f32::consts::PI, cast: 0, goal: (s.0 + 190.0, s.1), since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y) });
+        }
+    }
 }

@@ -24,7 +24,8 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer.rs` | The mind: clues, footprints, plans, finding the way, trail cams, talking to Deinonychus, when it sleeps |
 | `src/killer_sense.rs` | Which way it looks, how it notices him, its ears, what it wonders at, doubt, what it learns of his ways, tiredness |
 | `src/killer_guess.rs` | Where he may be: guesses that go somewhere, picking where to go, waiting for him, where a trail gives out |
-| `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off |
+| `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off, getting away from big animals |
+| `src/spite.rs` | Ordinary dinosaurs that are Spiteful and follow his footprints too |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
@@ -32,7 +33,7 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer_sneak.rs` | Can he get past one, and does it catch up with him along his tracks? |
 | `tools/hunt_sims.py` | Plays many missions at once and sums them up |
 
-`src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs`, `killer_sense.rs` and `killer_guess.rs` are children of `killer.rs`. Every number is a named constant
+`src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs`, `killer_sense.rs`, `killer_guess.rs` and `spite.rs` are children of `killer.rs`. Every number is a named constant
 at the top of its file, with a comment. The rest of the game touches them in few places: search for `hunt_`, `killer` and `decoy`.
 
 `World::hunt` (a `Hunt`) is all of it: the two `Killer`s, footprints, cams, what is in the air (`Show`) and the count of what happened (`Tally`).
@@ -156,12 +157,29 @@ while he crouches or lies flat, the lit area in which it would make him out just
 - **Want of sleep*** (numbers mine): kept awake it owes a fifth of an hour for each hour. From 2.5 hours owed (some 12 hours on its feet) it gets worse at everything, and is at its worst at 6 (30 hours): sees 30% less far, is 45% slower to be sure,
   hears 35% less far, walks 18% slower, its aim strays 3.5 times as much, its next pulse comes 40% later, it misreads one print in four, nods off as it stands (its lamps go dim), and lies down sooner after the last news. So noise and shards keep it up, and that tells on it.
 - **Hunting**: anything* but Deinonychus and the hidden Deinosuchus. With its teeth it beats a Carnotaurus* and loses to a T. rex* and a Brachiosaurus*.
+- **It leaves alone what leaves it alone*** (26 Dec 2026): it walks 170 clear of big hunters that are awake, and fires only at one that comes for it, stands over its food or won't let it by. Never at one that is
+  running away, and not at a mere display of temper more than 200 off. (Before, it fired at any big hunter within 170, resting or fleeing, 20 to 30 times a mission. Each shot told everyone where it was, and drew rivals.)
+- **Big animals that want its life**: one alone it holds with the rifle, or fights with its teeth if that will do. From two at once it runs before the second is upon it, and so it does from one it can't bite down once it is under 65% health. It works out for 20 directions how the
+  chase would go for 4 seconds and takes the best. If it can live to finish a shot at the one upon it, it finishes it first. The pursuer gives up as with any animal that runs. (Before, it ran from where the *spy* was, sometimes straight at the T. rex.)
 - **The rifle on animals**: 50* and a stun of 2 s*, and it fires every 1.5 s, so a T. rex on its own is held for good*. Each shot is heard 2,600 away and
   draws curious dinosaurs*.
 - **The yell***: reaches 4,171 (a ninth of the map*). Parasaurolophus and Utahraptor size and smaller run*. Used to clear a body it wants, at most every 170 s.
 - **Rivals***: a T. rex or Carnotaurus that sees one fighting within 900 may take it for a rival and attack it: 55% likely at middling
   Aggression, 9 points more or less for each point of Aggression.
 - **Deinonychus***: neither ever attacks the other.
+
+## Spiteful dinosaurs (Jon, 26 Dec 2026)
+
+Ordinary dinosaurs that hunt him can have the rare trait **Spiteful***: aggressive* ones (Aggression 7 or more), one in four of those. That is about one hunting dinosaur in eleven: 73 of 792 on six islands. Only meat-eaters that hunt on land
+have it, not Deinosuchus, Troodon or anything that eats plants.
+
+- **What it does**: when one loses sight of him it follows his footprints by the same rules as the hunter killers*: every print on mud and sand, odd ones on grass that point the way, none on roads, rock, floors or in water. It walks at 55 at most,
+  as they do on a trail. When it sees him again it goes for him.
+- **When it gives up**: when hungry* (under 30 of 100) or thirsty (25); in a bad position*, which is under 55% health, a serious wound, a broken leg, something mightier awake within 300 (a hunter killer counts), or 1,400 from its pack; after some distance* (1,500, and 300 more for
+  each point of Aggression over 7) or 4 minutes; or when the prints give out.
+- **How he can tell**: a line on the screen when it sets out and when it gives up, if he can see it or it is within 260, and an amber sign with two footprints over its head. Its card says "spiteful" under *By nature*.
+- It works with or without hunter killers in the mission. In The Living Island and the Tracking Test nobody tracks anybody this way, and no random number is drawn for it. `ISLA_SPITE=off` leaves it out. The trait comes from the animal's number and is not inherited.
+- **Tested** (`ISLA_PART=12`, a Carnotaurus 30 s behind him): on mud and sand 9 of 12 came up with him again, on grass 1 of 12. All gave up when made hungry, hurt or faced with a T. rex, and one without the trait never set out.
 
 ## Trying it
 
@@ -171,14 +189,14 @@ while he crouches or lies flat, the lit area in which it would make him out just
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its line of text says what it is about and how tired it is.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|tip-sneak` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|spiteful|tip-sneak` with `--screenshot` shows them
   (`ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8, 10 or 11 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-12 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)

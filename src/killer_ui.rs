@@ -366,11 +366,11 @@ pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
                 let v = 1.0 - (i as f32 + 0.5) / n as f32 * 2.0;
                 if (i as f32 + 0.5) / (n as f32) < much {
                     let half = r * (1.0 - v.abs());
-                    draw_rectangle(x - half, y + v * r - r / n as f32, half * 2.0, 2.0 * r / n as f32 + 0.5, if sure { with(PULSE, 0.75 + 0.25 * (t * 9.0).sin()) } else { AMBER });
+                    draw_rectangle(x - half, y + v * r - r / n as f32, half * 2.0, 2.0 * r / n as f32, if sure { with(PULSE, 0.75 + 0.25 * (t * 9.0).sin()) } else { AMBER });
                 }
             }
             draw_poly_lines(x, y, 4, r + 1.5, 0.0, 1.8, if sure { PULSE } else { AMBER });
-            draw_text(if sure { "!" } else { "?" }, x - if sure { 2.5 } else { 4.0 }, y + 5.0, 17.0, Color::new(0.05, 0.03, 0.02, 1.0));
+            draw_text(if sure { "!" } else { "?" }, x - if sure { 2.5 } else { 4.0 }, y + 5.0, if sure { 20.0 } else { 17.0 }, if sure { WHITE } else { Color::new(0.05, 0.03, 0.02, 1.0) });
         } else if let Some(a) = world.arc_of(k) {
             let deg = a.to_degrees();
             let r = (crate::sim::spy::NEAR + 34.0) * cam.zoom;

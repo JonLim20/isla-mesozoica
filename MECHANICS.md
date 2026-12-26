@@ -2789,7 +2789,9 @@ They see only the way they look, warn him before they are sure, and can be got p
 They keep 3,500 apart while they look for him*; when one meets him the other closes in*, and when it loses him so does the other*.
 They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
 They exist only in a mission or in the Tracking Test: The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
-take it for a rival and attack it*. **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_sense.rs`, `src/killer_guess.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
+take it for a rival and attack it*. They leave animals alone that leave them alone, and run from two big ones at once.
+**Spiteful dinosaurs***: of the aggressive land hunters (Aggression 7 or more) one in four, about 1 in 11 of all, is Spiteful. When it loses the spy it follows his footprints as the hunter killers do, until it is hungry, hurt, faced with something
+mightier, far from its pack or has come far enough* (`src/spite.rs`; `ISLA_SPITE=off`; only in The Spy's Tale). **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_sense.rs`, `src/killer_guess.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
 
 ### One more egg for the smaller prey (Jon, 24 Dec 2026)
 Seven kinds of prey smaller than Triceratops lay one more egg in every clutch. Triceratops, Brachiosaurus, the hunters and,

@@ -2037,6 +2037,9 @@ impl Front {
         f.land(game);
         f.keys = what == "land";
         game.world.stage_spy(what);
+        if what == "spiteful" {
+            game.world.stage_spite();
+        }
         if what.starts_with("hunter") {
             game.world.stage_hunt(what);
         }
