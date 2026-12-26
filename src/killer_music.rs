@@ -21,6 +21,10 @@ const CALM: f32 = 4.0;
 /// The music of a fight is so much louder: it has shots, blows and roars to stand up to. (Jon didn't hear it at 1.)
 pub const FIGHT_GAIN: f32 = 1.25;
 
+/// And the start, as they come to the island: a much quieter piece than the others, brought up to a little over the fight (Jon, 27 Dec
+/// 2026). Mission Control speaks over it, and stays some 13 dB above it.
+pub const START_GAIN: f32 = 2.5;
+
 /// A piece to play: by name, whether it goes round and round, how many seconds it takes to come up and to die away, and how loud it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Piece {
@@ -31,7 +35,7 @@ pub struct Piece {
     pub gain: f32,
 }
 
-const THE_START: Piece = Piece { name: "music_hunter_start", looped: false, rise: 0.0, fall: 0.6, gain: 1.0 };
+const THE_START: Piece = Piece { name: "music_hunter_start", looped: false, rise: 0.0, fall: 0.6, gain: START_GAIN };
 const THE_SEEN: Piece = Piece { name: "music_hunter_seen_loop", looped: true, rise: 2.0, fall: 5.0, gain: 1.0 };
 const THE_FIGHT: Piece = Piece { name: "music_hunter_fight_loop", looped: true, rise: 0.0, fall: 0.9, gain: FIGHT_GAIN };
 const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.0, fall: 1.5, gain: FIGHT_GAIN };

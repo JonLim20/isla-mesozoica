@@ -177,9 +177,15 @@ impl Killer {
 impl World {
     /// The way to one that he doesn't see but that is noticing him. (An arc beside him on the screen.)
     pub fn arc_of(&self, k: &Killer) -> Option<f32> {
+        let c = self.get(k.id)?;
+        self.way_to(k).filter(|_| !self.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
+    }
+
+    /// The way to one that is noticing him, whether he sees it or not: it may be past the edge of his screen.
+    pub fn way_to(&self, k: &Killer) -> Option<f32> {
         let s = self.spy.as_ref().filter(|s| !s.kit.asleep)?;
         let c = self.get(k.id)?;
-        (k.sign(self.time) > SHOWS && k.notice > SHOWS && !self.spy_sees(c.x, c.y, c.radius() * c.draw_scale())).then(|| (c.y - s.y).atan2(c.x - s.x))
+        (k.sign(self.time) > SHOWS && k.notice > SHOWS).then(|| (c.y - s.y).atan2(c.x - s.x))
     }
 
     /// How far a man as he now stands is made out by this one, looking straight at him, with nothing in between.
@@ -192,14 +198,14 @@ impl World {
 
     fn reach_to(&self, k: &Killer, s: &Spy, him: &Creature, dark: f32, lit: bool) -> f32 {
         let still = him.speed_now < 3.0 && s.stance != Stance::Standing;
-        self.killer_sight(dark, lit) * if lit { 1.25 } else { 1.0 } * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * if still { STILL } else { 1.0 } * (1.0 - TIRED_EYES * k.tired())
+        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * if still { STILL } else { 1.0 } * (1.0 - TIRED_EYES * k.tired())
     }
 
     /// How sure it grows of him in a second as it stands now; none if it can't see him.
     pub(super) fn makes_him_out(&self, k: &Killer, c: &Creature, him: &Creature, dark: f32, lit: bool) -> Option<f32> {
         let s = self.spy.as_ref()?;
         let d = dist(c.x, c.y, him.x, him.y);
-        if self.is_dazed(c.id) || k.nods(self.time) || d > 700.0 || self.smoke_hides(c, him) {
+        if self.is_dazed(c.id) || k.nods(self.time) || d > EYES * 1.6 || self.smoke_hides(c, him) {
             return None;
         }
         let share = self.view_of(c, him);

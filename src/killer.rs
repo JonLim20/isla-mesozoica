@@ -46,9 +46,10 @@ const CRUISE: f32 = 48.0;
 const HASTE: f32 = 68.0;
 const TRAILING: f32 = 55.0;
 pub(super) const CHARGE: f32 = 94.0;
-/// How far it sees by day, and what the dark leaves of that. (Which way it looks, and how soon it is sure: killer_sense.rs.)
-const EYES: f32 = 430.0;
-const IN_THE_DARK: f32 = 0.55;
+/// How far it sees by day and at night: nearly as far as he does*. (430 and 237 until 27 Dec 2026, when Jon found them short-sighted by
+/// day. Which way it looks, and how soon it is sure: killer_sense.rs.)
+pub(in crate::sim) const EYES: f32 = 0.92 * super::SIGHT;
+pub(in crate::sim) const EYES_NIGHT: f32 = 0.95 * super::SIGHT_NIGHT;
 /// How far a gunshot carries to it*, and how much better than an animal's its ears are otherwise.
 const HEARS_GUNS: f32 = 7000.0;
 const KEEN: f32 = 1.5;
@@ -1153,7 +1154,7 @@ impl World {
 
     /// How far one sees.
     pub(super) fn killer_sight(&self, dark: f32, lit: bool) -> f32 {
-        EYES * self.vision_mult() * if lit { 1.0 } else { 1.0 - (1.0 - IN_THE_DARK) * dark }
+        self.vision_mult() * if lit { EYES } else { EYES + (EYES_NIGHT - EYES) * dark }
     }
 
     /// Hunter `k` takes a clue in: it stakes so many of its guesses on it, each walked on for as long as the clue is old.
@@ -1878,8 +1879,8 @@ impl World {
     }
 
     /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
-    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-sneak` and `hunter-found`
-    /// (the sign over it and what it sees).
+    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-sneak`, `hunter-found`
+    /// and `hunter-far` (the sign over it and what it sees).
     /// One of them roars out of his sight, for a picture.
     pub fn stage_roar(&mut self) {
         self.land_killers();
@@ -1907,15 +1908,17 @@ impl World {
         if self.killer_ids.is_empty() {
             return;
         }
+        // (`hunter-far`: half noticed from past the edge of the screen)
+        let far = what == "hunter-far";
         // open ground
         let mut rng = Rng::new(8);
         let clear = |w: &World, x: f32, y: f32| (0..12).all(|k| { let a = k as f32 * 0.5236; [70.0, 150.0].iter().all(|r| { let p = (x + a.cos() * r, y + a.sin() * r); w.terrain.is_land(p.0, p.1) && w.takes_prints(p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1) }) });
-        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && !self.view_blocked(p.0, p.1, p.0 + 150.0, p.1 - 35.0, 10.0) && clear(self, p.0, p.1)).unwrap_or((s.1, s.2));
+        let at = (0..60000).map(|_| (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))).find(|p| self.terrain.is_land(p.0, p.1) && self.takes_prints(p.0, p.1) > 0.0 && !self.view_blocked(p.0, p.1, p.0 + 150.0, p.1 - 35.0, 10.0) && clear(self, p.0, p.1) && (!far || self.line_of_sight(p.0 - 40.0, p.1 - 480.0, p.0, p.1) && !self.view_blocked(p.0 - 40.0, p.1 - 480.0, p.0, p.1, 6.0))).unwrap_or((s.1, s.2));
         let i0 = self.index[&s.0];
         (self.creatures[i0].x, self.creatures[i0].y) = at;
         let j = self.index[&self.killer_ids[0]];
-        (self.creatures[j].x, self.creatures[j].y) = (at.0 + 150.0, at.1 - 35.0);
-        self.creatures[j].heading = std::f32::consts::PI - 0.23;
+        (self.creatures[j].x, self.creatures[j].y) = if far { (at.0 - 40.0, at.1 - 480.0) } else { (at.0 + 150.0, at.1 - 35.0) };
+        self.creatures[j].heading = if far { 1.5 } else { std::f32::consts::PI - 0.23 };
         if let Some(s) = self.spy.as_mut() {
             (s.x, s.y, s.aim) = (at.0, at.1, -0.2);
             s.aware = true;
@@ -1965,14 +1968,14 @@ impl World {
             }
             "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false }),
             // (half noticed as he creeps by, and one that has found him)
-            "hunter-sneak" | "hunter-found" => {
+            "hunter-sneak" | "hunter-found" | "hunter-far" => {
                 let sure = what == "hunter-found";
                 k.plan = if sure { Plan::Fight } else { Plan::Search };
                 (k.seen, k.notice, k.sees) = (if sure { k.seen } else { None }, if sure { 1.0 } else { 0.62 }, sure);
-                k.wits.gaze = std::f32::consts::PI - 0.23 + if sure { 0.0 } else { 0.75 };
+                k.wits.gaze = if far { 1.5 } else { std::f32::consts::PI - 0.23 + if sure { 0.0 } else { 0.75 } };
                 k.wits.odd = (!sure).then_some((at.0, at.1 - 90.0, now, true));
                 (k.pause, k.owed, k.arms.shoot_t, k.arms.bite_t) = (5.0, 0.0, 9.0, 9.0);
-                if let Some(s) = self.spy.as_mut() {
+                if let Some(s) = self.spy.as_mut().filter(|_| !far) {
                     s.stance = Stance::Crouched;
                 }
             }

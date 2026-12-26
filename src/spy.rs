@@ -56,8 +56,8 @@ const WIND_UP: f32 = 0.6;
 const GRAZE: f32 = 35.0;
 /// How far he sees in front of him: by day, in the depth of night, and in a room. Half the angle of it, and how far he
 /// notices things all round.
-const SIGHT: f32 = 620.0;
-const SIGHT_NIGHT: f32 = 250.0;
+pub(in crate::sim) const SIGHT: f32 = 620.0;
+pub(in crate::sim) const SIGHT_NIGHT: f32 = 250.0;
 const SIGHT_ROOM: f32 = 170.0;
 const HALF_ANGLE: f32 = 0.62;
 /// Half the angle he sees by day: 214 degrees across*.
@@ -2321,11 +2321,13 @@ impl World {
     }
 
     /// The meter of how plain he is to see: the rules of `can_see`, for a middling hunter (Alertness 5) on level ground, from
-    /// the side he shows most. It never tells whether anything is looking.
+    /// the side he shows most; or for a hunter killer, while there are any on the island, if that is further. It never tells whether
+    /// anything is looking.
     pub fn meter_sight(&mut self) {
         let Some(s) = &self.spy else { return };
         let (x, y) = (s.x, s.y);
-        let far = self.plain_to_see() * s.seen() * if self.in_cover(x, y) { 0.5 } else { 1.0 };
+        let theirs = if self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive)) { self.killer_sight(sleep::night_depth(self.time_of_day()), false) } else { 0.0 };
+        let far = self.plain_to_see().max(theirs) * s.seen() * if self.in_cover(x, y) { 0.5 } else { 1.0 };
         // (from close to, out in the open, it finds him anyway)
         let far = far.max(CLOSE);
         let shown = if !self.indoors(x, y) && s.kit.clouds.is_empty() {
