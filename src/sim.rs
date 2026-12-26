@@ -6152,6 +6152,8 @@ impl World {
             State::Resting => c.fatigue = (c.fatigue - 2.4 * dt).max(0.0),
             State::Sheltering | State::HoldingOut if frac <= 0.0 => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             State::Roused => {}
+            // (one that lies in wait for the player outside his door may do so for minutes: indoors.rs)
+            State::LyingInWait if c.siege.left > 0.0 && c.siege.hidden && c.target_id.map_or(false, |t| self.is_spy(t)) => c.fatigue = (c.fatigue - 1.2 * dt).max(0.0),
             // keeping watch wears an animal down a little
             State::GuardingNest | State::Sentry => c.fatigue = (c.fatigue + 0.2 * tire * dt).min(100.0),
             _ => c.fatigue = (c.fatigue + (0.3 + 0.5 * sf + 1.6 * sf * sf) * tire * dt).min(100.0),
@@ -9477,6 +9479,10 @@ impl World {
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
             self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale() });
+            if let Some(h) = self.hunt.as_mut().filter(|_| c.cause == "a hunter killer") {
+                h.lit.retain(|p| self.carcasses.iter().any(|k| (k.x, k.y) == *p));
+                h.lit.push((c.x, c.y));
+            }
             self.stats.deaths += 1;
             self.hear(heard::DEATH, c.x, c.y, c.sp);
             self.hear(heard::FALL, c.x, c.y, c.sp);

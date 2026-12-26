@@ -4,6 +4,10 @@
 //                             ISLA_TRIES=<places>, ISLA_HOUR=<0-24>, ISLA_SHOW=on
 //   --spy-test hunt-trail     a hunter comes on his tracks 40 seconds behind him as he walks a long way over the island: does it catch up
 //                             with him in five minutes, and how near does it get? ISLA_PRINTS=many for a print at every step.
+//   --spy-test hunt-nights    he sleeps in a house, and a hunter that thinks he is somewhere in that settlement comes within 300 to 500 of
+//                             it: how often does it find him in two minutes, with his doors shut, reinforced or open, or with a fire lit?
+//   --spy-test hunt-pier      he lies on the pier, or isn't there, while a hunter searches the port for seven minutes: does it go up it?
+//                             And does it when it has heard him there?
 //
 // The man with his wits about him knows no more of a hunter than the game shows a player: where it is while it is in his sight (and for
 // a few seconds after), which way it looks, and the sign over it that says how nearly it has noticed him.
@@ -404,6 +408,126 @@ impl World {
             long += out;
         }
         println!("TRAIL {seed} {} {n} {found} {:.0} {:.0} {:.0} {soft} {steps}", if base.many_prints { "many" } else { "few" }, near / n as f32, kept, long);
+    }
+
+    /// What a hunter thinks who has word that he was hereabouts some minutes ago.
+    fn somewhere_in(&mut self, x: f32, y: f32, err: f32, n: u64, what: Sign, ago: f32) {
+        let at = self.time - ago;
+        let mut h = self.hunt.take().unwrap();
+        h.reroll(n);
+        self.learn(&mut h, 0, Clue { what, x, y, err, at, head: None });
+        self.hunt = Some(h);
+        let k = &mut self.hunt.as_mut().unwrap().killers[0];
+        (k.arms.grenades, k.hunger, k.owed) = (0, 100.0, 0.0);
+    }
+
+    fn keeps_well(&mut self, id: u32) {
+        let i = self.index[&self.spy.as_ref().unwrap().id];
+        self.creatures[i].health = 100.0;
+        self.me().health = 100.0;
+        let k = self.hunter(id);
+        (k.hunger, k.owed) = (100.0, 0.0);
+    }
+
+    pub(super) fn nights(seed: u32) {
+        let tries: u64 = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        let nav = base.nav.clone().unwrap();
+        let homes: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+            let p = &nav.ruins.buildings[b];
+            let street = p.openings.iter().filter(|o| o.b.is_none());
+            base.town_at(p.x, p.y).is_some() && p.rooms.len() >= 2 && (1..=3).contains(&street.clone().count()) && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+        }).collect();
+        for how in ["shut", "reinforced", "open", "fire"] {
+            let (mut n, mut found) = (0, 0);
+            let mut by: Vec<(String, u32)> = Vec::new();
+            for t in 0..tries {
+                let mut r = Rng::new(t * 91 + 5);
+                let b = homes[r.below(homes.len())];
+                let p = &nav.ruins.buildings[b];
+                let bed = p.to_world(p.rooms[0].mid().0, p.rooms[0].mid().1);
+                let town = &nav.ruins.settlements[base.town_at(p.x, p.y).unwrap()];
+                let from = (0..200).map(|_| { let (a, d) = (r.range(0.0, 6.283), r.range(300.0, 500.0)); (p.x + a.cos() * d, p.y + a.sin() * d) }).find(|q| base.terrain.is_land(q.0, q.1) && base.terrain.depth_at(q.0, q.1) < 0.05 && nav.room_at(q.0, q.1).is_none());
+                let Some(from) = from else { continue };
+                let mut w = base.clone();
+                w.set_down(bed.0, bed.1);
+                let id = w.one_hunter(0.0, 0.0);
+                w.put_killer(id, from);
+                let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                w.set_doors(&doors, how == "open", false);
+                if how == "reinforced" {
+                    w.me().kit.doors = doors.iter().map(|d| doors::Door { b, k: d.1, hits: 0, strong: true, barricade: false }).collect();
+                }
+                if how == "fire" {
+                    w.me().kit.fires.push(kit::Fire::lit(bed.0 + 25.0, bed.1));
+                }
+                w.somewhere_in(town.x, town.y, town.hw.max(town.hh) * 0.6, t * 17 + 3, Sign::Deino, 200.0);
+                (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                let t0 = w.time;
+                n += 1;
+                while w.time - t0 < 120.0 {
+                    w.keeps_well(id);
+                    w.tick(Orders::default());
+                    let c = *w.get(id).unwrap();
+                    let k = &w.hunt.as_ref().unwrap().killers[0];
+                    if k.arms.door_cd > 1.0 || k.sees || nav.room_at(c.x, c.y).map(|r| r.0) == Some(b) {
+                        found += 1;
+                        let what = k.lead.map_or("nothing".to_string(), |l| l.what.words().to_string());
+                        match by.iter_mut().find(|q| q.0 == what) { Some(q) => q.1 += 1, None => by.push((what, 1)) }
+                        break;
+                    }
+                }
+            }
+            println!("NIGHT {seed} doors {how}: found {found} of {n}, led by {by:?}");
+        }
+    }
+
+    pub(super) fn piers(seed: u32) {
+        let tries: u64 = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        let nav = base.nav.clone().unwrap();
+        let (Some(p), Some((berth, _, _))) = (nav.ruins.piers.first(), base.berth()) else { return };
+        let port = nav.ruins.settlements.iter().find(|s| s.site == crate::ruins::Site::Port).unwrap();
+        let root = p.to_world(0.0, 0.0);
+        let away = (if port.x > WORLD_W * 0.5 { 2500.0 } else { WORLD_W - 2500.0 }, WORLD_H * 0.5);
+        for (how, at) in [("nobody there", away), ("he lies halfway", p.to_world(0.0, p.len * 0.5)), ("he lies at the end", berth), ("heard at the end", berth)] {
+            let (mut on, mut found, mut far, mut ends) = (0, 0, 0.0f32, 0);
+            for t in 0..tries {
+                let mut r = Rng::new(t * 91 + 5);
+                let mut w = base.clone();
+                w.set_down(at.0, at.1);
+                w.me().stance = Stance::Prone;
+                let id = w.one_hunter(0.0, 0.0);
+                let from = (0..400).map(|_| (port.x + r.range(-port.hw, port.hw), port.y + r.range(-port.hh, port.hh))).find(|q| base.terrain.is_land(q.0, q.1) && nav.room_at(q.0, q.1).is_none() && !nav.on_pier(q.0, q.1));
+                w.put_killer(id, from.unwrap_or(root));
+                if how.starts_with("heard") {
+                    w.somewhere_in(berth.0, berth.1, 40.0, t * 17 + 3, Sign::Noise, 1.0);
+                } else {
+                    w.somewhere_in(port.x, port.y, port.hw.max(port.hh) * 0.6, t * 17 + 3, Sign::Deino, 200.0);
+                }
+                let (t0, mut up, mut end) = (w.time, false, false);
+                while w.time - t0 < 420.0 {
+                    w.keeps_well(id);
+                    w.tick(Orders::default());
+                    let c = *w.get(id).unwrap();
+                    // (on the planks over the water, not where they begin on the shore)
+                    if nav.on_pier(c.x, c.y) && dist(c.x, c.y, root.0, root.1) > 60.0 {
+                        up = true;
+                        far = far.max(dist(c.x, c.y, root.0, root.1));
+                        end |= dist(c.x, c.y, berth.0, berth.1) < 130.0;
+                    }
+                    if at != away && w.hunt.as_ref().unwrap().killers[0].sees {
+                        found += 1;
+                        break;
+                    }
+                }
+                on += up as u32;
+                ends += end as u32;
+            }
+            println!("PIER {seed} {how}: went up it in {on} of {tries}, to the end in {ends}, furthest {far:.0} of {:.0}, found him {found}", dist(berth.0, berth.1, root.0, root.1));
+        }
     }
 
     pub(super) fn sneaks(seed: u32) {

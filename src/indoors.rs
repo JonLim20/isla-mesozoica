@@ -168,6 +168,10 @@ pub(super) const TOO_HUNGRY: f32 = 30.0;
 /// How long a hunter stays at a door it has broken down but can't get through, before its aggression adds to it.
 const VIGIL: f32 = 25.0;
 
+/// From this Intelligence on it waits for the player much longer the better fed it is*: so many times as long again when it is this
+/// much above `TOO_HUNGRY`.
+const PATIENT: (f32, f32, f32) = (8.0, 4.0, 30.0);
+
 /// A hunter outside a room its quarry is in.
 #[derive(Clone, Copy, Default)]
 pub struct Siege {
@@ -1550,7 +1554,9 @@ impl World {
             let mate = self.creatures.iter().find(|o| o.id != c.id && o.alive && c.group.is_some() && o.group == c.group && o.siege.left > 0.0 && o.target_id == c.target_id).map(|o| o.siege.hidden);
             let hidden = mate.unwrap_or_else(|| self.rng.chance(((int - 3.0) * 0.16).clamp(0.0, 0.95) * if self.is_spy(prey.id) { 0.4 } else { 1.0 }));
             let (door, out) = nav.door_to(b, r, c);
-            c.siege = Siege { left: if hidden { 8.0 + 6.5 * int } else { 12.0 + 1.5 * c.stat(AGG) }, hidden, b, door, turn: if c.id % 2 == 0 { 1.0 } else { -1.0 }, ..Siege::default() };
+            // (a very clever one that isn't hungry has all the time in the world for him*)
+            let patient = if self.is_spy(prey.id) && int >= PATIENT.0 { 1.0 + PATIENT.1 * ((c.hunger - TOO_HUNGRY) / PATIENT.2).clamp(0.0, 1.0) } else { 1.0 };
+            c.siege = Siege { left: if hidden { (8.0 + 6.5 * int) * patient } else { 12.0 + 1.5 * c.stat(AGG) }, hidden, b, door, turn: if c.id % 2 == 0 { 1.0 } else { -1.0 }, ..Siege::default() };
             self.probe.sieges[hidden as usize] += 1;
             if hidden {
                 c.siege.at = self.hiding_place(c, &nav, door, out);

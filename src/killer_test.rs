@@ -768,7 +768,64 @@ impl World {
             }
             w.ticks(0.2, Orders::default());
             let c = w.get(id).unwrap();
-            check(c.health >= VIGOUR - 1.0 && !c.is_injured(), format!("a Carnotaurus eaten heals it from 60 to {:.0} in {:.0} s, wounds and broken leg too ({:.0} of {max:.0} meat left)", c.health, w.time - t0, w.carcasses.last().map_or(0.0, |b| b.meat)));
+            check(c.health >= VIGOUR - 1.0, format!("a Carnotaurus eaten heals it from 60 to {:.0} in {:.0} s ({:.0} of {max:.0} meat left)", c.health, w.time - t0, w.carcasses.last().map_or(0.0, |b| b.meat)));
+
+            // half its meals heal one of its wounds, and only one
+            let base = w;
+            let (mut healed, mut more, tries) = (0, 0, 60);
+            for t in 0..tries {
+                let mut w = base.clone();
+                w.hunt.as_mut().unwrap().reroll(500 + t as u64);
+                w.carcasses.clear();
+                w.creatures.retain(|q| q.id == id || q.id == base.spy.as_ref().unwrap().id);
+                w.rebuild_index();
+                let i = w.index[&id];
+                let c = &mut w.creatures[i];
+                (c.health, c.wound_serious, c.wound_minor, c.broken_leg, c.eyes_lost) = (VIGOUR * 0.9, 290.0, 0.0, 800.0, 1);
+                let at = (c.x + 20.0, c.y);
+                w.carcasses.push(Carcass { x: at.0, y: at.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                let k = w.hunter(id);
+                (k.arms.last, k.hunger, k.plan, k.goal) = (VIGOUR * 0.9, 20.0, Plan::Feed, at);
+                w.ticks(14.0, Orders::default());
+                let n = fight::hurts_of(w.get(id).unwrap());
+                healed += (n < 3) as i32;
+                more += (n < 2) as i32;
+            }
+            check((tries * 3 / 10..=tries * 7 / 10).contains(&healed) && more == 0, format!("{healed} of {tries} meals healed one of its three wounds, {more} healed more than one"));
+
+            // full and well but for a broken leg, it stops to eat for that, unless it has word of him or thinks he may be about
+            let mut ate = [0; 3];
+            for (n, how) in ["far", "news", "near"].into_iter().enumerate() {
+                for t in 0..6u64 {
+                    let mut w = base.clone();
+                    w.hunt.as_mut().unwrap().reroll(700 + t);
+                    w.carcasses.clear();
+                    let i = w.index[&id];
+                    let c = &mut w.creatures[i];
+                    (c.health, c.broken_leg) = (VIGOUR, 800.0);
+                    let here = (c.x, c.y);
+                    w.carcasses.push(Carcass { x: here.0 + 200.0, y: here.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                    let now = w.time;
+                    let mut h = w.hunt.take().unwrap();
+                    if how == "news" {
+                        w.learn(&mut h, 0, Clue { what: Sign::Shot, x: here.0 - 1500.0, y: here.1, err: 40.0, at: now - 5.0, head: None });
+                    }
+                    let k = &mut h.killers[0];
+                    (k.arms.last, k.arms.mend_at, k.hunger, k.plan, k.lead) = (VIGOUR, 0.0, 95.0, Plan::Search, if how == "news" { k.lead } else { None });
+                    let off = if how == "far" { 6000.0 } else { 500.0 };
+                    if how != "news" {
+                        k.guesses.iter_mut().for_each(|g| (g.x, g.y) = (here.0 - off, here.1));
+                    }
+                    w.hunt = Some(h);
+                    let mut fed = false;
+                    for _ in 0..(12.0 / STEP) as usize {
+                        w.tick(Orders::default());
+                        fed |= w.hunter(id).plan == Plan::Feed;
+                    }
+                    ate[n] += fed as i32;
+                }
+            }
+            check(ate[0] >= 5 && ate[1] == 0 && ate[2] <= 1, format!("with a broken leg and a full belly it stops to eat {} times of 6 when it thinks him far off, {} on fresh news, {} when he may be near", ate[0], ate[1], ate[2]));
         }
         if on(4) {
             // what it takes to kill
@@ -1260,6 +1317,88 @@ impl World {
             check(roars >= 10 && cut.iter().all(|c| c.0 >= 3 && c.0 == c.1), format!("{roars} roars in {secs:.0} s of fights; broken off when it drew off {} of {} times, when it died {} of {}", cut[0].1, cut[0].0, cut[1].1, cut[1].0));
             check(said[0] >= cut[0].0 && said[1] >= cut[1].0 && told == cut[1].0, format!("its retreat was heard {} times, its death {}, and he was told of that {told} times", said[0], said[1]));
 
+            // the music of a fight: from its first blow on the door he is behind, and until it goes back to looking for him
+            let (mut homes, mut early, mut late, mut on_for, mut fought, mut after) = (0, 0, 0, 0.0, 0.0, 0);
+            for t in 0..6u32 {
+                let mut w = World::alone(seed);
+                let nav = w.nav.clone().unwrap();
+                let homely: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+                    let p = &nav.ruins.buildings[b];
+                    let street = p.openings.iter().filter(|o| o.b.is_none());
+                    p.rooms.len() >= 2 && street.clone().count() <= 3 && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+                }).collect();
+                let Some(&b) = homely.get(homely.len() * t as usize / 6) else { continue };
+                let p = &nav.ruins.buildings[b];
+                let bed = p.to_world(p.rooms[0].mid().0, p.rooms[0].mid().1);
+                w.set_down(bed.0, bed.1);
+                let id = w.one_hunter(0.0, 0.0);
+                let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                w.set_doors(&doors, false, false);
+                w.me().kit.doors = doors.iter().map(|d| doors::Door { b, k: d.1, hits: 0, strong: true, barricade: false }).collect();
+                let out = w.before_door(w.get(id).unwrap(), b);
+                w.put_killer(id, out);
+                w.hunter(id).arms.grenades = 0;
+                let now = w.time;
+                let mut h = w.hunt.take().unwrap();
+                h.reroll(t as u64);
+                w.learn(&mut h, 0, Clue { what: Sign::Noise, x: p.x, y: p.y, err: 40.0, at: now - 1.0, head: None });
+                w.hunt = Some(h);
+                let (mut first_blow, mut first_music, mut quit) = (None, None, 0.0);
+                while w.time - now < 150.0 {
+                    let i = w.index[&w.spy.as_ref().unwrap().id];
+                    w.creatures[i].health = 100.0;
+                    w.spy.as_mut().unwrap().health = 100.0;
+                    w.tick(Orders::default());
+                    let Some(k) = w.hunt.as_ref().unwrap().killers.first() else { break };
+                    let struck = k.arms.door_cd > 1.0;
+                    first_blow = first_blow.or(struck.then_some(w.time));
+                    let on = w.killer_on_him();
+                    first_music = first_music.or(on.then_some(w.time));
+                    fought += if k.plan == Plan::Fight { STEP } else { 0.0 };
+                    on_for += if on { STEP } else { 0.0 };
+                    // (looking for him again, and not at his door)
+                    quit = if struck || matches!(k.plan, Plan::Fight | Plan::Break) { 0.0 } else { quit + STEP };
+                    late += (on && quit > PRESSES + 1.0) as i32;
+                }
+                homes += first_blow.is_some() as i32;
+                early += first_blow.map_or(false, |f| first_music.map_or(false, |m| m <= f + 0.1)) as i32;
+                after += (w.time - now > 149.0) as i32;
+            }
+            check(homes >= 3 && early == homes && late == 0 && on_for > fought && after > 0, format!("the music of a fight begins with the first blow on his door ({early} of {homes}), lasts {on_for:.0} s for {fought:.0} s of attacks, and stops when it looks for him again"));
+
+            // its rifle is no noise of his, wherever it fires, and no plant-eater blames him for it; what it kills glows
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.one_hunter(0.0, 100.0);
+            w.set_down(s.0 - 3000.0, s.1);
+            let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+            let prey = w.beast(PARA, (at.0 + 330.0, at.1));
+            let trikes: Vec<u32> = (0..6).map(|k| w.beast(TRIC, (at.0 - 120.0 + k as f32 * 50.0, at.1 + 260.0))).collect();
+            let me = w.spy.as_ref().unwrap().id;
+            let (mut din, mut blamed, t0) = (0.0f32, 0, w.time);
+            while w.get(prey).is_some() && w.get(id).is_some() && w.time - t0 < 60.0 {
+                w.hunter(id).plan = Plan::Prey(prey);
+                w.tick(Orders::default());
+                din = din.max(w.spy.as_ref().unwrap().kit.heard());
+                blamed = blamed.max(trikes.iter().filter(|q| w.get(**q).map_or(false, |c| c.irate_at == Some(me))).count());
+            }
+            w.ticks(0.2, Orders::default());
+            let (shots, h) = (w.hunt.as_ref().unwrap().tally.pulses, w.hunt.as_ref().unwrap());
+            let lit = w.carcasses.iter().filter(|k| h.lit.contains(&(k.x, k.y))).count();
+            // (his own footfall as he is set down is all there is on it: a shot would be 2600)
+            check(shots == 0 && din < 800.0 && blamed == 0 && lit == 1 && w.carcasses.len() == 1, format!("its shots 3000 off don't sound on his meter ({din:.0}), {blamed} of 6 Triceratops beside it blame him, and the Parasaurolophus it killed glows ({lit})"));
+
+            // the shards he carries are silent
+            let mut w = World::arena(seed);
+            w.me().secured = vec![0, 1, 2, 3, 4];
+            w.me().stance = Stance::Prone;
+            let mut din = 0.0f32;
+            for _ in 0..(30.0 / STEP) as usize {
+                w.tick(Orders::default());
+                din = din.max(w.spy.as_ref().unwrap().kit.heard());
+            }
+            check(din == 0.0, format!("lying still for 30 s with five shards he is silent ({din:.0})"));
+
             // looking for him it roars now and then
             let (mut n, mut mins) = (0, 0.0);
             for k in 0..3 {
@@ -1277,6 +1416,243 @@ impl World {
                 n += w.hunt.as_ref().unwrap().tally.roars;
             }
             check((0.1..0.45).contains(&(n as f32 / mins)), format!("looking for him, one roars every {:.1} minutes ({n} in {mins:.0}); it carries {:.0}, a ninth of the island", mins / n.max(1) as f32, yell_reach()));
+        }
+        if on(14) {
+            // doors made fast before he came
+            let mut w = World::new(seed);
+            w.land_spy();
+            let nav = w.nav.clone().unwrap();
+            let street: usize = nav.ruins.buildings.iter().map(|p| p.openings.iter().filter(|o| o.b.is_none() && !o.breach).count()).sum();
+            let doors = w.me().kit.doors.clone();
+            let share = doors.len() as f32 / street as f32;
+            let shut = doors.iter().all(|d| { let o = &nav.ruins.buildings[d.b].openings[d.k]; d.strong && !o.open && !o.breach && o.b.is_none() });
+            check((0.06..=0.11).contains(&share) && shut, format!("{} of {street} street doors were made fast before he came ({:.0}%)", doors.len(), share * 100.0));
+
+            // he can bash one of those in from outside, in two seconds, and it is heard; from inside he undoes it, as he does his own
+            let (mut bashed, mut took, mut heard, mut own, mut tried) = (0, 0.0f32, 0, 0, 0);
+            for d in doors.iter().step_by((doors.len() / 6).max(1)).take(6) {
+                for his in [false, true] {
+                    let mut w = w.clone();
+                    let id = w.me().id;
+                    w.creatures.retain(|c| c.id == id);
+                    w.rebuild_index();
+                    w.land_killers();
+                    let at = w.before_that(d.b, d.k);
+                    if !w.terrain.is_land(at.0, at.1) || w.terrain.depth_at(at.0, at.1) > 0.2 {
+                        continue;
+                    }
+                    w.set_down(at.0, at.1);
+                    if his {
+                        w.me().kit.before.clear();
+                    }
+                    let o = &nav.ruins.buildings[d.b].openings[d.k];
+                    let gate = nav.ruins.buildings[d.b].to_world(o.x, o.y);
+                    w.me().aim = (gate.1 - at.1).atan2(gate.0 - at.0);
+                    let k = w.killer_ids[0];
+                    w.put_killer(k, (at.0 + (at.0 - gate.0) * 8.0, at.1 + (at.1 - gate.1) * 8.0));
+                    let says = w.spy_prompt().unwrap_or_default();
+                    if !says.contains(if his { "[F]" } else { "Bash" }) {
+                        println!("     at a door: {says:?}");
+                        continue;
+                    }
+                    let t0 = w.time;
+                    let aim = w.me().aim;
+                    w.tick(Orders { interact: true, ..Default::default() });
+                    while w.time - t0 < 4.0 && !w.nav.as_ref().unwrap().ruins.buildings[d.b].openings[d.k].breach {
+                        w.tick(Orders::default());
+                    }
+                    let down = w.nav.as_ref().unwrap().ruins.buildings[d.b].openings[d.k].breach;
+                    if his {
+                        own += down as i32;
+                    } else {
+                        tried += 1;
+                        bashed += down as i32;
+                        took = took.max(w.time - t0);
+                        heard += w.hunt.as_ref().unwrap().files.iter().any(|f| f.lines.iter().any(|l| l.1.contains("noise"))) as i32;
+                    }
+                }
+            }
+            check(tried >= 3 && bashed == tried && own == 0 && (1.9..2.3).contains(&took) && heard * 2 >= tried, format!("he bashed in {bashed} of {tried} such doors in {took:.1} s at most, heard by a hunter killer near by {heard} times, and none of his own ({own})"));
+
+            // what it takes for one of them to break such a door down, with nobody in there
+            let homely: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+                let p = &nav.ruins.buildings[b];
+                let street = p.openings.iter().filter(|o| o.b.is_none());
+                p.rooms.len() >= 2 && street.clone().count() <= 3 && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+            }).collect();
+            let sets: [(&str, Vec<(Sign, f32, f32)>); 6] = [
+                ("no clue but a noise", vec![(Sign::Noise, 0.0, 1.0)]),
+                ("his trail to its door", vec![(Sign::Print, 0.0, 5.0), (Sign::Print, 250.0, 30.0), (Sign::Print, 500.0, 60.0)]),
+                ("a shot and two bodies", vec![(Sign::Shot, 300.0, 60.0), (Sign::Body, 300.0, 60.0), (Sign::Body, 400.0, 60.0)]),
+                ("a shot and five bodies", vec![(Sign::Shot, 300.0, 60.0), (Sign::Body, 350.0, 60.0), (Sign::Body, 300.0, 60.0), (Sign::Body, 400.0, 60.0), (Sign::Body, 450.0, 60.0), (Sign::Body, 500.0, 60.0)]),
+                ("his trail to its door, a shot and a body", vec![(Sign::Print, 0.0, 5.0), (Sign::Shot, 300.0, 60.0), (Sign::Body, 300.0, 60.0), (Sign::Shard, 500.0, 60.0)]),
+                ("his trail to its door and smoke from it", vec![(Sign::Print, 0.0, 5.0), (Sign::Smoke, 0.0, 5.0)]),
+            ];
+            let mut broke = Vec::new();
+            for (what, clues) in &sets {
+                let (mut tried, mut down) = (0, 0);
+                for t in 0..4usize {
+                    let Some(&b) = homely.get(homely.len() * t / 4) else { continue };
+                    let mut w = World::alone(seed);
+                    let p = &nav.ruins.buildings[b];
+                    let id = w.one_hunter(0.0, 0.0);
+                    let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                    w.set_doors(&doors, false, false);
+                    w.me().kit.doors = doors.iter().map(|d| doors::Door { b, k: d.1, hits: 0, strong: true, barricade: false }).collect();
+                    let out = w.before_door(w.get(id).unwrap(), b);
+                    w.put_killer(id, out);
+                    let (now, mut h) = (w.time, w.hunt.take().unwrap());
+                    h.fast = doors.clone();
+                    for &(what, off, ago) in clues {
+                        w.learn(&mut h, 0, Clue { what, x: p.x + off, y: p.y, err: 40.0, at: now - ago, head: None });
+                    }
+                    let k = &mut h.killers[0];
+                    (k.plan, k.goal, k.since) = (Plan::House(b), out, 0.0);
+                    w.hunt = Some(h);
+                    while w.time - now < 60.0 {
+                        w.tick(Orders::default());
+                    }
+                    tried += 1;
+                    down += (w.hunt.as_ref().unwrap().files.iter().map(|f| f.doors).sum::<u32>() > 0) as i32;
+                }
+                broke.push((*what, down, tried));
+            }
+            println!("     {broke:?}");
+            check(broke[..3].iter().all(|q| q.1 == 0) && broke[3..].iter().all(|q| q.1 * 4 >= q.2 * 3), "a door shut fast it leaves alone for a clue or two, and breaks down when there are many, though he is far away".into());
+
+            // smoke from a window: who comes to look
+            let rooms = w.window_rooms();
+            let mut came = [0; 5];
+            let n = 8.min(rooms.len());
+            for t in 0..n {
+                for (kind, int) in [(0, 0.0), (1, 9.0), (2, 6.0), (3, 9.0)] {
+                    let mut w = World::alone(seed);
+                    let (b, r, k, _) = rooms[rooms.len() * t / n];
+                    let p = nav.ruins.buildings[b].clone();
+                    let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                    w.at_the_hour(12.0);
+                    w.set_doors(&doors, false, false);
+                    w.by_window((b, r, k), false, true);
+                    w.me().kit.air.open.push((b, k));
+                    w.spared = true;
+                    let far = (p.w + p.h) * 0.5 + 280.0;
+                    let q = {
+                        let mut best = (0.0f32, (p.x, p.y));
+                        for a in 0..24 {
+                            let at = (p.x + (a as f32 * 0.2618).cos() * far, p.y + (a as f32 * 0.2618).sin() * far);
+                            if w.terrain.is_land(at.0, at.1) && w.terrain.depth_at(at.0, at.1) <= 0.0 && !w.indoors(at.0, at.1) && w.line_of_sight(at.0, at.1, p.x, p.y) {
+                                best = (1.0, at);
+                                break;
+                            }
+                        }
+                        if best.0 == 0.0 { continue } else { best.1 }
+                    };
+                    let id = if kind == 0 { let id = w.one_hunter(0.0, 0.0); w.put_killer(id, q); id } else {
+                        let id = w.beast(UTAH, q);
+                        let i = w.index[&id];
+                        w.creatures[i].stats[INT] = int;
+                        w.creatures[i].hunger = if kind == 3 { 95.0 } else { 30.0 };
+                        id
+                    };
+                    let now = w.time;
+                    let mut drawn = false;
+                    while w.time - now < 45.0 {
+                        w.me().health = 100.0;
+                        w.tick(Orders::default());
+                        if let Some(c) = w.get(id) {
+                            drawn |= c.heed == Heed::Meal && dist(c.heed_at.0, c.heed_at.1, p.x, p.y) < 300.0;
+                        }
+                    }
+                    came[4] += (kind == 0) as i32;
+                    came[kind] += if kind == 0 { w.hunt.as_ref().unwrap().files.iter().any(|f| f.lines.iter().any(|l| l.1.contains("smoke"))) as i32 } else { drawn as i32 };
+                }
+            }
+            println!("     smoke: of {} the hunter killer saw it {}, a hungry Utahraptor of Intelligence 9 came {}, one of 6 {}, a full one of 9 {}", came[4], came[0], came[1], came[2], came[3]);
+            check(came[0] * 4 >= came[4] * 3 && came[1] * 2 >= came[4] && came[2] * 2 <= came[1] && came[3] == 0, "smoke from a window brings hunter killers and clever hungry hunters".into());
+
+            // blows on a reinforced door, by Aggression, whoever strikes
+            let mut blows = Vec::new();
+            for sp in [CARN, ANKY] {
+                for agg in [3.0, 6.0, 8.0, 10.0] {
+                    let mut w = World::alone(seed);
+                    let id = w.beast(sp, w.spy.as_ref().map(|s| (s.x + 60.0, s.y)).unwrap());
+                    let i = w.index[&id];
+                    w.creatures[i].stats[AGG] = agg;
+                    blows.push(doors::blows_of(&w.creatures[i]));
+                }
+            }
+            check(blows == [4, 6, 7, 8, 4, 6, 7, 8], format!("blows by Aggression 3, 6, 8 and 10: {blows:?}"));
+
+            // none of his prints in the sea
+            let mut wet = 0;
+            let mut rng = Rng::new(5);
+            for _ in 0..60_000 {
+                let (x, y) = (rng.range(0.0, WORLD_W), rng.range(0.0, WORLD_H));
+                wet += (!w.terrain.is_land(x, y) && w.takes_prints(x, y) > 0.0) as i32;
+            }
+            check(wet == 0, format!("no prints in the sea ({wet})"));
+
+            // what is kept about each: something for the end screen, and a diary
+            let mut w = World::arena(seed);
+            w.at_the_hour(12.0);
+            let id = w.one_hunter(0.0, 170.0);
+            let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+            w.put_killer(id, at);
+            let (mut h, s, now) = (w.hunt.take().unwrap(), w.spy.as_ref().map(|s| (s.x, s.y)).unwrap(), w.time);
+            w.learn(&mut h, 0, Clue { what: Sign::Shot, x: s.0, y: s.1, err: 20.0, at: now, head: None });
+            w.hunt = Some(h);
+            w.ticks(20.0, Orders::default());
+            let (sums, files, h) = (w.killer_sums(), w.killer_files(), w.hunt.as_ref().unwrap());
+            check(h.diary.count() > 1 && files.len() == 1 && !files[0].3.is_empty() && sums.len() >= 2 && h.files[0].id == id && !h.files[0].found.is_empty(), format!("{} notes in the diary; {sums:?}; {:?}", h.diary.count(), files[0].2));
+        }
+        if on(15) {
+            let nav = World::alone(seed).nav.clone().unwrap();
+            let homely: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+                let p = &nav.ruins.buildings[b];
+                let street = p.openings.iter().filter(|o| o.b.is_none());
+                p.rooms.len() >= 2 && street.clone().count() <= 3 && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+            }).collect();
+            // how long they lie in wait
+            let mut waits: Vec<(f32, f32, f32, u32)> = Vec::new();
+            for (int, hunger) in [(5.0, 60.0), (8.0, 35.0), (8.0, 60.0), (10.0, 35.0), (10.0, 60.0)] {
+                let (mut most, mut n) = (0.0f32, 0);
+                for t in 0..14usize {
+                    let Some(&b) = homely.get(homely.len() * (t % 4) / 4) else { continue };
+                    let mut w = World::alone(seed);
+                    w.at_the_hour(11.0);
+                    w.rng = Rng::new(900 + t as u64);
+                    let p = &nav.ruins.buildings[b];
+                    let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                    w.set_doors(&doors, false, false);
+                    let bed = p.to_world(p.rooms[0].mid().0, p.rooms[0].mid().1);
+                    w.set_down(bed.0, bed.1);
+                    let me = w.me().id;
+                    let id = w.beast(CARN, (0.0, 0.0));
+                    let out = w.before_door(w.get(id).unwrap(), b);
+                    let i = w.index[&id];
+                    let c = &mut w.creatures[i];
+                    ((c.x, c.y), c.hunger, c.target_id, c.state) = (out, hunger, Some(me), State::Hunting);
+                    c.stats[INT] = int;
+                    w.rebuild_index();
+                    let (mut lay, now) = (0.0, w.time);
+                    while w.time - now < 480.0 {
+                        w.me().health = 100.0;
+                        let i = w.index[&me];
+                        w.creatures[i].health = 100.0;
+                        w.tick(Orders::default());
+                        let Some(c) = w.get(id) else { break };
+                        if std::env::var("ISLA_SHOW").is_ok() && ((w.time - now) / STEP) as i32 % 150 == 0 { println!("{int} {hunger} t{t} {:.0}: left {:.0} hunger {:.0} hid {} {:?} target {:?} thirst {:.0} search {:.0} tired {:.0} need {:.0} heed {:?}", w.time - now, c.siege.left, c.hunger, c.siege.hidden, c.state, c.target_id, c.thirst, c.search_t, c.fatigue, c.sleep_need, c.heed); }
+                        if c.siege.left > 0.0 && c.siege.hidden { lay += STEP } else if lay > 0.0 || w.time - now > 20.0 { break }
+                    }
+                    if lay > 0.0 {
+                        n += 1;
+                        most = most.max(lay);
+                    }
+                }
+                waits.push((int, hunger, most, n));
+            }
+            println!("     waits (Intelligence, hunger, seconds, times of 14): {waits:?}");
+            check(waits[0].2 < 50.0 && waits[2].2 > 220.0 && waits[4].2 > 280.0 && waits[1].2 < waits[2].2 * 0.6 && waits[3].2 < waits[4].2 * 0.6, "very clever ones that aren't hungry lie in wait for minutes".into());
         }
         if on(10) {
             // bigger than a Utahraptor, and yet into every building
@@ -1490,6 +1866,8 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-sim" => World::sim(seed),
         "hunt-replay" => World::replay(seed),
         "hunt-sneak" => World::sneaks(seed),
+        "hunt-nights" => World::nights(seed),
+        "hunt-pier" => World::piers(seed),
         "hunt-trail" => World::trailed(seed),
         "hunt-decoy" => {
             let mut w = World::new(seed);

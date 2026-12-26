@@ -65,7 +65,7 @@ impl World {
     }
 
     /// The settlement a place belongs to.
-    pub(super) fn town_at(&self, x: f32, y: f32) -> Option<usize> {
+    pub(in crate::sim) fn town_at(&self, x: f32, y: f32) -> Option<usize> {
         self.nav.as_ref()?.ruins.settlements.iter().position(|s| dist(s.x, s.y, x, y) < s.hw.max(s.hh) + 200.0)
     }
 

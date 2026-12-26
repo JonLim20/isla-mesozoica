@@ -7,8 +7,9 @@ use super::*;
 /// Blows a door or a barricade takes, and a reinforced one.*
 const HOLDS: u32 = 4;
 const HOLDS_MORE: u32 = 8;
-/// How often each animal strikes it before giving up*, and how long between blows.
-const GIVES_UP: u32 = 4;
+/// How often an animal strikes it before giving up*: more often the more aggressive it is*, and only the fiercest go on until a
+/// reinforced one breaks* (Aggression 9 and 10; 5 blows at 5, 6 at 6 and 7, 7 at 8). And how long between blows.
+const GIVES_UP: (u32, f32, f32) = (4, 4.0, 0.8);
 const BLOW_GAP: f32 = 1.6;
 /// How near a battered door has to be to wake him and be told of.
 const HEARS_BLOWS: f32 = 900.0;
@@ -24,6 +25,12 @@ const BARRICADES: &str = "[E] Barricade the doorway";
 const BUILD_SECS: f32 = 5.0;
 const REINFORCE_SECS: f32 = 5.0;
 const UNDO_SECS: [f32; 2] = [10.0, 15.0];
+/// He can bash a door in that somebody else made fast*, from outside: so many seconds*, heard so far off. (What he made fast himself
+/// he undoes. Animals can only break either down.)
+pub const BASH_SECS: f32 = 2.0;
+pub const BASH_HEARD: f32 = 400.0;
+/// The share of the street doors that were made fast before he came.*
+const FAST_BEFORE: f32 = 0.1;
 /// The widest doorway a barricade fits: an ordinary one, not a hall's or a dry dock's.
 const NARROW: f32 = crate::ruins::DOOR_M;
 
@@ -52,10 +59,16 @@ pub struct Batter {
     cd: f32,
 }
 
+/// How many blows this animal has in it.
+pub(in crate::sim) fn blows_of(q: &Creature) -> u32 {
+    (GIVES_UP.0 + ((q.stat(AGG) - GIVES_UP.1).max(0.0) * GIVES_UP.2).round() as u32).min(HOLDS_MORE)
+}
+
 impl World {
-    /// Half the shut doors of this island have gone altogether*: his mode has some to open, and some to barricade.
-    pub(super) fn unhinge_doors(&mut self) {
-        let Some(nav) = self.nav.clone() else { return };
+    /// Half the shut doors of this island have gone altogether*: his mode has some to open, and some to barricade. And one street door
+    /// in ten* was made fast by whoever was here last, so that one of his is nothing out of the ordinary: those are returned.
+    pub(super) fn unhinge_doors(&mut self) -> Vec<Door> {
+        let Some(nav) = self.nav.clone() else { return Vec::new() };
         let mut gone = Vec::new();
         for (b, h) in nav.ruins.buildings.iter().enumerate() {
             for (k, o) in h.openings.iter().enumerate() {
@@ -64,8 +77,15 @@ impl World {
                 }
             }
         }
+        // (with dice of their own, so that nothing else on the island falls out otherwise)
+        let mut dice = Rng::new(self.terrain.seed as u64 ^ 0x646f_6f72_73);
+        let street: Vec<(usize, usize, bool)> = nav.ruins.buildings.iter().enumerate().flat_map(|(b, h)| h.openings.iter().enumerate().filter(|(_, o)| o.b.is_none() && !o.breach).map(move |(k, o)| (b, k, !o.open))).collect();
+        let mut shut: Vec<(usize, usize)> = street.iter().filter(|d| d.2 && !gone.contains(&(d.0, d.1))).map(|d| (d.0, d.1)).collect();
+        let many = (street.iter().filter(|d| !gone.contains(&(d.0, d.1))).count() as f32 * FAST_BEFORE).round() as usize;
+        let fast = (0..many.min(shut.len())).map(|_| { let (b, k) = shut.swap_remove(dice.below(shut.len())); Door { b, k, hits: 0, strong: true, barricade: false } }).collect();
         drop(nav);
         self.set_doors(&gone, false, true);
+        fast
     }
 
     /// The opening he faces, within reach.
@@ -102,6 +122,11 @@ impl World {
         }
         let (b, k) = self.door_faced(s, s.x, s.y)?;
         Some((b, k, self.doorway_clear(self.get(s.id)?, b, k).is_ok(), 0.0))
+    }
+
+    /// Whether he stands outside a door that was made fast before he came: he can bash it in.
+    fn bashable(&self, s: &Spy, b: usize, k: usize) -> bool {
+        s.kit.before.contains(&(b, k)) && Self::door_known(s, b, k).map_or(false, |i| s.kit.doors[i].strong) && self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y)).map(|r| r.0) != Some(b)
     }
 
     fn door_known(s: &Spy, b: usize, k: usize) -> Option<usize> {
@@ -147,6 +172,11 @@ impl World {
         let known = Self::door_known(s, b, k).map(|i| s.kit.doors[i]);
         let built = known.filter(|d| d.strong || d.barricade);
         let (at, shut) = (self.nav.as_ref().unwrap().ruins.buildings[b].to_world(op.x, op.y), !op.open && !op.breach);
+        if (o.interact || o.take_apart) && shut && self.bashable(s, b, k) {
+            (o.interact, o.take_apart) = (false, false);
+            s.kit.start(Work::Bash(b, k), BASH_SECS);
+            return;
+        }
         if o.interact {
             // (what else is at hand in a doorway he can't fill comes first)
             if op.breach && (op.width > NARROW || s.kit.twigs < TWIGS) && self.kit_prompt(s).is_some() {
@@ -202,7 +232,19 @@ impl World {
     }
 
     pub(super) fn door_done(&mut self, s: &mut Spy, c: &Creature, what: Work, b: usize, k: usize) {
+        // (whatever he does to it, it is his from now on)
+        s.kit.before.retain(|d| *d != (b, k));
         match what {
+            Work::Bash(..) => {
+                let o = &self.nav.as_ref().unwrap().ruins.buildings[b];
+                let at = o.to_world(o.openings[k].x, o.openings[k].y);
+                *Self::know_door(s, b, k) = Door { b, k, hits: 0, strong: false, barricade: false };
+                self.set_door(b, k, false, true);
+                s.cue_at("door_break", 0.8, at.0, at.1, 900.0);
+                s.kit.sounds(BASH_HEARD, 0.8);
+                self.hunters_hear(at.0, at.1, BASH_HEARD);
+                s.note("The door gives way.");
+            }
             Work::Barricade(..) => {
                 if s.kit.twigs < TWIGS || self.doorway_clear(c, b, k).is_err() {
                     s.note("Something is in the way.");
@@ -251,6 +293,9 @@ impl World {
         if op.open {
             return Some("[E] Shut the door".into());
         }
+        if self.bashable(s, b, k) {
+            return Some("Made fast from inside.   [E] Bash it in".into());
+        }
         Some(match d {
             Some(d) if d.strong && d.hits == 0 => "[F] Undo the reinforcing".into(),
             Some(d) if d.strong || d.barricade => format!("Hold [E] {} (2 sticks)   [F] Take it down{worn}", if d.strong { "Mend" } else { "Reinforce" }),
@@ -261,7 +306,8 @@ impl World {
 
     /// Where an animal is going to batter a door, if it is.
     pub(in crate::sim) fn batters_at(&self, id: u32) -> Option<(f32, f32)> {
-        self.spy.as_ref()?.kit.batters.iter().find(|q| q.id == id && q.n < GIVES_UP).map(|q| q.at)
+        let q = self.spy.as_ref()?.kit.batters.iter().find(|q| q.id == id)?;
+        (q.n < blows_of(self.get(id)?)).then_some(q.at)
     }
 
     /// Whether an animal shut in a room has somewhere else to be: it is running from something, hungry or thirsty, or on its way
@@ -314,11 +360,12 @@ impl World {
             let mut m = s.kit.batters.iter().find(|m| m.id == q.id).copied().unwrap_or(Batter { id: q.id, at, n: 0, cd: 0.6 });
             m.at = at;
             m.cd -= dt;
+            let most = blows_of(q);
             // (shut in, it tries again when it has got its breath back, and in a panic it doesn't stop)
-            if leaving && m.n >= GIVES_UP && (q.state == State::Fleeing || m.cd < -TRIES_AGAIN) {
+            if leaving && m.n >= most && (q.state == State::Fleeing || m.cd < -TRIES_AGAIN) {
                 m.n = 0;
             }
-            if m.n < GIVES_UP && m.cd <= 0.0 && dist(q.x, q.y, at.0, at.1) < q.radius() + 34.0 && !s.dazed.iter().any(|d| d.0 == q.id) {
+            if m.n < most && m.cd <= 0.0 && dist(q.x, q.y, at.0, at.1) < q.radius() + 34.0 && !s.dazed.iter().any(|d| d.0 == q.id) {
                 m.cd = BLOW_GAP;
                 m.n += 1;
                 blows.push((j, b, k, at));
@@ -351,7 +398,7 @@ impl World {
                 let nav = self.nav.clone().unwrap();
                 let half = nav.ruins.buildings[b].openings[k].width * 0.5 - 2.0;
                 for q in self.creatures.iter_mut().filter(|q| q.target_id == Some(s.id) && q.siege.left > 0.0) {
-                    let tired = s.kit.batters.iter().any(|m| m.id == q.id && m.n >= GIVES_UP);
+                    let tired = s.kit.batters.iter().any(|m| m.id == q.id && m.n >= blows_of(q));
                     if nav.can_get_to(q, c.x, c.y) || (half >= indoors::shoulder(q) && !tired) {
                         q.siege.left = 0.0;
                     } else if !q.siege.hidden && q.siege.b == b {
@@ -362,8 +409,8 @@ impl World {
             }
         }
         // one that has had enough soon leaves
-        for m in s.kit.batters.iter().filter(|m| m.n >= GIVES_UP && m.cd <= 0.0) {
-            if let Some(&j) = self.index.get(&m.id) {
+        for m in s.kit.batters.iter().filter(|m| m.cd <= 0.0) {
+            if let Some(&j) = self.index.get(&m.id).filter(|&&j| m.n >= blows_of(&self.creatures[j])) {
                 let q = &mut self.creatures[j];
                 if q.siege.vigil && q.siege.left > 0.0 {
                     continue;

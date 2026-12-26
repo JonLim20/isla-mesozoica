@@ -1,8 +1,9 @@
 // The hunter killers' music (Jon, 26 Dec 2026), and when each piece of it plays:
 //   music_hunter_start       as he takes his first shard (0:00 to 0:29 of the song)
 //   music_hunter_seen_loop   from when he sees one of them until none has been in his sight for 30 seconds
-//   music_hunter_fight_loop  instead of it, once one is in a fight with him (0:29 to 2:10, round and round)
-//   music_hunter_end         when that fight is over: it is dead, or has drawn off, or has lost him (from 2:10)
+//   music_hunter_fight_loop  instead of it, once one is in a fight with him (0:29 to 2:10, round and round): from when it has seen him
+//                            until it goes back to looking for him, and while it breaks in on him or bombs him (World::killer_on_him)
+//   music_hunter_end         when that fight is over: it is dead, or has gone off, or has lost him (from 2:10)
 // `Score` says which it is now; `Audio::hunt_sounds` plays it, and the roars. Nothing here touches the island.
 // tools/cut_hunter_music.py cuts the pieces from his recordings.
 
@@ -14,22 +15,26 @@ const END: f32 = 17.0;
 const BAR: f32 = 4.0 * 0.7059;
 /// How long the music for having seen one goes on without one in sight (Jon's). It takes `FADES` to die away then.
 const UNSEEN: f32 = 30.0;
-/// A fight is over once there has been none for this long (one that only slips behind a tree isn't).
-const CALM: f32 = 2.0;
+/// A fight is over once there has been none for this long (one that only slips behind a tree isn't), and it runs on to the next bar.
+const CALM: f32 = 4.0;
 
-/// A piece to play: by name, whether it goes round and round, and how many seconds it takes to come up and to die away.
+/// The music of a fight is so much louder: it has shots, blows and roars to stand up to. (Jon didn't hear it at 1.)
+pub const FIGHT_GAIN: f32 = 1.25;
+
+/// A piece to play: by name, whether it goes round and round, how many seconds it takes to come up and to die away, and how loud it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Piece {
     pub name: &'static str,
     pub looped: bool,
     pub rise: f32,
     pub fall: f32,
+    pub gain: f32,
 }
 
-const THE_START: Piece = Piece { name: "music_hunter_start", looped: false, rise: 0.0, fall: 0.6 };
-const THE_SEEN: Piece = Piece { name: "music_hunter_seen_loop", looped: true, rise: 2.0, fall: 5.0 };
-const THE_FIGHT: Piece = Piece { name: "music_hunter_fight_loop", looped: true, rise: 0.0, fall: 0.9 };
-const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.0, fall: 1.5 };
+const THE_START: Piece = Piece { name: "music_hunter_start", looped: false, rise: 0.0, fall: 0.6, gain: 1.0 };
+const THE_SEEN: Piece = Piece { name: "music_hunter_seen_loop", looped: true, rise: 2.0, fall: 5.0, gain: 1.0 };
+const THE_FIGHT: Piece = Piece { name: "music_hunter_fight_loop", looped: true, rise: 0.0, fall: 0.9, gain: FIGHT_GAIN };
+const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.0, fall: 1.5, gain: FIGHT_GAIN };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Now {

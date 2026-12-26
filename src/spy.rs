@@ -127,10 +127,6 @@ const RETURNS: f32 = 0.12;
 const ILL_FITTING: f32 = 1.1;
 /// What each has on it, when it is recorded (assets/sounds; the words are in assets/shard_recordings.json).
 const RECORDINGS: [&str; SHARDS] = ["shard_recording_1", "shard_recording_2", "shard_recording_3", "shard_recording_4", "shard_recording_5"];
-/// The shards he carries chirp this often, and one is heard from this far, each further one from this much more.
-const CHIRPS: f32 = 9.0;
-const CHIRP_HEARD: f32 = 150.0;
-const CHIRP_MORE: f32 = 25.0;
 /// Nothing comes for him before he has been on the island this long.
 pub(super) const FIRST_LIFT: f32 = DAY_SECONDS * 2.0;
 /// The boat: how long after the call it comes at the soonest, how long after a second one, and how long it stays.
@@ -405,6 +401,7 @@ pub struct Spy {
     /// The shard to be found next, taken only once it is the last; and the buildings the ones he has were in.
     pub shard: Shard,
     pub secured: Vec<usize>,
+    /// (Not used any more: the shards he carries are silent. Jon, 26 Dec 2026. Kept so that runs saved before then can be opened.)
     chirp_t: f32,
     /// Seconds until the radio has something to say again about calling too early.
     early_t: f32,
@@ -842,8 +839,9 @@ impl World {
         }
         (c.x, c.y) = (best.1, best.2);
         let ammo = self.strew_ammo();
-        let kit = self.pack_kit();
-        self.unhinge_doors();
+        let mut kit = self.pack_kit();
+        kit.doors = self.unhinge_doors();
+        kit.before = kit.doors.iter().map(|d| (d.b, d.k)).collect();
         let (hilltop, by_air) = (self.pick_hilltop(sx, sy), self.rng.chance(0.5));
         let (id, x, y) = (c.id, c.x, c.y);
         self.creatures.push(c);
@@ -1752,7 +1750,7 @@ impl World {
         }
         self.near_misses(c, a, end, struck);
         self.hunt_hears(c.x, c.y, gun.draws, killer::Sign::Shot);
-        self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id));
+        self.gunshot(s, c.x, c.y, gun.scares, gun.draws, struck.map(|j| self.creatures[j].id), true);
     }
 
     /// Animal `j` falls to his rifle, whatever it was (for tests and pictures).
@@ -1937,10 +1935,13 @@ impl World {
     }
 
     /// Everything in earshot of a shot at (x, y) makes up its mind: small animals bolt, great plant-eaters close by are
-    /// enraged, and the bigger hunters come to see.
-    fn gunshot(&mut self, s: &mut Spy, x: f32, y: f32, scares: f32, draws: f32, struck: Option<u32>) {
-        s.used_to.clear();
-        s.kit.sounds(draws, 1.2);
+    /// enraged, and the bigger hunters come to see. (`his`: he fired it. A hunter killer's shots and grenades are none of his noise,
+    /// and nothing blames him for them.)
+    fn gunshot(&mut self, s: &mut Spy, x: f32, y: f32, scares: f32, draws: f32, struck: Option<u32>, his: bool) {
+        if his {
+            s.used_to.clear();
+            s.kit.sounds(draws, 1.2);
+        }
         let me = Creature { x, y, ..self.creatures[self.index[&s.id]] };
         let mut told: Vec<u32> = Vec::new();
         for j in 0..self.creatures.len() {
@@ -1990,7 +1991,7 @@ impl World {
                     self.groups[gi].timer = 0.0;
                 }
             } else {
-                if d > ANGERS * ear || busy || q.growth() < 0.7 || self.view_of(&q, &me) <= 0.0 || !self.rng.chance(0.1 * q.stat(AGG)) {
+                if !his || d > ANGERS * ear || busy || q.growth() < 0.7 || self.view_of(&q, &me) <= 0.0 || !self.rng.chance(0.1 * q.stat(AGG)) {
                     continue;
                 }
                 self.startled(&mut q);
@@ -2005,6 +2006,12 @@ impl World {
         self.hunters_check(x, y, reach, 0.3, 70.0, false);
     }
 
+    /// Whether a hunter is hungrier than `hungry` and has nothing better to do.
+    fn looks_for_food(&self, q: &Creature, hungry: f32) -> bool {
+        q.alive && q.is_carn() && q.hunger < hungry && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(q) && !self.is_killer(q.id)
+            && !matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting)
+    }
+
     /// The same, with this chance each, if hungrier than `hungry`; or only those bigger than a Deinonychus.
     fn hunters_check(&mut self, x: f32, y: f32, reach: f32, chance: f32, hungry: f32, big: bool) {
         self.hunt_hears(x, y, reach, if big { killer::Sign::Fire } else { killer::Sign::Noise });
@@ -2012,8 +2019,7 @@ impl World {
         self.creature_grid.query(x, y, reach * 1.4, &mut near);
         for &j in &near {
             let q = self.creatures[j as usize];
-            let open = q.alive && q.is_carn() && q.hunger < hungry && (!big || q.def().base_radius > SPECIES[DEINO].base_radius) && q.target_id.is_none() && q.committed_to.is_none() && q.flee_t <= 0.0 && q.heed == Heed::None && !self.mending(&q);
-            if !open || q.sp == DSUC || matches!(q.state, State::Sleeping | State::Feeding | State::Vendetta | State::Duelling | State::Courting) {
+            if !self.looks_for_food(&q, hungry) || big && q.def().base_radius <= SPECIES[DEINO].base_radius || q.sp == DSUC {
                 continue;
             }
             if dist(q.x, q.y, x, y) > reach * (0.7 + 0.06 * q.stat(ALE)) * self.muffled(x, y, q.x, q.y) || !self.rng.chance(chance) {
@@ -2042,17 +2048,6 @@ impl World {
             }
         }
         s.early_t -= dt;
-        if !s.secured.is_empty() {
-            // (they chirp now and then, for anything near to hear)
-            s.chirp_t -= dt;
-            if s.chirp_t <= 0.0 {
-                s.chirp_t = CHIRPS;
-                s.cue("shard_chirp", 0.3);
-                let loud = CHIRP_HEARD + CHIRP_MORE * (s.secured.len() - 1) as f32;
-                s.kit.sounds(loud, 0.8);
-                self.hunters_hear(c.x, c.y, loud);
-            }
-        }
         if s.scan_t > 0.0 {
             s.scan_t -= dt;
             if s.scan_t <= 0.0 {

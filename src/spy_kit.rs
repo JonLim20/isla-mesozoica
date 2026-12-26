@@ -277,6 +277,8 @@ pub enum Work {
     Eggs(u32),
     /// Taking a hunter killer's trail cam out. (Last, so that older runs still load.)
     Cam(usize),
+    /// Bashing in a door that somebody else made fast.
+    Bash(usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -302,6 +304,7 @@ impl Job {
             Work::Drink => "Drinking",
             Work::Fill => "Filling the flask",
             Work::Cam(_) => "Disabling the trail cam",
+            Work::Bash(..) => "Bashing the door in",
         }
     }
 }
@@ -356,6 +359,9 @@ pub struct Kit {
     pub clouds: Vec<Cloud>,
     pub flights: Vec<Flight>,
     pub doors: Vec<doors::Door>,
+    /// Those that were made fast before he came, for as long as they are. (Saved after the rest: spy_ui::pack.)
+    #[serde(skip)]
+    pub before: Vec<(usize, usize)>,
     pub(super) batters: Vec<doors::Batter>,
     /// His scent on the ground: where, and how old.
     trail: Vec<(f32, f32, f32)>,
@@ -423,6 +429,7 @@ impl Kit {
             clouds: Vec::new(),
             flights: Vec::new(),
             doors: Vec::new(),
+            before: Vec::new(),
             batters: Vec::new(),
             trail: Vec::new(),
             reek: 0.0,
@@ -1208,13 +1215,17 @@ impl World {
         j.noise_t -= dt;
         let loud = match j.work {
             Work::Barricade(..) | Work::Reinforce(..) => 300.0,
+            Work::Bash(..) => doors::BASH_HEARD,
             Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
             Work::Butcher => 120.0,
             _ => 0.0,
         };
         s.kit.sounds(loud, 0.2);
         if j.noise_t <= 0.0 {
-            j.noise_t = 1.5;
+            j.noise_t = if matches!(j.work, Work::Bash(..)) { doors::BASH_SECS / 3.0 } else { 1.5 };
+            if let (Work::Bash(..), true) = (j.work, j.left > 0.0) {
+                s.cue("door_hit_small", 0.9);
+            }
             if loud > 0.0 {
                 self.hunters_hear(c.x, c.y, loud);
             }
@@ -1271,7 +1282,7 @@ impl World {
                     s.nest_gives(true);
                 }
             }
-            Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) => self.door_done(s, c, j.work, b, k),
+            Work::Barricade(b, k) | Work::Reinforce(b, k) | Work::Dismantle(b, k) | Work::Bash(b, k) => self.door_done(s, c, j.work, b, k),
             Work::Make(k) => self.made(s, c, k),
         }
     }

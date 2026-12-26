@@ -216,7 +216,7 @@ struct Voice {
 /// him. (Mixed and measured with `--sound-music`; see docs/HUNTER_KILLERS.md.) It sinks to the first of these while one of them
 /// charges its rifle near him, to the second under a roar, and to the third while the game is paused.
 const HUNT_MUSIC: f32 = 0.5;
-const UNDER: [f32; 3] = [0.4, 0.6, 0.45];
+const UNDER: [f32; 3] = [0.5, 0.8, 0.45];
 /// A roar carries a ninth of the island: how loud it still is at the edge of that, where any other sound would be long gone, and how
 /// much louder half way. How low the distance dulls it at most, in Hz. How long it takes to break off.
 const ROAR_FAR: (f32, f32) = (0.15, 0.3);
@@ -272,7 +272,7 @@ pub struct Audio {
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
     pub spot: Option<(u32, f32, f32)>,
     /// Where the animals he heard this frame were (`spy_ui` marks those he can't see).
-    pub noted: Vec<(f32, f32)>,
+    pub noted: Vec<(f32, f32, bool)>,
     /// How far the world has gone quiet for him (0-1), as he takes aim.
     pub hush: f32,
     /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
@@ -414,15 +414,18 @@ impl Audio {
         self.under_way.push(Voice { playing, x, y, reach, walled, volume, end });
     }
 
-    /// Writes down that an animal at (x, y) could be heard by a player on foot (with the sound off as well).
-    fn note(&mut self, x: f32, y: f32, reach: f32, volume: f32) {
+    /// Writes down that an animal at (x, y) could be heard by a player on foot (with the sound off as well). `metal`: a hunter killer.
+    fn note(&mut self, x: f32, y: f32, reach: f32, volume: f32, metal: bool) {
         if self.spot.is_some() && self.noted.len() < 64 && self.loudness(x, y, reach) * volume > 0.03 {
-            self.noted.push((x, y));
+            self.noted.push((x, y, metal));
         }
     }
 
     /// A sound at a place in the world, by its name in the sound list.
     pub fn cue_at(&mut self, name: &str, world: &World, x: f32, y: f32, reach: f32, volume: f32) {
+        if name.starts_with("killer_") {
+            self.note(x, y, reach, volume, true);
+        }
         if let Some(s) = self.take(name) {
             self.play_at(&s, world, x, y, reach, volume);
         }
@@ -496,7 +499,7 @@ impl Audio {
         if let Some(p) = want.filter(|p| !self.tunes.iter().any(|t| t.piece == *p)) {
             if let Some(s) = self.take(p.name) {
                 let loud = if p.rise > 0.0 { 0.0 } else { 1.0 };
-                let playing = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { HUNT_MUSIC * loud * self.under }, p.looped, false);
+                let playing = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { HUNT_MUSIC * p.gain * loud * self.under }, p.looped, false);
                 let end = if p.looped { f32::MAX } else { self.t + playing.lasts + TAIL };
                 self.tunes.push(Tune { piece: p, playing, loud, end });
             }
@@ -506,11 +509,16 @@ impl Audio {
             let (to, secs) = if want == Some(q.piece) { (1.0, q.piece.rise) } else { (0.0, if want.is_none() && world.spy.is_none() { 1.0 } else { q.piece.fall }) };
             let by = dt / secs.max(0.01);
             q.loud += (to - q.loud).clamp(-by, by);
-            q.playing.update(&Heard::PLAIN, if muted { 0.0 } else { HUNT_MUSIC * q.loud * q.loud * hold });
+            q.playing.update(&Heard::PLAIN, if muted { 0.0 } else { HUNT_MUSIC * q.piece.gain * q.loud * q.loud * hold });
         }
         let (over, on): (Vec<Tune>, Vec<Tune>) = std::mem::take(&mut self.tunes).into_iter().partition(|q| q.end < t || (q.loud <= 0.0 && want != Some(q.piece)));
         over.into_iter().for_each(|q| q.playing.stop());
         self.tunes = on;
+    }
+
+    /// Which piece of the hunter killers' music is playing, for the recording of a run.
+    pub fn hunt_music(&self) -> Option<&'static str> {
+        self.tunes.iter().rev().find(|q| q.loud > 0.0).map(|q| q.piece.name)
     }
 
     /// Their roars follow them about, and break off with them.
@@ -534,6 +542,9 @@ impl Audio {
         for i in 0..self.roars.len() {
             let on = now.iter().find(|n| n.0 == self.roars[i].which);
             if let Some((h, v)) = on.and_then(|n| self.roar_from(world, n.1 .0, n.1 .1, reach)) {
+                if self.spot.is_some() {
+                    self.noted.extend(on.map(|n| (n.1 .0, n.1 .1, true)));
+                }
                 // (its rifle charging must be heard over its own voice)
                 let to = if on.map_or(false, |n| n.4) { 0.5 } else { 1.0 };
                 let r = &mut self.roars[i];
@@ -580,7 +591,7 @@ impl Audio {
         }
         let pick = (self.roll() * n as f32) as usize % n;
         let s = self.voices[sp][kind][pick].clone();
-        self.note(x, y, reach, vol * VOICE_LOUDNESS[sp]);
+        self.note(x, y, reach, vol * VOICE_LOUDNESS[sp], false);
         self.play_at(&s, world, x, y, reach, vol * VOICE_LOUDNESS[sp]);
         // (calls last 1 to 4 seconds, longer for bigger animals; alarms and cries of pain are short)
         let size = SPECIES[sp].base_radius;
@@ -650,7 +661,7 @@ impl Audio {
                         heard::HATCHING => "egg_hatch",
                         _ => continue,
                     };
-                    self.note(x, y, reach, if big { 0.8 } else { 0.5 });
+                    self.note(x, y, reach, if big { 0.8 } else { 0.5 }, false);
                     self.cue_at(name, world, x, y, reach, if big { 0.8 } else { 0.5 });
                 }
                 _ => {}
@@ -721,7 +732,7 @@ impl Audio {
             let n = (self.eat_budget.floor() as usize).min(eaters.len());
             self.eat_budget -= n as f32;
             for (_, vol, c, name) in eaters.into_iter().take(n) {
-                self.note(c.x, c.y, EAT_REACH, vol);
+                self.note(c.x, c.y, EAT_REACH, vol, world.killer_ids.contains(&c.id));
                 self.cue_at(name, world, c.x, c.y, EAT_REACH, vol);
             }
         }
@@ -781,7 +792,7 @@ impl Audio {
                 let pick = (self.roll() * n as f32) as usize % n;
                 let s = self.steps[w][ground][pick].clone();
                 if Some(c.id) != me {
-                    self.note(c.x, c.y, STEP_REACH[w], vol);
+                    self.note(c.x, c.y, STEP_REACH[w], vol, world.killer_ids.contains(&c.id));
                 }
                 self.play_at(&s, world, c.x, c.y, STEP_REACH[w], vol);
             }
@@ -1063,7 +1074,7 @@ pub fn music_levels() {
         let clip = engine::decode_all(&[file]).remove(0).unwrap();
         levels(&engine::as_heard(&clip, h), h.gain * gain)
     };
-    let music = [("music_hunter_fight_loop", 1.0), ("music_hunter_seen_loop", 1.0)].map(|(m, q)| sound(m, &Heard::PLAIN, HUNT_MUSIC * q));
+    let music = [("music_hunter_fight_loop", crate::killer_music::FIGHT_GAIN), ("music_hunter_seen_loop", 1.0)].map(|(m, q)| sound(m, &Heard::PLAIN, HUNT_MUSIC * q));
     let ears = Listener::on_foot(0.0, 0.0);
     let far = |d: f32, reach: f32| ears.hears(d, 0.0, reach, false).unwrap();
     let mut rows: Vec<(String, [(f32, f32); 7])> = Vec::new();

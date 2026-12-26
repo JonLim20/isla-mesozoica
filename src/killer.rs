@@ -16,6 +16,8 @@ use super::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
+#[path = "killer_file.rs"]
+pub mod file;
 #[path = "killer_fight.rs"]
 pub mod fight;
 #[path = "killer_sense.rs"]
@@ -64,12 +66,23 @@ const NAP: (f32, f32) = (0.4 * HOUR, HOUR);
 const BETWEEN: (f32, f32) = (45.0, 130.0);
 const QUIET: f32 = 150.0;
 const SOONER: f32 = 100.0;
+/// For the music: a fight goes on for so long after its last sight of him while it only draws off, and so long after a blow on his door or
+/// a grenade near him.
+const DRAWS_OFF: f32 = 20.0;
+pub(in crate::sim) const PRESSES: f32 = 5.0;
 /// He is told that it has lost him when it has gone so long without a sight of him.
 const LOST_AFTER: f32 = 5.0;
 const READS_RIGHT: f32 = 0.8;
 /// On grass and leaves only a print here and there*: this share of his steps leaves one, twice that at a run and half creeping. It shows
 /// the right way to go, and no more. On mud and sand, and where he bleeds, they go on without a break. (`many_prints`: a print at every
 /// step, as it was until 26 Dec 2026, when one trail in five was read the wrong way.) How far off it makes out the next one.
+/// How near the pier it must be to think of it, how old its last news must be, and how likely it is each time it picks where to go
+/// next (every 5 s or so): in about one search of the port in ten.
+const PIER_NEAR: f32 = 1000.0;
+const PIER_NEWS: f32 = 45.0;
+const PIER_LOOK: f32 = 0.011;
+/// The same smoke tells it something new only after so long.
+const SMOKE_AGAIN: f32 = 20.0;
 const ODD_PRINT: f32 = 0.14;
 const PRINT_NEXT: f32 = 130.0;
 /// From a lone print it goes on the way it points, from side to side, so many legs of so far, looking for another.
@@ -78,6 +91,8 @@ const CAST: (f32, f32) = (130.0, 25.0);
 const PRINT_ACROSS: f32 = 260.0;
 /// Guesses each keeps of where he is, and how fast he is thought to walk.
 const GUESSES: usize = 240;
+/// So many of those in one house send it in there; and where there are clues enough that he is about.
+const LIKELY: (usize, usize) = (7, 4);
 const HIS_WALK: f32 = 42.0;
 /// Trail cams: at most so many each*, never sooner than this after the last, how far one sees and hears, half its angle, once round.
 const CAMS: u32 = 5;
@@ -125,10 +140,13 @@ pub enum Sign {
     Cam,
     CamOff,
     Fire,
+    /// (Not used any more: a door he has made fast tells them nothing.)
     Barricade,
     Called,
     /// Something it only half saw.
     Glimpse,
+    /// Smoke coming out of a house, by a window or a door.*
+    Smoke,
 }
 
 impl Sign {
@@ -139,7 +157,7 @@ impl Sign {
             Sign::Cam | Sign::Called => 0.95,
             Sign::Shot => 0.9,
             Sign::Deino | Sign::Print | Sign::Blood => 0.8,
-            Sign::CamOff | Sign::Fire => 0.75,
+            Sign::CamOff | Sign::Fire | Sign::Smoke => 0.75,
             Sign::Noise => 0.6,
             Sign::Glimpse => 0.55,
             Sign::Body | Sign::Barricade => 0.5,
@@ -163,6 +181,23 @@ impl Sign {
             Sign::Barricade => "a barricade",
             Sign::Called => "the other one called",
             Sign::Glimpse => "half saw something",
+            Sign::Smoke => "smoke from a house",
+        }
+    }
+    /// The same, as what led it to him.
+    pub fn leads(self) -> &'static str {
+        match self {
+            Sign::Seen => "an earlier sighting",
+            Sign::Shard => "a shard you took",
+            Sign::Print => "your footprints",
+            Sign::Body => "an animal you killed",
+            Sign::Wound => "an animal you wounded",
+            Sign::Deino => "a Deinonychus",
+            Sign::Cam | Sign::CamOff => "a trail cam",
+            Sign::Fire => "your fire",
+            Sign::Called => "the other one's call",
+            Sign::Glimpse => "a glimpse of you",
+            Sign::Shot | Sign::Noise | Sign::Blood | Sign::Smoke | Sign::Barricade => self.words(),
         }
     }
 }
@@ -382,6 +417,9 @@ pub struct Hunt {
     /// One has died, and how many are left, until the screen has told him.
     #[serde(skip)]
     fell: Option<usize>,
+    /// When one last went for him without having him in sight: a blow on a door of the building he is in, or a grenade near him.
+    #[serde(skip)]
+    pressed: Option<f32>,
     /// Spiteful animals on his track, and those after him just now: which, when, and where each last saw him. (spite.rs)
     pub grudges: Vec<spite::Grudge>,
     /// Every spiteful animal that has lost him and gone after him: since when it has had no eye for him, and whether that is still open.
@@ -390,6 +428,19 @@ pub struct Hunt {
     /// Where the dead ones lie, so that a body still looks like the one that died.
     #[serde(skip)]
     pub fallen: Vec<(f32, f32, u32)>,
+    /// Where the animals they have killed lie: those glow green (Jon, 26 Dec 2026). (Saved after the rest: spy_ui::pack.)
+    #[serde(skip)]
+    pub lit: Vec<(f32, f32)>,
+    /// What is kept about each, dead ones too, and what they have lately been about. (killer_file.rs; the files are saved after the rest.)
+    #[serde(skip)]
+    pub files: Vec<file::File>,
+    #[serde(skip)]
+    pub diary: file::Diary,
+    /// Where he is, for the files; and the doors that are shut fast. (He is off the world while they think.)
+    #[serde(skip)]
+    him_at: (f32, f32),
+    #[serde(skip)]
+    pub(in crate::sim) fast: Vec<(usize, usize)>,
     #[serde(skip)]
     land: Option<std::sync::Arc<Land>>,
 }
@@ -530,7 +581,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, fell: None, grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -722,9 +773,29 @@ impl World {
         self.hunt.as_ref().filter(|h| !h.killers.is_empty())?.first
     }
 
-    /// Whether one of them is in a fight with him: not merely looking for him, nor drawing off.
+    /// Whether one of them is in a fight with him, for the music. It is from when it has him in sight until it goes back to looking for
+    /// him*: while it only draws off to come again he is still in it. And it is when one batters the door of the building he is in, or
+    /// throws a grenade at him, though it hasn't seen him.
     pub fn killer_on_him(&self) -> bool {
-        self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.plan == Plan::Fight && self.get(k.id).map_or(false, |c| c.alive)))
+        let Some(h) = &self.hunt else { return false };
+        let now = self.time;
+        let has_him = |k: &Killer| match k.plan {
+            Plan::Fight => true,
+            Plan::Break => now < k.lull && k.seen.map_or(false, |g| now - g.at < DRAWS_OFF),
+            _ => false,
+        };
+        h.killers.iter().any(|k| has_him(k) && self.get(k.id).map_or(false, |c| c.alive)) || h.pressed.map_or(false, |t| (0.0..PRESSES).contains(&(now - t)))
+    }
+
+    /// Notes when one goes for him unseen. (Only the music asks.)
+    fn presses_him(&self, h: &mut Hunt) {
+        let Some(s) = &self.spy else { return };
+        let house = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y)).map(|r| r.0);
+        let door = h.show.blows.iter().any(|b| Some(b.0) == house);
+        let near = |x: f32, y: f32| dist(x, y, s.x, s.y) < fight::BLAST * 2.5;
+        if door || h.show.nades.iter().any(|n| near(n.x, n.y)) {
+            h.pressed = Some(self.time);
+        }
     }
 
     /// The roars under way: whose, which, where, which recording, and how long since it began. And whether that one is just charging its
@@ -771,6 +842,11 @@ impl World {
         if h.land.is_none() {
             h.land = Some(std::sync::Arc::new(Land::survey(self)));
         }
+        if let Some(s) = &self.spy {
+            h.him_at = (s.x, s.y);
+            h.fast.clear();
+            h.fast.extend(s.kit.doors.iter().filter(|d| d.strong || d.barricade).map(|d| (d.b, d.k)));
+        }
         self.leave_prints(&mut h, dt);
         self.hunt_senses(&mut h, dt);
         // (he is off the world while they think)
@@ -778,6 +854,7 @@ impl World {
         h.him = him.as_ref().map_or(0, |s| s.id);
         self.hunt_thinks(&mut h, dt);
         self.spy = him;
+        self.presses_him(&mut h);
         self.hunt_acts(&mut h, dt);
         self.bears_grudges(&mut h, dt);
         self.hunt = Some(h);
@@ -810,9 +887,9 @@ impl World {
         }
     }
 
-    /// How long a footprint lasts here. None on a road*, a floor, rock, or in water.
+    /// How long a footprint lasts here. None on a road*, a floor, rock, or in water: wherever his steps splash*, in the sea too.
     pub fn takes_prints(&self, x: f32, y: f32) -> f32 {
-        if self.hard_ground(x, y) || self.terrain.on_deck(x, y) || self.terrain.depth_at(x, y) > 0.08 || self.on_a_road(x, y) {
+        if self.hard_ground(x, y) || self.terrain.on_deck(x, y) || self.terrain.depth_at(x, y) > 0.08 || !self.terrain.is_land(x, y) || self.on_a_road(x, y) {
             return 0.0;
         }
         match self.terrain.biome_at(x, y) {
@@ -848,6 +925,7 @@ impl World {
         if second {
             h.second_t += 1.0;
         }
+        let vents = if second { self.smoke_vents() } else { Vec::new() };
         let (id, him, aim, lit, busy, weak, sleeping) = {
             let s = self.spy.as_ref().unwrap();
             let Some(c) = self.get(s.id).copied() else { return };
@@ -921,7 +999,11 @@ impl World {
                 self.learn(h, k, Clue { what: n.what, x: n.x + ex, y: n.y + ey, err, at: now, head: None });
                 if matches!(n.what, Sign::Noise | Sign::Shot) {
                     let mut q = h.killers[k].clone_out();
+                    let stopped = q.wits.stopped;
                     self.wonders(&mut q, &c, n.x + ex, n.y + ey, false);
+                    if q.wits.stopped != stopped {
+                        h.jot(now, &c, "wonders", "heard something", (n.x, n.y));
+                    }
                     h.killers[k] = q;
                 }
             }
@@ -943,6 +1025,7 @@ impl World {
             h.killers[k].look_t += 0.1;
             let mut q = h.killers[k].clone_out();
             let led = q.lead;
+            let stopped = q.wits.stopped;
             // (it takes a while to be sure, and he has a warning first: see killer_sense.rs)
             let shows = match self.makes_him_out(&q, &c, &him, dark, lit) {
                 Some(sure) => {
@@ -957,6 +1040,9 @@ impl World {
                     false
                 }
             };
+            if q.wits.stopped != stopped {
+                h.jot(now, &c, "wonders", "half saw him", (him.x, him.y));
+            }
             let odd = self.done_wondering(&mut q);
             h.killers[k] = q;
             if let Some((x, y)) = odd {
@@ -968,7 +1054,9 @@ impl World {
                 let new = q.seen.map_or(true, |g| now - g.at > 20.0);
                 q.seen = Some(Glimpse { x: him.x, y: him.y, vx: him.vx, vy: him.vy, aim, at: now, open: busy || sleeping, weak });
                 h.tally.watched += 0.1;
+                h.file(c.id).watched += 0.1;
                 if new {
+                    self.finds_him(h, &c, sleeping);
                     let q = &mut h.killers[k].arms;
                     q.shoot_t = q.shoot_t.max(fight::SIZES_UP);
                     q.bite_t = q.bite_t.max(fight::NOT_AT_ONCE);
@@ -988,6 +1076,9 @@ impl World {
             q.wits.had |= sees;
             if q.wits.had && !sees && now - q.seen.map_or(now, |g| g.at) > LOST_AFTER {
                 q.wits.had = false;
+                h.tell(now, c.id, "Lost sight of you.".into());
+                h.jot(now, &c, "loses", "", (him.x, him.y));
+                let q = &h.killers[k];
                 if now >= q.lull && q.plan != Plan::Break {
                     if let Some(s) = self.spy.as_mut() {
                         s.cue_at("killer_lost", 0.8, c.x, c.y, 1200.0);
@@ -1014,17 +1105,19 @@ impl World {
                 h.killers[k].wits.notes(Sign::Wound, w.4 as f32, w.3);
                 self.learn(h, k, Clue { what: Sign::Wound, x: w.0, y: w.1, err: 200.0 + w.2, at: w.3, head: None });
             }
-            let shut: Vec<(usize, usize)> = self.spy.as_ref().unwrap().kit.doors.iter().filter(|d| d.barricade || d.strong).map(|d| (d.b, d.k)).collect();
-            for (b, o) in shut {
-                let p = &self.nav.as_ref().unwrap().ruins.buildings[b];
-                let at = p.to_world(p.openings[o].x, p.openings[o].y);
-                let q = &h.killers[k];
-                if dist(at.0, at.1, c.x, c.y) < 260.0 && q.combed.iter().all(|q| q.0 != b) && !q.wits.knows(Sign::Barricade, at.0, at.1) && self.line_of_sight(c.x, c.y, at.0, at.1) && !self.wall_between(c.x, c.y, at.0 + (c.x - at.0) * 0.1, at.1 + (c.y - at.1) * 0.1) {
-                    let mid = (p.x, p.y);
-                    h.killers[k].wits.notes(Sign::Barricade, at.0, at.1);
-                    self.learn(h, k, Clue { what: Sign::Barricade, x: mid.0, y: mid.1, err: 60.0, at: now - 20.0, head: None });
+            // smoke coming out of a house*: it hangs over the roofs, so only a hill hides it
+            if !self.indoors(c.x, c.y) {
+                let seen = vents.iter().filter(|v| self.sees_smoke(&c, v)).min_by(|a, b| dist(a.0 .0, a.0 .1, c.x, c.y).total_cmp(&dist(b.0 .0, b.0 .1, c.x, c.y)));
+                let had = h.killers[k].lead.filter(|l| l.what == Sign::Smoke && now - l.at < SMOKE_AGAIN);
+                if let Some(v) = seen.filter(|v| had.map_or(true, |l| dist(l.x, l.y, v.0 .0, v.0 .1) > 200.0)) {
+                    self.learn(h, k, Clue { what: Sign::Smoke, x: v.0 .0, y: v.0 .1, err: 50.0, at: now, head: None });
                 }
             }
+            // (a door he has reinforced or barricaded looks to them like any other that is shut: until 26 Dec 2026 it told them which
+            // house he was in, and one near his house found him 61 times in 100 instead of 2. Being careful must not give him away: Jon)
+        }
+        if second {
+            self.keeps_files(h, sleeping);
         }
         let _ = id;
     }
@@ -1041,6 +1134,7 @@ impl World {
     /// Hunter `k` takes a clue in: it stakes so many of its guesses on it, each walked on for as long as the clue is old.
     pub(in crate::sim) fn learn(&mut self, h: &mut Hunt, k: usize, clue: Clue) {
         let now = self.time;
+        self.takes_note(h, k, &clue);
         let Hunt { killers, rng, .. } = h;
         let q = &mut killers[k];
         // (what is older than the last it heard of him tells it nothing)
@@ -1118,7 +1212,7 @@ impl World {
                 s.cue_at(if new { "killer_contact" } else { "killer_chatter" }, if new { 1.0 } else { 0.7 }, c.x, c.y, if new { 3000.0 } else { 1400.0 });
             }
             if new && !s.kit.asleep {
-                s.note("A hunter killer has found you. The other one knows it too.");
+                s.note(if h.killers.len() > 1 { "A hunter killer has found you. The other one knows it too." } else { "A hunter killer has found you." });
             }
         }
         for j in (0..h.killers.len()).filter(|&j| j != k) {
@@ -1148,6 +1242,7 @@ impl World {
                 self.weighs_clues(&mut k, &c);
                 let other = self.other_one(h, &k, &c);
                 self.decide(h, &mut k, &c, other);
+                self.notes_plan(h, &k, &c);
             }
             h.killers[i] = k;
         }
@@ -1250,8 +1345,10 @@ impl World {
             set(k, Plan::Search);
         }
         let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 85.0));
-        if wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED) {
-            if let Some(m) = self.meat_for(c, k) {
+        // (or only to be rid of a wound*)
+        let mend = !wants && self.eats_to_mend(k, c, news);
+        if (wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED)) || mend {
+            if let Some(m) = self.meat_for(c, k, mend) {
                 k.goal = m;
                 k.pace = if fit < 0.62 { HASTE } else { CRUISE };
                 set(k, Plan::Feed);
@@ -1321,6 +1418,9 @@ impl World {
             }
             k.combed.retain(|q| q.0 != b);
             k.combed.push((b, now));
+            if let Some(p) = self.nav.as_ref().map(|n| (n.ruins.buildings[b].x, n.ruins.buildings[b].y)) {
+                h.wasnt_there(k.id, p);
+            }
             set(k, Plan::Search);
         }
         k.combed.retain(|q| now - q.1 < 150.0);
@@ -1328,7 +1428,7 @@ impl World {
             self.parts(h, k, c, o);
             return;
         }
-        if let Some(b) = self.likely_house(k, c) {
+        if let Some(b) = self.likely_house(h, k, c) {
             set(k, Plan::House(b));
             k.rooms.clear();
             k.pause = 4.0; // (it stands and listens first)
@@ -1343,6 +1443,15 @@ impl World {
                 h.tally.cams += 1;
                 h.cams.push(TrailCam { x: c.x, y: c.y, a: h.rng.range(0.0, 6.2), owner: k.id, off: false, alert: 0.0 });
             }
+        }
+        // (out along the pier, right to its end, and a good look round there)
+        let end = self.pier_end();
+        if h.file(k.id).pier > now && end == Some(k.goal) && news > 5.0 {
+            if dist(c.x, c.y, k.goal.0, k.goal.1) < 30.0 {
+                h.file(k.id).pier = 0.0;
+                (k.pause, k.since) = (h.rng.range(4.0, 6.0), 0.0);
+            }
+            return;
         }
         // on to where he is likeliest to be when it gets there
         let there = dist(c.x, c.y, k.goal.0, k.goal.1) < 80.0;
@@ -1362,12 +1471,31 @@ impl World {
             return;
         }
         k.wits.waits = false;
+        // (in a port it now and then* has a look along the pier, if nothing better calls)
+        if gives_way.is_none() && news > PIER_NEWS && h.rng.chance(PIER_LOOK) {
+            if let Some(p) = end.filter(|_| self.by_the_pier(c)) {
+                (k.goal, k.since) = (p, 0.0);
+                h.file(k.id).pier = now + 90.0;
+                h.jot(now, c, "pier", "goes to look along it", p);
+                return;
+            }
+        }
         self.picks_goal(h, k, c, other, news);
         // (all it can think of is the other's ground: it waits at the edge of that, where he may come out)
         if let Some(o) = gives_way.filter(|o| dist(o.x, o.y, k.goal.0, k.goal.1) < APART) {
             k.goal = self.well_apart(h, k, c, o);
         }
         k.since = 0.0;
+    }
+
+    /// The far end of the pier, where a boat would come.
+    fn pier_end(&self) -> Option<(f32, f32)> {
+        self.nav.as_ref()?.ruins.piers.first().map(|p| p.to_world((p.x0 + p.x1) * 0.5, p.len + p.depth * 0.5))
+    }
+
+    /// Whether it is about the port, near where the pier begins, and not on it.
+    fn by_the_pier(&self, c: &Creature) -> bool {
+        self.nav.as_ref().and_then(|n| n.ruins.piers.first()).map_or(false, |p| dist(p.x, p.y, c.x, c.y) < PIER_NEAR) && !self.terrain.on_deck(c.x, c.y)
     }
 
     /// It leaves this part of the island to the other one.
@@ -1459,8 +1587,15 @@ impl World {
         }
     }
 
+    /// Whether the clues it has come upon near a house are enough for it to break down a door there. (It goes by nothing else: he may
+    /// be in there or not.)
+    pub(super) fn sure_of(&self, h: &Hunt, id: u32, b: usize) -> bool {
+        let Some(p) = self.nav.as_ref().map(|n| &n.ruins.buildings[b]) else { return false };
+        h.clues_about(id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time) >= file::ENOUGH
+    }
+
     /// The building near by that holds the most of its guesses, if that is enough of them.
-    fn likely_house(&self, k: &Killer, c: &Creature) -> Option<usize> {
+    fn likely_house(&self, h: &Hunt, k: &Killer, c: &Creature) -> Option<usize> {
         let nav = self.nav.as_ref()?;
         let mut in_it: HashMap<usize, usize> = HashMap::new();
         for g in k.guesses.iter().filter(|g| dist(g.x, g.y, c.x, c.y) < 700.0) {
@@ -1468,11 +1603,13 @@ impl World {
                 *in_it.entry(b).or_default() += 1;
             }
         }
-        in_it.into_iter().filter(|q| q.1 >= 7 && k.combed.iter().all(|w| w.0 != q.0) && nav.fits[q.0].iter().any(|&w| w >= indoors::shoulder(c) || w <= 0.0)).max_by_key(|q| (q.1, q.0)).map(|q| q.0)
+        // (where there are clues enough that he is about, fewer will do)
+        let enough = |b: usize| if self.sure_of(h, k.id, b) { LIKELY.1 } else { LIKELY.0 };
+        in_it.into_iter().filter(|q| q.1 >= enough(q.0) && k.combed.iter().all(|w| w.0 != q.0) && nav.fits[q.0].iter().any(|&w| w >= indoors::shoulder(c) || w <= 0.0)).max_by_key(|q| (q.1, q.0)).map(|q| q.0)
     }
 
     /// Before its nearest street door.
-    fn before_door(&self, c: &Creature, b: usize) -> (f32, f32) {
+    pub(in crate::sim) fn before_door(&self, c: &Creature, b: usize) -> (f32, f32) {
         let nav = self.nav.as_ref().unwrap();
         let p = &nav.ruins.buildings[b];
         let door = p.openings.iter().filter(|o| o.b.is_none()).map(|o| (p.to_world(o.x, o.y), p.to_world(p.rooms[o.a].mid().0, p.rooms[o.a].mid().1))).min_by(|q, r| dist(q.0 .0, q.0 .1, c.x, c.y).total_cmp(&dist(r.0 .0, r.0 .1, c.x, c.y)));
@@ -1530,14 +1667,15 @@ impl World {
         }
         if self.can_get_to(c, m.0, m.1) {
             k.goal = m;
-        } else if !self.breaks_in(h, k, c, b, r) {
+        } else if !self.breaks_in(h, k, c, b, r, false) {
             k.rooms.push(r);
         }
         true
     }
 
     /// To the shut door between it and room `r`, and through it. False if there is none it could get through.
-    fn breaks_in(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, r: usize) -> bool {
+    /// Nor does it break down one that is shut fast without clues enough that he is about*, unless it saw him go in there (`sure`).
+    fn breaks_in(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, r: usize, sure: bool) -> bool {
         let nav = self.nav.clone().unwrap();
         let p = &nav.ruins.buildings[b];
         let own = nav.room_at(c.x, c.y).filter(|q| q.0 == b).map(|q| q.1);
@@ -1551,13 +1689,20 @@ impl World {
         let l = dist(at.0, at.1, c.x, c.y).max(1.0);
         k.goal = if l > 60.0 && own.is_none() { let o = self.before_that(b, i); o } else { at };
         if l < c.radius() + 30.0 && k.arms.door_cd <= 0.0 {
+            if !sure && h.is_fast(b, i) && !self.sure_of(h, c.id, b) {
+                // (it tries the door, and leaves it be)
+                let sum = h.clues_about(c.id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time);
+                h.jot(self.time, c, "door", format!("shut fast, left alone: clues {sum:.2}"), at);
+                h.tell(self.time, c.id, "Tried a door that was shut fast, and went on.".into());
+                return false;
+            }
             k.arms.door_cd = 1.1;
             h.show.blows.push((b, i, c.id));
         }
         true
     }
 
-    fn before_that(&self, b: usize, i: usize) -> (f32, f32) {
+    pub(in crate::sim) fn before_that(&self, b: usize, i: usize) -> (f32, f32) {
         let nav = self.nav.as_ref().unwrap();
         let p = &nav.ruins.buildings[b];
         let o = &p.openings[i];
@@ -1778,6 +1923,15 @@ impl World {
         k.plan = Plan::Fight;
         k.notice = 1.0;
         match what {
+            // (two bodies near it: one of its killing, and one that isn't)
+            "hunter-kills" => {
+                k.plan = Plan::Search;
+                (k.seen, k.notice) = (None, 0.0);
+                h.lit.extend([(at.0 + 150.0, at.1 + 70.0), (at.0 + 60.0, at.1 + 150.0)]);
+                for (x, y, sp) in [(150.0, 70.0, DRYO), (-40.0, 120.0, DRYO), (60.0, 150.0, CARN)] {
+                    self.carcasses.push(Carcass { x: at.0 + x, y: at.1 + y, meat: 60.0, max: 60.0, sp, age: 5.0, heading: 0.6, scale: 1.0 });
+                }
+            }
             "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false }),
             // (half noticed as he creeps by, and one that has found him)
             "hunter-sneak" | "hunter-found" => {

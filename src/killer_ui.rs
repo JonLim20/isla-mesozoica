@@ -162,6 +162,33 @@ pub fn glow(world: &World, id: u32, t: f32, much: f32) {
     });
 }
 
+/// The green light of a body whose animal one of them killed (Jon, 26 Dec 2026): strong at first, fainter as the body gets older, so that it
+/// tells how lately one was there. `much`: how strongly it is laid on.
+pub fn body_light(world: &World, k: &Carcass, cam: &Cam, t: f32, much: f32) {
+    if world.hunt.as_ref().map_or(true, |h| h.lit.iter().all(|p| dist2(p.0, p.1, k.x, k.y) >= 1.0)) {
+        return;
+    }
+    let old = (k.age / (crate::sim::CARCASS_BEATS * crate::sim::BEAT)).clamp(0.0, 1.0);
+    let s = cam.to_screen(k.x, k.y);
+    let r = (SPECIES[k.sp].base_radius * k.scale * cam.zoom).max(3.0);
+    let a = much * (1.0 - 0.6 * old) * (0.85 + 0.15 * (t * 1.9 + k.x).sin());
+    let (far, turn) = (r * 2.0 + 14.0 * cam.zoom, k.heading.to_degrees());
+    for i in 0..14 {
+        let q = far * (1.0 - i as f32 * 0.066);
+        draw_ellipse(s.x, s.y, q, q * 0.8, turn, with(LAMP, 0.042 * a));
+    }
+    // (hotter along the body, and motes of it going up)
+    for i in 0..6 {
+        let q = r * (1.7 - i as f32 * 0.22);
+        draw_ellipse(s.x, s.y, q, q * 0.5, turn, Color::new(0.72, 1.0, 0.58, 0.06 * a));
+    }
+    for i in 0..7 {
+        let up = (t * 0.45 + i as f32 * 0.37).fract();
+        let side = ((i as f32 * 2.4 + k.y).sin() * 0.9 + (t * 1.3 + i as f32).sin() * 0.12) * r * 1.3;
+        draw_circle(s.x + side, s.y + r * 0.4 - up * (r * 1.4 + 16.0 * cam.zoom), (1.9 - up) * cam.zoom.max(0.7), Color::new(0.66, 1.0, 0.52, 0.9 * a * (up * 6.0).min(1.0) * (1.0 - up)));
+    }
+}
+
 /// Whether he has this one in sight, or had a moment ago.
 fn in_view(world: &World, c: &Creature) -> bool {
     world.watching() || world.spy.as_ref().map_or(false, |s| s.recalls(c.id, world.time)) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())
@@ -261,8 +288,11 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
         draw_circle(s.x, up, (8.0 + 2.0 * (t * 31.0).sin()) * z, Color::new(1.0, 0.5, 0.35, 0.6 * a));
         draw_circle(s.x, up, 4.0 * z, Color::new(1.0, 0.95, 0.85, a));
     }
-    // (the dark lies over their lamps too, so they are lit again above it)
+    // (the dark lies over their lamps too, so they are lit again above it, and so are the bodies they left)
     let night = crate::sim::sleep::night_depth(world.time_of_day());
+    for k in world.carcasses.iter().filter(|k| night > 0.05 && !h.lit.is_empty() && (world.watching() || world.spy_sees(k.x, k.y, 10.0))) {
+        body_light(world, k, cam, t, night * 0.9);
+    }
     for &id in &world.killer_ids {
         if night > 0.05 && crate::parts::enabled() && world.get(id).map_or(false, |c| in_view(world, c)) {
             glow(world, id, t, night * 0.85);
@@ -571,50 +601,6 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
         y += 17.0;
     }
     press.or_else(|| click.filter(|c| all.contains(*c)).map(|_| Press::Nothing))
-}
-
-/// Where a roar he hears comes from, by him on the screen for as long as it lasts: above him from the north, below him from the south (left
-/// and right are for the speakers; one all but due east or west has its sign on that side). Not for one in plain sight. (Jon, 26 Dec 2026)
-pub fn draw_roars(world: &World, cam: &Cam) {
-    let Some(s) = world.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep) else { return };
-    for (_, (x, y), take, since, _) in world.killer_roars() {
-        let (dx, dy) = (x - s.x, y - s.y);
-        let p = cam.to_screen(x, y);
-        let shown = p.x > 0.0 && p.y > 0.0 && p.x < screen_width() && p.y < screen_height();
-        if dist(x, y, s.x, s.y) > yell_reach() || shown && world.spy_sees(x, y, 10.0) {
-            continue;
-        }
-        let level = dy.abs() < dx.abs() * 0.18;
-        let (way, name) = match (level, dy < 0.0, dx < 0.0) {
-            (true, _, true) => (vec2(-1.0, 0.0), "west"),
-            (true, _, false) => (vec2(1.0, 0.0), "east"),
-            (_, true, _) => (vec2(0.0, -1.0), "north"),
-            _ => (vec2(0.0, 1.0), "south"),
-        };
-        let left = ROARS[take % ROARS.len()] - since;
-        let a = (since / 0.12).min(left / 0.6).clamp(0.0, 1.0);
-        let at = cam.to_screen(s.x, s.y);
-        // (kept on the screen, clear of what is along its edges)
-        let c = vec2((at.x + way.x * 200.0).clamp(80.0, screen_width() - 80.0), (at.y + way.y * 170.0).clamp(130.0, screen_height() - 190.0));
-        let across = vec2(-way.y, way.x);
-        // three marks, one after the other, running outward
-        for k in 0..3 {
-            let lit = 0.35 + 0.65 * (1.0 - ((since * 1.6 - k as f32 * 0.22).rem_euclid(1.0)));
-            let tip = c + way * (k as f32 * 15.0);
-            let half = 20.0 + k as f32 * 9.0;
-            for (wide, col) in [(9.0, Color::new(0.0, 0.0, 0.0, 0.55 * a)), (5.0, Color::new(1.0, 0.30, 0.22, a * lit))] {
-                for side in [-1.0, 1.0] {
-                    let end = tip - way * (half * 0.5) + across * (side * half);
-                    draw_line(tip.x, tip.y, end.x, end.y, wide, col);
-                }
-            }
-        }
-        let words = format!("Roar to the {name}");
-        let w = measure_text(&words, None, 19, 1.0).width;
-        let q = if level { c + vec2(way.x * 15.0, 62.0) } else { c - way * 34.0 };
-        draw_rectangle(q.x - w * 0.5 - 8.0, q.y - 14.0, w + 16.0, 22.0, Color::new(0.05, 0.03, 0.03, 0.8 * a));
-        draw_text(&words, q.x - w * 0.5, q.y + 2.0, 19.0, Color::new(1.0, 0.78, 0.70, a));
-    }
 }
 
 // ---------------------------------------------------------------- Mission Control's word of them

@@ -79,7 +79,7 @@ pub struct Wits {
     /// Where it thinks it saw or heard something, since when, and whether by eye.
     pub odd: Option<(f32, f32, f32, bool)>,
     /// When it last stopped for something.
-    stopped: f32,
+    pub(super) stopped: f32,
     doubts: Vec<(Sign, f32, f32)>,
     /// What it has been to see and found nothing at, and what it has seen and needn't be told again.
     been: Vec<(Sign, f32, f32)>,
@@ -283,7 +283,7 @@ impl World {
     pub(super) fn weighs_clues(&self, k: &mut Killer, c: &Creature) {
         let now = self.time;
         let Some(l) = k.lead else { return };
-        if !matches!(l.what, Sign::Noise | Sign::CamOff | Sign::Fire | Sign::Barricade | Sign::Glimpse | Sign::Deino) {
+        if !matches!(l.what, Sign::Noise | Sign::CamOff | Sign::Fire | Sign::Smoke | Sign::Barricade | Sign::Glimpse | Sign::Deino) {
             return;
         }
         if k.sees {

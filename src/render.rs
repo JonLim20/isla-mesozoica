@@ -889,6 +889,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             continue;
         }
         draw_carcass(k, cam, t);
+        crate::killer_ui::body_light(world, k, cam, t, 1.6 - 0.6 * crate::sim::sleep::night_depth(world.time_of_day()));
     }
 
     // Blood: drops left by bleeding animals, darkening and fading as they dry

@@ -1412,7 +1412,7 @@ impl World {
         w.tick(Orders { hold: true, ..face });
         w.ticks(5.3, face);
         let s = w.me();
-        let d = s.kit.doors.first().copied();
+        let d = s.kit.doors.last().copied();
         check("barricade", clear && walled && s.kit.twigs == 7 && d.map_or(false, |d| d.strong && d.barricade), format!("open before {clear}, shut after {walled}, {} twigs left, {d:?}", s.kit.twigs));
         // at a window: standing he is noticed, the more so with a small hunter's bigger cousins; low down he isn't
         let nav = w.nav.clone().unwrap();

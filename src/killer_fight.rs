@@ -88,6 +88,17 @@ const RIVAL_AGAIN: f32 = 25.0;
 const EATS: f32 = 9.0;
 const HEALS: f32 = 13.0;
 const FILLS: f32 = 4.5;
+/// It was driven off by him if it had him in sight so lately.
+const FROM_HIM: f32 = 20.0;
+/// Half its meals heal a wound*. A meal is one body, once it has eaten from it for so many seconds or has finished it.
+const MENDS: f32 = 0.5;
+const A_MEAL: f32 = 4.0;
+/// It eats for a wound's sake only if it has had no news of him for so long, and no more than this share of the places where he may be
+/// are within so far of it. And so long after its last meal.
+const NO_HURRY: f32 = 60.0;
+const CLOSE_BY: f32 = 1300.0;
+const MAYBE_CLOSE: f32 = 0.12;
+const BETWEEN_MEALS: f32 = 45.0;
 
 /// How long its two roars last (Jon's recordings, `killer_yell_1` and `_2`). It roars to clear animals off (above), and of its own
 /// accord*: in a fight, and now and then as it looks for him, so that he may hear from far off where one is. So long from one to the next.
@@ -151,6 +162,17 @@ pub struct Arms {
     pub melee_only: bool,
     /// He has just hit it hard enough to spoil its aim, and which animal has hurt it last.
     flinch: bool,
+    /// Whether the last harm it came to was his doing.
+    #[serde(skip)]
+    his: bool,
+    /// The body it is eating from, and how much of a meal that has been; those it has had its meal from; and when it will next go and
+    /// eat for a wound's sake.
+    #[serde(skip)]
+    meal: ((f32, f32), f32),
+    #[serde(skip)]
+    eaten: Vec<(f32, f32)>,
+    #[serde(skip)]
+    pub mend_at: f32,
     pub foe: Option<(usize, f32)>,
     fired: f32,
     pub laser_t: f32,
@@ -167,7 +189,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { his: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -364,6 +386,7 @@ impl World {
         }
         a.last = c.health;
         if lost > 0.5 {
+            h.file(c.id).harmed(lost, std::mem::take(&mut a.his));
             a.smart += lost;
             // (an animal's bite doesn't: it stands and fires)
             if std::mem::take(&mut a.flinch) {
@@ -392,6 +415,8 @@ impl World {
 
     fn breaks_off(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
         h.tally.broke_off += 1;
+        // (driven off by him, or by an animal)
+        h.file(c.id).fled[k.seen.map_or(true, |g| self.time - g.at > FROM_HIM) as usize] += 1;
         k.arms.beam = None;
         k.arms.rush = 0.0;
         k.plan = Plan::Break;
@@ -743,6 +768,7 @@ impl World {
             q.alive = false;
             q.cause = "a hunter killer";
             h.tally.kills += 1;
+            h.file(c.id).killed(q.sp);
             if h.killers.iter().any(|k| k.id == c.id && k.plan == Plan::Prey(q.id)) {
                 h.tally.for_food += 1;
             }
@@ -874,6 +900,8 @@ impl World {
         let (hx, hy) = (c.x + a.cos() * end, c.y + a.sin() * end);
         h.show.bolts.push((c.x + a.cos() * 14.0, c.y + a.sin() * 14.0, hx, hy, 0.0));
         h.tally.pulses += b.at.is_none() as u32;
+        h.file(c.id).pulses += b.at.is_none() as u32;
+        h.jot(self.time, c, "fires", if b.at.is_none() { "at him" } else { "at an animal" }, (hx, hy));
         self.says("killer_pulse", 1.0, c.x, c.y, 4000.0);
         k.arms.fired = self.time;
         let him = self.spy.as_ref().map(|s| s.id);
@@ -883,6 +911,8 @@ impl World {
             if id == him {
                 if self.hurts_him(h, PULSE, "hunter killer's pulse rifle") {
                     h.tally.pulse_hits += 1;
+                    h.file(c.id).hits += 1;
+                    h.tell(self.time, c.id, "Hit you with its rifle.".into());
                     hit = true;
                     self.says("killer_hit", 0.9, hx, hy, 900.0);
                 }
@@ -896,7 +926,7 @@ impl World {
         }
         // loud enough to bring others*
         if let Some(mut s) = self.spy.take() {
-            self.gunshot(&mut s, c.x, c.y, PULSE_SCARES, PULSE_DRAWS, id);
+            self.gunshot(&mut s, c.x, c.y, PULSE_SCARES, PULSE_DRAWS, id, false);
             self.spy = Some(s);
         }
         if b.at.is_none() {
@@ -953,7 +983,7 @@ impl World {
             }
             if let Some((b, r)) = self.nav.clone().and_then(|n| n.room_at(g.x, g.y)) {
                 if !self.can_get_to(c, g.x, g.y) {
-                    self.breaks_in(h, k, c, b, r);
+                    self.breaks_in(h, k, c, b, r, true);
                 }
             }
             k.pace = CHARGE;
@@ -976,6 +1006,8 @@ impl World {
                     c.lunge_t = 0.35;
                     c.heading = to;
                     h.tally.bites += 1;
+                    h.file(c.id).bites += 1;
+                    h.tell(self.time, c.id, "Bit you.".into());
                     self.fx(Fx::Bite, q.x, q.y, DEINO, c.heading, q.radius());
                     self.hurts_him(h, BITES_HIM, "hunter killer");
                     // in, and out again
@@ -1059,6 +1091,9 @@ impl World {
         k.arms.grenades -= 1;
         k.arms.lob_t = 9.0;
         h.tally.grenades += 1;
+        h.file(c.id).grenades += 1;
+        h.jot(self.time, c, "grenade", "", at);
+        h.tell(self.time, c.id, "Threw a grenade into a house where it thought you were.".into());
         h.show.nades.push(Nade { from: (c.x, c.y), x: at.0, y: at.1, t: 0.0, beeped: 0 });
         self.says("grenade_throw", 0.9, c.x, c.y, 900.0);
         true
@@ -1067,9 +1102,10 @@ impl World {
     // ---------------------------------------------------------------- food
 
     /// The best body to eat from within reach.
-    pub(super) fn meat_for(&self, c: &Creature, k: &Killer) -> Option<(f32, f32)> {
+    /// (`fresh`: one it hasn't had its meal from.)
+    pub(super) fn meat_for(&self, c: &Creature, k: &Killer, fresh: bool) -> Option<(f32, f32)> {
         let shy = k.seen.filter(|g| self.time - g.at < 60.0);
-        self.carcasses.iter().filter(|b| b.meat > 12.0 && dist(b.x, b.y, c.x, c.y) < 1500.0 && !shy.map_or(false, |g| dist(g.x, g.y, b.x, b.y) < 380.0) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y))
+        self.carcasses.iter().filter(|b| b.meat > 12.0 && !(fresh && k.arms.eaten.contains(&(b.x, b.y))) && dist(b.x, b.y, c.x, c.y) < 1500.0 && !shy.map_or(false, |g| dist(g.x, g.y, b.x, b.y) < 380.0) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y))
             .map(|b| (dist(b.x, b.y, c.x, c.y) - b.meat.min(150.0) * 2.0, (b.x, b.y))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
     }
 
@@ -1085,17 +1121,35 @@ impl World {
         k.arms.last = c.health;
         k.hunger = (k.hunger + FILLS * share).min(100.0);
         h.tally.fed += share;
-        // (its wounds close as it eats*)
-        for w in [&mut c.wound_minor, &mut c.wound_serious, &mut c.broken_leg] {
-            *w = (*w - 30.0 * share).max(0.0);
+        // (and half its meals heal one of its wounds*: a meal is one body)
+        let (at, left) = ((b.x, b.y), b.meat);
+        if k.arms.meal.0 != at {
+            k.arms.meal = (at, 0.0);
         }
-        if c.health >= VIGOUR - 0.1 {
-            (c.wound_minor, c.wound_serious, c.broken_leg, c.bleed_t) = (0.0, 0.0, 0.0, 0.0);
-            c.lame = false;
-            c.lost_limb = false;
-            c.eyes_lost = 0;
+        k.arms.meal.1 += share;
+        if !k.arms.eaten.contains(&at) && (k.arms.meal.1 >= A_MEAL || left <= 0.5) {
+            k.arms.eaten.push(at);
+            k.arms.mend_at = self.time + BETWEEN_MEALS;
+            if hurts_of(c) > 0 {
+                let healed = if h.rng.chance(MENDS) { heals_one(c) } else { None };
+                h.file(c.id).meals[healed.is_some() as usize] += 1;
+                h.jot(self.time, c, "meal", healed.map_or("healed nothing".to_string(), |w| format!("healed {w}")), at);
+                if let Some(w) = healed {
+                    h.tell(self.time, c.id, format!("Ate, and that healed {w}."));
+                }
+            }
         }
         true
+    }
+
+    /// Whether it would stop to eat only to be rid of a wound*: it has one worth the trouble, and isn't in a hurry, for as far as it
+    /// knows he is nowhere near.
+    pub(super) fn eats_to_mend(&self, k: &Killer, c: &Creature, news: f32) -> bool {
+        if self.time < k.arms.mend_at || news < NO_HURRY || k.sees || !(c.wound_serious > 0.0 || c.broken_leg > 0.0 || c.lame || c.lost_limb || c.eyes_lost > 0) {
+            return false;
+        }
+        let near = k.guesses.iter().filter(|g| dist(g.x, g.y, c.x, c.y) < CLOSE_BY).count();
+        (near as f32) < k.guesses.len() as f32 * MAYBE_CLOSE
     }
 
     /// Something to kill for food: basically anything will do*, the easier and nearer the better, above all when it is hurt itself.
@@ -1253,11 +1307,20 @@ impl World {
         let known = s.kit.doors.iter().any(|d| (d.b, d.k) == (b, k) && (d.barricade || d.strong));
         if !known {
             self.set_door(b, k, true, false);
+            h.jot(self.time, &c, "door", "opens it", at);
             s.cue_at("door_open", 0.9, at.0, at.1, 700.0);
         } else {
             let d = Self::know_door(&mut s, b, k);
             d.hits += 1;
-            let down = d.hits >= d.holds();
+            let (n, down) = (d.hits, d.hits >= d.holds());
+            if n == 1 || down {
+                h.jot(self.time, &c, "door", if down { "breaks it down" } else { "begins to break it down" }, at);
+            }
+            if down {
+                let in_there = self.nav.as_ref().map_or(false, |n| n.room_at(s.x, s.y).map(|r| r.0) == Some(b));
+                h.file(id).doors += 1;
+                h.tell(self.time, id, format!("Broke down the door of {}.", if in_there { "the house you were in" } else { "a house you weren't in" }));
+            }
             s.cue_at("door_hit_small", 1.0, at.0, at.1, 1600.0);
             s.kit.alarm = true;
             if down {
@@ -1312,7 +1375,7 @@ impl World {
                 }
             }
         }
-        self.gunshot(&mut s, x, y, PULSE_SCARES, PULSE_DRAWS, None);
+        self.gunshot(&mut s, x, y, PULSE_SCARES, PULSE_DRAWS, None, false);
         self.spy = Some(s);
     }
 
@@ -1362,6 +1425,7 @@ impl World {
                 // (that is as good as seeing him: it is in a fight now)
                 let q = &mut h.killers[k];
                 q.arms.flinch |= dmg >= FLINCHES;
+                q.arms.his = true;
                 let guns = &mut q.wits.habits.guns;
                 *guns += 0.25 * (1.0 - *guns);
                 q.wits.odd = None;
@@ -1397,6 +1461,14 @@ impl World {
                 h.fell = Some(left);
                 let plan = h.killers.iter().find(|k| k.id == c.id).map(|k| format!("{:?}", k.plan)).unwrap_or_default();
                 let by = h.killers.iter().find(|k| k.id == c.id).and_then(|k| k.arms.foe).map_or("", |f| SPECIES[f.0].name);
+                // (the cause of one he shot is the shot)
+                let of = if c.cause.is_empty() { "of its wounds".into() } else if by.is_empty() || !c.cause.contains("hunt") && !c.cause.contains("fight") { c.cause.to_string() } else { format!("{}, by a {by}", c.cause) };
+                h.jot(self.time, c, "dies", of.clone(), (c.x, c.y));
+                h.tell(self.time, c.id, format!("Died: {of}."));
+                let shot = h.killers.iter().find(|k| k.id == c.id).map_or((0.0, false), |k| (k.arms.last, k.arms.his));
+                let f = h.file(c.id);
+                f.harmed(shot.0, shot.1);
+                f.died = Some((self.time, of));
                 h.killers.retain(|k| k.id != c.id);
                 h.fallen.push((c.x, c.y, c.id));
                 h.tally.died.push((self.time, format!("{} {by} ({plan})", c.cause)));
@@ -1405,6 +1477,36 @@ impl World {
         self.creatures.retain(|c| c.alive || !ids.contains(&c.id));
         self.rebuild_index();
     }
+}
+
+/// How many wounds it has.
+pub fn hurts_of(c: &Creature) -> u32 {
+    [c.broken_leg > 0.0, c.wound_serious > 0.0, c.wound_minor > 0.0, c.lame, c.lost_limb].iter().filter(|w| **w).count() as u32 + c.eyes_lost as u32
+}
+
+/// The worst of its wounds heals. Which that was.
+fn heals_one(c: &mut Creature) -> Option<&'static str> {
+    if c.broken_leg > 0.0 {
+        c.broken_leg = 0.0;
+        return Some("a broken leg");
+    }
+    if c.wound_serious > 0.0 {
+        (c.wound_serious, c.bleed_t) = (0.0, 0.0);
+        return Some("a deep wound");
+    }
+    if c.lame || c.lost_limb {
+        (c.lame, c.lost_limb) = if c.lame { (false, c.lost_limb) } else { (false, false) };
+        return Some("a bad leg");
+    }
+    if c.eyes_lost > 0 {
+        c.eyes_lost -= 1;
+        return Some("an eye");
+    }
+    if c.wound_minor > 0.0 {
+        (c.wound_minor, c.bleed_t) = (0.0, 0.0);
+        return Some("a cut");
+    }
+    None
 }
 
 /// Up to the size of a Parasaurolophus or a Utahraptor.*
