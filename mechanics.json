@@ -123,7 +123,7 @@
 {"name": "footfall body classes", "group": "sound", "value": "radius <9 patter, <12.5 raptor, <19 heavy, 19+ giant", "estimated": true},
 {"name": "footfall loudness", "group": "sound", "value": "0.25 / 0.32 / 0.42 / 0.6 x (0.45 + 0.75 x pace)", "estimated": true},
 {"name": "running footfall above", "group": "sound", "value": 0.62, "unit": "of top speed", "estimated": true},
-{"name": "sound clips built in", "group": "sound", "value": 396, "source": "the person's generated sounds"},
+{"name": "sound clips built in", "group": "sound", "value": 717, "source": "the person's generated sounds"},
 {"name": "loudness with distance", "group": "sound", "value": "(300 / distance) ^ 1.5, at most 1.15", "estimated": true},
 {"name": "highest pitch with distance", "group": "sound", "value": "18000 x (300 / distance) ^ 1.4, 500 at the least", "unit": "Hz", "estimated": true},
 {"name": "echo with distance", "group": "sound", "value": "0.22 x square root of loudness x (1 - 210 / distance)", "estimated": true},

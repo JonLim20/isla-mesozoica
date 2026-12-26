@@ -1404,8 +1404,10 @@ impl World {
                 "spy_step_water"
             } else if self.terrain.on_deck(c.x, c.y) {
                 "spy_step_wood"
-            } else if self.hard_ground(c.x, c.y) || self.indoors(c.x, c.y) {
+            } else if self.indoors(c.x, c.y) {
                 "spy_step_concrete"
+            } else if self.hard_ground(c.x, c.y) {
+                "spy_step_paving"
             } else {
                 match self.terrain.biome_at(c.x, c.y) {
                     Biome::Jungle => "spy_step_leaves",

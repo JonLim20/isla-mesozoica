@@ -159,6 +159,7 @@ miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function
 // every sound of the game (src/spatial.rs): each playing sound has its own volume and lag for either ear, a tone for up or down the screen, its high pitches
 // taken off with distance, and a share of a common echo; all of them can change while it plays
 const Ears = (() => {
+  const LONG = 1e6, THEME_RATE = 96000;   // bytes; bits a second (tools/prepare_sounds.py)
   const RAMP = 0.03;   // seconds: volumes glide, so they don't click
   let ctx = null, echo = null, next = 1;
   const clips = new Map(), playing = new Map();
@@ -191,7 +192,9 @@ const Ears = (() => {
     start();
     const id = next++;
     clips.set(id, null);
-    ctx.decodeAudioData(bytes, b => clips.set(id, b), () => clips.set(id, false));
+    // (a long one, the victory theme, would take 60 MB decoded: that waits until it is played)
+    if (bytes.byteLength > LONG) clips.set(id, { bytes, duration: bytes.byteLength * 8 / THEME_RATE });
+    else ctx.decodeAudioData(bytes, b => clips.set(id, b), () => clips.set(id, false));
     return id;
   }
   const ready = id => { const b = clips.get(id); return b ? b.duration : b === false ? -1 : 0; };
@@ -215,10 +218,10 @@ const Ears = (() => {
   function play(clip, left, right, cutoff, wet, lag, pivot, shelf, looped) {
     const buffer = clips.get(clip);
     if (!buffer) return 0;
-    const id = next++, mid = middle(clip);
+    const id = next++, mid = buffer.bytes ? 1000 : middle(clip);
     const source = ctx.createBufferSource(), dull = ctx.createBiquadFilter(), tone = ctx.createBiquadFilter(), both = ctx.createChannelMerger(2);
     const l = ctx.createGain(), r = ctx.createGain(), lateL = ctx.createDelay(0.01), lateR = ctx.createDelay(0.01);
-    source.buffer = buffer; source.loop = looped;
+    source.loop = looped;
     dull.type = 'lowpass'; dull.Q.value = -3.01; dull.frequency.value = cutoff;
     l.gain.value = left; r.gain.value = right;
     tone.type = 'highshelf'; tone.frequency.value = Math.min(pivot, mid); tone.gain.value = shelf;
@@ -236,7 +239,12 @@ const Ears = (() => {
       nodes.push(send);
     }
     source.onended = () => { nodes.forEach(n => n.disconnect()); playing.delete(id); };
-    source.start();
+    if (buffer.bytes) {   // (decoding empties what it is given, so it gets a copy)
+      ctx.decodeAudioData(buffer.bytes.slice(0), b => { source.buffer = b; source.start(); }, source.onended);
+    } else {
+      source.buffer = buffer;
+      source.start();
+    }
     playing.set(id, { mid, dull, tone, l, r, lateL, lateR, send });
     return id;
   }
