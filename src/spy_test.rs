@@ -1817,6 +1817,63 @@ impl World {
         }
         let s = w.spy.as_ref().unwrap();
         check("revolver and scanner together", presses.iter().all(|p| p.0.press(p.1) == p.2) && fired == 1 && idle && s.shard.found, format!("{fired} shot, no scan with it: {idle}, the shard found: {}", s.shard.found));
+        // the sea: he wades a little way out from a beach, slower the deeper it gets, and no further; a hunter comes in after him, and out again
+        let mut w = World::alone(seed);
+        match w.beach() {
+            Some(p) => {
+                let land = (0..64).map(|k| k as f32 * 0.0982).flat_map(|a| (1..13).map(move |d| (a, d as f32 * 10.0))).filter(|q| w.terrain.is_land(p.0 + q.0.cos() * q.1, p.1 + q.0.sin() * q.1)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+                let way = (land.cos(), land.sin());
+                let inland = (0..60).map(|k| (p.0 + way.0 * k as f32 * 10.0, p.1 + way.1 * k as f32 * 10.0)).find(|q| w.terrain.is_land(q.0, q.1) && w.terrain.sea_depth(q.0, q.1) <= 0.0).unwrap();
+                w.set_down(inland.0, inland.1);
+                let (mut deepest, mut slowest, mut furthest) = (0.0f32, f32::MAX, 0.0f32);
+                for _ in 0..(12.0 / STEP) as usize {
+                    let before = (w.me().x, w.me().y);
+                    w.tick(Orders { go: (-way.0, -way.1), ..none });
+                    let s = (w.me().x, w.me().y);
+                    let c = w.creatures[w.index[&w.spy.as_ref().unwrap().id]];
+                    deepest = deepest.max(c.depth);
+                    if c.depth > 0.2 && dist(before.0, before.1, s.0, s.1) > 0.3 {
+                        slowest = slowest.min(c.speed_now);
+                    }
+                    furthest = furthest.max(dist(s.0, s.1, inland.0, inland.1));
+                }
+                let dry = !w.me().swimming && w.me().end.is_none();
+                check("wading in the sea", deepest > 0.2 && deepest <= 0.41 && slowest < 40.0 && furthest > 50.0 && furthest < 260.0 && dry, format!("{furthest:.0} out, {deepest:.2} deep, down to {slowest:.0} a second"));
+                w.set_down(p.0, p.1);
+                let id = w.spawn(TREX, p.0 + way.0 * 220.0, p.1 + way.1 * 220.0, 1.0, true, None);
+                w.rebuild_index();
+                let (mut nearest, mut wet) = (f32::MAX, 0);
+                for k in 0..(20.0 / STEP) as usize {
+                    if let Some(&j) = w.index.get(&id) {
+                        let me = w.me().id;
+                        let c = &mut w.creatures[j];
+                        c.age = c.def().growth_s() * 1.5;
+                        if k % 100 == 0 {
+                            (c.hunger, c.thirst, c.fatigue, c.target_id, c.committed_to, c.state) = (45.0, 80.0, 10.0, Some(me), Some(me), State::Hunting);
+                        }
+                    }
+                    if nearest < 45.0 {
+                        break;
+                    }
+                    // (kept whole: a hunter only shadows one who bleeds)
+                    w.me().bleeding = 0.0;
+                    w.tick(none);
+                    let me = (w.me().x, w.me().y);
+                    if let Some(c) = w.get(id) {
+                        nearest = nearest.min(dist(c.x, c.y, me.0, me.1));
+                        wet += !w.terrain.is_land(c.x, c.y) as usize;
+                    }
+                }
+                w.set_down(inland.0 + way.0 * 1500.0, inland.1 + way.1 * 1500.0);
+                if let Some(&j) = w.index.get(&id) {
+                    (w.creatures[j].target_id, w.creatures[j].irate_at, w.creatures[j].state, w.creatures[j].hunger) = (None, None, State::Wandering, 95.0);
+                }
+                w.ticks(20.0, none);
+                let back = w.get(id).map_or(false, |c| w.terrain.is_land(c.x, c.y));
+                check("a hunter wades in after him", nearest < 60.0 && wet > 0 && back, format!("came to {nearest:.0}, {wet} steps in the sea, ashore again {back}"));
+            }
+            None => println!("     no gentle beach on this island"),
+        }
         // the call for the lift: known beforehand, so that he can be asked, and only when it would really go out
         let mut w = World::alone(seed);
         let press = Orders { scan: true, ..none };

@@ -108,6 +108,11 @@ impl Deck {
     }
 }
 
+/// How far under the sea's surface the bottom may lie for wading (a gentle beach goes further out than a steep shore),
+/// how far from land at most, and how deep that counts (swimming begins at 0.5).
+const WADE_FALL: f32 = 0.012;
+const WADE_OUT: f32 = 120.0;
+const WADE_DEPTH: f32 = 0.4;
 /// Height of a pier's deck, as an elevation.
 pub const DECK_ELEV: f32 = SEA_LEVEL + 0.012;
 
@@ -1183,6 +1188,21 @@ impl Terrain {
     /// Somewhere to stand: land, or a pier.
     pub fn is_land(&self, x: f32, y: f32) -> bool {
         self.biome_at(x, y) != Biome::Ocean || self.on_deck(x, y)
+    }
+
+    /// How deep the sea is for wading: 0 on land and piers, `WADE_DEPTH` at the limit and beyond.
+    /// (Only The Spy's Tale asks: no animal goes into the sea by itself.)
+    pub fn sea_depth(&self, x: f32, y: f32) -> f32 {
+        let under = SEA_LEVEL - self.elev_at(x, y);
+        if under <= 0.0 || self.on_deck(x, y) { 0.0 } else { (under / WADE_FALL).min(1.0) * WADE_DEPTH }
+    }
+
+    /// Whether a place in the sea is shallow enough to wade in, and not far out.
+    pub fn wadeable(&self, x: f32, y: f32) -> bool {
+        self.elev_at(x, y) >= SEA_LEVEL - WADE_FALL && (0..16).any(|k| {
+            let a = k as f32 * std::f32::consts::TAU / 16.0;
+            [0.35, 0.7, 1.0].iter().any(|r| self.is_land(x + a.cos() * r * WADE_OUT, y + a.sin() * r * WADE_OUT))
+        })
     }
 
     /// Whether a place is on a pier.
