@@ -17,6 +17,7 @@ Tab makes things, B sleeps, L is the headlamp (hold it to wind the crank), T fin
 
 **Hunter killers (on a branch, not yet on main).** Two cybernetic Deinonychus hunt the spy by what he leaves behind: footprints, shots, noise, blood, trail cams and what ordinary
 Deinonychus have seen. The first screen chooses none, one or two, and has a Tracking Test in which a decoy walks the island so that you can watch them track him.
+A lozenge over one's head fills amber as it notices you and turns red when it is sure; crouch and its field of view is drawn on the ground.
 Everything about them, with how to test them and the art and sounds they still need, is in [docs/HUNTER_KILLERS.md](docs/HUNTER_KILLERS.md).
 
 The map uses the person's pixel-art sprite pack (assets/sprites) and all sound is the person's

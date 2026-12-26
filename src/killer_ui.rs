@@ -542,8 +542,8 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
         let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
         draw_text(&news, x + 12.0, y, 15.0, CREAM);
         y += 17.0;
-        let tired = if k.plan == Plan::Sleep { format!("sleeps {:.1} h more", k.nap / HOUR) } else { format!("owes {:.1} h of sleep, tired {:.0}%", k.owed / HOUR, k.tired() * 100.0) };
-        draw_text(&format!("health {:.0}%, fed {:.0}%, {tired}", hp * 100.0, k.hunger), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
+        let tired = if k.plan == Plan::Sleep { format!("naps {:.1} h more", k.nap / HOUR) } else { format!("sleep owed {:.1} h, tired {:.0}%", k.owed / HOUR, k.tired() * 100.0) };
+        draw_text(&format!("hp {:.0}%, fed {:.0}%, {tired}", hp * 100.0, k.hunger), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
         button(Rect::new(x + w - 62.0, y - 13.0, 50.0, 20.0), "Show", false, Press::Look(k.id));
         y += 28.0;
     }

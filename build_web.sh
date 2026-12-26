@@ -6,6 +6,8 @@
 # Claude's cloud workspace), run tools/fetch_std_src.sh first: it fetches the source from GitHub.
 set -e
 cd "$(dirname "$0")"
+# (the names of its functions left out: that keeps the file under the 32 MB that a Claude artifact takes)
+export CARGO_PROFILE_RELEASE_STRIP="${CARGO_PROFILE_RELEASE_STRIP:-symbols}"
 if [ -n "$ISLA_BUILD_STD" ]; then
   RUSTC_BOOTSTRAP=1 cargo build --release --target wasm32-unknown-unknown -Zbuild-std=std,panic_abort
 else
