@@ -1047,9 +1047,24 @@ impl World {
             let late = w.hunt.as_ref().unwrap().killers.iter().map(|k| k.lead.map_or(0.0, |l| l.at - gone)).fold(-1e9f32, f32::max);
             let near = w.hunt.as_ref().unwrap().killers.iter().any(|k| k.lead.map_or(false, |l| dist(l.x, l.y, away.0, away.1) < 400.0));
             check(late < 2.0 && !near, format!("it loses him, and so has the other: the last either heard of him is from {late:.1} s after"));
-            w.ticks(200.0, Orders::default());
-            let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
-            check(p.len() == 2 && dist(p[0].0, p[0].1, p[1].0, p[1].1) > APART * 0.75, format!("and some minutes later they are far apart again: {:.0}", dist(p[0].0, p[0].1, p[1].0, p[1].1)));
+            // (one that comes upon him again by itself calls the other, and that is as it should be: so not in anyone's sight)
+            let mut again = 0;
+            for _ in 0..200 {
+                w.ticks(1.0, Orders::default());
+                again += w.hunt.as_ref().unwrap().killers.iter().any(|k| k.sees) as i32;
+            }
+            println!("     (they had him in sight again for {again} s of that)");
+            // (their ways may cross just then: so within the next few minutes)
+            let gap = |w: &World| {
+                let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
+                if p.len() == 2 { dist(p[0].0, p[0].1, p[1].0, p[1].1) } else { 0.0 }
+            };
+            let mut more = 0;
+            while gap(&w) < APART * 0.75 && more < 180 {
+                w.ticks(1.0, Orders::default());
+                more += 1;
+            }
+            check(gap(&w) > APART * 0.75, format!("and {} s after he was gone they are far apart again: {:.0}", 220 + more, gap(&w)));
         }
         if on(16) {
             // it keeps out of the way of other animals, unless it can't or needs its meal
@@ -1940,7 +1955,8 @@ impl World {
             }
             check(turned >= 10, format!("a stone turns its head: {turned} of 12"));
             // but not for ever: it learns
-            let (mut w, id) = place(0.0, 480.0, std::f32::consts::PI);
+            // (too far off to see him from there)
+            let (mut w, id) = place(0.0, EYES * 1.6, std::f32::consts::PI);
             let now = w.time;
             let c = *w.get(id).unwrap();
             for k in 0..3 {

@@ -1074,7 +1074,7 @@ pub fn music_levels() {
         let clip = engine::decode_all(&[file]).remove(0).unwrap();
         levels(&engine::as_heard(&clip, h), h.gain * gain)
     };
-    let music = [("music_hunter_fight_loop", crate::killer_music::FIGHT_GAIN), ("music_hunter_seen_loop", 1.0)].map(|(m, q)| sound(m, &Heard::PLAIN, HUNT_MUSIC * q));
+    let music = [("music_hunter_fight_loop", crate::killer_music::FIGHT_GAIN), ("music_hunter_seen_loop", 1.0), ("music_hunter_start", crate::killer_music::START_GAIN)].map(|(m, q)| sound(m, &Heard::PLAIN, HUNT_MUSIC * q));
     let ears = Listener::on_foot(0.0, 0.0);
     let far = |d: f32, reach: f32| ears.hears(d, 0.0, reach, false).unwrap();
     let mut rows: Vec<(String, [(f32, f32); 7])> = Vec::new();
@@ -1096,6 +1096,9 @@ pub fn music_levels() {
     }
     rows.push(("his own steps, on leaves".into(), sound("spy_step_leaves", &Heard::PLAIN, 0.3)));
     rows.push(("his revolver".into(), sound("revolver_fire", &Heard::PLAIN, 0.9)));
+    for take in ["radio_hunters_two_1", "radio_hunters_two_2"] {
+        rows.push((format!("Mission Control: {take}"), sound(take, &Heard::PLAIN, 0.85)));
+    }
     let reach = crate::sim::spy::killer::fight::yell_reach();
     for f in [0.05, 0.25, 0.5, 0.75, 0.99] {
         let (h, v) = roar_heard(&ears, f * reach, 0.0, reach, false).unwrap();
@@ -1103,11 +1106,11 @@ pub fn music_levels() {
     }
     // (over the sounds of the jungle by day as well: what the roar must stand out from when there is no music)
     let jungle: [(f32, f32); 7] = std::array::from_fn(|k| (10.0 * rows[..4].iter().filter(|r| !r.0.contains("crickets")).map(|r| 10f32.powf(r.1[k].0 / 10.0)).sum::<f32>().log10(), 0.0));
-    println!("{:32} {:>16} {:>16} {:>16}", "", "over the fight", "over 'spotted'", "over the jungle");
+    println!("{:36} {:>16} {:>16} {:>16} {:>16}", "", "over the fight", "over 'spotted'", "over the start", "over the jungle");
     for (name, l) in &rows {
         let over = |m: &[(f32, f32); 7]| (0..7).map(|k| (l[k].1 - m[k].0, OCTAVES[k])).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
-        let q = [over(&music[0]), over(&music[1]), over(&jungle)].map(|o| format!("{:+.0} dB at {:.0}", o.0, o.1));
-        println!("{name:32} {:>16} {:>16} {:>16}", q[0], q[1], q[2]);
+        let q = [over(&music[0]), over(&music[1]), over(&music[2]), over(&jungle)].map(|o| format!("{:+.0} dB at {:.0}", o.0, o.1));
+        println!("{name:36} {:>16} {:>16} {:>16} {:>16}", q[0], q[1], q[2], q[3]);
     }
 }
 

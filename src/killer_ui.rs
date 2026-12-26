@@ -359,7 +359,7 @@ const VIEW: Color = Color::new(0.86, 1.0, 0.45, 1.0);
 const AMBER: Color = Color::new(1.0, 0.72, 0.20, 1.0);
 
 /// Over each hunter in his sight, how nearly it has noticed him: a sign that fills with amber, and turns red when it is sure. One out of
-/// his sight that is noticing him shows as an arc of amber on that side of him.
+/// his sight, or past the edge of the screen, that is noticing him shows as an arc on that side of him, amber and then red.
 pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
     let (Some(h), Some(s)) = (&world.hunt, &world.spy) else { return };
     if s.kit.asleep && !world.watching() {
@@ -384,10 +384,12 @@ pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
         if much <= SHOWS {
             continue;
         }
-        if in_view(world, c) {
-            let p = cam.to_screen(c.x, c.y);
-            let (x, y) = (p.x, p.y - (c.radius() * c.draw_scale() * DRAWN * 1.9 + 14.0) * cam.zoom - 10.0);
-            let r = 11.0;
+        let p = cam.to_screen(c.x, c.y);
+        let (x, y) = (p.x, p.y - (c.radius() * c.draw_scale() * DRAWN * 1.9 + 14.0) * cam.zoom - 10.0);
+        let r = 11.0;
+        // (they see almost as far as he does, which is further than most screens show)
+        let on_screen = (r..screen_width() - r).contains(&x) && (r..screen_height() - r).contains(&y);
+        if in_view(world, c) && on_screen {
             let sure = much >= 1.0;
             // (a lozenge that fills from below)
             draw_poly(x, y, 4, r + 2.5, 0.0, Color::new(0.03, 0.03, 0.03, 0.75));
@@ -401,10 +403,10 @@ pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
             }
             draw_poly_lines(x, y, 4, r + 1.5, 0.0, 1.8, if sure { PULSE } else { AMBER });
             draw_text(if sure { "!" } else { "?" }, x - if sure { 2.5 } else { 4.0 }, y + 5.0, if sure { 20.0 } else { 17.0 }, if sure { WHITE } else { Color::new(0.05, 0.03, 0.02, 1.0) });
-        } else if let Some(a) = world.arc_of(k) {
+        } else if let Some(a) = world.way_to(k) {
             let deg = a.to_degrees();
             let r = (crate::sim::spy::NEAR + 34.0) * cam.zoom;
-            draw_arc(me.x, me.y, 24, r, deg - 20.0, 4.0 + 5.0 * much, 40.0, with(AMBER, 0.35 + 0.6 * much));
+            draw_arc(me.x, me.y, 24, r, deg - 20.0, 4.0 + 5.0 * much, 40.0, if much >= 1.0 { with(PULSE, 0.75 + 0.25 * (t * 9.0).sin()) } else { with(AMBER, 0.35 + 0.6 * much) });
         }
     }
 }

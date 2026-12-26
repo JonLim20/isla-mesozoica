@@ -195,7 +195,7 @@ impl World {
         let mut o = Orders::default();
         let fresh = known.filter(|k| self.time - k.at < 25.0);
         // (how far one makes out a man creeping, as he has learned to judge it)
-        let far = 430.0 * (1.0 - 0.45 * night);
+        let far = killer::EYES + (killer::EYES_NIGHT - killer::EYES) * night;
         m.plan_t -= STEP;
         if m.plan_t <= 0.0 || m.way.is_empty() {
             m.plan_t = 1.0;

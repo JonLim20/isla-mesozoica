@@ -70,8 +70,10 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
   A fight begins with the first blow on the door of the building he is in, or a grenade at him, though it hasn't seen him; and one that draws off to come again is still in it for up to 20 s (`DRAWS_OFF`). It is over when the hunter has died or is back to looking for him*: 4 s later (`CALM`), on the next bar, comes the rest
   of the song, from 2:10*, so it runs on for 4 to 7 s in all, and after that the music for having seen one again if it was in the last 30 s. (Before, only the seconds of actual attack counted, with 2 s after them. In Jon's run of 26 Dec that was about 8 s of music for a fight of 40.) The recording logs which piece plays (`music`).
 - **The cuts are on the beat**: a bar is 2.82 s, and his 0:29 and 2:10 were moved to the nearest bar lines, 0:28.4 and 2:10.1, exactly 36 bars apart. So the loop runs into itself without a seam.
-- **Loudness**: the music is held well under the island (`HUNT_MUSIC`; the fight music is 1.25 times as loud as the rest, `FIGHT_GAIN`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 3 dB,
+- **Loudness**: the music is held well under the island (`HUNT_MUSIC`; the fight music is 1.25 times as loud as the one for having seen one, `FIGHT_GAIN`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 3 dB,
   a Deinonychus calling at 1,000 3 dB, a T. rex at 1,000 5 dB, the rifle charging at 700 9 dB, his own steps 14 dB, a roar at the edge of its reach 9 dB (each 2 to 3 dB less than before the fight music was made louder). A Deinonychus 2,000 away is about lost in it. This was measured, not listened to.
+- **The start, as they come to the island***: Jon asked on 27 Dec 2026 for it to be louder. It is a much quieter piece than the others (-26 LUFS against -22), so it is played 2.5 times as loud as before (`START_GAIN`, 8 dB), about 1 dB over the fight music. In the pitches of speech
+  Mission Control stays some 13 dB above it (21 before), at least 6 dB for nine tenths of the time, and the two together don't clip (highest peak 0.84). Also measured, not listened to.
 - **In the browser** the music isn't in the game file: `web/music/*.mp3` (made by `build_web.sh`) is fetched when a mission begins. Whoever serves the game has to serve that folder too. Without it the game runs, but without this music.
 - **The Tracking Test** has all of this too, heard from where the camera is.
 
@@ -98,7 +100,7 @@ and never twice running. Settlements where he has taken a shard interest it less
 
 | Clue | What it says |
 |---|---|
-| Sees him | 430 far by day, about half in the dark, and only the way its head points. Walls, rocks, plants, hills and smoke hide him; so do crouching and lying down. See "Getting past one" |
+| Sees him | Nearly as far as he does*: 570 by day against his 620, 237 at night against his 250 (`EYES`; by day 430 until 27 Dec 2026, which Jon found short-sighted). That is for a man standing in the open, and only the way its head points. Walls, rocks, plants, hills and smoke hide him; so do crouching and lying down. See "Getting past one" |
 | Half sees him | It stops, turns and looks; then goes to see |
 | A shard is taken* | His exact place, to both |
 | Gunshot* | Heard up to 7,000 away, the further off the vaguer |
@@ -113,7 +115,7 @@ and never twice running. Settlements where he has taken a shard interest it less
 | A door made fast | **Nothing***. It was a clue until 26 Dec 2026, which he couldn't know, and it led one to Jon asleep: with a hunter near, he was found behind reinforced doors in 61% of tries and behind shut ones in 2%. Now one street door in ten* is made fast before he lands, so that his own is nothing special |
 | The other's call* | When one meets him it calls every few seconds, and the other knows where he is for as long as the first can see him |
 
-**The two of them*.** While they look for him they keep 3,500 apart (`APART`), eight times as far as either can see. Each knows where the other is. When both
+**The two of them*.** While they look for him they keep 3,500 apart (`APART`), six times as far as either can see. Each knows where the other is. When both
 want the same ground, the one on his heels, or else the one nearer to the last sign of him, goes there; the other leaves it, and waits where he may come out. So a
 shard taken brings one, while the other covers the country round it. When one meets him the other closes in*, however far off it is. When the one loses him, so has
 the other*: both then have only the place where he was last seen, and a minute later (`JOINS`) they part again.
@@ -163,7 +165,7 @@ Jon, 26 Dec 2026: "make them utterly fair, it is still possible to sneak by them
 7. **Every pulse has its full 1.5 s.** Its feints always break off before the line sets.
 8. **It gives up**, and doesn't wait in one place for more than 17 s. It isn't told of the boat or the helicopter.
 
-**What he is shown** (`draw_signs`, `draw_views` in `killer_ui.rs`): over a hunter in his sight a lozenge that fills with amber as it makes him out and turns red when it is sure; an amber arc beside him, on that side, for one he can't see;
+**What he is shown** (`draw_signs`, `draw_views` in `killer_ui.rs`): over a hunter in his sight a lozenge that fills with amber as it makes him out and turns red when it is sure; an arc beside him, on that side, for one he can't see or that is past the edge of his screen, amber and then red (at the usual zoom a screen shows some 330 up and down, and they see 570);
 while he crouches or lies flat, the lit area in which it would make him out just as he is; a line of text and a sound when it has lost him; and a tip ("sneak") the first time.
 
 **Measured** (`--spy-test hunt-sneak`; 8 islands, 12 places each; a hunter searches an area and he has to cross 1,300 through the middle of it). Got across unseen:
@@ -175,6 +177,7 @@ while he crouches or lies flat, the lit area in which it would make him out just
 | With his wits about him | 55% | 80% | 43% | 76% |
 
 "With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way, throws a stone when it stands in his way. Each figure comes from 288 tries over 8 islands and is out by up to 6 points either way.
+Since they see further by day (27 Dec 2026; 288 tries each way again): by day upright 18% (29% just before), creeping 39% (51%), with his wits about him 77% (81%); at night as it was (36%, 59%, 77%). So walking by day without looking out costs him more, and care pays as well as before.
 
 ## How one fights him
 
@@ -291,7 +294,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its lines of text say what it is about, how tired it is and what temper it is in.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|hunter-far|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
   (`ISLA_SECS` seconds into a message, `ISLA_WAY=<degrees from east>` for the roar, `ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
@@ -317,6 +320,27 @@ python3 tools/read_track.py recording.json                               # a rea
 The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
+
+## Missions with hunters that see nearly as far as he does (27 Dec 2026)
+
+Jon: "Make his vision comparable but slightly less than the players, feels like hunters are a bit short sighted", and where it was equal already, to leave it: so by day 570 (it was 430; he sees 620), at night 237 as it was (he sees 250). Walls, plants, hills, cover and stance take off as much as before.
+A flare gives them the sight they have by day, which is about what it gave them before (537). The eye over his health counts them in while there is one, and the warning shows for one past the edge of the screen.
+The same 16 missions as in the next section, before and now:
+
+| | One hunter, before | now | Two hunters, before | now |
+|---|---|---|---|---|
+| Got away | 8 of 8 | 7 of 8 | 5 of 8 | 7 of 8 |
+| Died | 0 | 0 | 2 | 1 (bled to death) |
+| Ran out of time or got stuck | 0 | 1 | 1 | 0 |
+| First met after | 18 to 49 min; twice never | 20 to 48 min; twice never | 16 to 41 min; once never | 14 to 30 min |
+| Meetings a mission | 2.1 | 2.3 | 2.5 | 3.0 |
+| Health they took off him a mission | 41 | 23 | 56 | 72 |
+| Hunters killed by dinosaurs | 0 of 8 | 1 of 8 | 1 of 16 | 1 of 16 (both Carnotaurus) |
+
+- **No harder, as far as 16 missions can tell** (14 got away, 13 before). With two he met them somewhat sooner and more often.
+- **Found asleep** (`hunt-nights`, 440 nights each way): behind shut doors 9% (8% before), fast ones 6% (5%), open ones 17% (17%), with a fire 14% (12%). **The pier**: 22 of 240 searches (25 before).
+- **Checked too**: all rule checks (two were set up for the old sight or for one moment that hangs on chance, and now allow for that), the unit tests, a mission and the Tracking Test in a desktop browser, and The Living Island, which came out the same as before on two islands over a day.
+- **Not tested**: played by a person, listened to, or on a phone.
 
 ## Missions with hunters that avoid other animals and have a temper (evening of 26 Dec 2026)
 
