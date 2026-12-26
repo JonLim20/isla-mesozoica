@@ -75,7 +75,7 @@ WALKS = {
     "concrete": 'Slow separate boot steps on a smooth concrete floor indoors, foley: hard clean heel tap, faint dusty sole squeak, short echo.',
 }
 # the end screen's themes (made as music_...). The victory theme was then made three minutes long: uploaded to music/upload, and a composition
-# plan of its first 26 s, four new parts (38, 32, 40 and 38 s) and its last 6 s.  Then the 38 s part was made again with the choir singing on.
+# plan of its first 26 s, four new parts (38, 32, 40 and 38 s) and its last 6 s.  Then the 38 s part was made again with the choir singing on to a new melody.
 THEMES = {
     "music_extracted": 'Triumphant jungle tribal victory theme for the end of a survival adventure game on a dinosaur island. Massive tribal hand drums, log drums and taiko in a driving rhythm, wooden flutes, bright marimba, deep horns carrying a proud rising melody, wordless tribal choir joining at the peak. Starts at once with a big drum hit, builds, and ends on a grand final hit that rings out.',
     "music_lost": 'Dark defeat theme for the end of a survival game on a dinosaur island: the jungle has won. Slow heavy tribal drum like a failing heartbeat, low drones, a lonely breathy bamboo flute with a mournful falling melody, bone rattles, deep ominous low choir. Starts at once, tense and sorrowful, sparse, ends by fading into a last low drum and silence.',
