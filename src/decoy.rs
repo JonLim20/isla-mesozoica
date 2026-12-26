@@ -47,15 +47,20 @@ impl World {
         s.tool = Tool::Scanner;
         s.kit.lamp_on = false;
         self.decoy = Some(Box::new(Decoy { since: self.time, side: 1.0, rng: Some(Rng::new(self.terrain.seed as u64 * 13 + 1)), ..Default::default() }));
-        self.land_killers();
+        self.begin_hunt();
         true
     }
 
-    /// Whoever is out there now: the hunters are taken off and `n` put down afresh, far from him.
+    /// So many hunters: those out there now are taken off and `n` put down afresh, far from him. Before his first shard there are none
+    /// yet, and `n` will come with it.
     pub fn decoy_hunters(&mut self, n: usize) {
+        let out = self.hunt.as_ref().map_or(false, |h| h.first.is_some());
         self.killers_wanted = n;
         self.killers_leave();
-        self.land_killers();
+        self.begin_hunt();
+        if out {
+            self.land_killers();
+        }
         self.decoy_afresh();
     }
 

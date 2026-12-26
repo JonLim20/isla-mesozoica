@@ -2803,7 +2803,11 @@ They keep 3,500 apart while they look for him*; when one meets him the other clo
 They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
 They exist only in a mission or in the Tracking Test: The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
 take it for a rival and attack it*. They leave animals alone that leave them alone, and run from two big ones at once.
-**Spiteful dinosaurs***: of the aggressive land hunters (Aggression 7 or more) one in four, about 1 in 11 of all, is Spiteful. When it loses the spy it follows his footprints as the hunter killers do, until it is hungry, hurt, faced with something
+**They come with his first shard***: until then there are none; then both appear at the far side of the island from him* and close in, and Mission Control warns him in a message across the top of the screen, spoken by one of two voices*. It also says when one has died*.
+Until he has one, the first shard says that touching it will have consequences*.
+**Heard*** (Jon's recordings): a roar carries a ninth of the island*, in fights every 20 to 34 s and otherwise every 2.5 to 5 minutes; small animals within 320 freeze for 1.2 s, then run; it breaks off when the hunter draws off or dies*. A sign shows whether it came from the north or south*.
+Music while one is in sight, until 30 s after*, and other music while it is in a fight with him* (`src/killer_music.rs`).
+**Spiteful dinosaurs***: of the aggressive land hunters (Aggression 7 or more) one in two, about 2 in 11 of all*, is Spiteful. Its life story tells of its rage and how that ended*. When it loses the spy it follows his footprints as the hunter killers do, until it is hungry, hurt, faced with something
 mightier, far from its pack or has come far enough* (`src/spite.rs`; `ISLA_SPITE=off`; only in The Spy's Tale). **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_sense.rs`, `src/killer_guess.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
 
 ### One more egg for the smaller prey (Jon, 24 Dec 2026)

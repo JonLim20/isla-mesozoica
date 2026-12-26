@@ -159,7 +159,7 @@ miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function
 // every sound of the game (src/spatial.rs): each playing sound has its own volume and lag for either ear, a tone for up or down the screen, its high pitches
 // taken off with distance, and a share of a common echo; all of them can change while it plays
 const Ears = (() => {
-  const LONG = 1e6, THEME_RATE = 96000;   // bytes; bits a second (tools/prepare_sounds.py)
+  const KEEP = 120;   // seconds: music up to this long is kept decoded (20 MB) once it has been; anything longer would take too much
   const RAMP = 0.03;   // seconds: volumes glide, so they don't click
   let ctx = null, echo = null, next = 1;
   const clips = new Map(), playing = new Map();
@@ -192,10 +192,27 @@ const Ears = (() => {
     start();
     const id = next++;
     clips.set(id, null);
-    // (a long one, the victory theme, would take 60 MB decoded: that waits until it is played)
-    if (bytes.byteLength > LONG) clips.set(id, { bytes, duration: bytes.byteLength * 8 / THEME_RATE });
-    else ctx.decodeAudioData(bytes, b => clips.set(id, b), () => clips.set(id, false));
+    ctx.decodeAudioData(bytes, b => clips.set(id, b), () => clips.set(id, false));
     return id;
+  }
+  // music: a file beside the game, fetched when it may be wanted and decoded when it is played
+  function far(name, duration) {
+    const id = next++;
+    clips.set(id, { url: 'music/' + name + '.mp3', duration, bytes: null, whole: null });
+    return id;
+  }
+  function fetchIt(id) {
+    const c = clips.get(id);
+    if (c && c.url && !c.bytes) c.bytes = fetch(c.url).then(r => { if (!r.ok) throw new Error(c.url + ': ' + r.status); return r.arrayBuffer(); }).catch(e => { console.warn(e); c.bytes = null; throw e; });
+    if (c && c.bytes) c.bytes.catch(() => {});
+    return c && c.bytes;
+  }
+  function decoded(id) {   // (decoding empties what it is given, so it gets a copy)
+    const c = clips.get(id);
+    if (c.whole) return c.whole;
+    const whole = fetchIt(id).then(b => ctx.decodeAudioData(b.slice(0)));
+    if (c.duration <= KEEP) { c.whole = whole; whole.catch(() => { c.whole = null; }); }
+    return whole;
   }
   const ready = id => { const b = clips.get(id); return b ? b.duration : b === false ? -1 : 0; };
   // the pitch with half a recording's power below it (as `middle` in src/spatial.rs)
@@ -218,7 +235,7 @@ const Ears = (() => {
   function play(clip, left, right, cutoff, wet, lag, pivot, shelf, looped) {
     const buffer = clips.get(clip);
     if (!buffer) return 0;
-    const id = next++, mid = buffer.bytes ? 1000 : middle(clip);
+    const id = next++, mid = buffer.url ? 1000 : middle(clip);
     const source = ctx.createBufferSource(), dull = ctx.createBiquadFilter(), tone = ctx.createBiquadFilter(), both = ctx.createChannelMerger(2);
     const l = ctx.createGain(), r = ctx.createGain(), lateL = ctx.createDelay(0.01), lateR = ctx.createDelay(0.01);
     source.loop = looped;
@@ -239,13 +256,13 @@ const Ears = (() => {
       nodes.push(send);
     }
     source.onended = () => { nodes.forEach(n => n.disconnect()); playing.delete(id); };
-    if (buffer.bytes) {   // (decoding empties what it is given, so it gets a copy)
-      ctx.decodeAudioData(buffer.bytes.slice(0), b => { source.buffer = b; source.start(); }, source.onended);
+    if (buffer.url) {   // (unless it has been stopped meanwhile)
+      decoded(clip).then(b => { if (playing.has(id)) { source.buffer = b; source.start(); } }).catch(source.onended);
     } else {
       source.buffer = buffer;
       source.start();
     }
-    playing.set(id, { mid, dull, tone, l, r, lateL, lateR, send });
+    playing.set(id, { source, mid, dull, tone, l, r, lateL, lateR, send });
     return id;
   }
   function set(id, left, right, cutoff, wet, lag, pivot, shelf) {
@@ -256,10 +273,19 @@ const Ears = (() => {
     glide(p.lateL.delayTime, Math.max(0, lag)); glide(p.lateR.delayTime, Math.max(0, -lag));
     if (p.send) glide(p.send.gain, wet);
   }
-  return { start, add, ready, play, set };
+  function stop(id) {
+    const p = playing.get(id);
+    if (!p) return;
+    playing.delete(id);
+    if (p.source.buffer) p.source.stop(); else p.source.onended();
+  }
+  return { start, add, far, fetch: fetchIt, ready, play, set, stop };
 })();
 miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (o) {
   o.env.isla_ears_add = (ptr, len) => Ears.add(wasm_memory.buffer.slice(ptr, ptr + len));
+  o.env.isla_ears_far = (ptr, len, secs) => Ears.far(UTF8ToString(ptr, len), secs);
+  o.env.isla_ears_fetch = (clip) => { Ears.fetch(clip); };
+  o.env.isla_ears_stop = Ears.stop;
   o.env.isla_ears_ready = Ears.ready;
   o.env.isla_ears_play = (clip, l, r, cutoff, wet, lag, pivot, shelf, looped) => Ears.play(clip, l, r, cutoff, wet, lag, pivot, shelf, looped !== 0);
   o.env.isla_ears_set = Ears.set;

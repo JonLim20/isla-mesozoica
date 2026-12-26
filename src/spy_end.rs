@@ -143,6 +143,9 @@ pub struct Journey {
     /// (kept in his save by itself, after everything else, so that older runs still open)
     #[serde(skip)]
     pub hurt: Vec<Hurt>,
+    /// The spiteful animals that went into a rage at him and that he didn't kill (kept in the same way).
+    #[serde(skip)]
+    pub spite: Vec<Hurt>,
     #[serde(skip)]
     fates_t: f32,
     #[serde(skip)]
@@ -350,6 +353,7 @@ impl Journey {
             if let Some(i) = self.hurt.iter().position(|h| h.id == k.id) {
                 weave(&mut o.lines, &self.hurt.remove(i).blows);
             }
+            self.spite.retain(|h| h.id != k.id);
             self.killed.push(Killed { sp: k.sp as u8, name: w.name_of(k.id, k.sp), sort: o.sort, how, life: o.life, left: o.left, lines: o.lines });
         }
         self.slain = wait;
@@ -373,12 +377,33 @@ impl Journey {
     /// What has become of those he hurt, as far as the island knows by now.
     pub(super) fn follow(&mut self, w: &World) {
         self.fates_t = 0.0;
-        for h in self.hurt.iter_mut().filter(|h| !h.dead) {
+        for id in w.raged() {
+            if let Some(l) = w.stories.lives.get(&id).filter(|_| !self.spite.iter().any(|h| h.id == id) && !self.slain.iter().any(|k| k.0.id == id)) {
+                if l.end.is_some_and(|e| e.by_spy()) {
+                    continue; // (among those he killed)
+                }
+                let told = Killed { sp: l.sp, name: w.name_of(id, l.sp as usize), sort: String::new(), how: String::new(), life: String::new(), left: String::new(), lines: Vec::new() };
+                self.spite.push(Hurt { id, blows: Vec::new(), dead: false, told });
+            }
+        }
+        // (what he did to those is known from the others)
+        for h in &mut self.spite {
+            if let Some(q) = self.hurt.iter().find(|q| q.id == h.id) {
+                h.blows = q.blows.clone();
+            }
+        }
+        for (h, raged) in self.hurt.iter_mut().map(|h| (h, false)).chain(self.spite.iter_mut().map(|h| (h, true))).filter(|h| !h.0.dead) {
             if self.slain.iter().any(|k| k.0.id == h.id) {
                 continue;
             }
-            let (n, last) = (h.blows.len(), h.blows.last().map_or(0.0, |b| b.t));
-            let did = format!("You hurt it {}", match n { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") });
+            let n = h.blows.len();
+            let hit = if n == 0 { String::new() } else { format!("ou hurt it {}", match n { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") }) };
+            let (did, last) = if raged {
+                (format!("It went into a rage when you got away from it{}", if n > 0 { format!(", and y{hit}") } else { String::new() }), w.stories.lives.get(&h.id).and_then(|l| l.raged_at()))
+            } else {
+                (format!("Y{hit}"), None)
+            };
+            let last = last.unwrap_or_else(|| h.blows.last().map_or(0.0, |b| b.t));
             let end = w.stories.lives.get(&h.id).and_then(|l| l.end).map(|e| e.t);
             let q = w.get(h.id);
             if q.is_none() && end.is_none() && w.stories.lives.contains_key(&h.id) {
@@ -416,6 +441,7 @@ impl Journey {
             ("Shots fired", s.shots.to_string()),
             ("Animals killed", s.kills.to_string()),
             ("Animals hurt, not killed", self.hurt.len().to_string()),
+            ("In a rage at you", if w.raged().is_empty() { "none".into() } else { w.raged().len().to_string() }),
             ("Indoors", of(self.indoors)),
             ("Crouched or lying", of(self.low)),
             ("Up trees", of(self.aloft)),
@@ -446,7 +472,7 @@ fn clock(t: f32) -> String {
     if t >= 3600 { format!("{} h {} min", t / 3600, t / 60 % 60) } else if t >= 60 { format!("{} min {} s", t / 60, t % 60) } else { format!("{t} s") }
 }
 
-/// Where the end screen is: which page (0 his path, 1 those he killed, 2 those he hurt), which animal and how far down its story.
+/// Where the end screen is: which page (0 his path, 1 those he killed, 2 those he hurt, 3 those in a rage at him), which animal and how far down its story.
 #[derive(Default)]
 pub struct Page {
     tab: usize,
@@ -522,8 +548,13 @@ impl Front {
 
     /// Opens the end screen of the last run.
     pub(super) fn open_last(&mut self, game: &mut Game) {
-        let read = read_slot(LAST_SLOT).filter(|b| b.starts_with(LAST_MAGIC)).and_then(|b| bincode::deserialize::<(Report, Journey, Vec<Hurt>)>(&b[8..]).ok());
-        let Some((mut r, journey, hurt)) = read.filter(|q| q.0.picture.2.len() == q.0.picture.0 as usize * q.0.picture.1 as usize * 3) else {
+        let read = read_slot(LAST_SLOT).filter(|b| b.starts_with(LAST_MAGIC)).and_then(|b| {
+            let mut b = &b[8..];
+            let (r, j, hurt): (Report, Journey, Vec<Hurt>) = bincode::deserialize_from(&mut b).ok()?;
+            // (a run from before 26 Dec 2026 ends here)
+            Some((r, j, hurt, bincode::deserialize_from(&mut b).unwrap_or_default()))
+        });
+        let Some((mut r, journey, hurt, spite)) = read.filter(|q| q.0.picture.2.len() == q.0.picture.0 as usize * q.0.picture.1 as usize * 3) else {
             KEPT.store(false, std::sync::atomic::Ordering::Relaxed);
             self.word = ("The last run was kept by another version of the game and can't be opened.", game.t);
             game.world.push_log(self.word.0.into(), (255, 190, 170));
@@ -535,7 +566,7 @@ impl Front {
         r.drawn = Some(t);
         self.report = Some(r);
         self.journey = journey;
-        self.journey.hurt = hurt;
+        (self.journey.hurt, self.journey.spite) = (hurt, spite);
         self.end = Page { filed: true, ..Page::default() };
         // (the island has gone on, and with it the animals he hurt)
         if self.from_island && game.spys {
@@ -549,7 +580,7 @@ impl Front {
     fn file(&mut self) {
         let Some(r) = &self.report else { return };
         let mut out = LAST_MAGIC.to_vec();
-        if self.live && bincode::serialize_into(&mut out, &(r, &self.journey, &self.journey.hurt)).is_ok() && write_slot(LAST_SLOT, &out) {
+        if self.live && bincode::serialize_into(&mut out, &(r, &self.journey, &self.journey.hurt, &self.journey.spite)).is_ok() && write_slot(LAST_SLOT, &out) {
             KEPT.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.end.filed = true;
@@ -642,8 +673,8 @@ impl Front {
 
         // the pages
         let count = |n: usize, what: &str| format!("The {} you {what}", if n == 1 { "animal".into() } else { format!("{n} animals") });
-        let (killed, hurt) = (self.journey.killed.len(), self.journey.hurt.len());
-        let tabs: Vec<(usize, String)> = [(0, "Your path".to_string(), 1), (1, count(killed, "killed"), killed), (2, count(hurt, "hurt"), hurt)].into_iter().filter(|t| t.2 > 0).map(|t| (t.0, t.1)).collect();
+        let (killed, hurt, spite) = (self.journey.killed.len(), self.journey.hurt.len(), self.journey.spite.len());
+        let tabs: Vec<(usize, String)> = [(0, "Your path".to_string(), 1), (1, count(killed, "killed"), killed), (2, count(hurt, "hurt"), hurt), (3, if spite == 1 { "The animal in a rage at you".into() } else { format!("The {spite} in a rage at you") }, spite)].into_iter().filter(|t| t.2 > 0).map(|t| (t.0, t.1)).collect();
         if !tabs.iter().any(|t| t.0 == self.end.tab) {
             self.end.tab = 0;
         }
@@ -656,7 +687,7 @@ impl Front {
                 if self.end.tab == *tab {
                     draw_rectangle(b.x, b.y + b.h, b.w, 3.0, GOLD);
                 }
-                if over(b) && self.click() || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3][k]) {
+                if over(b) && self.click() || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4][k]) {
                     (self.end.tab, self.end.which, self.end.down) = (*tab, 0, 0.0);
                     game.cues.push("ui_click");
                 }
@@ -670,7 +701,7 @@ impl Front {
             self.draw_path(game, &r, area);
         } else {
             let j = std::mem::take(&mut self.journey);
-            let list: Vec<(&Killed, &'static str)> = if self.end.tab == 1 { j.killed.iter().map(|q| (q, "")).collect() } else { j.hurt.iter().map(|h| (&h.told, if h.dead { "died" } else { "alive" })).collect() };
+            let list: Vec<(&Killed, &'static str)> = if self.end.tab == 1 { j.killed.iter().map(|q| (q, "")).collect() } else { if self.end.tab == 2 { &j.hurt } else { &j.spite }.iter().map(|h| (&h.told, if h.dead { "died" } else { "alive" })).collect() };
             self.draw_lives(game, area, &list);
             self.journey = j;
         }

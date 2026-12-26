@@ -5,6 +5,7 @@
 // build.rs builds in every .mp3 directly in assets/sounds. Those in assets/sounds/unused wait for the feature that
 // needs them: move the file up one folder, then play it by name, takes and all, with `Audio::cue("skip_to_day", 1.0)`.
 
+use crate::killer_music::{Piece, Score};
 use crate::ruins::Kind;
 use crate::sim::*;
 use crate::species::*;
@@ -211,8 +212,34 @@ struct Voice {
     end: f32,
 }
 
+/// How loud the hunter killers' music is: well under what the island sounds like close by, so that he can still hear what is round
+/// him. (Mixed and measured with `--sound-music`; see docs/HUNTER_KILLERS.md.) It sinks to the first of these while one of them
+/// charges its rifle near him, to the second under a roar, and to the third while the game is paused.
+const HUNT_MUSIC: f32 = 0.5;
+const UNDER: [f32; 3] = [0.4, 0.6, 0.45];
+/// A roar carries a ninth of the island: how loud it still is at the edge of that, where any other sound would be long gone, and how
+/// much louder half way. How low the distance dulls it at most, in Hz. How long it takes to break off.
+const ROAR_FAR: (f32, f32) = (0.15, 0.3);
+const ROAR_CLEAR: f32 = 900.0;
+const BREAKS_OFF: f32 = 0.25;
 /// How loud the themes of the end screen are.
 const MUSIC: f32 = 0.8;
+/// One of the hunter killers' roars: whose and which, and how loud it is (0-1: it breaks off when they draw off or die).
+struct RoarOn {
+    which: (u32, u32),
+    playing: Option<Playing>,
+    loud: f32,
+    end: f32,
+}
+
+/// A piece of the hunter killers' music that is playing, coming up or dying away.
+struct Tune {
+    piece: Piece,
+    playing: Playing,
+    loud: f32,
+    end: f32,
+}
+
 /// The most sounds from the world at once.
 const AT_ONCE: usize = 48;
 
@@ -250,6 +277,13 @@ pub struct Audio {
     pub hush: f32,
     /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
     going_on: HashMap<&'static str, Playing>,
+    /// The hunter killers' music: which piece is wanted, those that play, and how far they are held down for something he should hear.
+    score: Score,
+    tunes: Vec<Tune>,
+    under: f32,
+    roars: Vec<RoarOn>,
+    /// Whether the music has been sent for (the browser fetches it once a mission begins).
+    fetched: bool,
     /// Until when each species' voices are busy, and how loud the one playing is.
     busy: [[(f32, f32); heard::VOICES]; NSP],
     /// Until when far-off voices wait for the last one.
@@ -311,6 +345,11 @@ impl Audio {
             noted: Vec::new(),
             hush: 0.0,
             going_on: HashMap::new(),
+            score: Score::new(),
+            tunes: Vec::new(),
+            under: 1.0,
+            roars: Vec::new(),
+            fetched: false,
             busy: [[(0.0, 0.0); heard::VOICES]; NSP],
             far_t: 0.0,
             chatter_t: 2.0,
@@ -440,6 +479,87 @@ impl Audio {
         if *loud <= 0.0 || self.t > *end {
             self.music = None;
         }
+    }
+
+    /// The hunter killers' roars and music. After `update`, every frame, in a mission or not: without them there is nothing to play.
+    pub fn hunt_sounds(&mut self, world: &World, dt: f32, live: bool) {
+        if world.spy.is_some() && !self.fetched {
+            self.fetched = true;
+            self.bank.iter().filter(|b| b.0.starts_with("music_")).flat_map(|b| b.1).for_each(|c| engine::fetch(c));
+        }
+        let want = if self.at_end { None } else { self.score.follow(world, if live { dt } else { 0.0 }) };
+        self.roar(world, dt);
+        // what he should hear holds the music down, at once; it comes back slowly
+        let near = self.roars.iter().any(|r| r.loud > 0.5 && r.playing.is_some());
+        let under = if !live { UNDER[2] } else if world.killer_charging(1300.0) { UNDER[0] } else if near { UNDER[1] } else { 1.0 };
+        self.under += (under - self.under) * (dt * if under < self.under { 9.0 } else { 1.3 }).min(1.0);
+        if let Some(p) = want.filter(|p| !self.tunes.iter().any(|t| t.piece == *p)) {
+            if let Some(s) = self.take(p.name) {
+                let loud = if p.rise > 0.0 { 0.0 } else { 1.0 };
+                let playing = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { HUNT_MUSIC * loud * self.under }, p.looped, false);
+                let end = if p.looped { f32::MAX } else { self.t + playing.lasts + TAIL };
+                self.tunes.push(Tune { piece: p, playing, loud, end });
+            }
+        }
+        let (hold, t, muted) = (self.under, self.t, self.muted);
+        for q in &mut self.tunes {
+            let (to, secs) = if want == Some(q.piece) { (1.0, q.piece.rise) } else { (0.0, if want.is_none() && world.spy.is_none() { 1.0 } else { q.piece.fall }) };
+            let by = dt / secs.max(0.01);
+            q.loud += (to - q.loud).clamp(-by, by);
+            q.playing.update(&Heard::PLAIN, if muted { 0.0 } else { HUNT_MUSIC * q.loud * q.loud * hold });
+        }
+        let (over, on): (Vec<Tune>, Vec<Tune>) = std::mem::take(&mut self.tunes).into_iter().partition(|q| q.end < t || (q.loud <= 0.0 && want != Some(q.piece)));
+        over.into_iter().for_each(|q| q.playing.stop());
+        self.tunes = on;
+    }
+
+    /// Their roars follow them about, and break off with them.
+    fn roar(&mut self, world: &World, dt: f32) {
+        let now = world.killer_roars();
+        let reach = crate::sim::spy::killer::fight::yell_reach();
+        for &(which, (x, y), take, since, _) in &now {
+            if self.roars.iter().any(|r| r.which == which) {
+                continue;
+            }
+            // (one that began some time ago, in a run taken up again, is not begun again)
+            let clip = self.bank.get("killer_yell").and_then(|t| t.get(take % t.len())).cloned().filter(|_| since < 0.5);
+            let (mut playing, mut end) = (None, self.t + 9.0);
+            if let (Some(s), Some((h, v))) = (clip, self.roar_from(world, x, y, reach)) {
+                let p = engine::play(&s, &h, if self.muted { 0.0 } else { v }, false, true);
+                end = self.t + p.lasts + TAIL;
+                playing = Some(p);
+            }
+            self.roars.push(RoarOn { which, playing, loud: 1.0, end });
+        }
+        for i in 0..self.roars.len() {
+            let on = now.iter().find(|n| n.0 == self.roars[i].which);
+            if let Some((h, v)) = on.and_then(|n| self.roar_from(world, n.1 .0, n.1 .1, reach)) {
+                // (its rifle charging must be heard over its own voice)
+                let to = if on.map_or(false, |n| n.4) { 0.5 } else { 1.0 };
+                let r = &mut self.roars[i];
+                r.loud += (to - r.loud) * (dt * 6.0).min(1.0);
+                if let Some(p) = &mut r.playing {
+                    p.update(&h, if self.muted { 0.0 } else { v * r.loud });
+                }
+            }
+            // broken off, though not when it is all but over anyway
+            let r = &mut self.roars[i];
+            if on.is_none() && self.t < r.end - TAIL - 0.6 {
+                r.loud -= dt / BREAKS_OFF;
+                if let Some(p) = &mut r.playing {
+                    p.update(&Heard { echo: 0.0, ..Heard::PLAIN }, 0.0);
+                }
+            }
+        }
+        let t = self.t;
+        let (over, on): (Vec<RoarOn>, Vec<RoarOn>) = std::mem::take(&mut self.roars).into_iter().partition(|r| r.end < t || r.loud <= 0.0);
+        over.into_iter().filter_map(|r| r.playing).for_each(|p| p.stop());
+        self.roars = on;
+    }
+
+    /// How a roar at (x, y) is heard, and how loud.
+    fn roar_from(&self, world: &World, x: f32, y: f32, reach: f32) -> Option<(Heard, f32)> {
+        roar_heard(&self.ears, x, y, reach, self.ears.walls && world.wall_between(self.ears.x, self.ears.y, x, y))
     }
 
     /// Speak at (x, y), unless the species is still busy with a voice about as loud. Returns whether it was played.
@@ -787,25 +907,21 @@ impl Audio {
     }
 }
 
-/// Every name the game plays, for checking that none is missing.
-/// The hunter killers' sounds aren't recorded yet: each is played by one there is. A file with the name on the left (as
+/// Most of the hunter killers' sounds aren't recorded yet: each of these is played by one there is. A file with the name on the left (as
 /// `killer_laser_1.mp3`) in assets/sounds takes its place by itself. See docs/HUNTER_KILLERS.md for what each should be.
-pub const STAND_INS: [(&str, &str); 21] = [
+pub const STAND_INS: [(&str, &str); 18] = [
     ("killer_wonder", "deinonychus_alarm"),
     ("killer_lost", "deinonychus_shutout"),
     ("killer_contact", "utahraptor_threat"),
     ("killer_chatter", "deinonychus_pack"),
     ("killer_hurt", "utahraptor_hurt"),
-    ("killer_retreat", "utahraptor_alarm"),
     ("killer_laser", "radio_call"),
-    ("killer_yell", "trex_roar"),
     ("killer_charge", "scan_room"),
     ("killer_pulse", "gun_echo_open"),
     ("killer_hit", "bone_break"),
     ("killer_flare", "smoke_burst"),
     ("killer_rush", "utahraptor_pack"),
     ("killer_trap", "battery_swap"),
-    ("killer_death", "utahraptor_death"),
     ("cam_alert", "shard_chirp"),
     ("cam_off", "battery_low"),
     ("trap_zap", "battery_low"),
@@ -818,6 +934,21 @@ fn stand_in(name: &str) -> Option<&'static str> {
     STAND_INS.iter().find(|s| s.0 == name).map(|s| s.1)
 }
 
+/// A roar is the one sound that is still heard where it ends: it fades to a share of its loudness, not to nothing.
+fn roar_heard(ears: &Listener, x: f32, y: f32, reach: f32, walled: bool) -> Option<(Heard, f32)> {
+    let d = dist(ears.x, ears.y, x, y);
+    // (a little past its reach it dies away)
+    let edge = ((reach * 1.08 - d) / (reach * 0.08)).clamp(0.0, 1.0);
+    if edge <= 0.0 {
+        return None;
+    }
+    let h = ears.hears(x, y, 1e9, walled)?;
+    let least = (ROAR_FAR.0 + ROAR_FAR.1 * (1.0 - d / reach).max(0.0).powi(2)) * if walled { 0.7 } else { 1.0 };
+    let up = (least / h.gain.max(1e-6)).max(1.0);
+    Some((Heard { gain: h.gain * up * edge, echo: h.echo * up.sqrt() * edge, cutoff: if walled { h.cutoff } else { h.cutoff.max(ROAR_CLEAR) }, ..h }, 1.0))
+}
+
+/// Every name the game plays, for checking that none is missing.
 fn wanted() -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for (sp, d) in SPECIES.iter().enumerate() {
@@ -837,7 +968,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "radio_hunters_two killer_death killer_retreat killer_yell music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_start ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
@@ -907,9 +1038,86 @@ pub fn spatial_demo(file: &str, round: bool) {
     std::fs::write(file, engine::wav(out.len(), |i| out[i])).unwrap();
 }
 
+/// For `--sound-music`: whether what he should hear is heard over the hunter killers' music. For each of a set of sounds, as loud as the
+/// game would play it, how far its loudest moment stands above the music's usual level, in the octave where it does so most. (Some 3 dB
+/// below it is still made out; 6 above it is plain.)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn music_levels() {
+    const OCTAVES: [f32; 7] = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0];
+    /// The level in each octave, over pieces of 0.3 s: the usual one, and the highest.
+    fn levels(s: &[f32], gain: f32) -> [(f32, f32); 7] {
+        OCTAVES.map(|hz| {
+            // (a band-pass filter an octave wide)
+            let w = std::f32::consts::TAU * hz / engine::RATE as f32;
+            let alpha = w.sin() / (2.0 * std::f32::consts::SQRT_2);
+            let (b, a1, a2) = (alpha / (1.0 + alpha), -2.0 * w.cos() / (1.0 + alpha), (1.0 - alpha) / (1.0 + alpha));
+            let (mut x1, mut x2, mut y1, mut y2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            let out: Vec<f32> = s.iter().map(|&x| { let y = b * (x - x2) - a1 * y1 - a2 * y2; (x2, x1, y2, y1) = (x1, x, y1, y); y * gain }).collect();
+            let mut v: Vec<f32> = out.chunks((engine::RATE as f32 * 0.3) as usize).map(|c| 10.0 * (c.iter().map(|q| q * q).sum::<f32>() / c.len() as f32).max(1e-12).log10()).collect();
+            v.sort_by(f32::total_cmp);
+            (v[v.len() / 2], v[v.len() - 1])
+        })
+    }
+    let sound = |name: &str, h: &Heard, gain: f32| {
+        let file = FILES.iter().find(|f| f.0 == name).or_else(|| FILES.iter().find(|f| without_take(f.0) == name)).copied().unwrap_or_else(|| panic!("no {name}"));
+        let clip = engine::decode_all(&[file]).remove(0).unwrap();
+        levels(&engine::as_heard(&clip, h), h.gain * gain)
+    };
+    let music = [("music_hunter_fight_loop", 1.0), ("music_hunter_seen_loop", 1.0)].map(|(m, q)| sound(m, &Heard::PLAIN, HUNT_MUSIC * q));
+    let ears = Listener::on_foot(0.0, 0.0);
+    let far = |d: f32, reach: f32| ears.hears(d, 0.0, reach, false).unwrap();
+    let mut rows: Vec<(String, [(f32, f32); 7])> = Vec::new();
+    for (a, v) in [("insects", 0.4), ("crickets", 0.4), ("birds", 0.4), ("wind", 0.25), ("rain", 0.5), ("surf", 0.6)] {
+        rows.push((format!("ambience: {a}"), sound(&format!("amb_{a}_loop"), &Heard::PLAIN, v * 0.55)));
+    }
+    for (name, reach, gain, places) in [
+        ("step_raptor_run", STEP_REACH[1], 0.32, &[100.0, 300.0, 600.0][..]),
+        ("step_giant_walk", STEP_REACH[3], 0.6, &[300.0, 1000.0]),
+        ("deinonychus_call", voice_reach(DEINO), VOICE_LOUDNESS[DEINO], &[300.0, 1000.0, 2000.0]),
+        ("trex_call", voice_reach(TREX), VOICE_LOUDNESS[TREX], &[1000.0, 3000.0]),
+        ("door_hit_large", 1500.0, 1.0, &[300.0]),
+        ("scan_room", 1300.0, 1.0, &[300.0, 700.0]),
+        ("gun_echo_open", 4000.0, 1.0, &[500.0, 2000.0]),
+    ] {
+        for &d in places {
+            rows.push((format!("{name} at {d:.0}"), sound(name, &far(d, reach), gain)));
+        }
+    }
+    rows.push(("his own steps, on leaves".into(), sound("spy_step_leaves", &Heard::PLAIN, 0.3)));
+    rows.push(("his revolver".into(), sound("revolver_fire", &Heard::PLAIN, 0.9)));
+    let reach = crate::sim::spy::killer::fight::yell_reach();
+    for f in [0.05, 0.25, 0.5, 0.75, 0.99] {
+        let (h, v) = roar_heard(&ears, f * reach, 0.0, reach, false).unwrap();
+        rows.push((format!("killer_yell at {:.0}", f * reach), sound("killer_yell_1", &h, v)));
+    }
+    // (over the sounds of the jungle by day as well: what the roar must stand out from when there is no music)
+    let jungle: [(f32, f32); 7] = std::array::from_fn(|k| (10.0 * rows[..4].iter().filter(|r| !r.0.contains("crickets")).map(|r| 10f32.powf(r.1[k].0 / 10.0)).sum::<f32>().log10(), 0.0));
+    println!("{:32} {:>16} {:>16} {:>16}", "", "over the fight", "over 'spotted'", "over the jungle");
+    for (name, l) in &rows {
+        let over = |m: &[(f32, f32); 7]| (0..7).map(|k| (l[k].1 - m[k].0, OCTAVES[k])).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let q = [over(&music[0]), over(&music[1]), over(&jungle)].map(|o| format!("{:+.0} dB at {:.0}", o.0, o.1));
+        println!("{name:32} {:>16} {:>16} {:>16}", q[0], q[1], q[2]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A roar comes from its own side, as loud in both ears from the north and the south (the sign on the screen tells those apart).
+    #[test]
+    fn a_roar_is_heard_on_its_own_side() {
+        let ears = Listener::on_foot(0.0, 0.0);
+        let reach = crate::sim::spy::killer::fight::yell_reach();
+        let at = |x: f32, y: f32| roar_heard(&ears, x, y, reach, false).unwrap().0.ears();
+        for d in [300.0, 1500.0, reach * 0.95] {
+            let (east, west, north, south) = (at(d, 0.0), at(-d, 0.0), at(0.0, -d), at(0.0, d));
+            println!("{d:.0} away: from the east {east:?}, the west {west:?}, the north {north:?}, the south {south:?}");
+            assert!(east.1 > east.0 * 2.0 && west.0 > west.1 * 2.0);
+            assert!((north.0 - north.1).abs() < 0.001 && (south.0 - south.1).abs() < 0.001);
+        }
+        assert!(roar_heard(&ears, reach * 1.1, 0.0, reach, false).is_none());
+    }
 
     #[test]
     fn every_stand_in_is_a_sound_there_is() {

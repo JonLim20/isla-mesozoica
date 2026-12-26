@@ -11,6 +11,7 @@ mod smallgame;
 mod spatial;
 mod species;
 mod spy_tips;
+mod killer_music;
 mod killer_ui;
 mod spy_ui;
 mod track;
@@ -501,6 +502,8 @@ struct Game {
     with: Option<u32>,
     /// Sounds of the controls to play this frame, by name (`Audio::cue`).
     cues: Vec<&'static str>,
+    /// Mission Control's word of the hunter killers, while it runs across the top.
+    wire: Option<killer_ui::Wire>,
     speed: usize,
     acc: f32,
     ff_left: usize,
@@ -550,6 +553,7 @@ impl Game {
             acc: 0.0,
             ff_left: 0,
             cues: Vec::new(),
+            wire: None,
             ff_total: 0,
             ff_to: render::SkipTo::Daytime,
             t: 0.0,
@@ -1131,6 +1135,7 @@ impl Game {
             return;
         }
         self.minds = true;
+        self.wire = None;
         self.look_at(self.world.spy.as_ref().map_or(0, |s| s.id));
     }
 
@@ -1157,7 +1162,7 @@ impl Game {
         if self.view.ui_all_hidden {
             return click;
         }
-        let press = killer_ui::draw_panel(&self.world, self.minds, click);
+        let press = killer_ui::draw_panel(&self.world, self.minds, if self.wire.is_some() { killer_ui::WIRE_HIGH + 6.0 } else { 0.0 }, click);
         // (while the island skips ahead on its own thread, what is done to this copy of it would be lost)
         let busy = self.ff_left > 0;
         match press {
@@ -1912,6 +1917,11 @@ fn main() {
             #[cfg(not(target_arch = "wasm32"))]
             "--spatial-demo" if i + 1 < args.len() => {
                 audio::spatial_demo(&args[i + 1], args.get(i + 2).map_or(false, |a| a == "round"));
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "--sound-music" => {
+                audio::music_levels();
                 return;
             }
             "--sound-load" => {
@@ -2684,6 +2694,16 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 au.cue(name, 0.4);
             }
             let live = !game.paused && game.ff_left == 0;
+            // (the Tracking Test: what the hunter killers do is heard from where the camera is)
+            let theirs = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.cues));
+            for c in theirs.iter().filter(|c| live) {
+                match c.at {
+                    Some((x, y, reach)) if c.name.starts_with("killer_") => au.cue_at(c.name, &game.world, x, y, reach, c.volume),
+                    None if c.name.starts_with("radio_") => au.cue(c.name, c.volume),
+                    _ => {}
+                }
+            }
+            au.hunt_sounds(&game.world, dt, live);
             let cam = &game.cam;
             let (sw, sh, zoom) = (screen_width(), screen_height(), cam.zoom);
             au.update(
@@ -2703,7 +2723,15 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 },
             );
         }
+        // (the Tracking Test: his first shard brings them, and Mission Control's word of it)
+        if let Some(wire) = killer_ui::Wire::comes(&mut game.world) {
+            game.wire = Some(wire);
+        }
         let hud = game.draw(click);
+        if let Some(q) = game.wire.as_mut().filter(|_| !game.view.ui_all_hidden) {
+            q.draw(&mut game.world, killer_ui::PANEL_TOP, if game.paused { 0.0 } else { dt });
+        }
+        game.wire = game.wire.take().filter(|q| !q.over() && game.world.spy.is_some());
         if mode == Mode::Screenshot && std::env::var("ISLA_RUINS").is_ok() {
             ruins_art::draw_labels(&game.world, &game.cam);
         }

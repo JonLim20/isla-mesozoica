@@ -488,7 +488,7 @@ fn ago(secs: f32) -> String {
 }
 
 /// The panel. `click` is this frame's click, if there was one.
-pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Press> {
+pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -> Option<Press> {
     let (d, h): (&Decoy, &Hunt) = match (world.decoy.as_deref(), world.hunt.as_deref()) {
         (Some(d), Some(h)) => (d, h),
         _ => return None,
@@ -497,8 +497,8 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     let w = 372.0f32.min(sw - 16.0);
     let scenes: Vec<&(f32, String)> = h.tally.scenes.iter().rev().take(if sh > 760.0 { 6 } else { 3 }).collect();
     let high = 246.0 + h.killers.len() as f32 * 62.0 + scenes.len() as f32 * 17.0;
-    // (under the island's own buttons, at the left)
-    let (x, y0) = (8.0, 134.0);
+    // (under the island's own buttons, at the left, and `lower` than that by so much)
+    let (x, y0) = (8.0, PANEL_TOP + lower);
     let all = Rect::new(x, y0, w, high);
     draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
     draw_rectangle_lines(all.x, all.y, all.w, all.h, 2.0, with(GOLD, 0.5));
@@ -560,7 +560,8 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
         y += 28.0;
     }
     if h.killers.is_empty() {
-        draw_text("Both are dead. Choose 1 or 2 hunters for new ones.", x + 12.0, y, 15.0, CREAM);
+        let why = if h.first.is_none() { "No hunters yet: they come when he finds a shard." } else { "All are dead. Choose 1 or 2 hunters for new ones." };
+        draw_text(why, x + 12.0, y, 15.0, CREAM);
         y += 18.0;
     }
     for s in scenes {
@@ -570,4 +571,140 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
         y += 17.0;
     }
     press.or_else(|| click.filter(|c| all.contains(*c)).map(|_| Press::Nothing))
+}
+
+/// Where a roar he hears comes from, by him on the screen for as long as it lasts: above him from the north, below him from the south (left
+/// and right are for the speakers; one all but due east or west has its sign on that side). Not for one in plain sight. (Jon, 26 Dec 2026)
+pub fn draw_roars(world: &World, cam: &Cam) {
+    let Some(s) = world.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep) else { return };
+    for (_, (x, y), take, since, _) in world.killer_roars() {
+        let (dx, dy) = (x - s.x, y - s.y);
+        let p = cam.to_screen(x, y);
+        let shown = p.x > 0.0 && p.y > 0.0 && p.x < screen_width() && p.y < screen_height();
+        if dist(x, y, s.x, s.y) > yell_reach() || shown && world.spy_sees(x, y, 10.0) {
+            continue;
+        }
+        let level = dy.abs() < dx.abs() * 0.18;
+        let (way, name) = match (level, dy < 0.0, dx < 0.0) {
+            (true, _, true) => (vec2(-1.0, 0.0), "west"),
+            (true, _, false) => (vec2(1.0, 0.0), "east"),
+            (_, true, _) => (vec2(0.0, -1.0), "north"),
+            _ => (vec2(0.0, 1.0), "south"),
+        };
+        let left = ROARS[take % ROARS.len()] - since;
+        let a = (since / 0.12).min(left / 0.6).clamp(0.0, 1.0);
+        let at = cam.to_screen(s.x, s.y);
+        // (kept on the screen, clear of what is along its edges)
+        let c = vec2((at.x + way.x * 200.0).clamp(80.0, screen_width() - 80.0), (at.y + way.y * 170.0).clamp(130.0, screen_height() - 190.0));
+        let across = vec2(-way.y, way.x);
+        // three marks, one after the other, running outward
+        for k in 0..3 {
+            let lit = 0.35 + 0.65 * (1.0 - ((since * 1.6 - k as f32 * 0.22).rem_euclid(1.0)));
+            let tip = c + way * (k as f32 * 15.0);
+            let half = 20.0 + k as f32 * 9.0;
+            for (wide, col) in [(9.0, Color::new(0.0, 0.0, 0.0, 0.55 * a)), (5.0, Color::new(1.0, 0.30, 0.22, a * lit))] {
+                for side in [-1.0, 1.0] {
+                    let end = tip - way * (half * 0.5) + across * (side * half);
+                    draw_line(tip.x, tip.y, end.x, end.y, wide, col);
+                }
+            }
+        }
+        let words = format!("Roar to the {name}");
+        let w = measure_text(&words, None, 19, 1.0).width;
+        let q = if level { c + vec2(way.x * 15.0, 62.0) } else { c - way * 34.0 };
+        draw_rectangle(q.x - w * 0.5 - 8.0, q.y - 14.0, w + 16.0, 22.0, Color::new(0.05, 0.03, 0.03, 0.8 * a));
+        draw_text(&words, q.x - w * 0.5, q.y + 2.0, 19.0, Color::new(1.0, 0.78, 0.70, a));
+    }
+}
+
+// ---------------------------------------------------------------- Mission Control's word of them
+
+/// How long after the call sign the voice begins, and how long each message takes to say: Jon's two voices for the first (25.3 and 25.8 s),
+/// and a guess for those that have none yet. The words go by as fast as that, so that they are read about as they are spoken.
+const SPEAKS: f32 = 1.4;
+const SAYS_TWO: f32 = 25.5;
+const SAYS_ONE: f32 = 21.0;
+const SAYS_DEAD: f32 = 7.0;
+pub const WIRE_HIGH: f32 = 34.0;
+/// Where the Tracking Test's panel is, and the message above it.
+pub const PANEL_TOP: f32 = 134.0;
+
+/// Jon's words (assets/hunter_warning.json): the message as they come, for two of them and for one, and what is said of the first shard.
+/// Those for when one dies are placeholders.
+fn words(which: &str) -> String {
+    let all: std::collections::HashMap<String, String> = serde_json::from_str(include_str!("../assets/hunter_warning.json")).expect("the warning");
+    all[which].clone()
+}
+
+/// What he feels about the first shard, as he looks at it.
+pub fn shard_words() -> String {
+    words("shard")
+}
+
+/// Mission Control's word of them, running across the top of the screen: as he takes his first shard and they come, and when one dies.
+pub struct Wire {
+    words: String,
+    voice: Option<&'static str>,
+    says: f32,
+    t: f32,
+    gone: bool,
+}
+
+impl Wire {
+    /// If there is news of them, the message. (Its voice is one of the takes there are of it, by chance; those not recorded yet, as
+    /// radio_hunters_one, radio_hunter_dead and radio_hunters_dead, are silent until there is a file of that name in assets/sounds.)
+    pub fn comes(world: &mut World) -> Option<Wire> {
+        let (which, voice, says) = if let Some(n) = world.killers_warning() {
+            if n > 1 { ("two", "radio_hunters_two", SAYS_TWO) } else { ("one", "radio_hunters_one", SAYS_ONE) }
+        } else {
+            if world.killer_fell()? > 0 { ("one_dead", "radio_hunter_dead", SAYS_DEAD) } else { ("last_dead", "radio_hunters_dead", SAYS_DEAD) }
+        };
+        if let Some(s) = world.spy.as_mut() {
+            s.cue("radio_call", 0.4);
+        }
+        Some(Wire { words: words(which), voice: Some(voice), says, t: 0.0, gone: false })
+    }
+
+    /// `t` seconds into it, for a picture.
+    pub fn at(self, t: f32) -> Wire {
+        Wire { t, voice: None, ..self }
+    }
+
+    pub fn over(&self) -> bool {
+        self.gone
+    }
+
+    /// From right to left along a band with its top at `y`. `dt`: 0 while the game stands still.
+    pub fn draw(&mut self, world: &mut World, y: f32, dt: f32) {
+        self.t += dt;
+        if self.t >= SPEAKS {
+            if let (Some(v), Some(s)) = (self.voice.take(), world.spy.as_mut()) {
+                s.cue(v, 0.85);
+            }
+        }
+        let sw = screen_width();
+        let size = 25;
+        let wide = measure_text(&self.words, None, size, 1.0).width;
+        let head = "MISSION CONTROL";
+        let hw = measure_text(head, None, 18, 1.0).width + 40.0;
+        // (it glides in while the call sign sounds; from then on the word being said is always at the same place, a little right of the middle)
+        let said = hw + (sw - hw) * 0.55;
+        let speed = wide / self.says;
+        let glide = (1.0 - self.t / SPEAKS).max(0.0);
+        let x = said + (sw - said) * glide * glide - speed * (self.t - SPEAKS).max(0.0);
+        let left = (x + wide - hw) / speed;
+        self.gone = self.t > SPEAKS && left <= 0.0;
+        // (the band comes and goes softly)
+        let a = (self.t / 0.4).min(left / 0.8).clamp(0.0, 1.0);
+        let red = Color::new(0.86, 0.25, 0.20, a);
+        draw_rectangle(0.0, y, sw, WIRE_HIGH, Color::new(0.05, 0.03, 0.03, 0.84 * a));
+        for edge in [y, y + WIRE_HIGH - 2.0] {
+            draw_rectangle(0.0, edge, sw, 2.0, red);
+        }
+        draw_text(&self.words, x, y + 24.0, size as f32, Color::new(0.97, 0.93, 0.84, a));
+        draw_rectangle(0.0, y + 2.0, hw, WIRE_HIGH - 4.0, Color::new(0.16, 0.05, 0.04, a));
+        let on = (self.t * 2.2).fract() < 0.6;
+        draw_circle(15.0, y + WIRE_HIGH * 0.5, 5.0, if on { red } else { Color::new(0.4, 0.12, 0.10, a) });
+        draw_text(head, 28.0, y + 23.0, 18.0, Color::new(0.97, 0.93, 0.84, a));
+    }
 }

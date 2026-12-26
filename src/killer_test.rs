@@ -305,7 +305,7 @@ impl World {
         if !w.land_spy() {
             return;
         }
-        w.land_killers();
+        w.begin_hunt();
         // ISLA_SPARED=on: other animals leave him alone, to measure the hunters by themselves
         w.spared = std::env::var("ISLA_SPARED").is_ok();
         let t0 = w.time;
@@ -375,7 +375,7 @@ impl World {
         let mut w = World::new(seed);
         assert!(w.land_spy());
         w.set_down(pts[0].1, pts[0].2);
-        w.land_killers();
+        w.begin_hunt();
         // (which hunters, and what they roll, differ from try to try)
         let tries: u64 = std::env::var("ISLA_TRY").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         w.rng = Rng::new(seed as u64 * 1000 + tries);
@@ -1007,11 +1007,11 @@ impl World {
                 }
             }
             let share = some as f32 / many as f32;
-            check((0.01..0.15).contains(&share), format!("spiteful by nature: {some} of {many} hunters on 6 islands ({:.0}%): {kinds:?}", share * 100.0));
+            check((0.12..0.25).contains(&share), format!("spiteful by nature: {some} of {many} hunters on 6 islands ({:.0}%): {kinds:?}", share * 100.0));
             // it has lost him, and he walks on
             #[derive(Clone, Copy, PartialEq, Debug)]
             enum Case { Grass, Soft, Meek, Hungry, Hurt, Mightier }
-            let mut tell = Vec::new();
+            let (mut tell, mut told) = (Vec::new(), Vec::new());
             for case in [Case::Grass, Case::Soft, Case::Meek, Case::Hungry, Case::Hurt, Case::Mightier] {
                 let (mut n, mut set_out, mut caught, mut far) = (0, 0, 0, 0.0f32);
                 for k in 0..if matches!(case, Case::Grass | Case::Soft) { 12u32 } else { 4 } {
@@ -1035,6 +1035,7 @@ impl World {
                     w.next_id = w.next_id.max(id + 1);
                     w.creatures.push(c);
                     w.rebuild_index();
+                    w.stories.ashore(w.time, &c);
                     let him = w.spy.as_ref().unwrap().id;
                     let j = w.index[&id];
                     (w.creatures[j].last_seen_x, w.creatures[j].last_seen_y) = p;
@@ -1078,6 +1079,38 @@ impl World {
                             break;
                         }
                     }
+                    // how its story tells of it; and of the end, when it came up with him: it kills him, he shoots it, he gets off the
+                    // island, or something else has him
+                    let met = w.hunt.as_ref().unwrap().tally.caught_up > 0;
+                    match if met { k % 4 } else { 9 } {
+                        0 => while w.spy.as_ref().unwrap().end.is_none() && t < 160.0 {
+                            t += STEP;
+                            w.tick(Orders::default());
+                        },
+                        1 => {
+                            let mut s = w.spy.take().unwrap();
+                            let (c, i) = (*w.get(s.id).unwrap(), w.index[&id]);
+                            w.fell(&mut s, &c, i);
+                            w.spy = Some(s);
+                        }
+                        2 => w.spy.as_mut().unwrap().end = Some(End::Extracted),
+                        3 => {
+                            let i = w.index[&him];
+                            (w.creatures[i].health, w.creatures[i].alive) = (0.0, false);
+                            (w.spy.as_mut().unwrap().by, w.spy.as_mut().unwrap().by_id) = ("Utahraptor", 0);
+                        }
+                        _ => {}
+                    }
+                    for _ in 0..3 {
+                        w.step(STEP);
+                    }
+                    if let Some(l) = w.stories.lives.get(&id) {
+                        let lines: Vec<String> = l.moments.iter().skip(1).map(|m| w.moment_text(l, m)).collect();
+                        let line = lines.join("; ");
+                        if !told.iter().any(|q: &(Case, u32, String)| q.0 == case && q.2 == line) {
+                            told.push((case, if met { k % 4 } else { 9 }, line));
+                        }
+                    }
                 }
                 tell.push((case, n, set_out, caught, far));
             }
@@ -1090,6 +1123,160 @@ impl World {
                 };
                 check(ok, format!("{case:?}: {set_out} of {n} set out on his track, {caught} came up with him, at most {far:.0} from where they lost him"));
             }
+            for q in &told {
+                println!("     story ({:?}): {}", q.0, q.2);
+            }
+            let tells = |c: Case, end: u32, part: &str| told.iter().filter(|q| q.0 == c && (q.1 == end || end == 9)).all(|q| q.2.contains(part)) && told.iter().any(|q| q.0 == c && (q.1 == end || end == 9));
+            check(
+                tells(Case::Hungry, 9, "hunger and thirst") && tells(Case::Hurt, 9, "too badly hurt") && tells(Case::Mightier, 9, "something mightier") && tells(Case::Meek, 9, "") && !told.iter().any(|q| q.0 == Case::Meek && q.2.contains("rage"))
+                    && [(0, "caught and killed the spy"), (1, "was shot by the spy"), (2, "the spy got off the island"), (3, "something else had killed the spy")].iter().all(|e| tells(Case::Soft, e.0, e.1)),
+                "its story tells of the rage, and how it ended: gave up, killed him, was shot, he got away, or something else had him".into(),
+            );
+        }
+        if on(13) {
+            // none of them until he takes his first shard: then they come from the far side
+            let (mut got, mut held) = (Vec::new(), true);
+            for k in 0..4 {
+                let mut w = World::new(seed + k);
+                if !w.land_spy() {
+                    continue;
+                }
+                w.begin_hunt();
+                let him = w.spy.as_ref().unwrap().id;
+                let at = {
+                    let s = w.spy.as_mut().unwrap();
+                    s.shard.found = true;
+                    (s.shard.x, s.shard.y)
+                };
+                w.ticks(5.0, Orders::default());
+                held &= w.killer_ids.is_empty() && w.killers_to_come() && w.killers_warning().is_none() && w.creatures.iter().all(|c| !outsized(c));
+                w.set_down(at.0, at.1);
+                w.tick(Orders { interact: true, ..Default::default() });
+                held &= w.spy.as_ref().unwrap().secured.len() == 1 && w.killer_ids.len() == 2 && !w.killers_to_come() && w.killers_warning() == Some(2) && w.killers_warning().is_none();
+                // (how much of the island is nearer to him than they are)
+                let mut land = Vec::new();
+                for i in 0..60 {
+                    for j in 0..40 {
+                        let p = (WORLD_W * (i as f32 + 0.5) / 60.0, WORLD_H * (j as f32 + 0.5) / 40.0);
+                        if w.terrain.is_land(p.0, p.1) {
+                            land.push(dist(p.0, p.1, at.0, at.1));
+                        }
+                    }
+                }
+                let ds = |w: &World| w.killer_ids.iter().map(|i| w.get(*i).map_or(0.0, |c| dist(c.x, c.y, at.0, at.1))).collect::<Vec<_>>();
+                let d0 = ds(&w);
+                let share = d0.iter().map(|d| land.iter().filter(|q| *q < d).count() as f32 / land.len() as f32).fold(1.0, f32::min);
+                let c: Vec<(f32, f32)> = w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect();
+                let apart = dist(c[0].0, c[0].1, c[1].0, c[1].1);
+                // (they set out for him: the nearer one at once)
+                for _ in 0..(40.0 / STEP) as usize {
+                    if w.get(him).is_some() {
+                        w.tick(Orders::default());
+                    }
+                }
+                let came = d0.iter().zip(ds(&w)).map(|q| q.0 - q.1).fold(f32::MIN, f32::max);
+                got.push((d0[0] as i32, d0[1] as i32, apart as i32, (share * 100.0) as i32, came as i32));
+            }
+            check(held, "no hunters before the first shard; with it there are two, and Mission Control has word of them once".into());
+            check(got.iter().all(|g| g.3 >= 80 && g.2 > 1500 && g.4 > 1000), format!("they come from the far side (how far each is, how far apart, % of the island nearer to him, how much nearer after 40 s): {got:?}"));
+
+            // the roar roots small animals near it for a moment, and then they run; not a T. rex, nor him
+            let mut w = World::arena(seed);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let id = w.one_hunter(0.0, 300.0);
+            let small = w.beast(DRYO, (s.0 + 300.0, s.1 + 160.0));
+            let big = w.beast(TREX, (s.0 + 300.0, s.1 - 290.0));
+            w.tick(Orders::default());
+            let c = *w.get(id).unwrap();
+            let mut h = w.hunt.take().unwrap();
+            let mut k = h.killers.remove(0);
+            w.roars(&mut h, &mut k, &c, FRIGHT_AFAR);
+            h.killers.push(k);
+            w.hunt = Some(h);
+            let (froze, stood) = (w.is_dazed(small), w.is_dazed(big));
+            let p0 = w.get(small).map(|q| (q.x, q.y)).unwrap();
+            let him = (w.spy.as_ref().unwrap().x, w.spy.as_ref().unwrap().y);
+            w.ticks(1.0, Orders { go: (-1.0, 0.0), ..Default::default() });
+            let still = w.get(small).map_or(0.0, |q| dist(q.x, q.y, p0.0, p0.1));
+            let went = dist(w.spy.as_ref().unwrap().x, w.spy.as_ref().unwrap().y, him.0, him.1);
+            w.ticks(4.0, Orders::default());
+            let ran = w.get(small).map_or(0.0, |q| dist(q.x, q.y, p0.0, p0.1));
+            check(froze && !stood && still < 12.0 && ran > 100.0 && went > 30.0, format!("a roar roots a Dryosaurus {still:.0} from where it stood for a second, then it runs ({ran:.0}); a T. rex isn't rooted ({stood}), and he walks on ({went:.0})"));
+
+            // it roars in a fight, and breaks off when it draws off or dies, each with its own sound
+            let (mut roars, mut secs, mut told) = (0, 0.0, 0);
+            let mut cut = [(0, 0), (0, 0)];
+            let mut said = [0, 0];
+            for t in 0..12u32 {
+                let mut w = World::arena(seed);
+                w.at_the_hour(11.0);
+                w.killers_wanted = 2;
+                let id = w.one_hunter(t as f32 * 0.5, 260.0);
+                w.spared = true;
+                // (it knows he is there)
+                let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                w.hunt_shard(s.0, s.1);
+                let mut end = 90.0f32;
+                let t0 = w.time;
+                let mut done = false;
+                while w.time - t0 < end && w.get(id).is_some() {
+                    let i = w.index[&w.spy.as_ref().unwrap().id];
+                    w.creatures[i].health = 100.0;
+                    w.spy.as_mut().unwrap().health = 100.0;
+                    w.tick(Orders::default());
+                    let Some(k) = w.hunt.as_ref().unwrap().killers.first() else { break };
+                    secs += if k.plan == Plan::Fight { STEP } else { 0.0 };
+                    let on = !w.killer_roars().is_empty() && k.arms.roar.map_or(false, |r| r.left > 2.0);
+                    // (some at the first, some at the second)
+                    if on && !done && k.plan == Plan::Fight && k.arms.roars > (t / 2) % 2 {
+                        done = true;
+                        end = w.time - t0 + 1.0;
+                        // (shot to within an inch of its life, or dead)
+                        let j = w.index[&id];
+                        let which = (t % 2) as usize;
+                        if which == 0 {
+                            w.creatures[j].health = VIGOUR * 0.2;
+                        } else {
+                            w.creatures[j].health = -1.0;
+                            w.creatures[j].alive = false;
+                        }
+                        // (as `tick` does it, but for listening)
+                        for _ in 0..3 {
+                            w.move_spy(&Orders::default(), STEP);
+                            w.step(STEP);
+                            w.after_spy_step();
+                            for q in w.spy.as_mut().unwrap().cues.drain(..) {
+                                said[0] += (q.name == "killer_retreat") as i32;
+                                said[1] += (q.name == "killer_death") as i32;
+                            }
+                        }
+                        cut[which].0 += 1;
+                        told += (w.killer_fell() == Some(0) && w.killer_fell().is_none()) as i32;
+                        cut[which].1 += w.killer_roars().is_empty() as i32;
+                    }
+                }
+                roars += w.hunt.as_ref().unwrap().tally.roars;
+            }
+            check(roars >= 10 && cut.iter().all(|c| c.0 >= 3 && c.0 == c.1), format!("{roars} roars in {secs:.0} s of fights; broken off when it drew off {} of {} times, when it died {} of {}", cut[0].1, cut[0].0, cut[1].1, cut[1].0));
+            check(said[0] >= cut[0].0 && said[1] >= cut[1].0 && told == cut[1].0, format!("its retreat was heard {} times, its death {}, and he was told of that {told} times", said[0], said[1]));
+
+            // looking for him it roars now and then
+            let (mut n, mut mins) = (0, 0.0);
+            for k in 0..3 {
+                let mut w = World::new(seed + k);
+                w.land_spy();
+                w.spared = true;
+                w.land_killers();
+                for _ in 0..(600.0 / STEP) as usize {
+                    w.tick(Orders::default());
+                    if w.spy.as_ref().unwrap().end.is_some() {
+                        break;
+                    }
+                    mins += w.killer_ids.len() as f32 * STEP / 60.0;
+                }
+                n += w.hunt.as_ref().unwrap().tally.roars;
+            }
+            check((0.1..0.45).contains(&(n as f32 / mins)), format!("looking for him, one roars every {:.1} minutes ({n} in {mins:.0}); it carries {:.0}, a ninth of the island", mins / n.max(1) as f32, yell_reach()));
         }
         if on(10) {
             // bigger than a Utahraptor, and yet into every building

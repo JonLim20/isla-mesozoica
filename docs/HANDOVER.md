@@ -45,7 +45,10 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - Hunter killers and the Tracking Test (25 Dec 2026), **on the branch `claude/project-thread-8snunl` only, by Jon's wish**: `docs/HUNTER_KILLERS.md` has everything. On 26 Dec 2026 they got
   sharper wits and fairer senses (`src/killer_sense.rs`, `src/killer_guess.rs`), signs on screen of what they have noticed, 4 hours of sleep a day in naps with a price for
   going without, and scattered footprints off soft ground (`ISLA_PRINTS=many` or the button *Few prints* in the Tracking Test brings back a print at every step; Jon is to choose).
-  Rare Spiteful dinosaurs follow his footprints too (`src/spite.rs`, in the same document). The branch also holds the Spy's Tale balance changes of 26 Dec (more time to dodge, 2 meals on landing, fewer bandages).
+  Later the same day: there are none until his first shard, then they come at the far side of the island with a message and a voice from Mission Control; Jon's roars, deaths, retreat and music
+  (`src/killer_music.rs`, `tools/cut_hunter_music.py`; in the browser the music is fetched from `web/music`). **Waiting for Jon**: the words and voices for a hunter killer's death (`assets/hunter_warning.json` has
+  placeholders), playing it, and whether it goes on main.
+  Spiteful dinosaurs, about 2 in 11 of those that hunt on land, follow his footprints too (`src/spite.rs`, in the same document), and their life stories tell of it. The branch also holds the Spy's Tale balance changes of 26 Dec (more time to dodge, 2 meals on landing, fewer bandages).
 - Distress cries (24 Dec 2026): `src/cries.rs`; "Distress cries" in MECHANICS.md. Tested on 8 islands x 2 days only.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).

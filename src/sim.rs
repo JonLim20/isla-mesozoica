@@ -6985,7 +6985,7 @@ impl World {
         self.fx(Fx::Bite, o.x, o.y, c.sp, c.heading, o.radius());
         self.hear(heard::HURT, o.x, o.y, o.sp);
         let Some(&oi) = self.index.get(&o.id) else { return true };
-        let dmg = self.on_spy(o.id, c.sp, dmg);
+        let dmg = self.on_spy(o.id, c.sp, c.id, dmg);
         let p = &mut self.creatures[oi];
         p.health -= dmg;
         p.hurt_t = 0.45;
@@ -7247,7 +7247,7 @@ impl World {
             // a full-strength blow (it was a quarter-strength shove); a contest, though, not a fight to
             // the death: it won't take the other below 15% of its health
             let dmg = c.damage() * blow_share(c.mass(), o.mass());
-            let dmg = self.on_spy(o.id, c.sp, dmg);
+            let dmg = self.on_spy(o.id, c.sp, c.id, dmg);
             let ang = (o.y - c.y).atan2(o.x - c.x);
             self.fx(Fx::Shove, o.x, o.y, c.sp, ang, o.radius());
             self.hear(heard::SHOVE, o.x, o.y, c.sp);
@@ -8853,7 +8853,7 @@ impl World {
                     }
                 }
                 let attacker_r = radius;
-                let dmg = self.on_spy(tid, c.sp, dmg);
+                let dmg = self.on_spy(tid, c.sp, c.id, dmg);
                 let p = &mut self.creatures[ti];
                 p.health -= dmg;
                 p.hurt_t = 0.45;

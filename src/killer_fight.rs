@@ -89,8 +89,27 @@ const EATS: f32 = 9.0;
 const HEALS: f32 = 13.0;
 const FILLS: f32 = 4.5;
 
+/// How long its two roars last (Jon's recordings, `killer_yell_1` and `_2`). It roars to clear animals off (above), and of its own
+/// accord*: in a fight, and now and then as it looks for him, so that he may hear from far off where one is. So long from one to the next.
+pub const ROARS: [f32; 2] = [5.3, 4.8];
+const ROARS_AT_HIM: (f32, f32) = (20.0, 34.0);
+const ROARS_AFAR: (f32, f32) = (150.0, 300.0);
+/// How far these send the smaller animals running; and near it, any roar roots them to the spot for a moment first.*
+const FRIGHT_AT_HIM: f32 = 500.0;
+pub const FRIGHT_AFAR: f32 = 900.0;
+const ROOTS: (f32, f32) = (320.0, 1.2);
+
 pub fn yell_reach() -> f32 {
     (WORLD_W * WORLD_H / 9.0 / std::f32::consts::PI).sqrt()
+}
+
+/// A roar under way: which this is of all it has given, which recording, and how much longer it goes on. It breaks off when the
+/// hunter draws off or dies.*
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Roar {
+    pub n: u32,
+    pub take: u8,
+    pub left: f32,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -140,11 +159,15 @@ pub struct Arms {
     feinted: bool,
     /// When big animals last had it on the run.
     pub hunted: f32,
+    pub roar: Option<Roar>,
+    pub roars: u32,
+    /// Until it roars again of its own accord.
+    pub roar_t: f32,
 }
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9 }
+        Arms { beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -227,6 +250,7 @@ impl World {
                         self.breaks_off(h, &mut k, &c);
                     }
                 }
+                self.roars_by_itself(h, &mut k, &c);
                 self.minds_animals(h, &mut k, &mut c, dt);
                 let mut held = self.charges(h, &mut k, &mut c, dt);
                 let clear = !held && self.gives_room(&mut k, &c);
@@ -250,6 +274,9 @@ impl World {
                 self.killer_walks(h, &mut k, &mut c, dt);
                 k.pace = pace;
                 self.looks_about(&mut k, &c, dt);
+            }
+            if matches!(k.plan, Plan::Break | Plan::Sleep) || self.is_dazed(c.id) {
+                k.arms.roar = None;
             }
             h.tally.time[match k.plan { Plan::Search => 0, Plan::Trail(..) => 1, Plan::House(_) => 2, Plan::Fight => 3, Plan::Break => 4, Plan::Feed => 5, Plan::Prey(_) => 6, Plan::Sleep => 7 }] += dt;
             c.state = match k.plan {
@@ -303,9 +330,10 @@ impl World {
             self.drip(c.x, c.y, 2.0);
         }
         let a = &mut k.arms;
-        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t] {
+        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t] {
             *t = (*t - dt).max(0.0);
         }
+        a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
         a.smart = (a.smart - 12.0 * dt).max(0.0);
         if a.grenades < GRENADES {
             a.grenade_t += dt;
@@ -424,6 +452,9 @@ impl World {
             k.arms.beam = None;
             k.arms.rush = 0.0;
             k.arms.hunted = self.time;
+            if k.plan != Plan::Break {
+                self.says("killer_retreat", 1.0, c.x, c.y, 1800.0);
+            }
             k.plan = Plan::Break;
             k.set_out();
             k.pace = CHARGE;
@@ -643,9 +674,33 @@ impl World {
     pub(in crate::sim) fn yells(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
         k.arms.yell_t = YELL_GAP;
         h.tally.yells += 1;
+        self.roars(h, k, c, yell_reach());
+    }
+
+    /// Now and then it roars for no other reason than to be heard.
+    fn roars_by_itself(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        if k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
+            return;
+        }
+        let (gap, fright) = match k.plan {
+            Plan::Fight => (ROARS_AT_HIM, FRIGHT_AT_HIM),
+            // (not while it half notices something, nor hungry, when it would only scare off its food)
+            Plan::Search | Plan::Trail(..) if !k.sees && k.notice < 0.2 && k.hunger >= HUNGRY => (ROARS_AFAR, FRIGHT_AFAR),
+            _ => return,
+        };
+        self.roars(h, k, c, fright);
+        k.arms.roar_t = h.rng.range(gap.0, gap.1);
+    }
+
+    /// The roar itself, and what it does to the smaller animals within `reach`.
+    pub fn roars(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, reach: f32) {
+        let a = &mut k.arms;
+        let take = h.rng.below(ROARS.len());
+        a.roars += 1;
+        a.roar = Some(Roar { n: a.roars, take: take as u8, left: ROARS[take] });
+        a.roar_t = a.roar_t.max(ROARS_AT_HIM.0);
+        h.tally.roars += 1;
         h.show.yells.push((c.x, c.y, 0.0));
-        let reach = yell_reach();
-        self.says("killer_yell", 1.0, c.x, c.y, reach);
         for j in 0..self.creatures.len() {
             let mut q = self.creatures[j];
             let d = dist(q.x, q.y, c.x, c.y);
@@ -662,6 +717,9 @@ impl World {
             q.irate_at = None;
             (q.tx, q.ty) = self.flee_point(&q);
             self.creatures[j] = q;
+            if d < ROOTS.0 && !self.stunned.iter().any(|s| s.0 == q.id) {
+                self.stunned.push((q.id, ROOTS.1));
+            }
         }
     }
 
@@ -724,7 +782,7 @@ impl World {
     fn hurts_him(&mut self, h: &mut Hunt, dmg: f32, by: &'static str) -> bool {
         let Some(id) = self.spy.as_ref().map(|s| s.id) else { return false };
         let bled = self.spy.as_ref().map_or(0.0, |s| s.bleeding);
-        let dmg = self.on_spy(id, DEINO, dmg);
+        let dmg = self.on_spy(id, DEINO, 0, dmg);
         h.tally.first.get_or_insert(self.time);
         let Some(s) = self.spy.as_mut() else { return false };
         s.by = by;
@@ -1334,10 +1392,9 @@ impl World {
             self.killer_ids.retain(|i| *i != c.id);
             self.says("killer_death", 1.0, c.x, c.y, 2500.0);
             let left = self.killer_ids.len();
-            if let Some(s) = self.spy.as_mut() {
-                s.note(if left > 0 { "A hunter killer is dead. The other one is still out there." } else { "Both hunter killers are dead." });
-            }
             if let Some(h) = self.hunt.as_mut() {
+                // (Mission Control tells him: killer_ui::Wire)
+                h.fell = Some(left);
                 let plan = h.killers.iter().find(|k| k.id == c.id).map(|k| format!("{:?}", k.plan)).unwrap_or_default();
                 let by = h.killers.iter().find(|k| k.id == c.id).and_then(|k| k.arms.foe).map_or("", |f| SPECIES[f.0].name);
                 h.killers.retain(|k| k.id != c.id);

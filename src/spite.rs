@@ -7,11 +7,12 @@
 // It takes no throw of the island's dice, and nobody but the spy is ever tracked: The Living Island is as it was. ISLA_SPITE=off
 // leaves it out.
 use super::*;
+use crate::sim::stories::{Kind, NOBODY};
 
 /// What stands in `heed_id` of an animal that is following his tracks. (It goes by the same road as one that has heard a cry.)
 pub const TRACKS: u32 = u32::MAX;
 /// One in so many of the aggressive is born with it, and how aggressive that is.
-const RARE: u32 = 4;
+const RARE: u32 = 2;
 const FIERCE: f32 = 7.0;
 /// It gives up under this much food or water (of 100), or this share of its health; after so long; and so far from where it lost him, and
 /// further for each point of aggression over 7.
@@ -24,6 +25,8 @@ const FAR: (f32, f32) = (1500.0, 300.0);
 const LEASH: f32 = 1400.0;
 /// It minds a mightier animal, awake, within so far.
 const MINDS: f32 = 300.0;
+/// One that caught up with him and has had no eye for him for so long has let him go.
+const IDLE: f32 = 25.0;
 
 fn off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -61,16 +64,16 @@ impl World {
     /// Why it would let him go now.
     fn lets_go(&self, c: &Creature, g: &Grudge) -> Option<&'static str> {
         if c.hunger < HUNGRY || c.thirst < THIRSTY {
-            return Some("hungry");
+            return Some("hunger");
         }
         if c.health < c.max_health() * HURT || c.wound_serious > 0.0 || c.broken_leg > 0.0 || c.flee_t > 0.0 {
             return Some("hurt");
         }
         if g.gone > FAR.0 + FAR.1 * (c.stat(AGG) - FIERCE) || self.time - g.since > LASTS {
-            return Some("far enough");
+            return Some("far");
         }
         if c.group.and_then(|q| self.group_idx(q)).map_or(false, |q| self.groups[q].count > 1 && dist(self.groups[q].cx, self.groups[q].cy, c.x, c.y) > LEASH) {
-            return Some("far from its pack");
+            return Some("pack");
         }
         let own = self.side_of(c);
         let mightier = self.creature_grid.any(c.x, c.y, MINDS, |j| {
@@ -78,7 +81,7 @@ impl World {
             let foe = q.is_carn() || q.irate_at == Some(c.id) || self.is_killer(q.id);
             q.alive && q.id != c.id && foe && q.state != State::Sleeping && (q.group.is_none() || q.group != c.group) && (self.is_killer(q.id) || gives_way(c, own, self.side_of(q))) && dist(q.x, q.y, c.x, c.y) < MINDS
         });
-        mightier.then_some("a mightier one")
+        mightier.then_some("mightier")
     }
 
     /// Who has just lost him and won't have it, and how those on his track get on.
@@ -95,6 +98,9 @@ impl World {
                 continue;
             }
             h.after.retain(|a| a.0 != q.id);
+            if let Some(r) = h.raged.iter_mut().find(|r| r.0 == q.id) {
+                r.1 = now;
+            }
             h.after.push((q.id, now, q.last_seen_x, q.last_seen_y));
         }
         let lost: Vec<_> = h.after.iter().copied().filter(|a| now - a.1 > dt * 1.5).collect();
@@ -113,32 +119,80 @@ impl World {
             let q = &mut self.creatures[self.index[&id]];
             (q.heed, q.heed_id, q.heed_at, q.heed_t, q.hunt_rest) = (Heed::Meal, TRACKS, at, 8.0, 0.0);
             self.tell_him(&c, "won't let you go: it is following your tracks");
+            h.raged.retain(|r| r.0 != id);
+            h.raged.push((id, now, true));
+            self.stories.rage(id, Kind::Rage, "");
         }
         for mut g in std::mem::take(&mut h.grudges) {
             let Some(c) = self.get(g.id).copied().filter(|c| c.alive) else { continue };
             if !self.tracks_him(&c) {
-                h.tally.caught_up += (c.target_id == Some(him)) as u32;
+                if c.target_id == Some(him) {
+                    h.tally.caught_up += 1;
+                    self.stories.rage(c.id, Kind::RageMet, "");
+                }
                 continue;
             }
             g.gone += dist(c.x, c.y, g.at.0, g.at.1);
             g.at = (c.x, c.y);
             g.leg_t += dt;
             let there = dist(c.x, c.y, g.goal.0, g.goal.1) < 26.0 + c.radius() * 0.5;
-            let mut on = self.lets_go(&c, &g).is_none();
-            if on && (there || g.leg_t > 9.0) {
-                on = self.next_print_for(h, &mut g, &c);
+            let mut why = self.lets_go(&c, &g);
+            if why.is_none() && (there || g.leg_t > 9.0) {
+                why = (!self.next_print_for(h, &mut g, &c)).then_some("trail");
                 g.leg_t = 0.0;
             }
+            if let Some(r) = h.raged.iter_mut().find(|r| r.0 == g.id) {
+                r.1 = now;
+            }
             let q = &mut self.creatures[self.index[&g.id]];
-            if on {
+            let Some(why) = why else {
                 (q.heed_at, q.heed_t) = (g.goal, 8.0);
                 h.grudges.push(g);
+                continue;
+            };
+            (q.heed, q.heed_t) = (Heed::None, 0.0);
+            q.hunt_rest = 8.0;
+            self.tell_him(&c, "has given up on you");
+            self.let_go(h, g.id, why);
+        }
+        // (and those that came up with him, and have turned to something else since)
+        let idle: Vec<u32> = h.raged.iter().filter(|r| r.2 && now - r.1 > IDLE).map(|r| r.0).collect();
+        for id in idle {
+            let c = self.get(id).copied().filter(|c| c.alive);
+            let why = c.map_or("", |c| if c.hunger < HUNGRY || c.thirst < THIRSTY { "hunger" } else if c.health < c.max_health() * HURT || c.is_injured() { "hurt" } else { "other" });
+            if c.is_some() {
+                self.let_go(h, id, why);
             } else {
-                (q.heed, q.heed_t) = (Heed::None, 0.0);
-                q.hunt_rest = 8.0;
-                self.tell_him(&c, "has given up on you");
+                h.raged.iter_mut().filter(|r| r.0 == id).for_each(|r| r.2 = false);
             }
         }
+    }
+
+    /// The end of a rage, for the animal's story.
+    fn let_go(&mut self, h: &mut Hunt, id: u32, why: &str) {
+        if let Some(r) = h.raged.iter_mut().find(|r| r.0 == id && r.2) {
+            r.2 = false;
+            self.stories.rage(id, Kind::RageOver, why);
+        }
+    }
+
+    /// He is dead or away: how that is for those still in a rage at him.
+    pub(super) fn rages_end(&mut self) {
+        let Some(mut h) = self.hunt.take() else { return };
+        let (won, by) = self.spy.as_ref().map_or((false, NOBODY), |s| (s.end == Some(End::Extracted), s.by_id));
+        for r in h.raged.iter_mut().filter(|r| r.2) {
+            r.2 = false;
+            if self.index.contains_key(&r.0) {
+                let done = r.0 == by && !won;
+                self.stories.rage(r.0, if done { Kind::RageKilled } else { Kind::RageOver }, if won { "gone" } else { "robbed" });
+            }
+        }
+        self.hunt = Some(h);
+    }
+
+    /// Those that have been in a rage at him.
+    pub fn raged(&self) -> Vec<u32> {
+        self.hunt.as_ref().map_or(Vec::new(), |h| h.raged.iter().map(|r| r.0).collect())
     }
 
     /// The next of his prints on from the last one, or a leg further the way that one pointed. False when it has lost them.

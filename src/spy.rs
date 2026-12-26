@@ -105,7 +105,7 @@ pub const WRAP: usize = GUNS.len();
 pub const CELL: usize = WRAP + 1;
 /// Scanning a room; reach of his hands.
 pub const SCAN_SECS: f32 = 1.5;
-const REACH: f32 = 34.0;
+pub const REACH: f32 = 34.0;
 /// Through a window: how often a second a hunter outside may notice him, and from how far at most.
 const NOTICES: f32 = 0.12;
 const WINDOW_FAR: f32 = 340.0;
@@ -465,6 +465,9 @@ pub struct Spy {
     pub fate: String,
     #[serde(skip)]
     pub by: &'static str,
+    /// The animal that last bit him (0: something else).
+    #[serde(skip)]
+    pub by_id: u32,
     // (a blow leaves marks an animal carries for days; he has his own kind of wound instead)
     clean_bleed: f32,
     pub kit: Kit,
@@ -521,7 +524,7 @@ impl Spy {
         }
     }
 
-    fn cue(&mut self, name: &'static str, volume: f32) {
+    pub fn cue(&mut self, name: &'static str, volume: f32) {
         self.cues.push(Cue { name, volume, at: None });
     }
 
@@ -916,6 +919,7 @@ impl World {
             end: None,
             fate: String::new(),
             by: "",
+            by_id: 0,
             clean_bleed: 0.0,
             kit,
             by_air: by_air && hilltop.is_some(),
@@ -1123,12 +1127,12 @@ impl World {
 
     /// A blow about to land on `id`: what is left of it if that is the spy and he is rolling clear. A bite that would
     /// have killed him then still leaves a bad wound.
-    pub(super) fn on_spy(&mut self, id: u32, by: usize, dmg: f32) -> f32 {
+    pub(super) fn on_spy(&mut self, id: u32, by: usize, who: u32, dmg: f32) -> f32 {
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return dmg };
         if self.spared && by != DEINO {
             return 0.0;
         }
-        s.by = SPECIES[by].name;
+        (s.by, s.by_id) = (SPECIES[by].name, who);
         if s.dodge_t <= 0.0 {
             return dmg;
         }
@@ -1325,7 +1329,7 @@ impl World {
         c.group = None;
         if c.health <= 0.0 && s.end.is_none() {
             c.alive = false;
-            s.by = "";
+            (s.by, s.by_id) = ("", 0);
         }
         self.creatures[i] = c;
         self.spy = Some(s);

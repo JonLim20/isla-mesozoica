@@ -14,4 +14,8 @@ else
   cargo build --release --target wasm32-unknown-unknown
 fi
 cp target/wasm32-unknown-unknown/release/isla_mesozoica.wasm web/isla.wasm
-echo "Built web/isla.wasm. Test it with: python3 -m http.server -d web 8000  (then open http://localhost:8000)"
+# (the music goes beside it: the page fetches it once a mission begins)
+rm -rf web/music
+mkdir -p web/music
+cp assets/sounds/music_*.mp3 web/music/
+echo "Built web/isla.wasm and web/music. Test it with: python3 -m http.server -d web 8000  (then open http://localhost:8000)"

@@ -318,6 +318,8 @@ pub struct Tally {
     pub fed: f32,
     pub kills: u32,
     pub yells: u32,
+    /// Roars of all kinds, those yells among them.
+    pub roars: u32,
     pub grenades: u32,
     pub flares: u32,
     pub cams: u32,
@@ -372,8 +374,18 @@ pub struct Hunt {
     rng: Rng,
     second_t: f32,
     pub tally: Tally,
+    /// How many are to come. When he took his first shard, and they came; and how many, until the screen has told him of them.
+    pub wanted: usize,
+    pub first: Option<f32>,
+    #[serde(skip)]
+    warning: Option<usize>,
+    /// One has died, and how many are left, until the screen has told him.
+    #[serde(skip)]
+    fell: Option<usize>,
     /// Spiteful animals on his track, and those after him just now: which, when, and where each last saw him. (spite.rs)
     pub grudges: Vec<spite::Grudge>,
+    /// Every spiteful animal that has lost him and gone after him: since when it has had no eye for him, and whether that is still open.
+    pub raged: Vec<(u32, f32, bool)>,
     after: Vec<(u32, f32, f32, f32)>,
     /// Where the dead ones lie, so that a body still looks like the one that died.
     #[serde(skip)]
@@ -513,12 +525,33 @@ impl World {
         self.killer_ids.contains(&id)
     }
 
-    /// Puts them down, as far from him and from each other as may be.
-    pub fn land_killers(&mut self) {
-        let many = told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY);
-        // (without any there are still his footprints, for spiteful animals: spite.rs)
+    /// A mission begins: there are none of them on the island until he takes his first shard*, but he leaves footprints from the start
+    /// (for spiteful animals: spite.rs), and they may come upon those later.
+    pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
-        let him = (s.x, s.y);
+        let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, fell: None, grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+    }
+
+    /// Whether his first shard will bring them.
+    pub fn killers_to_come(&self) -> bool {
+        self.hunt.as_ref().map_or(false, |h| h.first.is_none() && h.wanted > 0)
+    }
+
+    /// Puts them down, on the far side of the island from him* and well apart from each other.
+    pub fn land_killers(&mut self) {
+        // (what has been going on without them goes on)
+        if self.hunt.as_ref().map_or(true, |h| h.first.is_some()) {
+            self.begin_hunt();
+        }
+        if let Some(at) = self.spy.as_ref().map(|s| (s.x, s.y)) {
+            self.killers_come(at);
+        }
+    }
+
+    /// The same, with him at `him` (he is off the world for a moment while he picks a shard up).
+    fn killers_come(&mut self, him: (f32, f32)) {
+        let Some(many) = self.hunt.as_ref().map(|h| h.wanted) else { return };
         let mut rng = Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572);
         let mut down: Vec<(f32, f32)> = Vec::new();
         let mut killers = Vec::new();
@@ -530,7 +563,7 @@ impl World {
                     continue;
                 }
                 let apart = down.iter().map(|p| dist(p.0, p.1, x, y)).fold(9000.0, f32::min);
-                let score = dist(x, y, him.0, him.1).min(13000.0) + apart * 0.8 + rng.range(0.0, 1500.0);
+                let score = dist(x, y, him.0, him.1) + apart.min(APART * 1.4) * 0.8 + rng.range(0.0, 1500.0);
                 if score > best.0 {
                     best = (score, x, y);
                 }
@@ -541,6 +574,7 @@ impl World {
             c.stats = [10.0; 6];
             c.temper = [5.0; 3];
             c.health = VIGOUR;
+            c.heading = (him.1 - best.2).atan2(him.0 - best.1);
             c.group = None;
             down.push((best.1, best.2));
             self.names.insert(c.id, format!("Hunter killer {}", n + 1));
@@ -579,6 +613,7 @@ impl World {
                 arms: Arms::default(),
                 wits: Wits::default(),
             };
+            k.arms.roar_t = rng.range(40.0, 200.0);
             // (rested, and up and about for the first few minutes)
             k.wits.nap_at = self.time + 120.0 * (n + 1) as f32;
             k.guesses = (0..GUESSES).map(|_| self.anywhere(&mut rng)).collect();
@@ -586,7 +621,10 @@ impl World {
             killers.push(k);
         }
         self.rebuild_index();
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), grudges: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        let now = self.time;
+        if let Some(h) = self.hunt.as_mut() {
+            (h.killers, h.first) = (killers, Some(now));
+        }
     }
 
     /// The hunters of a mission saved before the last change to what they know: they are put down afresh.
@@ -594,8 +632,12 @@ impl World {
         let n = self.creatures.iter().filter(|c| c.alive && outsized(c)).count();
         self.creatures.retain(|c| !outsized(c));
         self.rebuild_index();
+        self.killer_ids.clear();
         self.killers_wanted = n.min(HOW_MANY);
-        self.land_killers();
+        self.begin_hunt();
+        if self.spy.as_ref().map_or(false, |s| !s.secured.is_empty()) {
+            self.land_killers();
+        }
     }
 
     /// Takes up a hunt from a saved run again.
@@ -605,6 +647,7 @@ impl World {
         for c in self.creatures.iter_mut().filter(|c| self.killer_ids.contains(&c.id)) {
             c.adult_scale = SIZE;
         }
+        self.killers_wanted = h.as_ref().map_or(0, |h| h.wanted);
         self.hunt = h.map(Box::new);
     }
 
@@ -652,9 +695,52 @@ impl World {
         }
     }
 
-    /// He has taken a shard: they all know where.*
+    /// He has taken a shard: they all know where.* With the first one they come*, and Mission Control has word of it.
     pub(in crate::sim) fn hunt_shard(&mut self, x: f32, y: f32) {
+        if self.hunt.as_ref().map_or(false, |h| h.first.is_none()) {
+            self.killers_come((x, y));
+            let n = self.killer_ids.len();
+            if let Some(h) = self.hunt.as_mut() {
+                h.warning = (n > 0).then_some(n);
+            }
+        }
         self.hunt_hears(x, y, f32::MAX, Sign::Shard);
+    }
+
+    /// How many of them have come, once, as he takes his first shard.
+    pub fn killers_warning(&mut self) -> Option<usize> {
+        self.hunt.as_mut()?.warning.take()
+    }
+
+    /// How many are left, once, when one of them has died.
+    pub fn killer_fell(&mut self) -> Option<usize> {
+        self.hunt.as_mut()?.fell.take()
+    }
+
+    /// When he took his first shard, if there are any of them to know of it.
+    pub fn first_shard(&self) -> Option<f32> {
+        self.hunt.as_ref().filter(|h| !h.killers.is_empty())?.first
+    }
+
+    /// Whether one of them is in a fight with him: not merely looking for him, nor drawing off.
+    pub fn killer_on_him(&self) -> bool {
+        self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.plan == Plan::Fight && self.get(k.id).map_or(false, |c| c.alive)))
+    }
+
+    /// The roars under way: whose, which, where, which recording, and how long since it began. And whether that one is just charging its
+    /// rifle, which he should hear.
+    pub fn killer_roars(&self) -> Vec<((u32, u32), (f32, f32), usize, f32, bool)> {
+        let Some(h) = &self.hunt else { return Vec::new() };
+        h.killers.iter().filter_map(|k| {
+            let (r, c) = (k.arms.roar?, self.get(k.id).filter(|c| c.alive)?);
+            Some(((k.id, r.n), (c.x, c.y), r.take as usize, fight::ROARS[r.take as usize] - r.left, k.arms.beam.is_some()))
+        }).collect()
+    }
+
+    /// Whether one within `reach` of him is charging its rifle or has just let something off.
+    pub fn killer_charging(&self, reach: f32) -> bool {
+        let (Some(h), Some(s)) = (&self.hunt, &self.spy) else { return false };
+        h.killers.iter().any(|k| k.arms.beam.is_some() && self.get(k.id).map_or(false, |c| dist(c.x, c.y, s.x, s.y) < reach)) || h.show.nades.iter().any(|n| dist(n.x, n.y, s.x, s.y) < reach)
     }
 
     /// He has shot animal `j`.
@@ -678,7 +764,7 @@ impl World {
         // (the island goes on without him: they have no more business on it. While his end is on the screen they stand still)
         match &self.spy {
             None => return self.killers_leave(),
-            Some(s) if s.end.is_some() => return,
+            Some(s) if s.end.is_some() => return self.rages_end(),
             _ => {}
         }
         let mut h = self.hunt.take().unwrap();
@@ -1021,9 +1107,16 @@ impl World {
             return;
         }
         h.killers[k].called = now;
+        // (coming upon him, it roars, unless it has only just done so)
+        let roars = new && h.killers[k].arms.roar.is_none();
+        if roars {
+            h.killers[k].arms.roar_t = 0.0;
+        }
         let Some(g) = h.killers[k].seen else { return };
         if let Some(s) = self.spy.as_mut() {
-            s.cue_at(if new { "killer_contact" } else { "killer_chatter" }, if new { 1.0 } else { 0.7 }, c.x, c.y, if new { 3000.0 } else { 1400.0 });
+            if !roars {
+                s.cue_at(if new { "killer_contact" } else { "killer_chatter" }, if new { 1.0 } else { 0.7 }, c.x, c.y, if new { 3000.0 } else { 1400.0 });
+            }
             if new && !s.kit.asleep {
                 s.note("A hunter killer has found you. The other one knows it too.");
             }
@@ -1611,8 +1704,30 @@ impl World {
     /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
     /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-sneak` and `hunter-found`
     /// (the sign over it and what it sees).
+    /// One of them roars out of his sight, for a picture.
+    pub fn stage_roar(&mut self) {
+        self.land_killers();
+        let a = std::env::var("ISLA_WAY").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(-70.0).to_radians();
+        let (Some(s), Some(&id)) = (self.spy.as_ref().map(|s| (s.x, s.y)), self.killer_ids.first()) else { return };
+        let i = self.index[&id];
+        (self.creatures[i].x, self.creatures[i].y) = (s.0 + a.cos() * 2500.0, s.1 + a.sin() * 2500.0);
+        if let Some(k) = self.hunt.as_mut().and_then(|h| h.killers.first_mut()) {
+            k.arms.roar = Some(fight::Roar { n: 1, take: 0, left: fight::ROARS[0] - 1.0 });
+        }
+    }
+
+    /// One of them dies, for a picture.
+    pub fn stage_fall(&mut self) {
+        if let Some(h) = self.hunt.as_mut() {
+            (h.warning, h.fell) = (None, Some(h.killers.len().saturating_sub(1)));
+        }
+    }
+
     pub fn stage_hunt(&mut self, what: &str) {
         let Some(s) = self.spy.as_ref().map(|s| (s.id, s.x, s.y)) else { return };
+        self.killers_wanted = self.killers_wanted.max(1);
+        self.begin_hunt();
+        self.land_killers();
         if self.killer_ids.is_empty() {
             return;
         }
