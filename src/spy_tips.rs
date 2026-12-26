@@ -54,7 +54,7 @@ pub enum Point {
     /// Food 0, water 1, rest 2.
     Gauge(usize),
     Scanner,
-    /// Twigs, stones and herbs he can see.
+    /// Twigs, stones and River Reeds he can see.
     Loot,
 }
 
@@ -339,7 +339,7 @@ const LESSONS: &[Lesson] = &[
                 |v| {
                     let k = &v.s.kit;
                     let why = if v.foul() { "Water from the wild can make you ill until it is boiled." } else { "Raw meat has to be cooked, and hunters can smell it." };
-                    format!("{why} A fire takes 3 sticks, found under trees, and 3 flint, found by boulders: [E] picks them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
+                    format!("{why} A fire takes 3 sticks, found under trees, and 3 flint, found by boulders. Walk past them to pick them up. You have {} and {}.", k.twigs.min(3), k.stones.min(3))
                 },
                 |v| v.by_fire() || (v.s.kit.twigs >= 3 && v.s.kit.stones >= 3),
                 Point::Loot,
@@ -384,7 +384,7 @@ const LESSONS: &[Lesson] = &[
         holds: ALWAYS,
         knows: 0,
         steps: &[
-            step(|v| format!("3 river herbs make one. They grow along the rivers, and [E] picks them. You have {}.", v.s.kit.herbs.min(3)), |v| v.s.kit.herbs >= 3 || v.s.bandages > 0, Point::Loot),
+            step(|v| format!("3 River Reeds make one. They grow along the rivers. Walk past them to pick them. You have {}.", v.s.kit.herbs.min(3)), |v| v.s.kit.herbs >= 3 || v.s.bandages > 0, Point::Loot),
             step(|_| "[Tab] and choose Bandage.".into(), |v| v.s.bandages > 0, Point::Nothing),
         ],
     },
@@ -426,7 +426,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.loot(),
         holds: |v| v.loot(),
         knows: PICK,
-        steps: &[step(|_| "Sticks, flint and river herbs make fires, barricades, arrows and bandages. Stand by one and press [E] to pick it up.".into(), |v| v.did & PICK != 0, Point::Loot)],
+        steps: &[step(|_| "Sticks, flint and River Reeds make fires, barricades, arrows and bandages. Walk past them to pick them up, as long as you have room.".into(), |v| v.did & PICK != 0, Point::Loot)],
     },
     Lesson {
         id: "tree",

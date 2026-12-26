@@ -290,6 +290,86 @@ pub struct Plane {
 
 /// The `Rock::kind` of the parts of an aeroplane's body, which are not drawn as boulders.
 pub const PLANE: u8 = 255;
+/// The same for the pillars of the broken portal (every real boulder's kind is lower).
+pub const PORTAL: u8 = 254;
+
+/// The broken portal: a ruined stone arch in the jungle. `x, y` is between the feet of its two pillars; it faces south.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Portal {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Portal {
+    /// Its height, from the top of the arch to the foot of the steps: three times the spy's (Jon).
+    pub const TALL: f32 = 102.0;
+    /// How much of that is above the feet of the pillars, as the picture has it.
+    pub const ABOVE: f32 = 0.685;
+    /// The widest body that walks through the arch; a wider one goes round the whole of it.
+    const THROUGH: f32 = 13.0;
+
+    /// What is solid: the pillars, the two blocks before them, and the console.
+    pub fn body(&self) -> [(f32, f32, f32); 5] {
+        [(-27.0, 0.0, 9.0), (27.0, 0.0, 9.0), (-27.0, 13.0, 6.5), (27.0, 13.0, 6.5), (42.0, 15.0, 5.0)].map(|(x, y, r)| (self.x + x, self.y + y, r))
+    }
+
+    /// The whole of it as one round thing, for a body `r` in radius that is too wide to go through.
+    pub fn round(&self, r: f32) -> Option<(f32, f32, f32)> {
+        (r > Portal::THROUGH).then_some((self.x + 2.0, self.y + 6.0, 43.0))
+    }
+
+    /// Whether a place is on its steps and rubble.
+    fn on_it(&self, x: f32, y: f32, margin: f32) -> bool {
+        ((x - self.x) / (56.0 + margin)).hypot((y - self.y - 4.0) / (30.0 + margin)) < 1.0
+    }
+
+    /// Whether the crown of a tree standing here would be drawn over it.
+    pub fn under(&self, t: &crate::sim::Tree) -> bool {
+        let (top, foot) = (self.y - Portal::TALL * Portal::ABOVE, self.y + Portal::TALL * (1.0 - Portal::ABOVE));
+        (t.x - self.x).abs() < 54.0 + t.r * 1.3 && t.y + t.r * 1.5 > top && t.y - t.r * 1.8 < foot
+    }
+
+    /// Somewhere in the middle of the island, with a lot of leeway (Jon): any level piece of jungle within a wide oval round the middle of
+    /// the land, away from the settlements. When there is none, the ground nearest to that, so that every island has one.
+    fn place(t: &Terrain, out: &Ruins) -> Option<Portal> {
+        let mut rng = Rng::new(t.seed as u64 * 53 + 2611);
+        let (mx, my) = middle(t);
+        let mut best: Option<(f32, Portal)> = None;
+        for _ in 0..6000 {
+            let (a, d) = (rng.range(0.0, std::f32::consts::TAU), rng.f().sqrt());
+            let p = Portal { x: mx + a.cos() * d * WORLD_W * LEEWAY, y: my + a.sin() * d * WORLD_H * LEEWAY };
+            let ring = |r: f32| (0..12).map(move |k| { let a = k as f32 * std::f32::consts::TAU / 12.0; (p.x + a.cos() * r, p.y + a.sin() * r) });
+            if !dry(t, p.x, p.y) || !ring(60.0).chain(ring(120.0)).all(|q| dry(t, q.0, q.1)) || out.built_on(p.x, p.y, 160.0) {
+                continue;
+            }
+            let jungle = ring(120.0).chain(ring(250.0)).chain(ring(400.0)).filter(|q| t.biome_at(q.0, q.1) == Biome::Jungle).count() as f32 / 36.0;
+            let (lo, hi) = ring(60.0).chain(ring(120.0)).map(|q| t.elev_at(q.0, q.1)).fold((f32::MAX, f32::MIN), |(l, h), e| (l.min(e), h.max(e)));
+            let steep = (hi - lo) * crate::terrain::HEIGHT_SCALE / 240.0;
+            let near = out.settlements.iter().any(|s| (s.x - p.x).hypot(s.y - p.y) < s.hw.max(s.hh) + 500.0);
+            let on = t.biome_at(p.x, p.y) == Biome::Jungle;
+            // (the first that is good enough, so that it may be anywhere in the oval)
+            if on && jungle > 0.9 && steep < LEVEL && !near {
+                return Some(p);
+            }
+            let score = jungle + on as u8 as f32 - (steep - LEVEL).max(0.0) * 6.0 - near as u8 as f32 * 0.5;
+            if best.map_or(true, |b| score > b.0) {
+                best = Some((score, p));
+            }
+        }
+        best.map(|b| b.1)
+    }
+}
+
+/// How far from the middle of the land the portal may stand, as a share of the map's width and height; and how steep its ground may be.
+const LEEWAY: f32 = 0.25;
+const LEVEL: f32 = 0.05;
+
+/// The middle of the land.
+fn middle(t: &Terrain) -> (f32, f32) {
+    let land = (0..t.elev.len()).filter(|&i| t.elev[i] >= SEA_LEVEL);
+    let (n, x, y) = land.fold((0.0f64, 0.0f64, 0.0f64), |a, i| (a.0 + 1.0, a.1 + (i % crate::terrain::GRID_W) as f64, a.2 + (i / crate::terrain::GRID_W) as f64));
+    (((x / n.max(1.0) + 0.5) as f32) * CELL_SIZE, ((y / n.max(1.0) + 0.5) as f32) * CELL_SIZE)
+}
 
 impl Plane {
     /// Whether its body lies across the line between two points.
@@ -369,6 +449,9 @@ pub struct Ruins {
     /// (and after those)
     #[serde(skip)]
     pub planes: Vec<Plane>,
+    /// (and after those)
+    #[serde(skip)]
+    pub portal: Option<Portal>,
 }
 
 pub fn turn(x: f32, y: f32, a: f32) -> (f32, f32) {
@@ -2243,7 +2326,7 @@ fn spot_near(rng: &mut Rng, x: f32, y: f32, hw: f32, hh: f32) -> (f32, f32, f32)
 }
 
 pub fn generate(t: &Terrain) -> Ruins {
-    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0, piers: Vec::new(), planes: Vec::new() };
+    let empty = Ruins { pools: Vec::new(), greens: Vec::new(), settlements: Vec::new(), buildings: Vec::new(), roads: Vec::new(), laid: 0.0, left: 0.0, piers: Vec::new(), planes: Vec::new(), portal: None };
     let mut m = Maker { t, rng: Rng::new(t.seed as u64 * 31 + 4099), out: empty };
     m.town(true);
     m.town(false);
@@ -2269,6 +2352,7 @@ pub fn generate(t: &Terrain) -> Ruins {
     m.shacks();
     let mut out = m.out;
     let greens = std::mem::take(&mut out.greens);
+    out.portal = Portal::place(t, &out);
     out.greens = greens.into_iter().filter(|g| !out.built_on(g.0, g.1, 12.0)).collect();
     out
 }
@@ -2280,6 +2364,7 @@ impl Ruins {
         self.buildings.iter().any(|b| (b.x - x).abs() < 600.0 && (b.y - y).abs() < 600.0 && b.covers(x, y, margin))
             || self.pools.iter().any(|p| (p.x - x).hypot(p.y - y) < p.r + margin)
             || self.piers.iter().any(|p| p.on_quay(x, y, margin))
+            || self.portal.is_some_and(|p| p.on_it(x, y, margin))
             || self.roads.iter().any(|r| r.pts.iter().any(|p| (p.0 - x).abs() < near(r) && (p.1 - y).abs() < near(r)) && r.pts.windows(2).any(|w| near_line(w[0], w[1], x, y) < r.width * 0.5 + margin))
     }
 }
@@ -2330,6 +2415,15 @@ pub fn stats(n: u32) {
             let has: Vec<Kind> = r.buildings.iter().filter(|b| b.kind > Kind::DryDock).map(|b| b.kind).collect();
             format!("pier {:.0} long, {:.0} from the middle of town, front {} walk {} head {} berth {} {:?}", p.len + p.depth, town, p.quay.len() - 2, line, across, berth, has)
         });
+        let portal = r.portal.map_or("NONE".to_string(), |p| {
+            let m = middle(&t);
+            let ring = |r: f32| (0..12).map(move |k| { let a = k as f32 * std::f32::consts::TAU / 12.0; (p.x + a.cos() * r, p.y + a.sin() * r) });
+            let jungle = ring(120.0).chain(ring(250.0)).chain(ring(400.0)).filter(|q| t.biome_at(q.0, q.1) == Biome::Jungle).count();
+            let (lo, hi) = ring(60.0).chain(ring(120.0)).map(|q| t.height_at(q.0, q.1)).fold((f32::MAX, f32::MIN), |(l, h), e| (l.min(e), h.max(e)));
+            let wet = !ring(60.0).all(|q| dry(&t, q.0, q.1));
+            let town = r.settlements.iter().map(|s| (s.x - p.x).hypot(s.y - p.y) - s.hw.max(s.hh)).fold(f32::MAX, f32::min);
+            format!("at {:.0},{:.0}, off the middle {:+.0},{:+.0}, on {:?}, jungle round it {:.0}%, slope {:.3}, wet {}, settlement {:.0} off", p.x, p.y, p.x - m.0, p.y - m.1, t.biome_at(p.x, p.y), jungle as f32 / 0.36, (hi - lo) / 240.0, wet, town)
+        });
         let docks = r.buildings.iter().filter(|b| b.kind == Kind::DryDock).count();
         // (a town or village with nowhere to drink within its bounds, or a river or lake just beyond)
         let thirsty = r.settlements.iter().filter(|s| s.site != Site::Outpost && !r.pools.iter().any(|p| (p.x - s.x).hypot(p.y - s.y) < s.hw.max(420.0))).count();
@@ -2339,11 +2433,11 @@ pub fn stats(n: u32) {
             format!("{} buildings, {} hangars, {} planes, road {}", here.len(), hangars, r.planes.len(), s.connected)
         });
         println!(
-            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}  {}  airport {}",
+            "{:4}  {:5} {:8} {:8} {:6}  {:9} {:5}  {:5} {:5.0}  {:5.0}  {:9.0}/{:.0}  {:9}  {:8.0}  {:8} {:3} {:6}  {:13}  {:5.1}  {:5} {:6} {:15}  {:.1}  docks {}  big {:?}  {}  airport {}  portal {}",
             seed, count(&|s| matches!(s.site, Site::Town | Site::Port)), count(&|s| s.site == Site::Village), count(&|s| s.site == Site::Outpost), count(&|s| s.connected),
             r.buildings.len(), rooms, doors.len(), 100.0 * doors.iter().filter(|o| o.open).count() as f32 / doors.len() as f32,
             100.0 * enter as f32 / r.buildings.len() as f32, 100.0 * reach(7.0) as f32 / rooms as f32, 100.0 * reach(13.5) as f32 / rooms as f32, rex,
-            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big, pier, airport
+            100.0 * r.left / r.laid.max(1.0), over, wet, onroad, smallest, 100.0 * used / land, r.pools.len(), r.greens.len(), thirsty, secs, docks, big, pier, airport, portal
         );
     }
 }

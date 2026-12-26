@@ -753,7 +753,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
     // 2. boulders (solid, and they block sight), then pebbles
-    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| r.kind != crate::ruins::PLANE && visible(r.x, r.y)).collect();
+    let rocks: Vec<&Rock> = world.rocks.iter().filter(|r| r.kind < crate::ruins::PORTAL && visible(r.x, r.y)).collect();
     for rk in &rocks {
         let s = cam.to_screen(rk.x, rk.y);
         let r = rk.r * z;
@@ -773,6 +773,10 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             let h = d.size * z;
             sp.rocks.draw_standing(r, s.x, s.y + h * 0.1, h, WHITE);
         }
+    }
+    let portal = world.nav.as_ref().and_then(|n| n.ruins.portal);
+    if let Some(p) = portal {
+        crate::ruins_art::portal(&sp.portal, cam, &p, false);
     }
     // 3. the plant sheet: mushrooms and flowers, then food plants (sized by the food left on them,
     //    browning as their roots weaken)
@@ -946,7 +950,26 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
     let pointed = hurt::pointed(order.iter().map(|&i| &world.creatures[i]), cam);
-    for &i in &order {
+    // (the arch of the portal goes over whatever is behind it, and what is before it over the arch)
+    let mut before = Vec::new();
+    if let Some(p) = portal {
+        (before, order) = order.into_iter().partition(|&i| { let c = &world.creatures[i]; c.y > p.y && c.y < p.y + 200.0 && (c.x - p.x).abs() < 200.0 });
+    }
+    let arch = |spy_too: bool| {
+        if spy_too {
+            crate::spy_ui::draw_spy(world, cam, t);
+        }
+        if let Some(p) = portal {
+            crate::ruins_art::portal(&sp.portal, cam, &p, true);
+        }
+    };
+    let spy_behind = portal.is_some_and(|p| world.spy.as_ref().is_some_and(|s| s.y < p.y - 6.0));
+    let arch_at = order.len();
+    order.extend(before);
+    for (k, &i) in order.iter().enumerate() {
+        if k == arch_at {
+            arch(spy_behind);
+        }
         let c = &world.creatures[i];
         let shown = c.radius() * c.draw_scale() * z >= 4.5;
         let turn = if shown { head_turn(world, c, t) } else { 0.0 };
@@ -955,6 +978,11 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
     if world.spy.is_some() {
         crate::killer_ui::draw_metal(world, cam, t);
+    }
+    if order.len() == arch_at {
+        arch(spy_behind);
+    }
+    if world.spy.is_some() && !spy_behind {
         crate::spy_ui::draw_spy(world, cam, t);
     }
 

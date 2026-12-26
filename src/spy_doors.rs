@@ -148,7 +148,7 @@ impl World {
         let built = known.filter(|d| d.strong || d.barricade);
         let (at, shut) = (self.nav.as_ref().unwrap().ruins.buildings[b].to_world(op.x, op.y), !op.open && !op.breach);
         if o.interact {
-            // (what lies in a doorway is still picked up first)
+            // (what else is at hand in a doorway he can't fill comes first)
             if op.breach && (op.width > NARROW || s.kit.twigs < TWIGS) && self.kit_prompt(s).is_some() {
                 return;
             }

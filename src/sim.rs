@@ -2232,6 +2232,15 @@ impl World {
     pub fn ponds_active(&self) -> bool {
         self.pond_level > 0.35
     }
+    /// Boulder `i` as a body `r` in radius meets it: to one too wide for its arch, the broken portal is a single thing to go round.
+    fn rock_for(&self, i: usize, r: f32) -> Rock {
+        let rk = self.rocks[i];
+        if rk.kind != crate::ruins::PORTAL {
+            return rk;
+        }
+        let whole = self.nav.as_ref().and_then(|n| n.ruins.portal).and_then(|p| p.round(r));
+        whole.map_or(rk, |(x, y, r)| Rock { x, y, r, ..rk })
+    }
     /// Direction the wind blows toward (unit vector); it veers slowly over the day.
     pub fn wind_dir(&self) -> (f32, f32) {
         let a = self.wind_angle();
@@ -8963,7 +8972,7 @@ impl World {
                 let (hx, hy) = (prey.x + a.cos() * hold, prey.y + a.sin() * hold);
                 let waiting = (follower && d <= hold * 1.1) || poor_mark || falls_short;
                 c.patience -= dt * if waiting { 0.75 } else { 0.0 }; // (a pack shares the vigil)
-                if waiting || !self.terrain.is_land(hx, hy) {
+                if waiting || !self.holds(c, hx, hy) {
                     c.tx = c.x;
                     c.ty = c.y;
                 } else {
@@ -9172,7 +9181,7 @@ impl World {
                 let mut out = Vec::new();
                 self.rock_grid.query(ahead.0, ahead.1, 90.0, &mut out);
                 for &i in &out {
-                    let rk = self.rocks[i as usize];
+                    let rk = self.rock_for(i as usize, c.radius());
                     let clear = rk.r + c.radius() + 10.0;
                     if rk.kind == crate::ruins::PLANE {
                         // (an aeroplane is gone round as a whole, by the nose or the tail)
@@ -9216,7 +9225,8 @@ impl World {
                 (dx, dy) = (c.side.cos(), c.side.sin());
             }
             let look = 60.0 + c.radius();
-            if leg.is_none() && !self.terrain.is_land(c.x + dx * look, c.y + dy * look) {
+            // (after the spy, straight on into the shallows)
+            if leg.is_none() && !self.terrain.is_land(c.x + dx * look, c.y + dy * look) && !self.after_spy(c) {
                 let base = dy.atan2(dx);
                 'search: for k in 1..8 {
                     for s in [-1.0f32, 1.0] {
@@ -9340,7 +9350,7 @@ impl World {
             if od > 0.01 && od < min {
                 let push = (min - od) / min * 30.0 * dt;
                 let (px, py) = (c.x + ox / od * push, c.y + oy / od * push);
-                if self.terrain.is_land(px, py) && (self.nav.is_none() || self.walls_stop(c, px, py) == (px, py)) {
+                if self.holds(c, px, py) && (self.nav.is_none() || self.walls_stop(c, px, py) == (px, py)) {
                     c.x = px;
                     c.y = py;
                 }
@@ -9361,7 +9371,7 @@ impl World {
             let mut out = Vec::new();
             self.rock_grid.query(nx, ny, 70.0, &mut out);
             for &i in &out {
-                let rk = self.rocks[i as usize];
+                let rk = self.rock_for(i as usize, c.radius());
                 let min = rk.r + c.radius() * 0.6;
                 let od = dist(nx, ny, rk.x, rk.y);
                 if od < min && od > 0.01 {
@@ -9379,22 +9389,22 @@ impl World {
             }
         }
         // Wedged between boulders, a boulder and a wall, or at the head of an inlet: it sets off for a moment in a direction that is free.
-        if want * dt > 0.05 && c.side_t <= 0.0 && (dist(c.x, c.y, nx, ny) < want * dt * 0.05 || !self.terrain.is_land(nx, ny)) {
+        if want * dt > 0.05 && c.side_t <= 0.0 && (dist(c.x, c.y, nx, ny) < want * dt * 0.05 || !self.holds(c, nx, ny)) {
             let mut out = Vec::new();
             self.rock_grid.query(c.x, c.y, 90.0, &mut out);
             let a0 = dy.atan2(dx) + if self.rng.chance(0.5) { 1.0 } else { -1.0 };
             for k in 0..8 {
                 let a = a0 + k as f32 * 2.4;
                 let (px, py) = (c.x + a.cos() * 8.0, c.y + a.sin() * 8.0);
-                let clear = out.iter().all(|&i| { let q = self.rocks[i as usize]; dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
-                if clear && self.terrain.is_land(px, py) && (self.nav.is_none() || dist(self.walls_stop(c, px, py).0, self.walls_stop(c, px, py).1, px, py) < 3.0) {
+                let clear = out.iter().all(|&i| { let q = self.rock_for(i as usize, c.radius()); dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
+                if clear && self.holds(c, px, py) && (self.nav.is_none() || dist(self.walls_stop(c, px, py).0, self.walls_stop(c, px, py).1, px, py) < 3.0) {
                     c.side = a;
                     c.side_t = self.rng.range(0.8, 4.0);
                     break;
                 }
             }
         }
-        if self.terrain.is_land(nx, ny) {
+        if self.holds(c, nx, ny) {
             let h0 = self.terrain.height_at(c.x, c.y);
             let h1 = self.terrain.height_at(nx, ny);
             let moved = dist(c.x, c.y, nx, ny);
@@ -9409,7 +9419,7 @@ impl World {
             c.vy *= -0.3;
             c.wander_t = 0.0;
         }
-        c.depth = self.terrain.depth_at(c.x, c.y);
+        c.depth = if self.spy.is_some() { self.wet_to(c.x, c.y) } else { self.terrain.depth_at(c.x, c.y) };
         c.speed_now = (c.vx * c.vx + c.vy * c.vy).sqrt();
         if c.speed_now < 1.0 {
             c.grade *= 0.9;
@@ -9436,6 +9446,10 @@ impl World {
     /// Wading and swimming: the deeper the water, the slower (Baryonyx is at home in it).
     pub fn water_factor(&self, c: &Creature) -> f32 {
         let w = self.terrain.water_at(c.x, c.y);
+        if self.spy.is_some() && !self.terrain.is_land(c.x, c.y) {
+            // (in the sea after the spy)
+            return 1.0 - 0.75 * (self.terrain.sea_depth(c.x, c.y) - c.radius() * 0.01).max(0.0);
+        }
         if w == Water::None || (w == Water::Seasonal && !self.ponds_active()) {
             return 1.0;
         }

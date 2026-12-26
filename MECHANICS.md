@@ -2613,6 +2613,14 @@ It is only what the player hears: the animals' own hearing is untouched.
 - The first version (6 dB a doubling, 4.5 kHz at 1200) didn't have enough contrast between near and far for Jon; these are the stronger values.
 - Volume and side follow the view while a sound plays (in the browser tone does too; on the desktop it stays as it was at the start).
 - Surf and running water come from the side of the view they are on. Controls, news and the other ambience have no place.
+- **Surf on foot** (26 Dec 2026): in The Spy's Tale it carries 1500 inland (`SURF_REACH` in `src/audio.rs`; it used to stop where the shore left the view),
+  so the coast can be found by ear: 0.7 x (1 - distance / 1500)^1.5, from the side the nearest sea is on, duller with distance like other
+  sounds. It is heard on about a third of the land (was 15%). Animals take no notice.
+- **Wading in the sea** splashes under the spy's feet as rivers and lakes do (it used to sound like grass).
+- **The spy's footsteps** (26 Dec 2026): sand, water, stone, leaves, concrete (indoors) and paving (outdoors, new: it shared concrete's) are cut from
+  recorded walks (`tools/cut_steps.py`), 4 to 6 takes each. Grass, mud and planks are as before.
+- **The end screen's themes**: victory 3 minutes, defeat 32 s, both Jon's picks. Another victory theme, its voices nearly alone from 0:40 to 0:50,
+  waits in `assets/sounds/unused/music_triumph_voices.mp3` for a use (another 2.2 MB in the browser file). In the browser the long one is decoded only when it plays. They play at 0.8 (were 0.4) with the island at 35% under them, and fade out in 1.5 s when the screen is left.
 - `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
   `--spatial-demo out.wav round` a T. rex and a Deinonychus from eight ways round the spy, clockwise from the top.
 
@@ -2661,7 +2669,7 @@ home" means: that is left open on purpose.
 - **Slopes**: uphill his speed is divided by 1 + 0.7 x the grade (`CLIMBS`; animals 1 + 3 x). The ground is shaded by its slope and carries faint contour lines*, 24 of height apart, where it is steep*; climbing,
   he leans forward with shorter steps.
 - **His pictures**: `tools/walk_frames.py` builds 16 frames of walking, running and crouch-walking, each for three facings, out of Jon's own stills (`assets/sprites/spy_walk.png`). They run with the ground he covers. The body is a second picture on the legs: with the rifle, the revolver (it kicks), the scanner
-  or the machete (6 frames of a swing), the last three from Jon's action sheet* by `tools/arm_frames.py` (`assets/sprites/spy_arms.png`), which also puts together the views the sheet lacks. The bow and the binoculars still show the rifle.
+  or the machete (6 frames of a swing), the last three from Jon's action sheet* by `tools/arm_frames.py` (`assets/sprites/spy_arms.png`), which also puts together the views the sheet lacks. The bow is from Jon's bow sheet* by `tools/bow_frames.py` (`assets/sprites/spy_bow.png`, with the toolbar's bow and the River Reeds): lowered, crouched shot, standing aim, strafing shot when he aims on the move, and full draw at READY and as the arrow goes. Seen from behind, the bow's tips are put in from the crouched pose. The binoculars still show the rifle. Pictures: `ISLA_SPY=bow` with `ISLA_FACE=0-3`, `ISLA_SPY=reeds`.
 - **Blows** at him take 0.6 s to land, shown by a red arc (0.42 until 26 Dec 2026: none of the 11 blows that hit Jon in his recordings was dodged. A dodge pressed 0.45 s after a T. rex began its blow now gets him clear
   36 times in 36, before 0 in 36; pressed at once, a Deinonychus can still catch him as he comes out of the roll, 7 in 36). Space rolls him clear (0.38 s, at most every 1.4 s, 1.5 s of sprint). Clear of its reach he is
   unhurt; caught in the roll, a bite that would have killed costs 35 and bleeds*, a lesser one nothing. Every wound bleeds 0.5 a second for up to 60 s until bandaged (3 s; gives
@@ -2693,7 +2701,7 @@ home" means: that is left open on purpose.
   or more (`HOUSES`; clinics, schools, the factory, the hotel); shacks, barns and net stores never hold one. Rooms scanned and the stars' bearings count for one shard only. Those he carries chirp every 9 s*, heard by hunters
   within 150 for one and 25 more for each further one. Five marks beside the clock count them. Each has a recording* whose words show for 10 s: **placeholders** until Jon writes them
   (`assets/shard_recordings.json`; `shard_recording_1` to `_5` play by themselves once they are in `assets/sounds`). Radioing before he has all five gets "Not yet".
-- **Getting out**: with all five*, the scanner radios for a lift, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
+- **Getting out**: with all five*, the scanner radios for a lift, once he has said yes to "Are you sure you want to extract? Make sure you know where you are."* (nothing moves while he is asked): it is, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
   square. It comes 6 hours (7.5 minutes) after the call, but not before he has been on the island two full days* (an hour), wakes him if he is asleep, and stays 3 hours*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
@@ -2702,14 +2710,17 @@ home" means: that is left open on purpose.
   it has not charged for 60 s. Only a sound: no animal hears it.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
-- **Bow** (6 sticks and 2 herbs*, an arrow 1 stick and 1 flint*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
+- **Bow** (6 sticks and 2 River Reeds*, an arrow 1 stick and 1 flint*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
   draws attention where it falls*; 60% can be picked up again. **Machete***: 40 damage at arm's length, every 0.7 s; also cuts raw meat from a carcass (3 s). It is the one weapon he can use swimming*, every 1 s.
   *The bow drawn*: held on the right button it works as the rifle does*: 2 s, READY, and the arrow let go is critical if it hits. A critical arrow (also 5% of plain ones) does twice the damage* and an injury.
 - **Flints and smoke**: a flint flies up to 280, startles small animals within 150 and is heard by hunters within 420, who come to look*. **Smoke** goes off with a dodge, where he stood*, and is ready again 9 hours later* (`SMOKE_AGAIN`); until then he dodges as usual without it*. It is a cloud 80 across each way for 14 s that nothing sees
   through, giants included, stunning all in it for 2 s*. It can't be thrown or carried any more, and he can't dodge swimming, lying down or up a tree. It doesn't hide his smell: a hunter downwind still follows him*.
+- **Wading in the sea** (Jon: "allow wading in beach water a little bit"): he can walk out from a beach until the bottom lies 0.012 of elevation under the surface*, at most 120 from land*: often 70 to 190 off a
+  gentle beach, a step or two off a steep shore. Deeper sea stays closed. The water counts as up to 0.4 deep*, so he slows by up to 30%*, can shoot, dodge and crouch, but not sleep; it can't be drunk and doesn't wash
+  off his smell. An animal hunting him or furious with him comes in after him*, slowed the same way (big ones less), and turns ashore when it gives up. Without him on the island nothing goes into the sea, as before.
 - **Smell**: raw meat, blood and cooking leave a trail hunters follow for 150 s, from up to 420 downwind. Swimming for 10 s washes it off*.
-- **Making things**: sticks, flints and river herbs lie about where they would be and are picked up with E. Sticks come back*: they go on falling under trees while old ones rot, out of his sight, so a wood picked clean has about half back in 12 hours and most in a day (2,600 on the island at most, `TWIGS_LAST`; flints and herbs don't). He carries 12 sticks, 8 flints, 10 arrows, 9 herbs. About one ruin in eight has a flint or two in the rubble beside it*. Tab lists fire (3 sticks, 3 flints*), bow, arrow and
-  bandage (3 herbs). A **fire** burns 6 hours, a stick adds 2, rain puts one in the open out, F puts it out and leaves the flints. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
+- **Making things**: sticks, flints and River Reeds* lie about where they would be. He picks them up as he passes within 34, with no key*, if he has room; the same goes for his arrows, rounds, bandages and batteries (until 26 Dec 2026: E). Sticks come back*: they go on falling under trees while old ones rot, out of his sight, so a wood picked clean has about half back in 12 hours and most in a day (2,600 on the island at most, `TWIGS_LAST`; flints and River Reeds don't). He carries 12 sticks, 8 flints, 10 arrows, 9 River Reeds. About one ruin in eight has a flint or two in the rubble beside it*. River Reeds (river herbs until 26 Dec 2026*) are Jon's drawing, with a glow and sparks round those he can see, over the dark of night too*, so that they catch the eye. Tab lists fire (3 sticks, 3 flints*), bow, arrow and
+  bandage (3 River Reeds). A **fire** burns 6 hours, a stick adds 2, rain puts one in the open out, F puts it out and leaves the flints. It keeps small animals off within 190 and draws hunters bigger than Deinonychus
   from 350 by day and 900 at night*. It is lit in the room he is in and at least 16 from any wall, and F is offered beside a door or window too; a fire he faces more squarely than the door or window comes first, and in smoke F is always for the fire. Cooking and boiling happen only beside a burning fire*: E, 10 s.
 - **Well rested***: 3 hours* at rest (asleep or standing still) within 120 of a burning fire make him well rested: 10% faster on foot, and 25% more stamina that comes back 25% sooner (that it helps both is Jon's*, the amounts are not). It lasts 3 hours* from when he leaves the building (or, outdoors, the fire). Moving about by the fire pauses the count; away from it the count runs back down.
 - **Food, water, sleep**: he lands with 2 meals (`LANDS_WITH`; 3 until 26 Dec 2026, and in Jon's recordings he was never down to his last) and a full flask. Always on the move he needs two meals and four drinks a day (doubled at Jon's word*, `LASTS`). Standing still all three run down at 0.6 of the pace, crouched or crawling at 0.8* (that it eases is Jon's, the shares are not). A quarter left, he says so.
@@ -2769,7 +2780,9 @@ home" means: that is left open on purpose.
   where the fates of the animals he hurt go on being told while it is the same island (not after loading one). Only the last run is kept.
 - **Signs** (Jon's*, 26 Dec 2026; the numbers are not): a panel over his health, always there. *Stance*: standing, crouched, lying down or asleep, the one he is in lit. *Noise*: nine bars and how far off middling ears hear him now (30 units a metre):
   crawling 1 m, crouched 3, a door 4, a walk 6, taking things apart 7, building 10, running or the crank 13, a shot 77 to 93; half of it in a room, as walls halve it. It shows the very reaches the hunters are tested with (`Kit::sounds`), not what he throws, which is
-  heard where it lands. *Smoke*: a ring that fills over the 9 hours, the time left under it, green when it is ready.
+  heard where it lands. *Visibility* (Jon's): an eye, the wider open the plainer he is to see, and how far off a middling hunter (the mean of all kinds but Deinosuchus, Alertness 5, on level ground) could make him out now. It goes
+  by the hunters' own rules (`meter_sight`): stance, running, dark, rain, his lamp, undergrowth (half), a treetop, sleep, and in a room or smoke the walls, windows and doors, from the side he shows most: "Hidden" if no side has him in
+  view. Standing by day 14 m, crouched 8, lying down 4, at night 9 and with the lamp 20; in the open never under 2, where a hunter finds him anyway. Green to 200 units*, yellow to 420*, then red. It never tells whether anything is looking. *Smoke*: a ring that fills over the 9 hours, the time left under it, green when it is ready.
 - **Smoke, called out** (Jon's*; the numbers are not): each time a giant that he has seen is after him within 320, with no wall or smoke between and his smoke ready, a ring marks it and "Let it come close, then Space: SMOKE stuns it" shows beside him, turning to "Space now" once the cloud would reach it. Not in water, up a tree or with tips off.
 - **Play tracker** (Jon's*; on unless switched off with F8): writes down where he goes twice a second, the keys pressed, hunters, blows, dodges, wounds, shots, tips, what the game said and how smoothly it ran.
   It only watches and changes nothing. F8 during play marks a moment, and the end screen saves the recording to a file (F9). `src/track.rs`; read with `tools/read_track.py`; "The play tracker" in docs/HANDOVER.md.
@@ -2860,6 +2873,19 @@ Every new island has a third, smaller town round an airfield (`Maker::airport` i
   0.88 -> 0.79 (chance). Averages over the last 100 hours: Deinosuchus 34 -> 24 (the one clear change; lost on none), Deinonychus 32 -> 24 (p 0.12; lost on 1 -> 2),
   Oviraptor 136 -> 106 (p 0.05), Protoceratops 80 -> 56 (p 0.14; lost on 3 -> 5), Dryosaurus 58 -> 76 (p 0.06), T. rex 17 -> 18; the rest within
   chance. Why Deinosuchus falls has not been looked into. Run before that day's later changes to The Spy's Tale were merged in.
+
+### The broken portal (Jon, 26 Dec 2026; sizes estimated unless marked Jon)
+Every new island has one ruined stone arch, with rubble, steps and a dead console (`Portal` in `src/ruins.rs`). For now it is only a landmark: it does nothing.
+- **Where** (Jon: somewhere in the middle, with a lot of leeway, in flat jungle): anywhere in an oval round the middle of the land, 25% of the map's width and height
+  each way (6600 x 4650). The ground there is jungle (over 90% of the places looked at within 400), level (a slope under 0.05), and at least 500 from any settlement. An
+  island with no such place gets the nearest thing to it.
+- **Size**: three times the spy's height (Jon), 102 units from the top of the arch to the foot of the steps.
+- **Solid**: the two pillars, the blocks before them and the console. They stop shots and hide what is behind them, like boulders. Bodies up to 13 in radius walk through
+  the arch; bigger ones go round the whole of it. The arch is drawn over what stands behind it. Nothing grows on it, and no tree's crown covers it.
+- It is saved with the island, after the aeroplanes; older islands load without one.
+- 40 islands (`--ruins-stats 40`): one on every island, always on jungle, 92-100% jungle round it, slope 0.015-0.049. `--indoor-test portal` on 8 islands: every kind got past
+  it from every side, 3648 of 3648 tries.
+- The balance of the species was not tested again: it adds five small stones to an island and clears a few trees.
 
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:

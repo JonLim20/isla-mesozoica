@@ -109,6 +109,8 @@ const REACH: f32 = 34.0;
 /// Through a window: how often a second a hunter outside may notice him, and from how far at most.
 const NOTICES: f32 = 0.12;
 const WINDOW_FAR: f32 = 340.0;
+/// From this near a hunter finds him in the open whatever he does (`can_see`).
+const CLOSE: f32 = 68.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
 /// How many there are to bring out.
@@ -537,22 +539,22 @@ impl Spy {
     }
 
     /// Pockets a find for gun `g`. False if he has no room for it.
-    fn takes_rounds(&mut self, g: usize) -> bool {
+    fn takes_rounds(&mut self, g: usize) {
         let n = FOUND_ROUNDS[g].min(GUNS[g].most.saturating_sub(self.ammo_for(g)));
         let name = GUNS[g].name.to_lowercase();
-        if n == 0 {
-            self.note(format!("Found {name} rounds, but can't carry any more."));
-            return false;
-        }
         self.spare[g] += n;
         self.cue("ammo_pickup", 0.6);
         self.note(format!("Found {n} {name} round{}.", if n == 1 { "" } else { "s" }));
-        true
     }
 
-    /// Rounds within reach.
+    /// Rounds, a bandage or a battery within reach that he has room for.
     fn ammo_at_hand(&self, w: &World) -> Option<usize> {
-        self.ammo.iter().position(|a| dist(a.x, a.y, self.x, self.y) < REACH && !w.wall_between(a.x, a.y, self.x, self.y))
+        let room = |g: usize| match g {
+            WRAP => self.bandages < MOST_BANDAGES,
+            CELL => self.kit.spare < kit::MOST_BATTERIES,
+            _ => self.ammo_for(g) < GUNS[g].most,
+        };
+        self.ammo.iter().position(|a| room(a.gun) && dist(a.x, a.y, self.x, self.y) < REACH && !w.wall_between(a.x, a.y, self.x, self.y))
     }
 
     pub fn ammo_for(&self, g: usize) -> u32 {
@@ -612,6 +614,37 @@ impl World {
                     }
                 }
                 s.tool = Tool::Rifle;
+            }
+            "portal" | "portal-behind" => {
+                // on the steps of the broken portal, or behind its arch
+                if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
+                    at = if what == "portal" { (p.x - 6.0, p.y + 20.0) } else { (p.x - 14.0, p.y - 22.0) };
+                    s.aim = if what == "portal" { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+                }
+            }
+            "wade" => {
+                if let Some(p) = self.beach() {
+                    at = p;
+                    s.aim = 0.6;
+                }
+            }
+            "bow" => {
+                // (ISLA_FACE: which way he faces, in quarter turns from the right)
+                s.aim = std::env::var("ISLA_FACE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * std::f32::consts::FRAC_PI_2;
+                (s.tool, s.kit.bow, s.kit.arrows) = (Tool::Bow, true, 6);
+            }
+            "reeds" => {
+                // on a bank with many about
+                let reeds: Vec<(f32, f32)> = s.kit.loot.iter().filter(|l| l.what == kit::Find::Herb).map(|l| (l.x, l.y)).collect();
+                let near = |p: &(f32, f32)| reeds.iter().filter(|q| dist(p.0, p.1, q.0, q.1) < 200.0).count();
+                if let Some(&p) = reeds.iter().max_by_key(|p| near(p)) {
+                    at = (p.0 + 45.0, p.1 + 10.0);
+                    s.aim = std::f32::consts::PI;
+                }
+            }
+            "extract" => {
+                s.shard.taken = true;
+                s.tool = Tool::Scanner;
             }
             "room" | "scan" => {
                 at = (s.shard.x + 14.0, s.shard.y + 6.0);
@@ -894,9 +927,33 @@ impl World {
         true
     }
 
-    /// Whether he can stand here: on land, or wading a step or two off it.
+    /// Whether he can stand here: on land, wading in the shallows of a beach, or a step or two off any shore.
     pub(super) fn footing(&self, x: f32, y: f32) -> bool {
-        [(0.0, 0.0), (12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0), (8.5, 8.5), (8.5, -8.5), (-8.5, 8.5), (-8.5, -8.5)].iter().any(|q| self.terrain.is_land(x + q.0, y + q.1))
+        [(0.0, 0.0), (12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0), (8.5, 8.5), (8.5, -8.5), (-8.5, 8.5), (-8.5, -8.5)].iter().any(|q| self.terrain.is_land(x + q.0, y + q.1)) || self.terrain.wadeable(x, y)
+    }
+
+    /// A place to wade, well out from a gentle beach (for the pictures and the checks).
+    pub(super) fn beach(&self) -> Option<(f32, f32)> {
+        let t = &self.terrain;
+        (0..60000).map(|i| ((i % 300) as f32 * WORLD_W / 300.0, (i / 300) as f32 * WORLD_H / 200.0)).find(|p| {
+            let near = |d: f32| (0..16).filter(|k| { let a = *k as f32 * 0.3927; t.is_land(p.0 + a.cos() * d, p.1 + a.sin() * d) }).count();
+            t.wadeable(p.0, p.1) && t.sea_depth(p.0, p.1) > 0.25 && near(60.0) == 0 && near(300.0) > 5 && near(600.0) < 12 && !self.rock_grid.any(p.0, p.1, 400.0, |_| true)
+        })
+    }
+
+    /// Whether an animal can go on here: on land, or into the shallows of the sea after him, and back out of them.
+    pub(super) fn holds(&self, c: &Creature, x: f32, y: f32) -> bool {
+        self.terrain.is_land(x, y) || self.spy.as_ref().map_or(false, |s| s.id != c.id) && (self.after_spy(c) || !self.terrain.is_land(c.x, c.y)) && self.terrain.wadeable(x, y)
+    }
+
+    /// Whether this animal is hunting him, or furious with him.
+    pub(super) fn after_spy(&self, c: &Creature) -> bool {
+        self.spy.as_ref().map_or(false, |s| c.target_id == Some(s.id) || c.irate_at == Some(s.id))
+    }
+
+    /// How deep the water is with him on the island: fresh, or the sea's shallows. (Without him nothing goes into the sea.)
+    pub(super) fn wet_to(&self, x: f32, y: f32) -> f32 {
+        self.terrain.depth_at(x, y).max(self.terrain.sea_depth(x, y))
     }
 
     /// Cartridges dropped here and there in and around the settlements, few of them.
@@ -1241,7 +1298,7 @@ impl World {
         c.fracture_t = (c.fracture_t - dt).max(0.0);
         s.clean_bleed = c.fracture_t;
 
-        // (one press does one thing: what lies at his feet first, then the scanner's find and the way out, then the rest)
+        // (one press does one thing: the scanner's find and the way out first, then the rest)
         let mut o = *o;
         if s.kit.asleep || s.kit.up.is_some() {
             o = self.held_still(&mut s, &mut c, &o, dt);
@@ -1251,7 +1308,7 @@ impl World {
         self.spy_hands(&mut s, &mut c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
         self.spy_boat(&mut s, &c, o);
-        self.spy_finds(&mut s, o);
+        self.spy_finds(&mut s);
         self.spy_doors(&mut s, &c, o, dt);
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
@@ -1340,7 +1397,7 @@ impl World {
         let (h0, ahead) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + go.0 * 30.0, c.y + go.1 * 30.0));
         let grade = (ahead - h0) / 30.0;
         let slope = if grade > 0.0 { 1.0 / (1.0 + CLIMBS * grade) } else { 1.0 };
-        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * self.paving(c);
+        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * (1.0 - 0.75 * self.terrain.sea_depth(c.x, c.y)) * self.paving(c);
         if c.fracture_t > 0.0 {
             v *= 0.5; // held down
         }
@@ -1369,7 +1426,7 @@ impl World {
             let mut near = Vec::new();
             self.rock_grid.query(nx, ny, 70.0, &mut near);
             for &j in &near {
-                let rk = self.rocks[j as usize];
+                let rk = self.rock_for(j as usize, c.radius());
                 let (min, d) = (rk.r + c.radius() * 0.6, dist(nx, ny, rk.x, rk.y));
                 if d < min && d > 0.01 {
                     (nx, ny) = (rk.x + (nx - rk.x) / d * min, rk.y + (ny - rk.y) / d * min);
@@ -1386,7 +1443,7 @@ impl World {
                 }
             }
             (nx, ny) = self.slide_along(c.x, c.y, nx, ny, GIRTH);
-            // (and along the shore: he can wade a step or two)
+            // (and along the shore: he can wade a little way out)
             let ok = |x: f32, y: f32| self.footing(x, y) && !(self.nav.is_some() && self.wall_between(c.x, c.y, x, y));
             if s.kit.up.is_some() || s.kit.asleep {
                 // (he stays where he is)
@@ -1411,7 +1468,7 @@ impl World {
         let went = dist(x0, y0, c.x, c.y);
         c.heading = s.aim;
         c.speed_now = if dt > 0.0 { went / dt } else { 0.0 };
-        c.depth = self.terrain.depth_at(c.x, c.y);
+        c.depth = self.wet_to(c.x, c.y);
         c.travelled += went;
         c.walk_phase += went / 6.0;
         // footsteps
@@ -1419,12 +1476,15 @@ impl World {
         let pace = if s.sprinting { 30.0 } else { 20.0 };
         if s.stride > pace && s.dodge_t <= 0.0 {
             s.stride = 0.0;
-            let ground = if c.depth > 0.08 {
+            // (the depth is that of rivers and lakes: at the shore he wades in the sea)
+            let ground = if c.depth > 0.08 || !self.terrain.is_land(c.x, c.y) {
                 "spy_step_water"
             } else if self.terrain.on_deck(c.x, c.y) {
                 "spy_step_wood"
-            } else if self.hard_ground(c.x, c.y) || self.indoors(c.x, c.y) {
+            } else if self.indoors(c.x, c.y) {
                 "spy_step_concrete"
+            } else if self.hard_ground(c.x, c.y) {
+                "spy_step_paving"
             } else {
                 match self.terrain.biome_at(c.x, c.y) {
                     Biome::Jungle => "spy_step_leaves",
@@ -1474,7 +1534,7 @@ impl World {
         }
         if let Some(t) = o.tool.filter(|&t| t != s.tool) {
             if t == Tool::Bow && !s.kit.bow {
-                s.note("No bow. Make one: 6 sticks and 2 river herbs.");
+                s.note("No bow. Make one: 6 sticks and 2 River Reeds.");
                 s.cue("ui_error", 0.3);
                 return;
             }
@@ -1594,35 +1654,25 @@ impl World {
         }
     }
 
-    /// Picking up rounds and bandages.
-    fn spy_finds(&mut self, s: &mut Spy, o: &mut Orders) {
-        if !o.interact || s.scan_t > 0.0 || s.bandage_t > 0.0 || s.reload_t > 0.0 || s.kit.job.is_some() {
+    /// Whatever lies loose and he has room for, he picks up as he passes: sticks, flints, River Reeds, arrows, rounds, bandages, batteries.
+    fn spy_finds(&mut self, s: &mut Spy) {
+        if s.kit.asleep || s.kit.up.is_some() {
             return;
         }
+        self.gather(s);
         let Some(k) = s.ammo_at_hand(self) else { return };
-        o.interact = false;
-        let g = s.ammo[k].gun;
-        let took = if g == CELL {
-            let room = s.kit.spare < kit::MOST_BATTERIES;
-            if room {
+        match s.ammo.remove(k).gun {
+            CELL => {
                 s.kit.spare += 1;
                 s.cue("battery_swap", 0.6);
+                s.note("A fresh battery: 3 hours of light, when the lamp is dead.");
             }
-            s.note(if room { "A fresh battery: 3 hours of light, when the lamp is dead." } else { "Found a battery, but can't carry any more." });
-            room
-        } else if g != WRAP {
-            s.takes_rounds(g)
-        } else if s.bandages < MOST_BANDAGES {
-            s.bandages += 1;
-            s.cue("ammo_pickup", 0.6);
-            s.note(format!("1 bandage ({} of {MOST_BANDAGES})", s.bandages));
-            true
-        } else {
-            s.note("Found a bandage, but can't carry any more.");
-            false
-        };
-        if took {
-            s.ammo.remove(k);
+            WRAP => {
+                s.bandages += 1;
+                s.cue("ammo_pickup", 0.6);
+                s.note(format!("1 bandage ({} of {MOST_BANDAGES})", s.bandages));
+            }
+            g => s.takes_rounds(g),
         }
     }
 
@@ -2062,6 +2112,11 @@ impl World {
         }
     }
 
+    /// Whether these orders would call for the lift. (The screen asks him first if he means it.)
+    pub fn would_radio(&self, o: &Orders) -> bool {
+        self.spy.as_ref().map_or(false, |s| s.end.is_none() && !s.kit.asleep && s.shard.taken && s.boat.is_none() && s.scan_t <= 0.0 && s.shot_cd <= 0.0 && s.tool.has(Tool::Scanner) && (o.scan || (o.fire && s.tool == Tool::Scanner)))
+    }
+
     fn spy_radio(&mut self, s: &mut Spy) {
         if let Some(b) = s.boat {
             s.note(format!("The {} is already on its way to the {}, map square {}.", b.name(), b.place(), self.pickup_square(s, b.air)));
@@ -2172,10 +2227,6 @@ impl World {
                 return Some(format!("[E] Board the {}", b.name()));
             }
         }
-        if let Some(k) = s.ammo_at_hand(self) {
-            let g = s.ammo[k].gun;
-            return Some(if g == WRAP { "[E] Take the bandage".into() } else if g == CELL { "[E] Take the battery".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
-        }
         match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
             // (at a door or window too he can put out a fire in reach)
             Some(p) if self.can_douse(s, s.x, s.y) => Some(match p.contains("[F]") {
@@ -2198,9 +2249,6 @@ impl World {
             if self.time >= b.comes && dist(s.x, s.y, step.0, step.1) < 60.0 {
                 return Some((vec![(step.0, step.1, 24.0)], "Board"));
             }
-        }
-        if let Some(k) = s.ammo_at_hand(self) {
-            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], match s.ammo[k].gun { WRAP => "Bandage", CELL => "Battery", _ => "Rounds" }));
         }
         if self.door_prompt(s).is_some() {
             let (b, k) = self.door_faced(s, s.x, s.y)?;
@@ -2265,6 +2313,35 @@ impl World {
         }
     }
 
+    /// How far off a middling hunter would see a man walking in the open, at this hour and in this weather.
+    pub fn plain_to_see(&self) -> f32 {
+        let night = sleep::night_depth(self.time_of_day());
+        let eyes = (0..SPECIES.len()).filter(|&k| SPECIES[k].diet == Diet::Carn && k != DSUC).map(|k| SPECIES[k].vision * (1.0 - (1.0 - sleep::night_eyes(k)) * night));
+        let (n, sum) = eyes.fold((0.0, 0.0), |a, v| (a.0 + 1.0, a.1 + v));
+        sum / n * self.vision_mult()
+    }
+
+    /// The meter of how plain he is to see: the rules of `can_see`, for a middling hunter (Alertness 5) on level ground, from
+    /// the side he shows most. It never tells whether anything is looking.
+    pub fn meter_sight(&mut self) {
+        let Some(s) = &self.spy else { return };
+        let (x, y) = (s.x, s.y);
+        let far = self.plain_to_see() * s.seen() * if self.in_cover(x, y) { 0.5 } else { 1.0 };
+        // (from close to, out in the open, it finds him anyway)
+        let far = far.max(CLOSE);
+        let shown = if !self.indoors(x, y) && s.kit.clouds.is_empty() {
+            far
+        } else {
+            // (walls, windows, doors and smoke: the furthest of the places round him that has him in view)
+            let seen_from = |a: f32, d: f32| {
+                let (qx, qy) = (x + a.cos() * d, y + a.sin() * d);
+                self.view_share(qx, qy, x, y) * far >= d && !self.smoke_between(qx, qy, x, y)
+            };
+            (1..=12).rev().map(|k| far * k as f32 / 12.0).find(|&d| (0..32).any(|k| seen_from(k as f32 * std::f32::consts::TAU / 32.0, d))).unwrap_or(0.0)
+        };
+        self.spy.as_mut().unwrap().kit.shown = shown;
+    }
+
     /// What he notices: hunters after him in sight, things moving behind him, herds growing used to him.
     fn spy_senses(&mut self, dt: f32) {
         let Some(s) = self.spy.as_mut() else { return };
@@ -2274,6 +2351,7 @@ impl World {
         }
         let gone = 0.1 - s.look_t;
         s.look_t = 0.1;
+        self.meter_sight();
         self.rex_roars();
         let s = self.spy.as_ref().unwrap();
         let (mut sensed, mut aware, mut met, mut seen) = (Vec::new(), false, Vec::new(), Vec::new());

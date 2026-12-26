@@ -844,10 +844,16 @@ impl World {
         check("things to gather", n(kit::Find::Twig) > 1500 && n(kit::Find::Stone) > 700 && n(kit::Find::Herb) > 500 && wet == 0, format!("{} twigs, {} stones, {} herbs", n(kit::Find::Twig), n(kit::Find::Stone), n(kit::Find::Herb)));
         // picking up, and no more than he can carry
         w.me().kit.loot = (0..20).map(|i| kit::Loot { x: x0 + (i % 5) as f32, y: y0 + 10.0, what: kit::Find::Twig }).collect();
-        w.tick(tap);
+        w.me().ammo = [0, 1, WRAP, CELL].map(|gun| Ammo { x: x0, y: y0 + 12.0, gun }).to_vec();
+        w.me().spare[1] = GUNS[1].most;
+        w.tick(none);
+        w.ticks(0.5, none);
         // (another may have fallen somewhere else meanwhile)
         let left = w.me().kit.loot.iter().filter(|l| dist(l.x, l.y, x0, y0) < 20.0).count();
-        check("gathering", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
+        check("gathering as he passes, no key", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
+        let s = w.me();
+        check("rounds, bandage and battery too, not what he has no room for", s.ammo.len() == 1 && s.ammo[0].gun == 1 && s.bandages == 4 && s.kit.spare == 1, format!("left {:?}, {} bandages, {} spare battery", s.ammo.iter().map(|a| a.gun).collect::<Vec<_>>(), s.bandages, s.kit.spare));
+        (s.bandages, s.kit.spare, s.spare) = (3, 0, [5, 0]);
         // crafting: not without the makings
         w.me().kit.loot.clear();
         w.tick(Orders { craft: Some(Craft::Bow), ..none });
@@ -1171,6 +1177,51 @@ impl World {
         w.ticks(1.0, Orders { wind: true, ..none });
         let crank = w.me().kit.heard();
         check("the noise meter", said.iter().zip([380.0, 190.0, 76.0, 28.5]).all(|(q, want)| (q.0 - want).abs() < 1.0 && q.1 == 0.0) && crank == 400.0, format!("running {:.0}, walking {:.0}, crouched {:.0}, crawling {:.0}, winding {crank:.0}; still after each {:?}", said[0].0, said[1].0, said[2].0, said[3].0, said.map(|q| q.1)));
+        // the visibility meter: what stance, the dark, the lamp, a thicket and smoke make of it
+        let mut w = World::alone(seed);
+        let day = (w.time / DAY_SECONDS).floor() * DAY_SECONDS;
+        let mut shown = |hour: f32, stance: Stance, lamp: bool| {
+            w.time = day + DAY_SECONDS * ((hour - 6.0) / 24.0).rem_euclid(1.0);
+            w.weather = Weather::Mild;
+            (w.me().stance, w.me().kit.lamp, w.me().kit.lamp_on) = (stance, 1.0, lamp);
+            w.ticks(0.5, none);
+            w.me().kit.shown
+        };
+        let (noon, low, flat) = (shown(12.0, Stance::Standing, false), shown(12.0, Stance::Crouched, false), shown(12.0, Stance::Prone, false));
+        let (dark, lit) = (shown(1.0, Stance::Standing, false), shown(1.0, Stance::Standing, true));
+        // (a real one at 0.8 and 1.3 of that distance, all round)
+        let far = shown(12.0, Stance::Standing, false);
+        let sees = |w: &World, d: f32| {
+            let me = *w.get(w.spy.as_ref().unwrap().id).unwrap();
+            (0..24).filter(|a| { let a = *a as f32 * 0.2618; let mut q = me; (q.id, q.sp, q.x, q.y) = (u32::MAX, CARN, me.x + a.cos() * d, me.y + a.sin() * d); w.can_see(&q, &me, w.plain_to_see()) }).count()
+        };
+        let (near_by, beyond) = (sees(&w, far * 0.8), sees(&w, far * 1.3));
+        check("a hunter sees as far as the meter says", near_by > 0 && beyond == 0, format!("from {near_by} of 24 sides at 0.8 of it, {beyond} at 1.3"));
+        // (rolling, he leaves the cloud's middle: put back there)
+        w.tick(Orders { dodge: true, ..none });
+        let puffs = w.me().kit.clouds.len();
+        w.ticks(0.6, none);
+        let s = w.me();
+        let rolled = s.kit.clouds.first().map_or(0.0, |q| dist(q.x, q.y, s.x, s.y));
+        if let Some((x, y)) = w.me().kit.clouds.first().map(|q| (q.x, q.y)) {
+            w.set_down(x, y);
+        }
+        w.ticks(0.3, none);
+        let smoked = w.me().kit.shown;
+        check("the visibility meter", (low / noon - 0.6).abs() < 0.02 && (flat / noon - 0.3).abs() < 0.02 && dark < noon * 0.8 && lit > dark * 1.8 && smoked < 1.0, format!("noon {noon:.0}, crouched {low:.0}, lying {flat:.0}, at night {dark:.0}, with the lamp {lit:.0}, in smoke {smoked:.0} ({puffs} cloud, rolled {rolled:.0} from it)"));
+        // in rooms with a window: nothing through shut doors and boards, further with the window's glass
+        let rooms = w.window_rooms();
+        let (mut n, mut less) = (0, 0);
+        for q in rooms.iter().take(12) {
+            w.by_window((q.0, q.1, q.2), false, false);
+            w.me().kit.clouds.clear();
+            w.me().stance = Stance::Standing;
+            w.ticks(0.3, none);
+            let plain = w.plain_to_see() * w.me().seen();
+            n += 1;
+            less += (w.me().kit.shown < plain - 1.0) as i32;
+        }
+        check("less to see of him indoors", n > 0 && less == n, format!("{less} of {n} rooms"));
         // smoke stuns for two seconds, giants too, and hides him from all but a nose downwind
         let mut w = World::alone(seed);
         w.wind_now = (1.0, 0.0);
@@ -1824,6 +1875,76 @@ impl World {
         }
         let s = w.spy.as_ref().unwrap();
         check("revolver and scanner together", presses.iter().all(|p| p.0.press(p.1) == p.2) && fired == 1 && idle && s.shard.found, format!("{fired} shot, no scan with it: {idle}, the shard found: {}", s.shard.found));
+        // the sea: he wades a little way out from a beach, slower the deeper it gets, and no further; a hunter comes in after him, and out again
+        let mut w = World::alone(seed);
+        match w.beach() {
+            Some(p) => {
+                let land = (0..64).map(|k| k as f32 * 0.0982).flat_map(|a| (1..13).map(move |d| (a, d as f32 * 10.0))).filter(|q| w.terrain.is_land(p.0 + q.0.cos() * q.1, p.1 + q.0.sin() * q.1)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+                let way = (land.cos(), land.sin());
+                let inland = (0..60).map(|k| (p.0 + way.0 * k as f32 * 10.0, p.1 + way.1 * k as f32 * 10.0)).find(|q| w.terrain.is_land(q.0, q.1) && w.terrain.sea_depth(q.0, q.1) <= 0.0).unwrap();
+                w.set_down(inland.0, inland.1);
+                let (mut deepest, mut slowest, mut furthest) = (0.0f32, f32::MAX, 0.0f32);
+                for _ in 0..(12.0 / STEP) as usize {
+                    let before = (w.me().x, w.me().y);
+                    w.tick(Orders { go: (-way.0, -way.1), ..none });
+                    let s = (w.me().x, w.me().y);
+                    let c = w.creatures[w.index[&w.spy.as_ref().unwrap().id]];
+                    deepest = deepest.max(c.depth);
+                    if c.depth > 0.2 && dist(before.0, before.1, s.0, s.1) > 0.3 {
+                        slowest = slowest.min(c.speed_now);
+                    }
+                    furthest = furthest.max(dist(s.0, s.1, inland.0, inland.1));
+                }
+                let dry = !w.me().swimming && w.me().end.is_none();
+                check("wading in the sea", deepest > 0.2 && deepest <= 0.41 && slowest < 40.0 && furthest > 50.0 && furthest < 260.0 && dry, format!("{furthest:.0} out, {deepest:.2} deep, down to {slowest:.0} a second"));
+                w.set_down(p.0, p.1);
+                let id = w.spawn(TREX, p.0 + way.0 * 220.0, p.1 + way.1 * 220.0, 1.0, true, None);
+                w.rebuild_index();
+                let (mut nearest, mut wet) = (f32::MAX, 0);
+                for k in 0..(20.0 / STEP) as usize {
+                    if let Some(&j) = w.index.get(&id) {
+                        let me = w.me().id;
+                        let c = &mut w.creatures[j];
+                        c.age = c.def().growth_s() * 1.5;
+                        if k % 100 == 0 {
+                            (c.hunger, c.thirst, c.fatigue, c.target_id, c.committed_to, c.state) = (45.0, 80.0, 10.0, Some(me), Some(me), State::Hunting);
+                        }
+                    }
+                    if nearest < 45.0 {
+                        break;
+                    }
+                    // (kept whole: a hunter only shadows one who bleeds)
+                    w.me().bleeding = 0.0;
+                    w.tick(none);
+                    let me = (w.me().x, w.me().y);
+                    if let Some(c) = w.get(id) {
+                        nearest = nearest.min(dist(c.x, c.y, me.0, me.1));
+                        wet += !w.terrain.is_land(c.x, c.y) as usize;
+                    }
+                }
+                w.set_down(inland.0 + way.0 * 1500.0, inland.1 + way.1 * 1500.0);
+                if let Some(&j) = w.index.get(&id) {
+                    (w.creatures[j].target_id, w.creatures[j].irate_at, w.creatures[j].state, w.creatures[j].hunger) = (None, None, State::Wandering, 95.0);
+                }
+                w.ticks(20.0, none);
+                let back = w.get(id).map_or(false, |c| w.terrain.is_land(c.x, c.y));
+                check("a hunter wades in after him", nearest < 60.0 && wet > 0 && back, format!("came to {nearest:.0}, {wet} steps in the sea, ashore again {back}"));
+            }
+            None => println!("     no gentle beach on this island"),
+        }
+        // the call for the lift: known beforehand, so that he can be asked, and only when it would really go out
+        let mut w = World::alone(seed);
+        let press = Orders { scan: true, ..none };
+        w.me().tool = Tool::Scanner;
+        let early = w.would_radio(&press);
+        w.me().shard.taken = true;
+        let ready = (w.would_radio(&press), w.would_radio(&Orders { fire: true, ..none }), w.would_radio(&none));
+        w.me().tool = Tool::Both;
+        let both = (w.would_radio(&press), w.would_radio(&Orders { fire: true, ..none }));
+        w.tick(press);
+        let called = w.me().boat.is_some();
+        w.ticks(1.0, none);
+        check("asked before the radio call", !early && ready == (true, true, false) && both == (true, false) && called && !w.would_radio(&press), format!("too early {early}, scanner {ready:?}, with the revolver {both:?}, called {called}"));
         // an Ankylosaurus: one bullet in five does nothing, the rest a fifth less
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(ANKY, a as f32 * 0.26, 150.0)).unwrap();

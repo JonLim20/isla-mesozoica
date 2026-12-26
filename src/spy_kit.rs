@@ -1,4 +1,4 @@
-// What the spy carries, finds, makes and lives on: twigs, stones and herbs, the bow, the machete, rocks and smoke, fires,
+// What the spy carries, finds, makes and lives on: twigs, stones and River Reeds (`herbs` in the code), the bow, the machete, rocks and smoke, fires,
 // food, water and sleep, the headlamp and its crank, the scent he leaves, treetops, and finding himself by the stars.
 //
 // The numbers at the top are starting values, there to be changed. Those marked * are Dr. Lim's own.
@@ -40,7 +40,7 @@ const ARROW_HURTS: f32 = 30.0;
 const ARROW_STINGS: f32 = 0.3;
 /// A critical arrow does so many times the damage*.
 const ARROW_CRIT: f32 = 2.0;
-const BOW_GAP: f32 = 1.1;
+pub const BOW_GAP: f32 = 1.1;
 const SMALL_GAME: f32 = 10.0;
 const ARROW_KEPT: f32 = 0.6;
 /// The machete.
@@ -145,7 +145,7 @@ pub enum Craft {
 pub const CRAFTS: [Craft; 4] = [Craft::Fire, Craft::Bow, Craft::Arrow, Craft::Bandage];
 
 impl Craft {
-    /// Its name, and the twigs, stones and herbs it takes.
+    /// Its name, and the twigs, stones and River Reeds it takes.
     pub fn what(self) -> (&'static str, [u32; 3]) {
         match self {
             Craft::Fire => ("Fire", [3, 3, 0]),
@@ -367,7 +367,7 @@ pub struct Kit {
     blade_cd: f32,
     /// Seconds since he last swung the machete.
     pub swung: f32,
-    pub(super) bow_cd: f32,
+    pub bow_cd: f32,
     /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
     #[serde(skip)]
     pub air: smoke::Air,
@@ -384,6 +384,9 @@ pub struct Kit {
     /// The noise he is making, for the screen: how far off middling ears hear it, and for how long it still stands.
     #[serde(skip)]
     din: (f32, f32),
+    /// How far off a middling hunter could make him out now, for the screen.
+    #[serde(skip)]
+    pub shown: f32,
 }
 
 impl Kit {
@@ -435,6 +438,7 @@ impl Kit {
             winding: false,
             crank_t: 0.0,
             din: (0.0, 0.0),
+            shown: 0.0,
         }
     }
 
@@ -528,7 +532,7 @@ impl Kit {
         match what {
             Find::Twig => (&mut self.twigs, MOST_TWIGS, "stick", "pickup_twig"),
             Find::Stone => (&mut self.stones, MOST_STONES, "flint", "pickup_stone"),
-            Find::Herb => (&mut self.herbs, MOST_HERBS, "river herb", "pickup_herb"),
+            Find::Herb => (&mut self.herbs, MOST_HERBS, "River Reed", "pickup_herb"),
             Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
         }
     }
@@ -557,7 +561,6 @@ impl Kit {
 /// What E would do for him here.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hand {
-    Pick(usize),
     Cook(usize),
     Feed(usize),
     Relight(usize),
@@ -580,7 +583,7 @@ impl World {
     /// Everything he lands with, and what lies about for him.
     pub(super) fn pack_kit(&mut self) -> Kit {
         let mut loot = Vec::with_capacity(TWIGS + STONES + HERBS);
-        // twigs under trees, stones round boulders and along the hills, herbs by the rivers
+        // twigs under trees, stones round boulders and along the hills, River Reeds by the rivers
         for (what, n, base) in [(Find::Twig, TWIGS, self.trees.len()), (Find::Stone, STONES, self.rocks.len())] {
             for _ in 0..if base == 0 { 0 } else { n * 2 } {
                 if loot.iter().filter(|l: &&Loot| l.what == what).count() >= n {
@@ -588,7 +591,7 @@ impl World {
                 }
                 let k = self.rng.below(base);
                 let (x, y, r) = if what == Find::Twig { (self.trees[k].x, self.trees[k].y, self.trees[k].r) } else { (self.rocks[k].x, self.rocks[k].y, self.rocks[k].r + 6.0) };
-                if what == Find::Stone && self.rocks[k].kind == crate::ruins::PLANE {
+                if what == Find::Stone && self.rocks[k].kind >= crate::ruins::PORTAL {
                     continue;
                 }
                 let (x, y) = self.beside(x, y, r);
@@ -1433,17 +1436,8 @@ impl World {
     fn at_hand(&self, s: &Spy, x: f32, y: f32) -> Option<Hand> {
         let k = &s.kit;
         let near = |a: f32, b: f32, r: f32| dist(a, b, x, y) < r && !self.wall_between(a, b, x, y);
-        let full = |what: Find| match what {
-            Find::Twig => k.twigs >= MOST_TWIGS,
-            Find::Stone => k.stones >= MOST_STONES,
-            Find::Herb => k.herbs >= MOST_HERBS,
-            Find::Arrow => k.arrows >= MOST_ARROWS,
-        };
         if let Some(i) = self.cam_at_hand(s).filter(|_| dist(x, y, s.x, s.y) < 1.0) {
             return Some(Hand::Cam(i));
-        }
-        if let Some(i) = (0..k.loot.len()).filter(|&i| near(k.loot[i].x, k.loot[i].y, REACH) && !full(k.loot[i].what)).min_by(|&a, &b| dist(k.loot[a].x, k.loot[a].y, x, y).total_cmp(&dist(k.loot[b].x, k.loot[b].y, x, y))) {
-            return Some(Hand::Pick(i));
         }
         if let Some(i) = k.fires.iter().position(|f| near(f.x, f.y, FIRE_NEAR)) {
             let f = &k.fires[i];
@@ -1476,41 +1470,47 @@ impl World {
         tree.filter(|_| !s.swimming).map(|t| Hand::Climb(t.1))
     }
 
-    /// Where the thing is that E would act on, and whether it lies at his feet.
-    pub(super) fn at_hand_place(&self, s: &Spy, x: f32, y: f32) -> Option<((f32, f32), bool)> {
+    /// Where the thing is that E would act on.
+    pub(super) fn at_hand_place(&self, s: &Spy, x: f32, y: f32) -> Option<(f32, f32)> {
         let k = &s.kit;
         Some(match self.at_hand(s, x, y)? {
-            Hand::Pick(i) => ((k.loot[i].x, k.loot[i].y), true),
-            Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => ((k.fires[i].x, k.fires[i].y), false),
-            Hand::Climb(i) => ((self.trees[i].x, self.trees[i].y), false),
-            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; ((q.x, q.y), false) }
+            Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => (k.fires[i].x, k.fires[i].y),
+            Hand::Climb(i) => (self.trees[i].x, self.trees[i].y),
+            Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (q.x, q.y) }
             Hand::Fill => return None,
         })
     }
 
-    fn lend_hand(&mut self, s: &mut Spy, c: &mut Creature, h: Hand) {
-        match h {
-            Hand::Pick(i) => {
-                // (everything of the kind within reach)
-                let what = s.kit.loot[i].what;
-                let mut n = 0;
-                let mut j = 0;
-                while j < s.kit.loot.len() {
-                    let l = s.kit.loot[j];
-                    let (have, most, _, _) = s.kit.store(what);
-                    if l.what == what && *have < most && dist(l.x, l.y, c.x, c.y) < REACH {
-                        *have += 1;
-                        n += 1;
-                        s.kit.loot.swap_remove(j);
-                    } else {
-                        j += 1;
-                    }
+    /// Picks up the sticks, flints, River Reeds and arrows within reach, as many as he has room for.
+    pub(in crate::sim) fn gather(&self, s: &mut Spy) {
+        if !s.kit.loot.iter().any(|l| dist(l.x, l.y, s.x, s.y) < REACH) {
+            return;
+        }
+        for what in [Find::Twig, Find::Stone, Find::Herb, Find::Arrow] {
+            let mut n = 0;
+            let mut j = 0;
+            while j < s.kit.loot.len() {
+                let l = s.kit.loot[j];
+                let (have, most, _, _) = s.kit.store(what);
+                if l.what == what && *have < most && dist(l.x, l.y, s.x, s.y) < REACH && !self.wall_between(l.x, l.y, s.x, s.y) {
+                    *have += 1;
+                    n += 1;
+                    s.kit.loot.swap_remove(j);
+                } else {
+                    j += 1;
                 }
+            }
+            if n > 0 {
                 let (have, most, name, cue) = s.kit.store(what);
                 let line = format!("{n} {name}{} ({} of {most})", if n == 1 { "" } else { "s" }, *have);
                 s.cue(cue, 0.6);
                 s.note(line);
             }
+        }
+    }
+
+    fn lend_hand(&mut self, s: &mut Spy, c: &mut Creature, h: Hand) {
+        match h {
             Hand::Cook(i) => {
                 s.kit.fires[i].cook = COOK_SECS;
                 s.note("Stay by the fire while it cooks.");
@@ -1585,12 +1585,6 @@ impl World {
         }
         let k = &s.kit;
         Some(match self.at_hand(s, s.x, s.y)? {
-            Hand::Pick(i) => {
-                // (everything of the kind within reach comes along)
-                let what = k.loot[i].what;
-                let all = k.loot.iter().filter(|l| l.what == what && dist(l.x, l.y, s.x, s.y) < REACH).map(|l| (l.x, l.y, 9.0)).collect();
-                (all, match what { Find::Twig => "Sticks", Find::Stone => "Flint", Find::Herb => "River herbs", Find::Arrow => "Arrow" })
-            }
             Hand::Cook(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Cook"),
             Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a stick"),
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
@@ -1609,7 +1603,6 @@ impl World {
             return s.kit.aloft().then(|| "[E] Climb down".into());
         }
         let e = self.at_hand(s, s.x, s.y).map(|h| match h {
-            Hand::Pick(i) => format!("[E] Take the {}", match s.kit.loot[i].what { Find::Twig => "sticks", Find::Stone => "flint", Find::Herb => "river herbs", Find::Arrow => "arrow" }),
             Hand::Cook(_) => match (s.kit.raw > 0, s.kit.dirty && s.kit.flask > 0) {
                 (true, true) => "[E] Cook the meat and boil the water".into(),
                 (true, false) => "[E] Cook the meat".into(),

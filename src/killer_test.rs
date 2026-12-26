@@ -465,7 +465,7 @@ impl World {
     }
 
     /// A way over mud or sand, `far` long: where it begins and which way it goes.
-    fn beach(&self, far: f32) -> ((f32, f32), f32) {
+    fn sands(&self, far: f32) -> ((f32, f32), f32) {
         let mut rng = Rng::new(7);
         for _ in 0..400_000 {
             let (p, a) = ((rng.range(500.0, WORLD_W - 500.0), rng.range(500.0, WORLD_H - 500.0)), rng.range(0.0, 6.28));
@@ -598,7 +598,7 @@ impl World {
             for k in 0..8u32 {
                 let soft = k >= 4;
                 let mut w = World::alone(seed + k % 4);
-                let (p, a) = if soft { w.beach(620.0) } else { (w.clearing(420.0), 0.0) };
+                let (p, a) = if soft { w.sands(620.0) } else { (w.clearing(420.0), 0.0) };
                 w.set_down(p.0, p.1);
                 w.land_killers();
                 w.ticks(0.5, Orders::default());
@@ -1019,7 +1019,7 @@ impl World {
                     w.at_the_hour(11.0);
                     w.killers_wanted = 0;
                     let soft = case != Case::Grass;
-                    let (p, a) = if soft { w.beach(620.0) } else { (w.clearing(420.0), k as f32 * 0.7) };
+                    let (p, a) = if soft { w.sands(620.0) } else { (w.clearing(420.0), k as f32 * 0.7) };
                     w.set_down(p.0, p.1);
                     w.land_killers();
                     let mut c = w.new_creature(CARN, p.0 - a.cos() * 60.0, p.1 - a.sin() * 60.0, 1.0, true, false);

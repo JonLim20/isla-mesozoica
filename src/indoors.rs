@@ -1157,11 +1157,12 @@ impl World {
             return;
         }
         let r = ruins::generate(&self.terrain);
-        self.trees.retain(|t| !r.built_on(t.x, t.y, 20.0));
+        self.trees.retain(|t| !r.built_on(t.x, t.y, 20.0) && !r.portal.is_some_and(|p| p.under(t)));
         self.plants.retain(|t| t.kind >= FISH || !r.built_on(t.x, t.y, 8.0));
         self.cover.retain(|t| !r.built_on(t.x, t.y, 20.0));
         self.rocks.retain(|t| !r.built_on(t.x, t.y, t.r + 45.0));
         self.rocks.extend(r.planes.iter().flat_map(|p| p.body().map(|(x, y, r)| Rock { x, y, r, kind: ruins::PLANE }).collect::<Vec<_>>()));
+        self.rocks.extend(r.portal.iter().flat_map(|p| p.body()).map(|(x, y, r)| Rock { x, y, r, kind: ruins::PORTAL }));
         let mut rng = Rng::new(self.terrain.seed as u64 + 77);
         for &(x, y, g) in &r.greens {
             match g {

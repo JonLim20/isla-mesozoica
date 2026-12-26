@@ -70,6 +70,9 @@ const EAT_REACH: f32 = 900.0;
 /// A giant creeping up on the player on foot: within this, its tread is this loud at least, and comes before all others.
 const LOOMS: f32 = 450.0;
 const LOOMING: f32 = 1.0;
+/// How far inland the player on foot hears the surf (it used to stop where the shore left the view), so that he can find
+/// the coast by ear. Only what he hears: animals take no notice of it.
+const SURF_REACH: f32 = 1500.0;
 const BLOW_REACH: [f32; 2] = [1500.0, 2600.0];
 /// Voices fainter than this are far off: at most one starts every 0.6 s, so that they don't blur into a drone.
 const FAR: f32 = 0.1;
@@ -124,6 +127,44 @@ const AMB_PIER: usize = 13;
 const AMB_COUNT: usize = 14;
 const AMBIENCE: [&str; AMB_COUNT] = ["wind", "insects", "crickets", "birds", "surf", "rain", "stream", "highwind", "night_deep", "room_small", "room_large", "rain_roof", "harbour", "pier"];
 
+/// The surf to somebody on foot: how loud (0-1), and how far to the right and to the top of the screen it comes from (-1 to 1).
+#[derive(Clone, Copy, Default, Debug)]
+struct Surf {
+    loud: f32,
+    side: f32,
+    up: f32,
+    /// How far off the sea is.
+    d: f32,
+}
+
+/// Looks for the sea all round (x, y). The nearest water counts most, so along a straight shore the surf comes from
+/// straight ahead, and on a spit from both sides.
+fn surf_from(t: &Terrain, x: f32, y: f32) -> Surf {
+    const WAYS: usize = 32;
+    let mut s = Surf { d: SURF_REACH, ..Default::default() };
+    let mut all = 0.0;
+    for k in 0..WAYS {
+        let (sin, cos) = (k as f32 * std::f32::consts::TAU / WAYS as f32).sin_cos();
+        let mut d = 0.0;
+        while d < SURF_REACH && t.is_land(x + cos * d, y + sin * d) {
+            d += CELL_SIZE * 0.5;
+        }
+        if d < SURF_REACH {
+            let w = 1.0 / d.max(CELL_SIZE).powi(2);
+            all += w;
+            s.side += cos * w;
+            s.up -= sin * w;
+            s.d = s.d.min(d);
+        }
+    }
+    if all > 0.0 {
+        // (0.85 is what a long straight shore comes to)
+        (s.side, s.up) = ((s.side / all / 0.85).clamp(-1.0, 1.0), (s.up / all / 0.85).clamp(-1.0, 1.0));
+        s.loud = (1.0 - s.d / SURF_REACH).powf(1.5);
+    }
+    s
+}
+
 /// A file's name without its take: "trex_call_2" is a take of "trex_call".
 fn without_take(name: &str) -> &str {
     match name.rsplit_once('_') {
@@ -170,6 +211,8 @@ struct Voice {
     end: f32,
 }
 
+/// How loud the themes of the end screen are.
+const MUSIC: f32 = 0.8;
 /// The most sounds from the world at once.
 const AT_ONCE: usize = 48;
 
@@ -185,10 +228,18 @@ pub struct Audio {
     ambient: Vec<Option<Playing>>,
     amb_vol: [f32; AMB_COUNT],
     amb_side: [f32; AMB_COUNT],
+    /// The surf as the player on foot hears it, when to look for the sea again, and how high and clear it sounds now.
+    surf: Surf,
+    surf_t: f32,
+    surf_tone: (f32, f32),
     /// Sounds from the world still playing: they follow the ears.
     under_way: Vec<Voice>,
     /// Sounds without a place (controls, news), and when each is over.
     plain: Vec<(Playing, f32)>,
+    /// The theme of the end screen, how loud it is now (0-1, it fades out rather than stops), and when it is over.
+    music: Option<(Playing, f32, f32)>,
+    /// Whether the end screen is up. Once it is left, the theme fades out.
+    pub at_end: bool,
     ears: Listener,
     pub muted: bool,
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
@@ -247,8 +298,13 @@ impl Audio {
             ambient,
             amb_vol: [0.0; AMB_COUNT],
             amb_side: [0.0; AMB_COUNT],
+            surf: Surf::default(),
+            surf_t: 0.0,
+            surf_tone: (0.0, Heard::PLAIN.cutoff),
             under_way: Vec::new(),
             plain: Vec::new(),
+            music: None,
+            at_end: false,
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
             spot: None,
@@ -278,6 +334,12 @@ impl Audio {
     /// particular: for controls and news. Sounds in the world go through `cue_at`.
     pub fn cue(&mut self, name: &str, volume: f32) {
         let Some(s) = self.take(name) else { return };
+        if name.starts_with("music_") {
+            let p = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { MUSIC }, false, false);
+            let end = self.t + p.lasts;
+            self.music = Some((p, 1.0, end));
+            return;
+        }
         if self.muted || volume < 0.02 {
             return;
         }
@@ -368,6 +430,18 @@ impl Audio {
         }
     }
 
+    /// The theme plays to its end, or fades out in about a second and a half once the end screen is left.
+    fn music_update(&mut self, dt: f32) {
+        let Some((p, loud, end)) = &mut self.music else { return };
+        if !self.at_end {
+            *loud = (*loud - dt / 1.5).max(0.0);
+        }
+        p.update(&Heard::PLAIN, if self.muted { 0.0 } else { MUSIC * *loud });
+        if *loud <= 0.0 || self.t > *end {
+            self.music = None;
+        }
+    }
+
     /// Speak at (x, y), unless the species is still busy with a voice about as loud. Returns whether it was played.
     fn voice(&mut self, world: &World, sp: usize, kind: usize, x: f32, y: f32, vol: f32) -> bool {
         let n = self.voices[sp][kind].len();
@@ -404,6 +478,7 @@ impl Audio {
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
         self.t += dt;
         self.noted.clear();
+        self.music_update(dt);
         let (ex, ey) = to_world(sw * 0.5, sh * 0.5);
         self.follow(self.spot.map_or(Listener::above(ex, ey, zoom), |(_, x, y)| Listener::on_foot(x, y)));
         let me = self.spot.map(|s| s.0);
@@ -654,6 +729,20 @@ impl Audio {
         target[AMB_NIGHT_DEEP] = 0.5 * deep * near * rain_damp;
         target[AMB_BIRDS] = (0.5 * jungle + 0.15 * plains + 0.1 * coast) * day * morning * near * rain_damp;
         target[AMB_SURF] = 0.7 * coast * (0.5 + 0.5 * near);
+        // (on foot it carries inland, from the side the sea is on, duller the further off)
+        let (mut up, mut clear) = (0.0, Heard::PLAIN.cutoff);
+        if let Some((_, x, y)) = self.spot {
+            if self.t >= self.surf_t {
+                self.surf_t = self.t + 0.25;
+                self.surf = surf_from(t, x, y);
+            }
+            let s = self.surf;
+            target[AMB_SURF] = 0.7 * s.loud;
+            sides[AMB_SURF] = s.side * 0.85;
+            clear = crate::spatial::clearness(s.d);
+            // (the desktop can't change the tone of a sound that is playing)
+            up = if cfg!(target_arch = "wasm32") { s.up } else { 0.0 };
+        }
         target[AMB_RAIN] = if monsoon { 0.5 } else { 0.0 };
         target[AMB_STREAM] = 0.55 * water.min(0.6) / 0.6 * near;
         // the harbour front, and the sea under the pier; now and then the bell of a buoy lost somewhere off it
@@ -680,13 +769,19 @@ impl Audio {
                 target[AMB_RAIN_ROOF] = 0.5;
             }
         }
-        let master = if self.muted { 0.0 } else { 0.55 * (1.0 - 0.75 * self.hush) };
+        // (the island steps back for the theme of the end screen)
+        let under = if self.music.is_some() && self.at_end { 0.35 } else { 1.0 };
+        let master = if self.muted { 0.0 } else { 0.55 * (1.0 - 0.75 * self.hush) * under };
         let k = (dt * 1.2).min(1.0);
+        self.surf_tone.0 += (up - self.surf_tone.0) * k;
+        self.surf_tone.1 += (clear - self.surf_tone.1) * k;
         for i in 0..AMB_COUNT {
             self.amb_vol[i] += (target[i] * master - self.amb_vol[i]) * k;
             self.amb_side[i] += (sides[i] - self.amb_side[i]) * k;
             if let Some(p) = &mut self.ambient[i] {
-                p.update(&Heard { side: self.amb_side[i], ..Heard::PLAIN }, self.amb_vol[i]);
+                let h = Heard { side: self.amb_side[i], ..Heard::PLAIN };
+                let h = if i == AMB_SURF { Heard { up: self.surf_tone.0, cutoff: self.surf_tone.1, ..h } } else { h };
+                p.update(&h, self.amb_vol[i]);
             }
         }
     }
@@ -742,7 +837,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_land rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
@@ -820,6 +915,43 @@ mod tests {
     fn every_stand_in_is_a_sound_there_is() {
         for (name, by) in STAND_INS {
             assert!(FILES.iter().any(|(n, _)| without_take(n) == by), "{name} is played by {by}, which isn't there");
+        }
+    }
+
+    #[test]
+    fn surf_carries_inland_from_the_side_of_the_sea() {
+        for seed in [3, 5, 12] {
+            let w = World::new(seed);
+            let t = &w.terrain;
+            // (due west and due east along the middle, the first land from the edge)
+            let y = WORLD_H * 0.5;
+            let shore = |way: f32| {
+                let mut x = if way > 0.0 { 0.0 } else { WORLD_W - 1.0 };
+                while !(0..20).all(|k| t.is_land(x + way * k as f32 * 100.0, y)) {
+                    x += way * 25.0;
+                }
+                x
+            };
+            for way in [1.0f32, -1.0] {
+                let x = shore(way);
+                let (near, inland) = (surf_from(t, x + way * 50.0, y), surf_from(t, x + way * 600.0, y));
+                assert!(near.loud > 0.8 && inland.loud < near.loud, "island {seed}: {near:?} {inland:?}");
+                assert!(near.side * way < 0.0, "island {seed}: {near:?}");
+            }
+            let (mut land, mut before, mut now) = (0, 0, 0);
+            for j in (0..GRID_H).step_by(4) {
+                for i in (0..GRID_W).step_by(4) {
+                    let (x, y) = ((i as f32 + 0.5) * CELL_SIZE, (j as f32 + 0.5) * CELL_SIZE);
+                    if t.is_land(x, y) {
+                        let d = surf_from(t, x, y);
+                        land += 1;
+                        now += (d.loud > 0.03) as i32;
+                        before += (0..24).any(|k| matches!(t.biome_at(x + ((k % 6) as f32 - 2.5) * 107.0, y + ((k / 6) as f32 - 1.5) * 90.0), Biome::Coast | Biome::Ocean)) as i32;
+                    }
+                }
+            }
+            println!("island {seed}: surf heard on {}% of the land, {}% before", now * 100 / land, before * 100 / land);
+            assert!(now < land / 2, "not everywhere, or it tells nothing");
         }
     }
 

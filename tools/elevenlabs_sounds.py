@@ -64,6 +64,23 @@ EFFECTS = {
     "spy_climb_strain": (3, 4.0, "A man straining to haul himself up a tall tree, no words: effortful grunts with each pull, heavy breathing in between, a last gasp of relief at the top." + DRY),
 }
 
+# somebody walking, 8 seconds of it, to be cut into steps by tools/cut_steps.py (made as walk_<ground>)
+WALK_END = ' One person, close microphone at the feet, dry recording, clear gap of silence between steps, no voice, no background, no music.'
+WALKS = {
+    "sand": 'Slow separate footsteps on soft dry beach sand, foley: a muffled press then a gritty hiss of grains sliding.',
+    "water": 'A person wading slowly through shin-deep water: each step a leg pushes through with a full natural slosh, a splash, then droplets and trickles falling back.',
+    "rock": 'A person in hiking boots walking slowly on bare solid stone: each step a hard heel knock and toe scrape with a little loose grit.',
+    "leaves": 'A person in boots walking slowly on a damp jungle floor: each step a soft earthy press with moist leaves rustling and a small twig cracking.',
+    "paving": 'A person in boots walking slowly on an old cracked outdoor pavement: each step a firm rubber sole tap with a light gritty scuff of dust.',
+    "concrete": 'Slow separate boot steps on a smooth concrete floor indoors, foley: hard clean heel tap, faint dusty sole squeak, short echo.',
+}
+# the end screen's themes (made as music_...). The victory theme was then made three minutes long: uploaded to music/upload, and a composition
+# plan of its first 26 s, four new parts (38, 32, 40 and 38 s) and its last 6 s.  Then the 38 s part was made again with the choir singing on to a new melody.
+THEMES = {
+    "music_extracted": 'Triumphant jungle tribal victory theme for the end of a survival adventure game on a dinosaur island. Massive tribal hand drums, log drums and taiko in a driving rhythm, wooden flutes, bright marimba, deep horns carrying a proud rising melody, wordless tribal choir joining at the peak. Starts at once with a big drum hit, builds, and ends on a grand final hit that rings out.',
+    "music_lost": 'Dark defeat theme for the end of a survival game on a dinosaur island: the jungle has won. Slow heavy tribal drum like a failing heartbeat, low drones, a lonely breathy bamboo flute with a mournful falling melody, bone rattles, deep ominous low choir. Starts at once, tense and sorrowful, sparse, ends by fading into a last low drum and silence.',
+}
+
 
 def ask(path, body):
     key = os.environ.get("ELEVENLABS_API_KEY", "set-by-the-network")
@@ -127,6 +144,13 @@ def main():
                 continue
             body = {"text": prompt, "duration_seconds": secs, "prompt_influence": 0.5, "model_id": "eleven_text_to_sound_v3", "loop": base.endswith("_loop")}
             open(path, "wb").write(ask("sound-generation", body))
+            print("made", name, flush=True)
+    extra = [("walk_" + g, "sound-generation", {"text": p + WALK_END, "duration_seconds": 8, "prompt_influence": 0.5, "model_id": "eleven_text_to_sound_v3"}) for g, p in WALKS.items()]
+    extra += [(n, "music", {"prompt": p, "music_length_ms": 32000, "model_id": "music_v2_5"}) for n, p in THEMES.items()]
+    for name, path, body in extra:
+        out = os.path.join(folder, name + ".mp3")
+        if wanted(name) and not os.path.exists(out):
+            open(out, "wb").write(ask(path, body))
             print("made", name, flush=True)
 
 

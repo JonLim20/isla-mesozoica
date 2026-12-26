@@ -32,7 +32,7 @@ all three of its waves are built, so don't build them again.
   `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
 - The Spy's Tale: `--spy-test rules|kit|smoke|tree|walk|run|guns`; pictures with `ISLA_SPY=<scene>`. The dialogue is Jon's: never reword it.
 - Hunter killers: `--spy-test hunters` (`ISLA_PART=0-8|10-12`), `hunt-sneak`, `hunt-trail`, `hunt-sim`, `hunt-decoy`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. **On a branch only: Jon said not to put them on main yet (25 Dec 2026).**
-- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
+- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|portal`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
 - Terrain: `--terrain-stats <n>`, `--lake-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`, `ISLA_LAKES=off` (islands before 25 Dec 2026).
@@ -53,7 +53,8 @@ all three of its waves are built, so don't build them again.
 - New dinosaurs use **Jon's own sprite sheet** (`assets/sprites/source/new_species_parts.png`). Never use
   Claude-drawn dinosaur parts. Keep to the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
 - The hunter killers are Jon's sprites too: `tools/cut_hunter_parts.py` cuts `assets/sprites/source/hunter_killer_parts.png` and makes the light of their green lamps.
-- The spy's walking frames are built from Jon's stills by `tools/walk_frames.py`; run it again if `assets/sprites/spy.png` changes. His upper bodies with the revolver, scanner and machete come from Jon's action sheet by `tools/arm_frames.py`.
+- The spy's walking frames are built from Jon's stills by `tools/walk_frames.py`; run it again if `assets/sprites/spy.png` changes. His upper bodies with the revolver, scanner and machete come from Jon's action sheet by `tools/arm_frames.py`, those with the bow and the River Reeds from his bow and reeds sheets by `tools/bow_frames.py`.
+- The broken portal is cut from Jon's picture (`assets/sprites/source/portal.jpg`, which also has the repaired one, not used yet) by `tools/cut_portal.py`.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
 - Sounds are Jon's own generated recordings, named as in his sound list. Ones without a use yet are in `assets/sounds/unused`: move a file
   up a folder and play it with `Audio::cue` (or `cue_at` for a place in the world) when its feature is built, and add it to `wanted()` in `src/audio.rs`.

@@ -81,9 +81,43 @@ pub enum Slot {
 /// The panel of signs over his health: how high it is, and how far a noise is heard for each bar of its meter. (Lying down he
 /// makes one bar as he moves, crouched two, a door or a walk four or five, a run or the crank seven, a shot all of them.)
 const SIGNS_H: f32 = 64.0;
+/// The eye: how far he must be seen for it to turn yellow and red, and to stand wide open. (A man walking by day is yellow, one
+/// running or with his lamp on in the dark is red.)
+const SEEN_LITTLE: f32 = 200.0;
+const SEEN_FAR: f32 = 420.0;
+const WIDE_OPEN: f32 = 600.0;
 const NOISE: [f32; 9] = [20.0, 60.0, 90.0, 125.0, 180.0, 280.0, 360.0, 1000.0, 2000.0];
 const BAR: [Slot; 8] = [Slot::Hold(Tool::Revolver), Slot::Hold(Tool::Bow), Slot::Hold(Tool::Rifle), Slot::Hold(Tool::Scanner), Slot::Hold(Tool::Binoculars), Slot::Bandage, Slot::Food, Slot::Water];
 const DIGITS: [KeyCode; 8] = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8];
+
+/// An eye at `c`, `wide` open (0 shut, 1 staring).
+fn eye(c: Vec2, wide: f32, col: Color) {
+    let (hw, hh) = (19.0, 1.0 + 12.0 * wide);
+    let lid = |u: f32| hh * (1.0 - u * u);
+    let n = 16;
+    for j in 0..n {
+        let (u, v) = (j as f32 / n as f32 * 2.0 - 1.0, (j + 1) as f32 / n as f32 * 2.0 - 1.0);
+        let (a, b) = (lid(u), lid(v));
+        let at = |u: f32, h: f32| vec2(c.x + u * hw, c.y + h);
+        if wide > 0.0 {
+            let white = Color::new(0.90, 0.92, 0.88, 0.16);
+            draw_triangle(at(u, -a), at(v, -b), at(v, b), white);
+            draw_triangle(at(u, -a), at(v, b), at(u, a), white);
+            draw_line(at(u, -a).x, at(u, -a).y, at(v, -b).x, at(v, -b).y, 2.0, col);
+        }
+        draw_line(at(u, a).x, at(u, a).y, at(v, b).x, at(v, b).y, 2.0, col);
+    }
+    if wide > 0.0 {
+        let r = (hh - 1.5).clamp(1.5, 7.5);
+        draw_circle(c.x, c.y, r, col);
+        draw_circle(c.x, c.y, r * 0.45, Color::new(0.05, 0.07, 0.07, 1.0));
+    } else {
+        // (shut: lashes)
+        for u in [-0.55, 0.0, 0.55] {
+            draw_line(c.x + u * hw, c.y + 1.0, c.x + u * hw * 1.25, c.y + 7.0, 2.0, col);
+        }
+    }
+}
 
 /// A sighting under way: how far off each star still is before he turns the arm, which he is at (2: the scanner's dial), and
 /// his misses so far.
@@ -134,6 +168,7 @@ struct Pictures {
     large: Texture2D,
     walk: Texture2D,
     arms: Texture2D,
+    bow: Texture2D,
     bed: Texture2D,
 }
 
@@ -175,6 +210,8 @@ enum Holds {
     Radio,
     Both,
     Blade,
+    /// A column of assets/sprites/spy_bow.png (tools/bow_frames.py): lowered, crouched shot, standing aim, full draw, strafing shot.
+    Bow(usize),
 }
 
 /// Seconds a swing of the machete is seen, and the last of it at rest; and the revolver's kick.
@@ -198,7 +235,7 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -209,6 +246,18 @@ fn frames() -> (Texture2D, Texture2D) {
     picture(false);
     PICTURES.with(|p| p.get().map(|p| (p.walk.weak_clone(), p.arms.weak_clone())).unwrap())
 }
+
+/// His bodies with the bow, and below them the bow alone and the River Reeds.
+fn bow_sheet() -> Texture2D {
+    picture(false);
+    PICTURES.with(|p| p.get().unwrap().bow.weak_clone())
+}
+
+// where things are in spy_bow.png
+const BOW: Rect = Rect { x: 0.0, y: 312.0, w: 72.0, h: 108.0 };
+const REEDS: Rect = Rect { x: 112.0, y: 312.0, w: 81.0, h: 90.0 };
+/// How wide River Reeds stand in the world.
+const REEDS_W: f32 = 30.0;
 
 // where things are in spy_ui.png
 const WHOLE: Rect = Rect { x: 0.0, y: 0.0, w: 330.0, h: 440.0 };
@@ -297,6 +346,8 @@ pub struct Front {
     waiting: bool,
     kept: f32,
     ask: Option<Ask>,
+    /// He is asked whether he means to call for the lift: for how long now. Nothing moves meanwhile.
+    calling: Option<f32>,
     /// How saving to a file, or loading, went, and when it was said.
     word: (&'static str, f32),
     /// Lessons that come up when they are needed (src/spy_tips.rs).
@@ -332,7 +383,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -365,6 +416,7 @@ impl Front {
     /// The view and the screens as he begins, or carries on.
     fn settle(&mut self, game: &mut Game) {
         self.paused = false;
+        self.calling = None;
         self.map = false;
         self.craft = false;
         self.sextant = None;
@@ -509,6 +561,7 @@ impl Front {
             if self.live && is_key_pressed(KeyCode::X) {
                 au.muted = !au.muted;
             }
+            au.at_end = self.stage == Stage::Over;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }
@@ -892,7 +945,9 @@ impl Front {
     // ---------------------------------------------------------------- on the island
 
     fn play_frame(&mut self, game: &mut Game, dt: f32) -> Next {
-        if self.mail.reading() {
+        if self.calling.is_some() {
+            // (its own keys only)
+        } else if self.mail.reading() {
             if self.key(KeyCode::Escape) || self.key(KeyCode::I) {
                 self.close_mail(game);
             }
@@ -933,7 +988,7 @@ impl Front {
                 }
             }
         }
-        if self.key(KeyCode::K) && !self.mail.reading() {
+        if self.key(KeyCode::K) && !self.mail.reading() && self.calling.is_none() {
             self.keys = !self.keys;
             self.keys_t = -1e9;
         }
@@ -944,6 +999,10 @@ impl Front {
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
         let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
+        if game.world.would_radio(&orders) {
+            self.calling = Some(0.0);
+            game.cues.push("ui_open");
+        }
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
         if !self.stopped() {
             self.step(game, &orders, dt);
@@ -995,6 +1054,11 @@ impl Front {
             self.mail_page(game);
             return Next::Stay;
         }
+        if let Some(t) = self.calling {
+            self.calling = Some(t + dt);
+            self.ask_extract(game, t);
+            return Next::Stay;
+        }
         if self.paused && !over_now {
             return self.pause_menu(game);
         }
@@ -1011,9 +1075,30 @@ impl Front {
         Next::Stay
     }
 
-    /// The game stands still: paused, or while he reads a transmission.
+    /// The question before the radio call goes out. (Jon's words.)
+    fn ask_extract(&mut self, game: &mut Game, t: f32) {
+        let (sw, sh) = (screen_width(), screen_height());
+        let (w, h) = (430.0f32.min(sw - 16.0), 206.0);
+        let y = sh * 0.5 - h * 0.5 - 30.0;
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.45));
+        panel(sw * 0.5 - w * 0.5, y, w, h);
+        draw_rectangle_lines(sw * 0.5 - w * 0.5, y, w, h, 3.0, GOLD);
+        mid_text("Are you sure you want to extract?", sw * 0.5, y + 36.0, 25.0, GOLD);
+        mid_text("Make sure you know where you are.", sw * 0.5, y + 64.0, 21.0, CREAM);
+        // (not by the click that brought it up, nor by one meant for something else)
+        let pick = self.pick(y + 88.0, &["Not yet (Esc)", "Call for extraction (Enter)"], &[KeyCode::Escape, KeyCode::Enter]);
+        if let Some(k) = pick.filter(|_| t > 0.3) {
+            self.calling = None;
+            game.cues.push("ui_click");
+            if k == 1 {
+                self.step(game, &Orders { scan: true, ..Default::default() }, 1.0 / 60.0);
+            }
+        }
+    }
+
+    /// The game stands still: paused, while he reads a transmission, or while he is asked whether to call for the lift.
     fn stopped(&self) -> bool {
-        self.paused || self.mail.reading()
+        self.paused || self.mail.reading() || self.calling.is_some()
     }
 
     /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
@@ -1148,6 +1233,7 @@ impl Front {
             shade(&g.world, &g.cam, s, g.t);
             crate::killer_ui::draw_views(&g.world, &g.cam);
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
+            sparkle(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
@@ -1260,7 +1346,7 @@ impl Front {
         let y = y - SIGNS_H - 8.0;
         self.signs(w, s, x, y);
         // his pack
-        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}", k.herbs, kit::MOST_HERBS)];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("River Reeds {}/{}", k.herbs, kit::MOST_HERBS)];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
@@ -1300,10 +1386,10 @@ impl Front {
                     "Scanner".into()
                 }
                 Slot::Hold(Tool::Bow) => {
-                    let wood = if k.bow { Color::new(0.72, 0.50, 0.28, 1.0) } else { Color::new(0.4, 0.4, 0.38, 0.6) };
-                    draw_arc(c.x - 12.0, c.y, 24, 20.0, -62.0, 3.5, 124.0, wood);
-                    draw_line(c.x - 2.0, c.y - 19.0, c.x - 2.0, c.y + 19.0, 1.5, if k.bow { linen } else { wood });
-                    draw_line(c.x - 14.0, c.y, c.x + 18.0, c.y, 2.0, wood);
+                    // (leaning, so that it fills its place)
+                    let (h, tint) = (60.0, if k.bow { WHITE } else { Color::new(0.55, 0.55, 0.55, 0.7) });
+                    let w = h * BOW.w / BOW.h;
+                    draw_texture_ex(&bow_sheet(), c.x - w * 0.5, c.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(BOW), rotation: 0.9, ..Default::default() });
                     if k.bow { format!("x {}", k.arrows) } else { "No bow".into() }
                 }
                 Slot::Hold(Tool::Binoculars) => {
@@ -1416,7 +1502,7 @@ impl Front {
     /// Three signs over his health: how he holds himself, how loud he is, and his smoke.
     fn signs(&self, w: &World, s: &Spy, x: f32, y: f32) {
         let k = &s.kit;
-        panel(x, y, 290.0, SIGNS_H);
+        panel(x, y, 384.0, SIGNS_H);
         let foot = y + SIGNS_H - 9.0;
         let faint = Color::new(CREAM.r, CREAM.g, CREAM.b, 0.22);
         // standing, crouched, lying down, asleep: the one he is in lit
@@ -1430,6 +1516,13 @@ impl Front {
             figure(j, c, if j == now { GOLD } else { faint });
         }
         mid_text(["Standing", "Crouched", "Lying down", "Asleep"][now], x + 70.5, foot, 16.0, CREAM);
+        // how far off a hunter could see him: an eye, the wider open the plainer he is to see
+        let c = vec2(x + 184.0, y + 24.0);
+        let wide = (k.shown / WIDE_OPEN).min(1.0).powf(0.7);
+        let col = if k.shown < SEEN_LITTLE { Color::new(0.45, 0.78, 0.42, 1.0) } else if k.shown < SEEN_FAR { Color::new(0.92, 0.78, 0.36, 1.0) } else { RED };
+        eye(c, wide, col);
+        mid_text(&if k.shown <= 0.0 { "Hidden".to_string() } else { format!("Seen {:.0} m", k.shown / ending::METRE) }, c.x, foot, 16.0, if k.shown >= SEEN_FAR { RED } else { CREAM });
+        let x = x + 94.0;
         // how far off a hunter would hear him (the walls of a room keep half of it in, as they do for `muffled`)
         let far = k.heard() * if w.indoors(s.x, s.y) { 0.5 } else { 1.0 };
         let level = NOISE.iter().filter(|n| far >= **n).count();
@@ -1463,7 +1556,7 @@ impl Front {
         let short = s.gun().map_or(false, |g| s.loaded[g] == 0 && s.spare[g] > 0);
         let makes = CRAFTS.iter().any(|c| k.can_make(*c, s.bandages).is_ok());
         let mut keys = vec![
-            ("E", "Pick up, use, open", prompt.contains("[E]")),
+            ("E", "Use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
             ("F", "Take apart", prompt.contains("[F]")),
             ("L", if k.lamp < kit::FADES { "Lamp (hold: wind it)" } else if k.lamp_on { "Lamp off" } else { "Lamp on" }, if k.lamp < kit::FADES { night > 0.1 && !near } else { night > 0.4 && !k.lamp_on }),
@@ -1704,7 +1797,7 @@ impl Front {
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
-            for (j, what) in ["herbs", "flint", "sticks"].iter().enumerate() {
+            for (j, what) in ["River Reeds", "flint", "sticks"].iter().enumerate() {
                 let j = 2 - j;
                 if cost[j] > 0 {
                     let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
@@ -2013,7 +2106,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2068,8 +2161,10 @@ impl Front {
             f.journey = ending::Journey::made_up(&mut game.world);
             f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, _ => 0 });
         }
+        game.world.meter_sight();
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
+        f.calling = (what == "extract").then_some(0.0);
         if what == "sextant" {
             f.sextant = Some(Sextant { off: [0.4, -0.5], at: 0, miss: [0.0; 2], dial: 0.0 });
         }
@@ -2503,7 +2598,16 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
     let swings = s.kit.swung < SWUNG;
-    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, _ => Holds::Rifle } };
+    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, Tool::Bow => Holds::Bow({
+        // (just let go or held long enough: the full draw)
+        let full = s.kit.bow_cd > kit::BOW_GAP - 0.25 || s.aimed >= STEADY;
+        match (s.stance == Stance::Crouched, s.aiming && s.kit.arrows > 0) {
+            (true, aims) => (aims || full) as usize,
+            _ if full => 3,
+            (_, false) => 0,
+            _ => if g.pace > 5.0 { 4 } else { 2 },
+        }
+    }), _ => Holds::Rifle } };
     if s.shots != g.shots {
         (g.shots, g.shot_t) = (s.shots, t);
     }
@@ -2546,7 +2650,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             part(&picture(false), q.col, q.row);
             return;
         }
-        let (walk, arms) = frames();
+        let ((walk, arms), bow) = (frames(), bow_sheet());
         let y = q.row * 3 + q.col;
         part(&walk, frame, y);
         // the body on the legs, swaying as tools/walk_frames.py has it
@@ -2562,6 +2666,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, 40.0)),
             h => {
                 let k = match h {
+                    Holds::Bow(k) => k,
                     Holds::Radio => 2,
                     Holds::Both => 9 + kicks as usize,
                     Holds::Blade => 3 + ((s.kit.swung / SWING * 6.0) as usize).min(5),
@@ -2577,13 +2682,50 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (40.0 - up - 34.0) * uy);
         let at = vec2(p.x + hx * roll.cos() - hy * roll.sin(), p.y + hx * roll.sin() + hy * roll.cos());
         let left = if q.flip { src.w - hip.0 } else { hip.0 };
-        draw_texture_ex(if q.holds == Holds::Rifle { &walk } else { &arms }, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
+        let sheet = match q.holds { Holds::Rifle => &walk, Holds::Bow(_) => &bow, _ => &arms };
+        draw_texture_ex(sheet, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
     };
     // (one picture melts into the next)
     if let Some(q) = g.was.filter(|_| g.fade < 1.0) {
         show(q, (2.0 - 2.0 * g.fade).min(1.0));
     }
     show(pose, (2.0 * g.fade).min(1.0));
+    // (wading, the water stands round his legs)
+    if let Some(c) = world.get(s.id).filter(|c| c.depth > 0.08 && still != 5) {
+        let d = (c.depth / 0.5).min(1.0);
+        let hip = if pose.col != 1 { 0.0 } else if pose.flip { 0.19 } else { -0.19 };
+        let side = if still == 0 { hip - tilt.sin() * 0.45 } else { 0.0 };
+        let (x, y) = (p.x + side * h, p.y + h * (0.43 - 0.08 * d));
+        draw_ellipse(x, y, h * 0.27, h * (0.06 + 0.08 * d), 0.0, Color::new(0.24, 0.50, 0.58, 0.5 + 0.3 * d));
+        let r = (t * if s.moving { 1.6 } else { 0.5 }).fract();
+        draw_ellipse_lines(x, y, h * (0.27 + 0.16 * r), h * (0.12 + 0.07 * r), 0.0, 1.5, Color::new(0.88, 0.96, 0.98, 0.7 * (1.0 - r)));
+    }
+}
+
+/// Sparks that come and go round the River Reeds he can see, so that they catch the eye: over the dark too.
+fn sparkle(world: &World, cam: &Cam, s: &Spy, t: f32) {
+    let z = cam.zoom;
+    let sight = world.spy_sight() * 1.3 + 20.0;
+    for l in s.kit.loot.iter().filter(|l| l.what == Find::Herb && (l.x - s.x).abs() < sight && (l.y - s.y).abs() < sight && world.spy_sees(l.x, l.y, 4.0)) {
+        let p = cam.to_screen(l.x, l.y);
+        for k in 0..6 {
+            // each lives 1.6 s, then shows up somewhere else
+            let u = t / 1.6 + k as f32 / 6.0 + (l.x * 0.37 + l.y * 0.73).fract();
+            let (turn, u) = (u.floor(), u.fract());
+            let a = l.x + k as f32 * 1.047 + turn * 2.4;
+            let r = REEDS_W * (0.42 + 0.22 * (a * 5.3).sin());
+            let (x, y) = (p.x + a.cos() * r * z, p.y + (a.sin() * r - REEDS_W * 0.36 - 5.0 * u) * z);
+            let b = (u * std::f32::consts::PI).sin();
+            let (long, thin) = (((3.0 + 1.5 * (a * 3.1).sin()) * z).max(3.5) * b, (0.75 * z).max(1.0) * b);
+            draw_circle(x, y, long * 0.7, Color::new(1.0, 0.95, 0.55, 0.22 * b));
+            let col = Color::new(1.0, 0.99, 0.84, 0.95 * b);
+            for (dx, dy) in [(long, 0.0), (0.0, long)] {
+                let (nx, ny) = (if dx > 0.0 { 0.0 } else { thin }, if dx > 0.0 { thin } else { 0.0 });
+                draw_triangle(vec2(x - nx, y - ny), vec2(x + nx, y + ny), vec2(x + dx, y + dy), col);
+                draw_triangle(vec2(x - nx, y - ny), vec2(x + nx, y + ny), vec2(x - dx, y - dy), col);
+            }
+        }
+    }
 }
 
 /// His fires, smoke, things to gather, things in the air, barricades, and the helicopter.
@@ -2609,11 +2751,13 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
                 draw_ellipse(p.x - 1.2 * z, p.y - 1.2 * z, 2.6 * z, 1.8 * z, a.to_degrees(), c(192, 192, 186));
             }
             Find::Herb => {
-                for j in 0..5 {
-                    let b = a + j as f32 * 1.257;
-                    draw_ellipse(p.x + b.cos() * 4.0 * z, p.y + b.sin() * 4.0 * z, 4.0 * z, 2.0 * z, b.to_degrees(), c(74, 158, 104));
+                // (his drawing, standing in its pool, in a soft glow; `sparkle` adds the rest)
+                let (w, h) = (REEDS_W * z, REEDS_W * REEDS.h / REEDS.w * z);
+                let beat = 1.0 + 0.10 * (t * 2.2 + a).sin();
+                for (r, k) in [(0.95, 0.07), (0.74, 0.10), (0.54, 0.13)] {
+                    draw_circle(p.x, p.y - h * 0.30, w * r * beat, Color::new(1.0, 0.95, 0.60, k));
                 }
-                draw_circle(p.x, p.y, 2.2 * z, c(212, 178, 236));
+                draw_texture_ex(&bow_sheet(), p.x - w * 0.5, p.y - h * 0.82, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(REEDS), flip_x: a.sin() > 0.0, ..Default::default() });
             }
             Find::Arrow => {
                 draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 1.8 * z, c(206, 178, 130));
