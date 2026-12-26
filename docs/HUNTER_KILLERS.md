@@ -214,7 +214,24 @@ A recording made with the play tracker is private to whoever played it: keep it 
 
 ## Missions after the changes of 26 Dec 2026
 
-@MISSIONS
+16 missions by the stand-in on islands 1 to 4 (careful and ordinary), other animals leaving him alone (`--spared`), with everything above, scattered prints, and the Spy's Tale balance of 26 Dec (0.6 s to dodge a blow):
+
+| | One hunter | Two hunters |
+|---|---|---|
+| Got away | 5 of 8 | 7 of 8 |
+| Died | 2 (a hunter; an ordinary Deinonychus) | 1 (bled to death) |
+| Stand-in got stuck | 1 | 0 |
+| First met after | 16 to 22 minutes | 7 to 23 minutes |
+| Meetings in all | 19 | 25 |
+| Harm the hunters did him a mission | 10 to 145 | 32 to 121 |
+| Hunters killed by dinosaurs | 0 of 8 | 2 of 16 |
+
+- **They find him in every mission but let him live more often than on 25 Dec** (one hunter 4 to 6 of 8, two 2 of 8, on older islands and with a shorter time to dodge, so it isn't like for like). That two look gentler than one is chance: eight missions each can't tell them
+  apart. If they turn out too gentle for a person, the first numbers to try are `LULL_HIT` and `SMARTS` in `killer_fight.rs` (how long they hold back) and `ODD_PRINT` in `killer.rs`.
+- **Dinosaurs still foil them**: a T. rex or Carnotaurus came for a hunter because it saw it fight 57 times, 4 of those in the middle of its fight with him; twice a Carnotaurus bit one there. Both hunters that dinosaurs killed fell to a Carnotaurus, one of them in just such a fight. The
+  stand-in shot a third dead at 7 minutes. Before they learned to leave animals alone and to run the right way, 6 of 20 were killed by dinosaurs, two pairs within 5 minutes.
+- **Spiteful dinosaurs**, 8 missions without hunters in which every animal was free to hunt him: one set out on his track 3 times, in 2 of the missions, and none caught him. If that is too rare to notice, `RARE` and `FIERCE` in `spite.rs` set it.
+- **Not tested**: played by a person, on a phone, or with sound. Jon's recorded routes were not run again.
 
 ## What the simulations showed (25 Dec 2026, before those changes)
 
