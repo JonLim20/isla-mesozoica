@@ -294,6 +294,8 @@ pub struct Front {
     waiting: bool,
     kept: f32,
     ask: Option<Ask>,
+    /// He is asked whether he means to call for the lift: for how long now. Nothing moves meanwhile.
+    calling: Option<f32>,
     /// How saving to a file, or loading, went, and when it was said.
     word: (&'static str, f32),
     /// Lessons that come up when they are needed (src/spy_tips.rs).
@@ -329,7 +331,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -361,6 +363,7 @@ impl Front {
     /// The view and the screens as he begins, or carries on.
     fn settle(&mut self, game: &mut Game) {
         self.paused = false;
+        self.calling = None;
         self.map = false;
         self.craft = false;
         self.sextant = None;
@@ -865,7 +868,9 @@ impl Front {
     // ---------------------------------------------------------------- on the island
 
     fn play_frame(&mut self, game: &mut Game, dt: f32) -> Next {
-        if self.mail.reading() {
+        if self.calling.is_some() {
+            // (its own keys only)
+        } else if self.mail.reading() {
             if self.key(KeyCode::Escape) || self.key(KeyCode::I) {
                 self.close_mail(game);
             }
@@ -906,7 +911,7 @@ impl Front {
                 }
             }
         }
-        if self.key(KeyCode::K) && !self.mail.reading() {
+        if self.key(KeyCode::K) && !self.mail.reading() && self.calling.is_none() {
             self.keys = !self.keys;
             self.keys_t = -1e9;
         }
@@ -917,6 +922,10 @@ impl Front {
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
         let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
+        if game.world.would_radio(&orders) {
+            self.calling = Some(0.0);
+            game.cues.push("ui_open");
+        }
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
         if !self.stopped() {
             self.step(game, &orders, dt);
@@ -968,6 +977,11 @@ impl Front {
             self.mail_page(game);
             return Next::Stay;
         }
+        if let Some(t) = self.calling {
+            self.calling = Some(t + dt);
+            self.ask_extract(game, t);
+            return Next::Stay;
+        }
         if self.paused && !over_now {
             return self.pause_menu(game);
         }
@@ -984,9 +998,30 @@ impl Front {
         Next::Stay
     }
 
-    /// The game stands still: paused, or while he reads a transmission.
+    /// The question before the radio call goes out. (Jon's words.)
+    fn ask_extract(&mut self, game: &mut Game, t: f32) {
+        let (sw, sh) = (screen_width(), screen_height());
+        let (w, h) = (430.0f32.min(sw - 16.0), 206.0);
+        let y = sh * 0.5 - h * 0.5 - 30.0;
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.45));
+        panel(sw * 0.5 - w * 0.5, y, w, h);
+        draw_rectangle_lines(sw * 0.5 - w * 0.5, y, w, h, 3.0, GOLD);
+        mid_text("Are you sure you want to extract?", sw * 0.5, y + 36.0, 25.0, GOLD);
+        mid_text("Make sure you know where you are.", sw * 0.5, y + 64.0, 21.0, CREAM);
+        // (not by the click that brought it up, nor by one meant for something else)
+        let pick = self.pick(y + 88.0, &["Not yet (Esc)", "Call for extraction (Enter)"], &[KeyCode::Escape, KeyCode::Enter]);
+        if let Some(k) = pick.filter(|_| t > 0.3) {
+            self.calling = None;
+            game.cues.push("ui_click");
+            if k == 1 {
+                self.step(game, &Orders { scan: true, ..Default::default() }, 1.0 / 60.0);
+            }
+        }
+    }
+
+    /// The game stands still: paused, while he reads a transmission, or while he is asked whether to call for the lift.
     fn stopped(&self) -> bool {
-        self.paused || self.mail.reading()
+        self.paused || self.mail.reading() || self.calling.is_some()
     }
 
     /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
@@ -1983,7 +2018,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2034,6 +2069,7 @@ impl Front {
         }
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
+        f.calling = (what == "extract").then_some(0.0);
         if what == "sextant" {
             f.sextant = Some(Sextant { off: [0.4, -0.5], at: 0, miss: [0.0; 2], dial: 0.0 });
         }
