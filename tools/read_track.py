@@ -154,6 +154,19 @@ def report(run, k, timeline):
             print('  in all: ' + ', '.join(f'{k} {v}' for k, v in l.items() if k not in ('r', 't', 'e')))
         for l in of['scene']:
             print(f'  {clock(l["r"] - r0)}  {l["what"]}')
+        # (recordings made since 26 Dec 2026 also say what each one sensed, decided and did, with where and how far from
+        # him it was, and end with the file on each: src/killer_file.rs)
+        for n, i in enumerate(sorted({l['id'] for l in of['hk']}), 1):
+            print(f'  What hunter killer {n} sensed and did')
+            for l in of['hk']:
+                if l['id'] == i:
+                    print(f'    {clock(l["r"] - r0)}  {l["say"]}  ({l["d"]:.0f} from him)')
+        for l in of['hk_file']:
+            print(f'  {l["name"]}: ' + ('alive at the end' if l['alive'] else 'dead') + ''.join(f'\n     {s}' for s in ([l['say']] if isinstance(l['say'], str) else l['say'])))
+    if of['music']:
+        print('\nMusic')
+        for a, b in zip(of['music'], of['music'][1:] + [run[-1]]):
+            print(f'  {clock(a["r"] - r0)} to {clock(b["r"] - r0)}  {a["now"] or "none"}')
 
     print('\nGuns')
     shots = sum(s['n'] for s in of['shot'])
@@ -220,7 +233,7 @@ def report(run, k, timeline):
     if timeline:
         print('\nTimeline')
         for l in run:
-            if l['e'] not in ('pos', 'pack', 'prompt', 'start', 'killers'):
+            if l['e'] not in ('pos', 'pack', 'prompt', 'start', 'killers', 'hk', 'hk_file'):
                 line(l, r0)
 
 

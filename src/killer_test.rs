@@ -1341,7 +1341,10 @@ impl World {
                 let now = w.time;
                 let mut h = w.hunt.take().unwrap();
                 h.reroll(t as u64);
-                w.learn(&mut h, 0, Clue { what: Sign::Noise, x: p.x, y: p.y, err: 40.0, at: now - 1.0, head: None });
+                // (his trail to the door and smoke from the house: one noise isn't enough for it to break a door)
+                for (what, ago) in [(Sign::Print, 5.0), (Sign::Smoke, 5.0), (Sign::Noise, 1.0)] {
+                    w.learn(&mut h, 0, Clue { what, x: p.x, y: p.y, err: 40.0, at: now - ago, head: None });
+                }
                 w.hunt = Some(h);
                 let (mut first_blow, mut first_music, mut quit) = (None, None, 0.0);
                 while w.time - now < 150.0 {
@@ -1518,7 +1521,7 @@ impl World {
                 broke.push((*what, down, tried));
             }
             println!("     {broke:?}");
-            check(broke[..3].iter().all(|q| q.1 == 0) && broke[3..].iter().all(|q| q.1 * 4 >= q.2 * 3), "a door shut fast it leaves alone for a clue or two, and breaks down when there are many, though he is far away".into());
+            check(broke[..3].iter().all(|q| q.1 == 0) && broke[3..].iter().all(|q| q.1 * 2 >= q.2), "a door shut fast it leaves alone for a clue or two, and breaks down when there are many, though he is far away".into());
 
             // smoke from a window: who comes to look
             let rooms = w.window_rooms();

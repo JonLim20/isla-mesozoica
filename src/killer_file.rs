@@ -141,7 +141,7 @@ impl File {
 }
 
 /// So many of each kind, the most first: "3 Dryosaurus, 1 T. rex", or only the first `most` kinds of them "and 4 others".
-fn kinds(files: &[File], most: usize) -> (u32, String) {
+fn kinds(files: &[File], most: usize) -> (u32, Vec<String>) {
     let mut all: Vec<(u8, u32)> = Vec::new();
     for (sp, n) in files.iter().flat_map(|f| f.prey.iter().copied()) {
         match all.iter_mut().find(|p| p.0 == sp) {
@@ -155,16 +155,16 @@ fn kinds(files: &[File], most: usize) -> (u32, String) {
     if rest > 0 {
         say.push(format!("{rest} other{}", if rest == 1 { "" } else { "s" }));
     }
-    (all.iter().map(|p| p.1).sum(), say.join(", "))
+    (all.iter().map(|p| p.1).sum(), say)
 }
 
-/// "5, 2 of them by you".
+/// "5, 2 by you" (short: the end screen has little room beside its map).
 fn whose([you, them]: [u32; 2]) -> String {
     match (you, you + them) {
         (_, 0) => "never".into(),
         (0, n) => format!("{n}, none by you"),
-        (y, n) if y == n => format!("{n}, {} by you", if n == 1 { "" } else { "all" }).replace(",  by", ", by"),
-        (y, n) => format!("{n}, {y} of them by you"),
+        (y, n) if y == n && n > 1 => format!("{n}, all by you"),
+        (y, n) => format!("{n}, {y} by you"),
     }
 }
 
@@ -339,7 +339,7 @@ impl World {
             }
             let count = |n: u32, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
             let (many, prey) = kinds(std::slice::from_ref(f), usize::MAX);
-            let hunted = if many == 0 { "It killed no animals.".into() } else { format!("It killed {}: {prey}.", count(many, "animal", "animals")) };
+            let hunted = if many == 0 { "It killed no animals.".into() } else { format!("It killed {}: {}.", count(many, "animal", "animals"), prey.join(", ")) };
             let hurt = if f.hurts == [0, 0] { "It was never hurt".to_string() } else { format!("It was hurt {} ({} by you) and lost {:.0} health", times((f.hurts[0] + f.hurts[1]) as usize), f.hurts[0], f.lost) };
             let fled = f.fled[0] + f.fled[1];
             let fled = if fled == 0 { ", and was never forced to retreat.".into() } else { format!(", and was forced to retreat {} ({} by you).", times(fled as usize), f.fled[0]) };
@@ -394,17 +394,19 @@ impl World {
         by.sort_by(|a, b| b.1.cmp(&a.1));
         let both = |f: &dyn Fn(&File) -> [u32; 2]| h.files.iter().map(|q| f(q)).fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]);
         let near = |f: &dyn Fn(&File) -> Option<f32>| h.files.iter().filter_map(|q| f(q)).min_by(|a, b| a.total_cmp(b));
-        let mut out = vec![("Hunter killers", if found.is_empty() { "never found you".into() } else { format!("found you {}, {watched:.0} s in sight", match found.len() { 1 => "once".into(), n => format!("{n} times") }) })];
-        if !by.is_empty() {
-            out.push(("  led to you by", by.iter().take(2).map(|b| b.0).collect::<Vec<_>>().join(", ")));
+        let mut out = vec![("Hunter killers", if found.is_empty() { "never found you".into() } else { format!("found you {}", match found.len() { 1 => "once".into(), n => format!("{n} times") }) })];
+        if let Some(b) = by.first() {
+            out.push(("  mostly led to you by", b.0.into()));
+            out.push(("  had you in sight", format!("{watched:.0} s")));
         }
         // (these three are Jon's*)
-        let (many, prey) = kinds(&h.files, 2);
-        out.push(("  animals they killed", if many == 0 { "none".into() } else { format!("{many}: {prey}") }));
+        let (many, prey) = kinds(&h.files, 3);
+        out.push(("  animals they killed", if many == 0 { "none".into() } else { many.to_string() }));
+        out.extend(prey.into_iter().map(|p| ("", p)));
         out.push(("  forced to retreat", whose(both(&|f| f.fled))));
         let lost: f32 = h.files.iter().map(|f| f.lost).sum();
-        let hurts = both(&|f| f.hurts);
-        out.push(("  injuries they took", if hurts == [0, 0] { "none".into() } else { format!("{}, {lost:.0} health lost", whose(hurts)) }));
+        out.push(("  injuries they took", whose(both(&|f| f.hurts)).replace("never", "none")));
+        out.push(("  health they lost", format!("{lost:.0}")));
         if let Some(d) = near(&|f| f.nearest) {
             out.push(("  nearest to you", format!("{}{}", metres(d), near(&|f| f.nearest_asleep).map_or(String::new(), |s| format!(", asleep {}", metres(s))))));
         }

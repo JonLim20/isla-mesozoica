@@ -26,6 +26,7 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer_guess.rs` | Where he may be: guesses that go somewhere, picking where to go, waiting for him, where a trail gives out |
 | `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off, getting away from big animals |
 | `src/spite.rs` | Ordinary dinosaurs that are Spiteful and follow his footprints too |
+| `src/killer_file.rs` | The file kept on each: what clues it has come upon and what they are worth (when it breaks a door down), its diary for the recording, its part in the run for the end screen |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/killer_music.rs` | Which piece of their music plays when (`src/audio.rs`, `hunt_sounds`, plays it, and the roars) |
@@ -64,12 +65,13 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
 - **Roar***: `killer_yell_1` and `_2`, picked by chance. It roars to clear its way (see "The yell"), when it comes upon him, every 20 to 34 s in a fight with him*, and every 2.5 to 5 minutes while it looks for him, unless it is hungry or half notices something*. Measured: one every 3 minutes or so while it searches.
   It is heard over a ninth of the island* (4,171), still clear at the edge of that (`roar_heard`). It breaks off at once when it draws off or dies*.
 - **What a roar does***: every animal of Utahraptor size or smaller within 320 stands rooted for 1.2 s, then runs. The clearing yell sends them running all over its reach, the others within 500 (in a fight) or 900. The player is never stunned.
-- **Which way a roar came from***: left and right are in the speakers. Because those can't tell north from south, a red sign with the words stands above him for the north and below him for the south for as long as it lasts. One all but due east or west has its sign on that side. No sign for a hunter in plain sight.
+- **Which way a roar came from***: left and right are in the speakers. Because those can't tell north from south, the same two faint curves as for any other animal ("Sound marks" in MECHANICS.md) show at the top or bottom edge, tinted red*, for as long as the roar lasts. (Until later on 26 Dec 2026 it was a red sign with words.)
 - **Retreat*** as it draws off, and one of two **deaths***.
-- **Music***. First shard: the song from 0:00 to 0:29. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other. The fight is over
-  (it died, drew off or lost him) for 2 s: on the next bar comes the rest of the song, from 2:10*, and after that the music for having seen one again if it was in the last 30 s.
+- **Music***. First shard: the song from 0:00 to 0:29. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other.
+  A fight begins with the first blow on the door of the building he is in, or a grenade at him, though it hasn't seen him; and one that draws off to come again is still in it for up to 20 s (`DRAWS_OFF`). It is over when the hunter has died or is back to looking for him*: 4 s later (`CALM`), on the next bar, comes the rest
+  of the song, from 2:10*, so it runs on for 4 to 7 s in all, and after that the music for having seen one again if it was in the last 30 s. (Before, only the seconds of actual attack counted, with 2 s after them. In Jon's run of 26 Dec that was about 8 s of music for a fight of 40.) The recording logs which piece plays (`music`).
 - **The cuts are on the beat**: a bar is 2.82 s, and his 0:29 and 2:10 were moved to the nearest bar lines, 0:28.4 and 2:10.1, exactly 36 bars apart. So the loop runs into itself without a seam.
-- **Loudness**: the music is held well under the island (`HUNT_MUSIC`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 6 dB,
+- **Loudness**: the music is held well under the island (`HUNT_MUSIC`; the fight music is 1.25 times as loud as the rest, `FIGHT_GAIN`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 6 dB,
   a Deinonychus calling at 1,000 5 dB, a T. rex at 1,000 7 dB, the rifle charging at 700 11 dB, his own steps 16 dB, a roar at the edge of its reach 11 dB. A Deinonychus 2,000 away is about lost in it. This was measured, not listened to.
 - **In the browser** the music isn't in the game file: `web/music/*.mp3` (made by `build_web.sh`) is fetched when a mission begins. Whoever serves the game has to serve that folder too. Without it the game runs, but without this music.
 - **The Tracking Test** has all of this too, heard from where the camera is.
@@ -81,7 +83,7 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
   mix of head, body and tail for the mission (`killer_ui::new_frame`); two on one island never share a part. The tail isn't stretched to the hips like other tails (`TAIL_WIDE`).
 - **The green lamps glow***: row 20 of the same sheet is the light alone, made from the green pixels of the sprites, and is laid over head and body where they were drawn
   (`killer_ui::glow`). It pulses slowly, is dim in their sleep, and flares up while the rifle charges. By night it is drawn again above the dark, so a hunter in his sight is easier to see
-  then. It never shows one that is out of his sight. The aiming line and the pulse are still red, so that they stand out on the grass.
+  then. It never shows one that is out of his sight. **Animals they kill glow green*** for as long as the body lies there (`body_light`). The aiming line and the pulse are still red, so that they stand out on the grass.
 - **Slightly bigger than a Utahraptor***: `SIZE` 1.35, a radius of 13.5 (the biggest Utahraptor has 13), drawn a little over that (`DRAWN`, `TAIL_LONG`). It was 11.6 before.
 - **Able to get into every building***: a Utahraptor fits only about two thirds of them, so a hunter makes itself narrow between walls (`SQUEEZES`: 6 to each side). On islands 1 to 7 and 11 it can get into
   1,374 of the 1,375 buildings that stand open; before the last one a neighbouring house leaves a gap of 10. Its guns may brush through the wall beside a narrow door.
@@ -93,7 +95,7 @@ to lie low, or on across country (`Aim` in `killer_guess.rs`). A clue moves a sh
 It goes where most of them will be by the time it can be there, and to the spot there from which it sees the most of them. Where he ought to come by within half a minute it stands and waits, 9 to 17 s
 and never twice running. Settlements where he has taken a shard interest it less.
 **It learns his ways** in a mission: how often he keeps to roads or buildings, and whether he rolls out of its pulses.
-**It learns what misleads it**: when it goes to a noise, a fire, a barricade, a switched-off cam or a Deinonychus' report and finds nothing, it believes such clues 30% less, up to 75%, for 5 minutes, or until one proves right.
+**It learns what misleads it**: when it goes to a noise, a fire, smoke, a switched-off cam or a Deinonychus' report and finds nothing, it believes such clues 30% less, up to 75%, for 5 minutes, or until one proves right.
 
 | Clue | What it says |
 |---|---|
@@ -107,7 +109,9 @@ and never twice running. Settlements where he has taken a shard interest it less
 | Wounded* and dead animals | Bullet wounds say he was somewhere near. It has to see them, and each counts once |
 | Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
 | Trail cam | It saw or heard him, or somebody switched it off* |
-| Fire, barricade | Smoke from a fire; a blocked door, if it can see it, once for each door |
+| Fire | One out in the open, or through an open door |
+| Smoke* | Coming out of a window or door of the house he has a fire in: seen from 900 by day, 450 at night, if nothing stands before it (`SMOKE_SEEN`). It is drawn, so he can see it too |
+| A door made fast | **Nothing***. It was a clue until 26 Dec 2026, which he couldn't know, and it led one to Jon asleep: with a hunter near, he was found behind reinforced doors in 61% of tries and behind shut ones in 2%. Now one street door in ten* is made fast before he lands, so that his own is nothing special |
 | The other's call* | When one meets him it calls every few seconds, and the other knows where he is for as long as the first can see him |
 
 **The two of them*.** While they look for him they keep 3,500 apart (`APART`), eight times as far as either can see. Each knows where the other is. When both
@@ -125,7 +129,22 @@ that he crossed it.
 step, and in 19 of 64 now**. With one step in four it was 24. The Tracking Test has a button to switch between few and many prints, and `ISLA_PRINTS=many` does it for any run.
 
 **Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
-A barricaded door it breaks, or it throws a grenade through a window.
+A door that is only shut it opens. **One that is made fast, by him or from before he came, it breaks down only on a preponderance of clues that he is about*, whether he is in there or not***. The bar is high*, because it knows how much time it may waste
+(`ENOUGH`, 1.5). Each clue within 900 of the house counts for what it is worth (0.1 for a noise to 0.5 for having seen him; `Sign::worth`), fades over 10 minutes, and counts 2.5 times if it points at the house itself and is under 2 minutes old. Prints, blood and noise together
+come to 0.75 at most, the same thing twice counts once, and a house it has been through takes 0.7 off for those round it. So no clue is enough by itself: it takes four or five about the place (a shot and four or five bodies with bullets or arrows in them*), or two or three that point at the house (his trail to its door, and smoke from it).
+If it has seen him go in, or he is in its sight, it comes in whatever the door is. Or it throws a grenade through a window.
+
+*Found asleep* (`hunt-nights`; 4 islands, 110 nights each way; a hunter that believes he is somewhere in the settlement starts 300 to 500 from his house; found within 2 minutes):
+
+| His house | While a fast door was a clue | Now |
+|---|---|---|
+| Doors shut | 2% | 6% |
+| Doors made fast | 61% | 5% |
+| Doors open | 14% | 19% |
+| Doors shut, a fire lit | not tried | 10% |
+
+**The pier*.** Now and then, seldom, one that searches a port walks out along the pier, to the end if it doesn't meet him, and looks round there for 4 to 6 s (`PIER_LOOK`), not knowing whether he is there. Before 26 Dec 2026 none ever did, in 360 searches; now one search of 7 minutes in seven does
+(33 of 240; `hunt-pier`, 4 islands). When he lay on it, it found him in 21 of the 23 it went up. A noise from the pier brings it nearly every time (79 of 80), though it then found him in only 13.
 
 **Trail cams*.** At most five each*, seldom put out, by settlements and where it lost him. One turns once in 20 s, sees 200 and
 hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes to look*.
@@ -182,7 +201,8 @@ while he crouches or lies flat, the lit area in which it would make him out just
 ## The rest of its life
 
 - **Hunger**: that of any Deinonychus*. It eats and hunts when it has no fresh news of him, never in the middle of a fight with him*.
-- **Healing***: from a body, 13 health a second and its wounds with it, until it is whole.
+- **Healing***: from a body, 13 health a second until it is whole. **Each meal, which is one body, has an even chance of healing one wound***, the worst first (`MENDS`, `heals_one`): broken leg, deep wound, bad limb, eye, cut. (Until 26 Dec 2026 all its wounds closed as it ate.)
+- **It stops to eat on purpose to be rid of a wound*** when it isn't in a hurry: no news of him for 60 s, and by its own guesses he is hardly likely to be within 1,300 (`eats_to_mend`). It goes to a body, or hunts one, though its belly is full.
 - **Sleep**: 4 hours a day*, in fits*: naps of 25 to 75 s (0.4 to 1 hour of the island's time) whenever it owes half an hour or more and has had no news of him for 150 s, and up again for a while between them. It never lies down in a fight.
   Asleep it hears less than half as far; it wakes to a man walking up to within 55, or creeping up to within 24.
 - **Want of sleep*** (numbers mine): kept awake it owes a fifth of an hour for each hour. From 2.5 hours owed (some 12 hours on its feet) it gets worse at everything, and is at its worst at 6 (30 hours): sees 30% less far, is 45% slower to be sure,
@@ -198,6 +218,12 @@ while he crouches or lies flat, the lit area in which it would make him out just
 - **Rivals***: a T. rex or Carnotaurus that sees one fighting within 900 may take it for a rival and attack it: 55% likely at middling
   Aggression, 9 points more or less for each point of Aggression.
 - **Deinonychus***: neither ever attacks the other.
+
+## What is kept about each, and the end screen (Jon, 26 Dec 2026)
+
+- **The recording** (`src/track.rs`, read with `tools/read_track.py`) has a line for each thing a hunter senses, decides and does*, with where it was and how far from him (`hk`), besides where each is once a second and what it goes by (`killers`, `knows`). At the end comes the file on each (`hk_file`). It is kept for good* as it doesn't slow the game (see "Measured", below).
+- **The end screen***: beside the map, how often they found him and what led them, **how many animals they killed and what kinds***, **how often they were forced to retreat***, **how many injuries they took***, each with how many of those were his doing; and a page for each hunter with its hunt, line by line.
+  `ISLA_SPY=won ISLA_PAGE=hunters --screenshot` shows that page with made-up numbers.
 
 ## Spiteful dinosaurs (Jon, 26 Dec 2026)
 
@@ -222,18 +248,20 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its line of text says what it is about and how tired it is.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
   (`ISLA_SECS` seconds into a message, `ISLA_WAY=<degrees from east>` for the roar, `ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-13 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-15 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
 ISLA_SEED=3 ISLA_PRINTS=many ./target/release/isla_mesozoica --spy-test hunt-trail      # does it catch up along his tracks? (without ISLA_PRINTS: few)
+ISLA_SEED=3 ISLA_TRIES=110 ./target/release/isla_mesozoica --spy-test hunt-nights       # is he found asleep? doors shut, made fast, open, with a fire
+ISLA_SEED=3 ISLA_TRIES=20 ./target/release/isla_mesozoica --spy-test hunt-pier          # do they go up the pier, and find him there?
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
 python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
 python3 tools/hunt_sims.py runs --spared --seeds 1-8 --hunters 1,2       # other animals leave him alone (ISLA_SPARED=on)

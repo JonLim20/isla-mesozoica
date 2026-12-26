@@ -49,6 +49,8 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
   (`src/killer_music.rs`, `tools/cut_hunter_music.py`; in the browser the music is fetched from `web/music`). **Waiting for Jon**: the words and voices for a hunter killer's death (`assets/hunter_warning.json` has
   placeholders), playing it, and whether it goes on main.
   Spiteful dinosaurs, about 2 in 11 of those that hunt on land, follow his footprints too (`src/spite.rs`, in the same document), and their life stories tell of it. The branch also holds the Spy's Tale balance changes of 26 Dec (more time to dodge, 2 meals on landing, fewer bandages).
+  After Jon's own run against two of them (26 Dec 2026): a door made fast no longer gives him away, and one in ten is so before he lands; they break such doors only on many clues; smoke from windows is a clue; they now and then look along the pier; meals heal one wound
+  at even odds; carried shards are silent; fight music lasts the whole fight; a file on each hunter is kept for the recording and the end screen (`src/killer_file.rs`). His rule for being found asleep: it must come from carelessness or, rarely, bad luck, never from something the player couldn't know.
 - Distress cries (24 Dec 2026): `src/cries.rs`; "Distress cries" in MECHANICS.md. Tested on 8 islands x 2 days only.
 - No species minimums anywhere (PR #13). Fights to the death, herbivore browsing balance, carcasses that last 135 s,
   danger memory, sneaking and ambush, phone view (species list, day skips, stats card, Reset island).
