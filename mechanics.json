@@ -427,6 +427,7 @@
 {"name": "spy transmissions", "group": "spy", "value": "read with I, the game paused; card up 25 s; at least 5 s apart, in quiet moments, each once a run; none written yet", "estimated": true},
 {"name": "lakes", "group": "terrain", "value": "1, 2 or 3 an island (30%, 40%, 30%; three at most: Jon), 500-900 cells the first and 400-750 the others, at least 600 units across, 0.2 deeper a cell from the shore", "estimated": true},
 {"name": "airport town", "group": "terrain", "value": "one on every new island, 17-25 buildings, one or two runways 1100-1950 long, 1-5 solid aeroplanes; layout varies", "estimated": true},
+{"name": "broken portal", "group": "terrain", "value": "one on every new island, 3 times the spy's height (Jon), in level jungle within 25% of the map's width and height of the middle of the land; a landmark only", "estimated": true},
 {"name": "villages", "group": "terrain", "value": "3 to 6 an island, each as likely (Jon)", "estimated": false},
 {"name": "Deinosuchus hidden in the water", "group": "behaviour", "value": "(Jon, 25 Dec 2026) in a river, lake or filled pond other kinds notice it at 10% of the usual distance by sight, scent and hearing (its own kind as before); drawn 25% solid, 15% where it swims (the opacities are estimated)", "estimated": false},
 {"name": "deinonychus max health", "group": "species", "value": 120, "source": "rebalance of 25 Dec 2026 (original 112); value estimated"}

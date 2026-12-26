@@ -585,7 +585,7 @@ impl World {
                 }
                 let k = self.rng.below(base);
                 let (x, y, r) = if what == Find::Twig { (self.trees[k].x, self.trees[k].y, self.trees[k].r) } else { (self.rocks[k].x, self.rocks[k].y, self.rocks[k].r + 6.0) };
-                if what == Find::Stone && self.rocks[k].kind == crate::ruins::PLANE {
+                if what == Find::Stone && self.rocks[k].kind >= crate::ruins::PORTAL {
                     continue;
                 }
                 let (x, y) = self.beside(x, y, r);

@@ -602,6 +602,13 @@ impl World {
                 }
                 s.tool = Tool::Rifle;
             }
+            "portal" | "portal-behind" => {
+                // on the steps of the broken portal, or behind its arch
+                if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
+                    at = if what == "portal" { (p.x - 6.0, p.y + 20.0) } else { (p.x - 14.0, p.y - 22.0) };
+                    s.aim = if what == "portal" { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+                }
+            }
             "wade" => {
                 if let Some(p) = self.beach() {
                     at = p;
@@ -1395,7 +1402,7 @@ impl World {
             let mut near = Vec::new();
             self.rock_grid.query(nx, ny, 70.0, &mut near);
             for &j in &near {
-                let rk = self.rocks[j as usize];
+                let rk = self.rock_for(j as usize, c.radius());
                 let (min, d) = (rk.r + c.radius() * 0.6, dist(nx, ny, rk.x, rk.y));
                 if d < min && d > 0.01 {
                     (nx, ny) = (rk.x + (nx - rk.x) / d * min, rk.y + (ny - rk.y) / d * min);
