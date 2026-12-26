@@ -22,6 +22,8 @@ pub mod fight;
 pub mod sense;
 #[path = "killer_guess.rs"]
 pub mod guess;
+#[path = "spite.rs"]
+pub mod spite;
 use fight::*;
 use guess::*;
 use sense::*;
@@ -334,6 +336,9 @@ pub struct Tally {
     pub scenes: Vec<(f32, String)>,
     /// Of those it killed, the ones it hunted to eat; the rest were in its way or came for it.
     pub for_food: u32,
+    /// Times a spiteful animal set out on his track, and came up with him again.
+    pub grudges: u32,
+    pub caught_up: u32,
     /// Seconds both were looking for him with neither having met him just now, and how many of those they were far apart.
     pub both: f32,
     pub apart: f32,
@@ -367,6 +372,9 @@ pub struct Hunt {
     rng: Rng,
     second_t: f32,
     pub tally: Tally,
+    /// Spiteful animals on his track, and those after him just now: which, when, and where each last saw him. (spite.rs)
+    pub grudges: Vec<spite::Grudge>,
+    after: Vec<(u32, f32, f32, f32)>,
     /// Where the dead ones lie, so that a body still looks like the one that died.
     #[serde(skip)]
     pub fallen: Vec<(f32, f32, u32)>,
@@ -508,9 +516,7 @@ impl World {
     /// Puts them down, as far from him and from each other as may be.
     pub fn land_killers(&mut self) {
         let many = told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY);
-        if many == 0 {
-            return;
-        }
+        // (without any there are still his footprints, for spiteful animals: spite.rs)
         let Some(s) = &self.spy else { return };
         let him = (s.x, s.y);
         let mut rng = Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572);
@@ -580,7 +586,7 @@ impl World {
             killers.push(k);
         }
         self.rebuild_index();
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers, prints: Vec::new(), next_print: 0, last_print: him, cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), grudges: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// The hunters of a mission saved before the last change to what they know: they are put down afresh.
@@ -687,6 +693,7 @@ impl World {
         self.hunt_thinks(&mut h, dt);
         self.spy = him;
         self.hunt_acts(&mut h, dt);
+        self.bears_grudges(&mut h, dt);
         self.hunt = Some(h);
     }
 

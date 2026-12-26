@@ -343,7 +343,7 @@ impl World {
         let time: Vec<i32> = t.time.iter().map(|v| *v as i32).collect();
         let clues: Vec<String> = t.clues.iter().map(|c| format!("\"{:?}\": {}", c.0, c.1)).collect();
         println!(
-            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"food\": {}, \"both\": {:.0}, \"apart\": {:.0}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
+            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"food\": {}, \"both\": {:.0}, \"apart\": {:.0}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"grudges\": {}, \"caught_up\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
             std::env::var("ISLA_KILLERS").map_or(2, |v| v.parse().unwrap_or(0)),
             s.end,
             s.fate,
@@ -357,6 +357,8 @@ impl World {
             t.died.iter().map(|d| format!("{:.0} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
             t.led,
             t.rivals,
+            t.grudges,
+            t.caught_up,
             t.scenes.iter().map(|d| format!("{:.1} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
             clues.join(", "),
         );
@@ -991,6 +993,103 @@ impl World {
             w.ticks(200.0, Orders::default());
             let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
             check(p.len() == 2 && dist(p[0].0, p[0].1, p[1].0, p[1].1) > APART * 0.75, format!("and some minutes later they are far apart again: {:.0}", dist(p[0].0, p[0].1, p[1].0, p[1].1)));
+        }
+        if on(12) {
+            // spiteful animals (spite.rs)
+            let (mut many, mut some, mut kinds) = (0, 0, std::collections::BTreeMap::new());
+            for s in 0..6 {
+                for c in World::new(seed + s).creatures.iter().filter(|c| c.def().diet == Diet::Carn && c.sp != DSUC) {
+                    many += 1;
+                    if c.spiteful() {
+                        some += 1;
+                        *kinds.entry(c.def().name).or_insert(0) += 1;
+                    }
+                }
+            }
+            let share = some as f32 / many as f32;
+            check((0.01..0.15).contains(&share), format!("spiteful by nature: {some} of {many} hunters on 6 islands ({:.0}%): {kinds:?}", share * 100.0));
+            // it has lost him, and he walks on
+            #[derive(Clone, Copy, PartialEq, Debug)]
+            enum Case { Grass, Soft, Meek, Hungry, Hurt, Mightier }
+            let mut tell = Vec::new();
+            for case in [Case::Grass, Case::Soft, Case::Meek, Case::Hungry, Case::Hurt, Case::Mightier] {
+                let (mut n, mut set_out, mut caught, mut far) = (0, 0, 0, 0.0f32);
+                for k in 0..if matches!(case, Case::Grass | Case::Soft) { 12u32 } else { 4 } {
+                    let mut w = World::alone(seed + k % 4);
+                    w.at_the_hour(11.0);
+                    w.killers_wanted = 0;
+                    let soft = case != Case::Grass;
+                    let (p, a) = if soft { w.beach(620.0) } else { (w.clearing(420.0), k as f32 * 0.7) };
+                    w.set_down(p.0, p.1);
+                    w.land_killers();
+                    let mut c = w.new_creature(CARN, p.0 - a.cos() * 60.0, p.1 - a.sin() * 60.0, 1.0, true, false);
+                    c.age = c.def().growth_s() * 1.3;
+                    c.stats[AGG] = 9.0;
+                    while c.spiteful() == (case == Case::Meek) {
+                        c.id += 1;
+                    }
+                    (c.hunger, c.thirst, c.fatigue, c.health) = (55.0, 90.0, 5.0, c.max_health());
+                    let id = c.id;
+                    // (he has 30 s on it)
+                    w.ticks(30.0, Orders { go: (a.cos(), a.sin()), ..Default::default() });
+                    w.next_id = w.next_id.max(id + 1);
+                    w.creatures.push(c);
+                    w.rebuild_index();
+                    let him = w.spy.as_ref().unwrap().id;
+                    let j = w.index[&id];
+                    (w.creatures[j].last_seen_x, w.creatures[j].last_seen_y) = p;
+                    let q = w.creatures[j];
+                    let mut h = w.hunt.take().unwrap();
+                    w.creatures[j].target_id = Some(him);
+                    w.bears_grudges(&mut h, STEP);
+                    w.creatures[j].target_id = None;
+                    w.time += STEP * 2.0;
+                    w.bears_grudges(&mut h, STEP);
+                    w.hunt = Some(h);
+                    n += 1;
+                    set_out += w.tracks_him(&w.creatures[w.index[&id]]) as i32;
+                    let mut t = 0.0;
+                    while t < 100.0 && w.spy.as_ref().unwrap().end.is_none() {
+                        w.weather = Weather::Mild;
+                        // (his way ends where the beach does)
+                        w.tick(Orders { go: if t < if soft { 0.0 } else { 60.0 } { (a.cos(), a.sin()) } else { (0.0, 0.0) }, ..Default::default() });
+                        t += STEP;
+                        let Some(&j) = w.index.get(&id) else { break };
+                        far = far.max(dist(w.creatures[j].x, w.creatures[j].y, q.x, q.y));
+                        if w.hunt.as_ref().unwrap().tally.caught_up > 0 {
+                            caught += 1;
+                            break;
+                        }
+                        if t > 4.0 && t < 4.0 + STEP * 1.5 {
+                            match case {
+                                Case::Hungry => w.creatures[j].hunger = 20.0,
+                                Case::Hurt => w.creatures[j].health *= 0.4,
+                                Case::Mightier => {
+                                    let mut r = w.new_creature(TREX, w.creatures[j].x + 200.0, w.creatures[j].y, 1.0, true, false);
+                                    r.age = r.def().growth_s() * 1.3;
+                                    r.hunger = 100.0;
+                                    w.creatures.push(r);
+                                    w.rebuild_index();
+                                }
+                                _ => {}
+                            }
+                        }
+                        if t > 5.5 && !w.tracks_him(&w.creatures[w.index[&id]]) {
+                            break;
+                        }
+                    }
+                }
+                tell.push((case, n, set_out, caught, far));
+            }
+            for (case, n, set_out, caught, far) in tell {
+                let ok = match case {
+                    Case::Soft => set_out == n && caught * 4 >= n * 3,
+                    Case::Grass => set_out == n && caught < n,
+                    Case::Meek => set_out == 0,
+                    _ => set_out == n && caught == 0,
+                };
+                check(ok, format!("{case:?}: {set_out} of {n} set out on his track, {caught} came up with him, at most {far:.0} from where they lost him"));
+            }
         }
         if on(10) {
             // bigger than a Utahraptor, and yet into every building

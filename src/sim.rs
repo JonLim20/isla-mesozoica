@@ -5525,7 +5525,12 @@ impl World {
                     // Baryonyx fish first unless prey is right there (original L2043: preyDist > 190)
                     // (a hungry one goes for a small animal it can see rather than fish)
                     let ambush_range = if c.hunger < 50.0 { vision * 0.7 } else { 190.0 };
-                    if c.sp == BARY && (c.hunger < 75.0 || (c.state == State::Fishing && c.hunger < 97.0)) && !self.prey_within(&c, ambush_range) {
+                    // (The Spy's Tale) a spiteful one that lost him follows his tracks: spite.rs
+                    let tracks = self.tracks_him(&c);
+                    if tracks {
+                        decided = self.on_his_track(&mut c, &mut frac);
+                    }
+                    if !tracks && c.sp == BARY && (c.hunger < 75.0 || (c.state == State::Fishing && c.hunger < 97.0)) && !self.prey_within(&c, ambush_range) {
                         decided = self.bary_fish(&mut c, dt, &mut frac);
                     }
                     // (wave 2) Deinosuchus fishes (and scavenges at the water) only when nothing comes to drink

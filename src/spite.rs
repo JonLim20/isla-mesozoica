@@ -1,0 +1,197 @@
+// Spiteful animals (Jon, 26 Dec 2026): a rare trait of the aggressive hunters. One that has been after the spy and loses him doesn't
+// shrug it off as the others do: it follows his footprints, by the very rules the hunter killers go by (a lone print here and there on
+// grass, all of them on mud and sand, none on roads, rock, floors or in water), and goes for him again if it catches up. It gives up
+// once it is hungry or thirsty*, in a bad position (hurt, up against something mightier, or far from its pack), or has come far
+// enough, and of course where the prints give out. (* Jon's; the figures are mine.)
+//
+// It takes no throw of the island's dice, and nobody but the spy is ever tracked: The Living Island is as it was. ISLA_SPITE=off
+// leaves it out.
+use super::*;
+
+/// What stands in `heed_id` of an animal that is following his tracks. (It goes by the same road as one that has heard a cry.)
+pub const TRACKS: u32 = u32::MAX;
+/// One in so many of the aggressive is born with it, and how aggressive that is.
+const RARE: u32 = 4;
+const FIERCE: f32 = 7.0;
+/// It gives up under this much food or water (of 100), or this share of its health; after so long; and so far from where it lost him, and
+/// further for each point of aggression over 7.
+const HUNGRY: f32 = 30.0;
+const THIRSTY: f32 = 25.0;
+const HURT: f32 = 0.55;
+const LASTS: f32 = 240.0;
+const FAR: (f32, f32) = (1500.0, 300.0);
+/// A pack animal goes no further than this from its pack.
+const LEASH: f32 = 1400.0;
+/// It minds a mightier animal, awake, within so far.
+const MINDS: f32 = 300.0;
+
+fn off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("ISLA_SPITE").as_deref() == Ok("off"))
+}
+
+impl Creature {
+    pub fn spiteful(&self) -> bool {
+        let lot = self.id.wrapping_mul(0x9E37_79B1).rotate_left(15).wrapping_mul(0x85EB_CA77) >> 16;
+        self.def().diet == Diet::Carn && self.sp != DSUC && self.stat(AGG) >= FIERCE && lot % RARE == 0
+    }
+}
+
+/// One that won't let it go.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Grudge {
+    pub id: u32,
+    /// The last of his prints it came to, which way that pointed, and how often it has cast about since.
+    n: u32,
+    a: f32,
+    cast: u32,
+    pub goal: (f32, f32),
+    /// Since when, how long it has been making for this spot, and how far it has come.
+    pub since: f32,
+    leg_t: f32,
+    gone: f32,
+    at: (f32, f32),
+}
+
+impl World {
+    pub fn tracks_him(&self, c: &Creature) -> bool {
+        c.heed == Heed::Meal && c.heed_id == TRACKS
+    }
+
+    /// Why it would let him go now.
+    fn lets_go(&self, c: &Creature, g: &Grudge) -> Option<&'static str> {
+        if c.hunger < HUNGRY || c.thirst < THIRSTY {
+            return Some("hungry");
+        }
+        if c.health < c.max_health() * HURT || c.wound_serious > 0.0 || c.broken_leg > 0.0 || c.flee_t > 0.0 {
+            return Some("hurt");
+        }
+        if g.gone > FAR.0 + FAR.1 * (c.stat(AGG) - FIERCE) || self.time - g.since > LASTS {
+            return Some("far enough");
+        }
+        if c.group.and_then(|q| self.group_idx(q)).map_or(false, |q| self.groups[q].count > 1 && dist(self.groups[q].cx, self.groups[q].cy, c.x, c.y) > LEASH) {
+            return Some("far from its pack");
+        }
+        let own = self.side_of(c);
+        let mightier = self.creature_grid.any(c.x, c.y, MINDS, |j| {
+            let q = &self.creatures[j];
+            let foe = q.is_carn() || q.irate_at == Some(c.id) || self.is_killer(q.id);
+            q.alive && q.id != c.id && foe && q.state != State::Sleeping && (q.group.is_none() || q.group != c.group) && (self.is_killer(q.id) || gives_way(c, own, self.side_of(q))) && dist(q.x, q.y, c.x, c.y) < MINDS
+        });
+        mightier.then_some("a mightier one")
+    }
+
+    /// Who has just lost him and won't have it, and how those on his track get on.
+    pub(in crate::sim) fn bears_grudges(&mut self, h: &mut Hunt, dt: f32) {
+        if off() || self.decoy.is_some() {
+            return;
+        }
+        let Some(him) = self.spy.as_ref().map(|s| s.id) else { return };
+        let now = self.time;
+        // those after him now, and those that were a moment ago
+        for j in 0..self.creatures.len() {
+            let q = self.creatures[j];
+            if !(q.alive && (q.target_id == Some(him) || q.state == State::Vendetta && q.irate_at == Some(him))) || !q.spiteful() || self.is_killer(q.id) {
+                continue;
+            }
+            h.after.retain(|a| a.0 != q.id);
+            h.after.push((q.id, now, q.last_seen_x, q.last_seen_y));
+        }
+        let lost: Vec<_> = h.after.iter().copied().filter(|a| now - a.1 > dt * 1.5).collect();
+        h.after.retain(|a| now - a.1 <= dt * 1.5);
+        for (id, _, x, y) in lost {
+            let Some(c) = self.get(id).copied().filter(|c| c.alive && c.heed != Heed::Meal && !matches!(c.state, State::Feeding | State::Sleeping | State::Fleeing)) else { continue };
+            // (one in a vendetta has him in sight all along, so where it last was is as good)
+            let at = if (x, y) == (0.0, 0.0) || dist(x, y, c.x, c.y) > 700.0 { (c.x, c.y) } else { (x, y) };
+            let g = Grudge { id, n: 0, a: (at.1 - c.y).atan2(at.0 - c.x), cast: 0, goal: at, since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y) };
+            if self.lets_go(&c, &g).is_some() {
+                continue;
+            }
+            h.grudges.retain(|q| q.id != id);
+            h.grudges.push(g);
+            h.tally.grudges += 1;
+            let q = &mut self.creatures[self.index[&id]];
+            (q.heed, q.heed_id, q.heed_at, q.heed_t, q.hunt_rest) = (Heed::Meal, TRACKS, at, 8.0, 0.0);
+            self.tell_him(&c, "won't let you go: it is following your tracks");
+        }
+        for mut g in std::mem::take(&mut h.grudges) {
+            let Some(c) = self.get(g.id).copied().filter(|c| c.alive) else { continue };
+            if !self.tracks_him(&c) {
+                h.tally.caught_up += (c.target_id == Some(him)) as u32;
+                continue;
+            }
+            g.gone += dist(c.x, c.y, g.at.0, g.at.1);
+            g.at = (c.x, c.y);
+            g.leg_t += dt;
+            let there = dist(c.x, c.y, g.goal.0, g.goal.1) < 26.0 + c.radius() * 0.5;
+            let mut on = self.lets_go(&c, &g).is_none();
+            if on && (there || g.leg_t > 9.0) {
+                on = self.next_print_for(h, &mut g, &c);
+                g.leg_t = 0.0;
+            }
+            let q = &mut self.creatures[self.index[&g.id]];
+            if on {
+                (q.heed_at, q.heed_t) = (g.goal, 8.0);
+                h.grudges.push(g);
+            } else {
+                (q.heed, q.heed_t) = (Heed::None, 0.0);
+                q.hunt_rest = 8.0;
+                self.tell_him(&c, "has given up on you");
+            }
+        }
+    }
+
+    /// The next of his prints on from the last one, or a leg further the way that one pointed. False when it has lost them.
+    fn next_print_for(&self, h: &Hunt, g: &mut Grudge, c: &Creature) -> bool {
+        let across = |p: &Print| if g.n == 0 || p.n <= g.n + 2 { 150.0 } else if self.many_prints { PRINT_ACROSS } else { PRINT_NEXT };
+        // (where it lost him, only what he has left since)
+        let fresh = |p: &&Print| if g.n == 0 { p.t > g.since - 20.0 } else { p.n > g.n };
+        let next = h.prints.iter().filter(fresh).filter(|p| dist(p.x, p.y, c.x, c.y) < across(p) && !self.wall_between(p.x, p.y, c.x, c.y));
+        let next = if g.n == 0 { next.max_by_key(|p| p.n) } else { next.min_by_key(|p| p.n) };
+        if let Some(p) = next {
+            (g.n, g.a, g.cast, g.goal) = (p.n, p.a, 0, (p.x, p.y));
+            return true;
+        }
+        if g.cast >= CASTS || self.road_near(c.x, c.y, 60.0).is_some() {
+            return false;
+        }
+        let side = if g.cast % 2 == 0 { 1.0 } else { -1.0 } * if g.cast == 0 { 1.0 } else { 2.0 };
+        let to = (c.x + g.a.cos() * CAST.0 - g.a.sin() * CAST.1 * side, c.y + g.a.sin() * CAST.0 + g.a.cos() * CAST.1 * side);
+        g.cast += 1;
+        g.goal = to;
+        self.terrain.is_land(to.0, to.1) && self.terrain.depth_at(to.0, to.1) < 0.4
+    }
+
+    /// A line for the player, if he can know: it is in his sight or near enough to be heard.
+    fn tell_him(&mut self, c: &Creature, what: &str) {
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep) else { return };
+        let d = dist(s.x, s.y, c.x, c.y);
+        if d < 260.0 || d < 900.0 && self.spy_sees(c.x, c.y, c.radius()) {
+            let line = format!("The {} {what}", c.def().name);
+            self.spy.as_mut().unwrap().note(line);
+        }
+    }
+
+    /// One step of an animal on his track (instead of its own hunting). It goes for him as soon as it sees him again.
+    pub(in crate::sim) fn on_his_track(&mut self, c: &mut Creature, frac: &mut f32) -> bool {
+        c.heed_t = c.heed_t.max(0.0);
+        let him = self.spy.as_ref().filter(|s| s.end.is_none()).and_then(|s| self.get(s.id)).copied();
+        let Some(him) = him.filter(|_| c.heed_t > 0.0) else {
+            c.heed = Heed::None;
+            return false;
+        };
+        if self.can_see(c, &him, c.vision() * self.vision_mult()) && self.can_get_to(c, him.x, him.y) {
+            c.heed = Heed::None;
+            (c.target_id, c.committed_to) = (Some(him.id), Some(him.id));
+            (c.last_seen_x, c.last_seen_y) = (him.x, him.y);
+            (c.search_t, c.chase_t, c.hunt_rest) = (12.0, 0.0, 0.0);
+            c.state = State::Hunting;
+            return false;
+        }
+        c.state = State::Investigating;
+        (c.tx, c.ty) = c.heed_at;
+        // (nose to the ground: no faster than a hunter killer on a trail)
+        *frac = if dist(c.x, c.y, c.tx, c.ty) < 12.0 { 0.0 } else { (TRAILING / (c.def().max_speed * c.speed_mult()).max(1.0)).min(0.65) };
+        true
+    }
+}

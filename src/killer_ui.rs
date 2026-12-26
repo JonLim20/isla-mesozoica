@@ -336,6 +336,18 @@ pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
         return;
     }
     let me = cam.to_screen(s.x, s.y);
+    // (a spiteful animal on his track: spite.rs)
+    for g in &h.grudges {
+        let Some(c) = world.get(g.id).filter(|c| c.alive && in_view(world, c)) else { continue };
+        let p = cam.to_screen(c.x, c.y);
+        let (x, y) = (p.x, p.y - (c.radius() * c.draw_scale() * DRAWN * 1.9 + 14.0) * cam.zoom - 10.0);
+        draw_poly(x, y, 4, 13.5, 0.0, Color::new(0.03, 0.03, 0.03, 0.75));
+        draw_poly_lines(x, y, 4, 12.5, 0.0, 1.8, AMBER);
+        // (two footprints)
+        for (dx, dy) in [(-3.0, 2.5), (3.0, -3.0)] {
+            draw_ellipse(x + dx, y + dy, 1.9, 3.3, 0.0, AMBER);
+        }
+    }
     for k in &h.killers {
         let Some(c) = world.get(k.id).filter(|c| c.alive) else { continue };
         let much = k.sign(world.time);
