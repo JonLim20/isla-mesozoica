@@ -246,6 +246,26 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
+## Missions now that they come with the first shard (later on 26 Dec 2026)
+
+The same 16 missions as in the next section (islands 1 to 4, careful and ordinary, other animals leaving him alone), with none before the first shard, their roars, and twice as many Spiteful animals:
+
+| | One hunter | Two hunters |
+|---|---|---|
+| Got away | 7 of 8 | 6 of 8 |
+| Died | 0 | 2 (a hunter; bled to death after a fight with them) |
+| Stand-in got stuck | 1 | 0 |
+| First shard taken after | 7 to 9 minutes | 7 to 9 minutes |
+| First met after | 13 to 37 minutes | 16 to 29 minutes |
+| Harm the hunters did him a mission | 0 to 50 | 0 to 130 |
+| Hunters killed by dinosaurs | 3 of 8 | 3 of 16 |
+| Hunters he shot dead | 0 | 2 of 16 |
+
+- 13 of 16 got away, 12 of 16 before: no real difference, and still on the gentle side for a player nobody else hunts. What to change first if a person finds so too is in the next section.
+- Dinosaurs killed 6 of the 24 hunters (Carnotaurus 3, T. rex 2, one not recorded), against 2 of 24 before. It may be chance; roaring more often may also draw rivals. Not looked into.
+- **Checked too**: all rule checks (`hunters` parts 0 to 8 and 10 to 13, `rules`, `kit`, `smoke`, `tree`), the unit tests, and a run of The Living Island, which came out the same as on main. In Chromium on a computer the voice and all four pieces of music played in the right order.
+- **Not tested**: played by a person, listened to, or on a phone.
+
 ## Missions after the changes of 26 Dec 2026
 
 16 missions by the stand-in on islands 1 to 4 (careful and ordinary), other animals leaving him alone (`--spared`), with everything above, scattered prints, and the Spy's Tale balance of 26 Dec (0.6 s to dodge a blow):
