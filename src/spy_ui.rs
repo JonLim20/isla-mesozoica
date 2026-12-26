@@ -133,6 +133,7 @@ struct Pictures {
     large: Texture2D,
     walk: Texture2D,
     arms: Texture2D,
+    bow: Texture2D,
     bed: Texture2D,
 }
 
@@ -174,6 +175,8 @@ enum Holds {
     Radio,
     Both,
     Blade,
+    /// A column of assets/sprites/spy_bow.png (tools/bow_frames.py): lowered, crouched shot, standing aim, full draw, strafing shot.
+    Bow(usize),
 }
 
 /// Seconds a swing of the machete is seen, and the last of it at rest; and the revolver's kick.
@@ -197,7 +200,7 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -208,6 +211,18 @@ fn frames() -> (Texture2D, Texture2D) {
     picture(false);
     PICTURES.with(|p| p.get().map(|p| (p.walk.weak_clone(), p.arms.weak_clone())).unwrap())
 }
+
+/// His bodies with the bow, and below them the bow alone and the River Reeds.
+fn bow_sheet() -> Texture2D {
+    picture(false);
+    PICTURES.with(|p| p.get().unwrap().bow.weak_clone())
+}
+
+// where things are in spy_bow.png
+const BOW: Rect = Rect { x: 0.0, y: 312.0, w: 72.0, h: 108.0 };
+const REEDS: Rect = Rect { x: 112.0, y: 312.0, w: 81.0, h: 90.0 };
+/// How wide River Reeds stand in the world.
+const REEDS_W: f32 = 30.0;
 
 // where things are in spy_ui.png
 const WHOLE: Rect = Rect { x: 0.0, y: 0.0, w: 330.0, h: 440.0 };
@@ -1155,6 +1170,7 @@ impl Front {
         if s.end.is_none() {
             draw_smoke(&g.world, s, &g.cam, g.t);
             shade(&g.world, &g.cam, s, g.t);
+            sparkle(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
         }
         for &(x0, y0, x1, y1, age) in &s.tracers {
@@ -1266,7 +1282,7 @@ impl Front {
         let y = y - SIGNS_H - 8.0;
         self.signs(w, s, x, y);
         // his pack
-        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}", k.herbs, kit::MOST_HERBS)];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("River Reeds {}/{}", k.herbs, kit::MOST_HERBS)];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
@@ -1306,10 +1322,10 @@ impl Front {
                     "Scanner".into()
                 }
                 Slot::Hold(Tool::Bow) => {
-                    let wood = if k.bow { Color::new(0.72, 0.50, 0.28, 1.0) } else { Color::new(0.4, 0.4, 0.38, 0.6) };
-                    draw_arc(c.x - 12.0, c.y, 24, 20.0, -62.0, 3.5, 124.0, wood);
-                    draw_line(c.x - 2.0, c.y - 19.0, c.x - 2.0, c.y + 19.0, 1.5, if k.bow { linen } else { wood });
-                    draw_line(c.x - 14.0, c.y, c.x + 18.0, c.y, 2.0, wood);
+                    // (leaning, so that it fills its place)
+                    let (h, tint) = (60.0, if k.bow { WHITE } else { Color::new(0.55, 0.55, 0.55, 0.7) });
+                    let w = h * BOW.w / BOW.h;
+                    draw_texture_ex(&bow_sheet(), c.x - w * 0.5, c.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(BOW), rotation: 0.9, ..Default::default() });
                     if k.bow { format!("x {}", k.arrows) } else { "No bow".into() }
                 }
                 Slot::Hold(Tool::Binoculars) => {
@@ -1710,7 +1726,7 @@ impl Front {
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
-            for (j, what) in ["herbs", "flint", "sticks"].iter().enumerate() {
+            for (j, what) in ["River Reeds", "flint", "sticks"].iter().enumerate() {
                 let j = 2 - j;
                 if cost[j] > 0 {
                     let l = format!("{} {}", cost[j], if cost[j] == 1 { what.trim_end_matches('s') } else { what });
@@ -2501,7 +2517,16 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
     let swings = s.kit.swung < SWUNG;
-    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, _ => Holds::Rifle } };
+    let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, Tool::Bow => Holds::Bow({
+        // (just let go or held long enough: the full draw)
+        let full = s.kit.bow_cd > kit::BOW_GAP - 0.25 || s.aimed >= STEADY;
+        match (s.stance == Stance::Crouched, s.aiming && s.kit.arrows > 0) {
+            (true, aims) => (aims || full) as usize,
+            _ if full => 3,
+            (_, false) => 0,
+            _ => if g.pace > 5.0 { 4 } else { 2 },
+        }
+    }), _ => Holds::Rifle } };
     if s.shots != g.shots {
         (g.shots, g.shot_t) = (s.shots, t);
     }
@@ -2544,7 +2569,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             part(&picture(false), q.col, q.row);
             return;
         }
-        let (walk, arms) = frames();
+        let ((walk, arms), bow) = (frames(), bow_sheet());
         let y = q.row * 3 + q.col;
         part(&walk, frame, y);
         // the body on the legs, swaying as tools/walk_frames.py has it
@@ -2560,6 +2585,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, 40.0)),
             h => {
                 let k = match h {
+                    Holds::Bow(k) => k,
                     Holds::Radio => 2,
                     Holds::Both => 9 + kicks as usize,
                     Holds::Blade => 3 + ((s.kit.swung / SWING * 6.0) as usize).min(5),
@@ -2575,7 +2601,8 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (40.0 - up - 34.0) * uy);
         let at = vec2(p.x + hx * roll.cos() - hy * roll.sin(), p.y + hx * roll.sin() + hy * roll.cos());
         let left = if q.flip { src.w - hip.0 } else { hip.0 };
-        draw_texture_ex(if q.holds == Holds::Rifle { &walk } else { &arms }, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
+        let sheet = match q.holds { Holds::Rifle => &walk, Holds::Bow(_) => &bow, _ => &arms };
+        draw_texture_ex(sheet, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
     };
     // (one picture melts into the next)
     if let Some(q) = g.was.filter(|_| g.fade < 1.0) {
@@ -2591,6 +2618,32 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         draw_ellipse(x, y, h * 0.27, h * (0.06 + 0.08 * d), 0.0, Color::new(0.24, 0.50, 0.58, 0.5 + 0.3 * d));
         let r = (t * if s.moving { 1.6 } else { 0.5 }).fract();
         draw_ellipse_lines(x, y, h * (0.27 + 0.16 * r), h * (0.12 + 0.07 * r), 0.0, 1.5, Color::new(0.88, 0.96, 0.98, 0.7 * (1.0 - r)));
+    }
+}
+
+/// Sparks that come and go round the River Reeds he can see, so that they catch the eye: over the dark too.
+fn sparkle(world: &World, cam: &Cam, s: &Spy, t: f32) {
+    let z = cam.zoom;
+    let sight = world.spy_sight() * 1.3 + 20.0;
+    for l in s.kit.loot.iter().filter(|l| l.what == Find::Herb && (l.x - s.x).abs() < sight && (l.y - s.y).abs() < sight && world.spy_sees(l.x, l.y, 4.0)) {
+        let p = cam.to_screen(l.x, l.y);
+        for k in 0..6 {
+            // each lives 1.6 s, then shows up somewhere else
+            let u = t / 1.6 + k as f32 / 6.0 + (l.x * 0.37 + l.y * 0.73).fract();
+            let (turn, u) = (u.floor(), u.fract());
+            let a = l.x + k as f32 * 1.047 + turn * 2.4;
+            let r = REEDS_W * (0.42 + 0.22 * (a * 5.3).sin());
+            let (x, y) = (p.x + a.cos() * r * z, p.y + (a.sin() * r - REEDS_W * 0.36 - 5.0 * u) * z);
+            let b = (u * std::f32::consts::PI).sin();
+            let (long, thin) = (((3.0 + 1.5 * (a * 3.1).sin()) * z).max(3.5) * b, (0.75 * z).max(1.0) * b);
+            draw_circle(x, y, long * 0.7, Color::new(1.0, 0.95, 0.55, 0.22 * b));
+            let col = Color::new(1.0, 0.99, 0.84, 0.95 * b);
+            for (dx, dy) in [(long, 0.0), (0.0, long)] {
+                let (nx, ny) = (if dx > 0.0 { 0.0 } else { thin }, if dx > 0.0 { thin } else { 0.0 });
+                draw_triangle(vec2(x - nx, y - ny), vec2(x + nx, y + ny), vec2(x + dx, y + dy), col);
+                draw_triangle(vec2(x - nx, y - ny), vec2(x + nx, y + ny), vec2(x - dx, y - dy), col);
+            }
+        }
     }
 }
 
@@ -2617,11 +2670,13 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
                 draw_ellipse(p.x - 1.2 * z, p.y - 1.2 * z, 2.6 * z, 1.8 * z, a.to_degrees(), c(192, 192, 186));
             }
             Find::Herb => {
-                for j in 0..5 {
-                    let b = a + j as f32 * 1.257;
-                    draw_ellipse(p.x + b.cos() * 4.0 * z, p.y + b.sin() * 4.0 * z, 4.0 * z, 2.0 * z, b.to_degrees(), c(74, 158, 104));
+                // (his drawing, standing in its pool, in a soft glow; `sparkle` adds the rest)
+                let (w, h) = (REEDS_W * z, REEDS_W * REEDS.h / REEDS.w * z);
+                let beat = 1.0 + 0.10 * (t * 2.2 + a).sin();
+                for (r, k) in [(0.95, 0.07), (0.74, 0.10), (0.54, 0.13)] {
+                    draw_circle(p.x, p.y - h * 0.30, w * r * beat, Color::new(1.0, 0.95, 0.60, k));
                 }
-                draw_circle(p.x, p.y, 2.2 * z, c(212, 178, 236));
+                draw_texture_ex(&bow_sheet(), p.x - w * 0.5, p.y - h * 0.82, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(REEDS), flip_x: a.sin() > 0.0, ..Default::default() });
             }
             Find::Arrow => {
                 draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 1.8 * z, c(206, 178, 130));

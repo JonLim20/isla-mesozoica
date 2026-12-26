@@ -54,7 +54,7 @@ pub enum Point {
     /// Food 0, water 1, rest 2.
     Gauge(usize),
     Scanner,
-    /// Twigs, stones and herbs he can see.
+    /// Twigs, stones and River Reeds he can see.
     Loot,
 }
 
@@ -354,7 +354,7 @@ const LESSONS: &[Lesson] = &[
         holds: ALWAYS,
         knows: 0,
         steps: &[
-            step(|v| format!("3 river herbs make one. They grow along the rivers. Walk past them to pick them. You have {}.", v.s.kit.herbs.min(3)), |v| v.s.kit.herbs >= 3 || v.s.bandages > 0, Point::Loot),
+            step(|v| format!("3 River Reeds make one. They grow along the rivers. Walk past them to pick them. You have {}.", v.s.kit.herbs.min(3)), |v| v.s.kit.herbs >= 3 || v.s.bandages > 0, Point::Loot),
             step(|_| "[Tab] and choose Bandage.".into(), |v| v.s.bandages > 0, Point::Nothing),
         ],
     },
@@ -396,7 +396,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.loot(),
         holds: |v| v.loot(),
         knows: PICK,
-        steps: &[step(|_| "Sticks, flint and river herbs make fires, barricades, arrows and bandages. Walk past them to pick them up, as long as you have room.".into(), |v| v.did & PICK != 0, Point::Loot)],
+        steps: &[step(|_| "Sticks, flint and River Reeds make fires, barricades, arrows and bandages. Walk past them to pick them up, as long as you have room.".into(), |v| v.did & PICK != 0, Point::Loot)],
     },
     Lesson {
         id: "tree",
