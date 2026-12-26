@@ -2055,6 +2055,9 @@ pub struct World {
     /// How many a mission begins with.
     #[serde(skip, default = "spy::killer::how_many")]
     pub killers_wanted: usize,
+    /// He leaves a print at every step, not only here and there. (For comparison.)
+    #[serde(skip, default = "spy::killer::many_prints")]
+    pub many_prints: bool,
     #[serde(skip)]
     pub stunned: Vec<(u32, f32)>,
     /// For the simulations: other animals leave him alone, so that the hunter killers are measured by themselves.
@@ -2178,6 +2181,7 @@ impl World {
             hunt: None,
             killer_ids: Vec::new(),
             killers_wanted: spy::killer::HOW_MANY,
+            many_prints: spy::killer::many_prints(),
             stunned: Vec::new(),
             decoy: None,
             spared: false,

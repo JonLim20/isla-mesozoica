@@ -1908,7 +1908,9 @@ fn head_turn(world: &World, c: &Creature, t: f32) -> f32 {
         let e = h.entry(c.id).or_insert((0.0, 0.0, 0.0));
         if t >= e.2 || e.2 - t > 1.0 {
             e.2 = t + 0.2 + (c.id % 7) as f32 * 0.02;
-            e.1 = world.attention(c).map_or(0.0, |(x, y)| {
+            // (a hunter killer's head shows where it looks: see killer_sense.rs)
+            let gaze = world.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == c.id)).map(|k| (c.x + k.wits.gaze.cos() * 300.0, c.y + k.wits.gaze.sin() * 300.0));
+            e.1 = gaze.or_else(|| world.attention(c)).map_or(0.0, |(x, y)| {
                 let d = (y - c.y).atan2(x - c.x) - c.heading;
                 let d = (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 // (something right underfoot is no direction at all)

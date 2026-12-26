@@ -386,7 +386,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, &game.world.hunt));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -461,7 +461,10 @@ impl Front {
             return false;
         }
         game.world.spy = Some(Box::new(spy));
-        game.world.resume_hunt(hunt);
+        match hunt {
+            Ok(h) => game.world.resume_hunt(h),
+            Err(_) => game.world.hunt_afresh(),
+        }
         self.marks = marks;
         self.journey = journey;
         self.mail.begin(mail);
@@ -1139,8 +1142,10 @@ impl Front {
         if s.end.is_none() {
             draw_smoke(&g.world, s, &g.cam, g.t);
             shade(&g.world, &g.cam, s, g.t);
+            crate::killer_ui::draw_views(&g.world, &g.cam);
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
+            crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
         for &(x0, y0, x1, y1, age) in &s.tracers {
             let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
@@ -2719,8 +2724,11 @@ fn draw_helicopter(p: Vec2, z: f32, t: f32, out: f32) {
 
 // ---------------------------------------------------------------- his save and his toolbar, kept apart from the island's
 
+/// Before the hunt in a saved run. To be changed whenever what a `Hunt` holds changes.
+const HUNT_MARK: [u8; 4] = *b"HK02";
+
 /// A run from its bytes: him, his marks on the map, where he has been, the transmissions he has had, and his island.
-fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Kept, Option<Hunt>, (SaveMeta, World))> {
+fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Kept, Result<Option<Hunt>, ()>, (SaveMeta, World))> {
     if b.get(..8)? != SPY_MAGIC {
         return None;
     }
@@ -2738,7 +2746,12 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
     spy.kit.smoke_t = bincode::deserialize_from(&mut tail).unwrap_or_default();
     spy.kit.without_charger();
     // (and a mission from before the hunter killers has none)
-    let hunt = bincode::deserialize_from(&mut tail).unwrap_or_default();
+    // (its first bytes say of which make it is; one that can't be read any more is begun afresh)
+    let hunt = match tail.get(..4) {
+        Some(m) if m == HUNT_MARK => bincode::deserialize_from(&mut &tail[4..]).map_err(|_| ()),
+        Some(m) if m[0] == 1 => Err(()),
+        _ => Ok(None),
+    };
     Some((spy, marks, journey, mail, hunt, island_from(b.get(16..end)?).ok()?))
 }
 
@@ -2795,7 +2808,8 @@ mod tests {
         out.extend_from_slice(&island);
         out.extend_from_slice(&bincode::serialize(&(&**s, &vec![(5.0f32, 6.0f32)])).unwrap());
         println!("{} KB in {:.0} ms", out.len() / 1024, t.elapsed().as_secs_f32() * 1000.0);
-        let (spy, marks, _, _, (_, mut back)) = run_from(&out).unwrap();
+        let (spy, marks, _, _, hunt, (_, mut back)) = run_from(&out).unwrap();
+        assert!(matches!(hunt, Ok(None)));
         assert_eq!((spy.kit.twigs, spy.x, spy.y, spy.health, marks.len()), (7, s.x, s.y, s.health, 1));
         assert_eq!(spy.kit.loot.len(), s.kit.loot.len());
         // (a run from before there was smoke has no open windows; one from now keeps them)
@@ -2808,6 +2822,21 @@ mod tests {
         let mut full = out.clone();
         full.extend(bincode::serialize(&(&none, &mail::Kept::default(), &none.hurt, &snug)).unwrap());
         assert_eq!((run_from(&full).unwrap().0.kit.snug.left, run_from(&out).unwrap().0.kit.snug.left), (77.0, 0.0));
+        // the hunter killers after him go with it; those of an older make are begun afresh, as many as there were
+        full.extend(bincode::serialize(&0.0f32).unwrap());
+        w.land_killers();
+        let mut older = full.clone();
+        older.push(1);
+        older.extend([7; 40]);
+        full.extend(bincode::serialize(&(HUNT_MARK, &w.hunt)).unwrap());
+        let ids = |h: &Option<Hunt>| h.iter().flat_map(|h| h.killers.iter().map(|k| k.id)).collect::<Vec<_>>();
+        assert_eq!(ids(&run_from(&full).unwrap().4.unwrap()), w.killer_ids);
+        assert!(run_from(&older).unwrap().4.is_err());
+        let had = w.killer_ids.clone();
+        w.hunt = None;
+        w.killer_ids.clear();
+        w.hunt_afresh();
+        assert!(w.killer_ids.len() == had.len() && had.iter().all(|i| w.get(*i).is_none()));
         let doors = |w: &World| w.nav.as_ref().unwrap().ruins.buildings.iter().flat_map(|b| b.openings.iter().map(|o| (o.open, o.breach))).collect::<Vec<_>>();
         assert_eq!(doors(&w), doors(&back));
         back.spy = Some(Box::new(spy));

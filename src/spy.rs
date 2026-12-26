@@ -380,7 +380,7 @@ pub struct Spy {
     pub crit: (f32, f32, f32),
     pub stamina: f32,
     winded: bool,
-    up_t: f32,
+    pub up_t: f32,
     pub dodge_t: f32,
     dodge_cd: f32,
     dodge_to: (f32, f32),

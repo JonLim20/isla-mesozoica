@@ -3,8 +3,8 @@
 Asked for by Jon on 25 Dec 2026. **On the branch `claude/project-thread-8snunl` only: Jon said not to put it on `main` yet.** Don't
 merge it, and don't publish it over the shared build, until he says so. Everything needed to carry on from another account is here.
 
-The branch started from `788e01a`. `main` has since had six more pull requests (#81, #83 to #87, the last of them the airport town). Bringing them together needs a merge with
-conflicts in `mechanics.json`, `src/spy.rs`, `src/spy_kit.rs`, `src/spy_tips.rs` and `src/spy_ui.rs`, and then all the checks below again.
+Everything on `main` up to #92 (`98099e8`: airport town, 3 to 6 villages, siege under the tree, transmissions) is in the branch since 26 Dec 2026. When `main` moves on, merge it in
+again and run the checks below.
 
 Numbers marked * are Jon's. All others are first values, tuned with the simulations below, for him to change after playing.
 
@@ -21,15 +21,18 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 
 | File | What it holds |
 |---|---|
-| `src/killer.rs` | The mind: clues, footprints, guesses, plans, finding the way, trail cams, talking to Deinonychus, sleep |
+| `src/killer.rs` | The mind: clues, footprints, plans, finding the way, trail cams, talking to Deinonychus, when it sleeps |
+| `src/killer_sense.rs` | Which way it looks, how it notices him, its ears, what it wonders at, doubt, what it learns of his ways, tiredness |
+| `src/killer_guess.rs` | Where he may be: guesses that go somewhere, picking where to go, waiting for him, where a trail gives out |
 | `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
 | `src/killer_test.rs` | The checks and the stand-in players |
+| `src/killer_sneak.rs` | Can he get past one, and does it catch up with him along his tracks? |
 | `tools/hunt_sims.py` | Plays many missions at once and sums them up |
 
-`src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs` is a child of `killer.rs`. Every number is a named constant
+`src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs`, `killer_sense.rs` and `killer_guess.rs` are children of `killer.rs`. Every number is a named constant
 at the top of its file, with a comment. The rest of the game touches them in few places: search for `hunt_`, `killer` and `decoy`.
 
 `World::hunt` (a `Hunt`) is all of it: the two `Killer`s, footprints, cams, what is in the air (`Show`) and the count of what happened (`Tally`).
@@ -53,22 +56,26 @@ Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hu
 
 ## How one finds him
 
-**Guesses.** Each hunter keeps 240 guesses of where he may be, which walk about as he might. A clue moves a share of them to where it
-points; looking at a place and not seeing him removes those there. It goes where they are thickest, weighed against how far that is and where the other
-hunter is. So the longer it goes without news, the wider it searches.
+**Guesses.** Each hunter keeps 240 guesses of where he may be. Since 26 Dec 2026 each is going somewhere, as a man would: along a road, to a settlement he hasn't been to, into a building
+to lie low, or on across country (`Aim` in `killer_guess.rs`). A clue moves a share of them to where it points; looking at a place and not seeing him removes those there.
+It goes where most of them will be by the time it can be there, and to the spot there from which it sees the most of them. Where he ought to come by within half a minute it stands and waits, 9 to 17 s
+and never twice running. Settlements where he has taken a shard interest it less.
+**It learns his ways** in a mission: how often he keeps to roads or buildings, and whether he rolls out of its pulses.
+**It learns what misleads it**: when it goes to a noise, a fire, a barricade, a switched-off cam or a Deinonychus' report and finds nothing, it believes such clues 30% less, up to 75%, for 5 minutes, or until one proves right.
 
 | Clue | What it says |
 |---|---|
-| Sees him | 430 far by day, about half in the dark. Walls, rocks, plants, hills and smoke hide him; so do crouching and lying down. It takes a moment to be sure |
+| Sees him | 430 far by day, about half in the dark, and only the way its head points. Walls, rocks, plants, hills and smoke hide him; so do crouching and lying down. See "Getting past one" |
+| Half sees him | It stops, turns and looks; then goes to see |
 | A shard is taken* | His exact place, to both |
 | Gunshot* | Heard up to 7,000 away, the further off the vaguer |
-| Other noise | Footsteps, doors, smashing: 1.5 times as well as an animal hears |
-| Footprints* | One every 45 on ground that takes them; read within 60. The direction is read right 4 times in 5 |
-| Blood | Where he bleeds, on any ground |
-| Wounded* and dead animals | Bullet wounds say he was somewhere near |
+| Other noise | Footsteps, stones, doors, smashing: 1.5 times as well as an animal hears, a little better standing still, worse when it runs and in the rain. It turns its head to it |
+| Footprints* | Every step on mud and sand, one here and there on grass and leaves*. See below |
+| Blood | Where he bleeds he leaves a mark at every step on any ground that takes prints |
+| Wounded* and dead animals | Bullet wounds say he was somewhere near. It has to see them, and each counts once |
 | Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
 | Trail cam | It saw or heard him, or somebody switched it off* |
-| Fire, barricade | Smoke from a fire; a door blocked from inside |
+| Fire, barricade | Smoke from a fire; a blocked door, if it can see it, once for each door |
 | The other's call* | When one meets him it calls every few seconds, and the other knows where he is for as long as the first can see him |
 
 **The two of them*.** While they look for him they keep 3,500 apart (`APART`), eight times as far as either can see. Each knows where the other is. When both
@@ -76,9 +83,14 @@ want the same ground, the one on his heels, or else the one nearer to the last s
 shard taken brings one, while the other covers the country round it. When one meets him the other closes in*, however far off it is. When the one loses him, so has
 the other*: both then have only the place where he was last seen, and a minute later (`JOINS`) they part again.
 
-**Footprints.** Mud and sand hold them 600 s, grass 240 s; rain wears them out three times as fast. Crouching halves that and
-sprinting doubles it. **Roads*, paving, floors, rock, the Highlands and water take none.** A hunter follows a trail at 55 against his walk of 45, so
-it gains slowly, and it loses the trail at a road or a stream and has to cast about.
+**Footprints.** Jon, 26 Dec 2026: "only sporadic and points the hunter in the correct direction, but is more likely to be continuous on soft ground". So on **mud and sand** every step shows (one every 45) and
+lasts 600 s. On **grass and leaves** one step in seven shows (`ODD_PRINT`, one every 300 or so; twice as often at a run, half as often creeping) and lasts 240 s. Rain wears them out three times as fast.
+**Roads*, paving, floors, rock, the Highlands and water take none.** A print shows the right way to go; a tired hunter reads one in four wrong. On an unbroken trail it goes at 55 against his walk of 45.
+From a lone print it goes on the way that points for about 500, looking for another, and then goes by its guesses. Where a trail ends at a road it thinks he went along it, most likely the way he was heading; at water,
+that he crossed it.
+
+*Compared with before* (`--spy-test hunt-trail`, 64 walks over 8 islands; a hunter comes on his tracks 40 s behind him, he walks on without taking care): it had him in sight within 5 minutes in **49 of 64 with a print at every
+step, and in 19 of 64 now**. With one step in four it was 24. The Tracking Test has a button to switch between few and many prints, and `ISLA_PRINTS=many` does it for any run.
 
 **Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
 A barricaded door it breaks, or it throws a grenade through a window.
@@ -86,11 +98,41 @@ A barricaded door it breaks, or it throws a grenade through a window.
 **Trail cams*.** At most five each*, seldom put out, by settlements and where it lost him. One turns once in 20 s, sees 200 and
 hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes to look*.
 
+## Getting past one
+
+Jon, 26 Dec 2026: "make them utterly fair, it is still possible to sneak by them if you have your wits about you". The rules, each checked by `ISLA_PART=11`:
+
+1. **It knows only what its senses and clues tell it.** The part that thinks runs with him taken off the island.
+2. **It sees only where it looks.** Well for 35 degrees to each side of where its head points, to 77 degrees only half as far (0.55) and half as fast, and nothing behind that. Its head turns from side to side as it
+   goes, and further when it stands; it is drawn turned that way.
+3. **It takes a while to be sure, and he is warned first.** How sure it is grows by 0.4 a second at the edge of its sight to 1.9 close by. At about a third it stops, turns, and makes a questioning sound. He had at least 0.7 s between
+   the sign and being found in 16 tries at 110 and 260 away. If it doesn't make him out it comes to look where it saw something.
+4. **What hides him:** crouching (0.6 of the distance), lying flat (0.3), undergrowth (0.5), keeping still while low (0.8, and slower), the dark, walls, hills, smoke, and its being tired.
+5. **It can be led astray**: a thrown stone turns its head. But it learns (see doubt, above).
+6. **It never strikes in the moment it finds him**: 1.5 s before its teeth, 2.5 s before the rifle.
+7. **Every pulse has its full 1.5 s.** Its feints always break off before the line sets.
+8. **It gives up**, and doesn't wait in one place for more than 17 s. It isn't told of the boat or the helicopter.
+
+**What he is shown** (`draw_signs`, `draw_views` in `killer_ui.rs`): over a hunter in his sight a lozenge that fills with amber as it makes him out and turns red when it is sure; an amber arc beside him, on that side, for one he can't see;
+while he crouches or lies flat, the lit area in which it would make him out just as he is; a line of text and a sound when it has lost him; and a tip ("sneak") the first time.
+
+**Measured** (`--spy-test hunt-sneak`; 8 islands, 12 places each; a hunter searches an area and he has to cross 1,300 through the middle of it). Got across unseen:
+
+| | Day before | Day now | Night before | Night now |
+|---|---|---|---|---|
+| Upright, straight on | 20% | @DU | 35% | @NU |
+| Creeping, straight on | 43% | @DC | 48% | @NC |
+| With his wits about him | 54% | @DW | 43% | @NW |
+
+"With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way, throws a stone when it stands in his way. Each figure is out by up to 5 points either way.
+
 ## How one fights him
 
-- **Pulse rifle***: it stands still for 1.5 s*, with a rising sound and a red line. The line follows him for 1.2 s and then stays where it
+- **Pulse rifle***: it stands still for 1.5 s*, with a rising sound and a red line. The line follows him for 1.1 s and then stays where it
   is: a turn or a roll then takes him out of it. 50 damage*. The burn doesn't bleed.
-- After a miss it moves for 5 to 8 s before the next.
+- After a miss it moves for 5 to 8 s before the next, and gets behind something meanwhile if there is anything near, the more so the more his shots have hurt it.
+- **Feints**: against one who keeps rolling out of its pulses it sometimes makes as if to fire and breaks off after 0.95 s, never twice running. Waiting for the line to turn bright is the answer to that.
+- It doesn't fire at him while an animal stands in the way.
 - **It strikes and slips off.** Once one has hurt him, both hold back for 2 to 3 minutes: they get out of his sight, eat or lie low, and then have to find
   him again (unless he comes within 90). One that took 42 damage in a fight, or got nowhere in 30 s, goes for 75 to 130 s. That is what makes a
   meeting survivable. So he can drive one off with a few good shots, but killing it costs most of what he carries.
@@ -109,7 +151,10 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
 
 - **Hunger**: that of any Deinonychus*. It eats and hunts when it has no fresh news of him, never in the middle of a fight with him*.
 - **Healing***: from a body, 13 health a second and its wounds with it, until it is whole.
-- **Sleep**: 3 hours a day*.
+- **Sleep**: 4 hours a day*, in fits*: naps of 25 to 75 s (0.4 to 1 hour of the island's time) whenever it owes half an hour or more and has had no news of him for 150 s, and up again for a while between them. It never lies down in a fight.
+  Asleep it hears less than half as far; it wakes to a man walking up to within 55, or creeping up to within 24.
+- **Want of sleep*** (numbers mine): kept awake it owes a fifth of an hour for each hour. From 2.5 hours owed (some 12 hours on its feet) it gets worse at everything, and is at its worst at 6 (30 hours): sees 30% less far, is 45% slower to be sure,
+  hears 35% less far, walks 18% slower, its aim strays 3.5 times as much, its next pulse comes 40% later, it misreads one print in four, nods off as it stands (its lamps go dim), and lies down sooner after the last news. So noise and shards keep it up, and that tells on it.
 - **Hunting**: anything* but Deinonychus and the hidden Deinosuchus. With its teeth it beats a Carnotaurus* and loses to a T. rex* and a Brachiosaurus*.
 - **The rifle on animals**: 50* and a stun of 2 s*, and it fires every 1.5 s, so a T. rex on its own is held for good*. Each shot is heard 2,600 away and
   draws curious dinosaurs*.
@@ -123,19 +168,21 @@ hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes t
 - The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
 - **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
   animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
-  hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, and *Their minds*, which draws each one's guesses (dots), last clue (ring) and goal (line).
+  hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its line of text says what it is about and how tired it is.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|tip-sneak` with `--screenshot` shows them
   (`ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8, 10 or 11 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
+ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
+ISLA_SEED=3 ISLA_PRINTS=many ./target/release/isla_mesozoica --spy-test hunt-trail      # does it catch up along his tracks? (without ISLA_PRINTS: few)
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
 python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
 python3 tools/hunt_sims.py runs --spared --seeds 1-8 --hunters 1,2       # other animals leave him alone (ISLA_SPARED=on)
@@ -147,7 +194,11 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
-## What the simulations showed (25 Dec 2026)
+## Missions after the changes of 26 Dec 2026
+
+@MISSIONS
+
+## What the simulations showed (25 Dec 2026, before those changes)
 
 A stand-in player walks to the five shards and waits for the lift. He reacts only to what he could see or hear, but he never crafts, eats or picks up ammunition,
 sometimes gets stuck, and is a poorer player than a person. **So compare the rows with each other and don't read them as how hard the game is.** Few missions
@@ -211,7 +262,7 @@ The one-hunter rows were run just before the rule about keeping apart, which doe
 How much the hunters slow the game was not measured by itself; the simulated missions with them ran no slower than those without.
 
 **If it is too hard or too easy**, change these first: `LULL_HIT` and `LULL` (how long they keep off), `APART` and `JOINS` (when the second one comes), `PLATES`, `BACK` and `WORST` (how hard to
-kill), `EYES` and `HEARS_GUNS`. A recording of a real run, read with `tools/read_track.py`, is worth more than any of the tables above.
+kill), `EYES` and `HEARS_GUNS`; for sneaking `SURE`, `SURER`, `FOCUS` and `EDGE` in `killer_sense.rs`; for tracks `ODD_PRINT`. A recording of a real run, read with `tools/read_track.py`, is worth more than any of the tables above.
 
 ## Art and sounds still to be made (for Jon)
 
@@ -241,6 +292,8 @@ MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them 
 | Name | Takes | What it should be | Stand-in now |
 |---|---|---|---|
 | `killer_contact` | 3 | It has found you: a raptor scream with a metallic, distorted edge. Loud, 1.5 to 2 s | Utahraptor threat |
+| `killer_wonder` | 3 | It has half noticed you: a short questioning click and growl, as if to say "what was that?", under 1 s. **Matters most of the new ones: it is the player's warning** | Deinonychus alarm |
+| `killer_lost` | 2 | It has lost you: an annoyed snort and a servo whirr, 1 s | Deinonychus shut out |
 | `killer_chatter` | 5 | Short clicks, barks and radio-like growls during a fight, under 1 s | Deinonychus pack call |
 | `killer_yell` | 2 | The fearsome yell that clears the land: deep, long, carrying, 3 s | T. rex roar |
 | `killer_rush` | 2 | A snarl as it charges with its teeth, 1 s | Utahraptor pack call |
@@ -252,9 +305,9 @@ MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them 
 | `killer_hit` | 2 | The pulse hitting a body: a sizzle and a thump | Breaking bone |
 | `killer_laser` | 1 | The peaceful blue laser: a soft hum with a warble, 2.5 s | Radio call |
 | `killer_flare` | 1 | A flare fired and catching light, 1.5 s | Smoke burst |
-| `killer_trap` | 1 | A shock trap set down and arming: a click and a rising beep, 1.2 s | Charger |
+| `killer_trap` | 1 | A shock trap set down and arming: a click and a rising beep, 1.2 s | Battery swap |
 | `trap_zap` | 2 | An electric shock, 0.5 s | Battery |
-| `grenade_throw` | 1 | A pin and a throw, 0.5 s | Smoke throw |
+| `grenade_throw` | 1 | A pin and a throw, 0.5 s | Stone thrown |
 | `grenade_beep` | 1 | One short high beep (the game repeats it, faster and faster) | Button click |
 | `grenade_blast` | 2 | An explosion, 2 s | Rifle shot |
 | `cam_alert` | 1 | A trail cam that has seen you: two quick electronic chirps | Shard chirp |

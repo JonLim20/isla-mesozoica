@@ -266,7 +266,7 @@ impl Recorder {
                 self.kill_t = KILLERS_EVERY;
                 let all: Vec<Value> = h.killers.iter().filter_map(|k| w.get(k.id).map(|c| (k, c))).filter(|(_, c)| c.alive).map(|(k, c)| {
                     let plan = format!("{:?}", k.plan);
-                    json!({ "id": k.id, "x": r1(c.x), "y": r1(c.y), "hp": r1(c.health), "plan": plan.split('(').next(), "sees": k.sees, "aims": k.arms.beam.is_some(), "keeps_off": t < k.lull, "d": r1(dist(c.x, c.y, s.x, s.y)) })
+                    json!({ "id": k.id, "x": r1(c.x), "y": r1(c.y), "hp": r1(c.health), "plan": plan.split('(').next(), "sees": k.sees, "aims": k.arms.beam.is_some(), "keeps_off": t < k.lull, "notice": r1(k.notice), "tired": r1(k.tired()), "d": r1(dist(c.x, c.y, s.x, s.y)) })
                 }).collect();
                 self.put(t, "killers", json!({ "all": all }));
             }

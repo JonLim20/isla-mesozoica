@@ -2750,7 +2750,7 @@ home" means: that is left open on purpose.
   than 24 degrees above or below him on the screen, two faint curves show for 1.7 s at the top or bottom edge, because those two couldn't be told apart by ear. The sides are left to
   the ears. The marks are kept vague: all alike whatever made the sound and however far, up to 9 degrees out, one at a time on each edge, and the same edge not again for 3 s. Nothing
   within 120 (the ripples tell of that), nor while he sleeps. The pause menu switches them off (F2), which is remembered. They also show with the sound off (X). They only watch.
-- **Tips** (`src/spy_tips.rs`): 23 short lessons, top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, a room filling with smoke, a smoke bomb with a hunter within 170,
+- **Tips** (`src/spy_tips.rs`): 23 short lessons (and three about hunter killers), top right, each when it is needed: first steps on landing, a hunter in sight, a wound, an empty gun, a room filling with smoke, a smoke bomb with a hunter within 170,
   ripples, thirst (below 30%), hunger (at nothing left), nightfall, sleep (after 22:00 owing 2 hours, or owing 5 at any time), the stars, rooms, the radio, fire and cooking, an empty flask, no food, no
   bandages, the noise of a shot, aimed fire, winding the headlamp, things to pick up, trees. A lesson asks for one thing at a time, marks what it is about on the screen, sees it done and goes on or goes away.
   Urgent ones (hunter, wound, empty gun, smoke bomb, smoke in a room) push in; the others wait for a quiet moment, one at a time, and a lesson broken off takes up where it was. What he has already done unprompted isn't taught.
@@ -2780,11 +2780,12 @@ from 90, 48% of 300 shots hit and 33% of the hits were critical.
 
 ### Hunter killers (Jon, 25 Dec 2026; numbers marked * are Jon's, the rest estimated)
 Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 300 health*; a pulse rifle with a
-1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 3 hours of sleep*.
+1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 4 hours of sleep* in short naps*, and worse at everything without it*.
+They see only the way they look, warn him before they are sure, and can be got past*. On grass he leaves only odd prints that point the way, on mud and sand one at every step*.
 They keep 3,500 apart while they look for him*; when one meets him the other closes in*, and when it loses him so does the other*.
 They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
 They exist only in a mission or in the Tracking Test: The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
-take it for a rival and attack it*. **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
+take it for a rival and attack it*. **All the rules, numbers, tests and results are in `docs/HUNTER_KILLERS.md`.** Code: `src/killer.rs`, `src/killer_sense.rs`, `src/killer_guess.rs`, `src/killer_fight.rs`, `src/killer_ui.rs`, `src/decoy.rs`, `src/killer_test.rs`.
 
 ### One more egg for the smaller prey (Jon, 24 Dec 2026)
 Seven kinds of prey smaller than Triceratops lay one more egg in every clutch. Triceratops, Brachiosaurus, the hunters and,

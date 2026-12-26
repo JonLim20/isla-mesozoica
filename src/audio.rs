@@ -695,7 +695,9 @@ impl Audio {
 /// Every name the game plays, for checking that none is missing.
 /// The hunter killers' sounds aren't recorded yet: each is played by one there is. A file with the name on the left (as
 /// `killer_laser_1.mp3`) in assets/sounds takes its place by itself. See docs/HUNTER_KILLERS.md for what each should be.
-pub const STAND_INS: [(&str, &str); 19] = [
+pub const STAND_INS: [(&str, &str); 21] = [
+    ("killer_wonder", "deinonychus_alarm"),
+    ("killer_lost", "deinonychus_shutout"),
     ("killer_contact", "utahraptor_threat"),
     ("killer_chatter", "deinonychus_pack"),
     ("killer_hurt", "utahraptor_hurt"),

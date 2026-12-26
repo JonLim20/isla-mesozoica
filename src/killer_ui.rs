@@ -6,6 +6,7 @@
 use super::*;
 use crate::sim::spy::decoy::Decoy;
 use crate::sim::spy::killer::fight::*;
+use crate::sim::spy::killer::sense::*;
 use crate::sim::spy::killer::*;
 
 const STEEL: Color = Color::new(0.30, 0.33, 0.37, 1.0);
@@ -138,7 +139,7 @@ fn lamps(world: &World, id: u32, t: f32) -> f32 {
     let k = world.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == id));
     let slow = 0.86 + 0.14 * (t * 2.6 + id as f32).sin();
     match k {
-        Some(k) if k.plan == Plan::Sleep => 0.3 * slow,
+        Some(k) if k.plan == Plan::Sleep || k.nods(world.time) => 0.3 * slow,
         Some(k) => slow + k.arms.beam.map_or(0.0, |b| 0.9 * (b.t / CHARGING).min(1.0)),
         None => slow,
     }
@@ -324,11 +325,86 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
     }
 }
 
+const VIEW: Color = Color::new(0.86, 1.0, 0.45, 1.0);
+const AMBER: Color = Color::new(1.0, 0.72, 0.20, 1.0);
+
+/// Over each hunter in his sight, how nearly it has noticed him: a sign that fills with amber, and turns red when it is sure. One out of
+/// his sight that is noticing him shows as an arc of amber on that side of him.
+pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
+    let (Some(h), Some(s)) = (&world.hunt, &world.spy) else { return };
+    if s.kit.asleep && !world.watching() {
+        return;
+    }
+    let me = cam.to_screen(s.x, s.y);
+    for k in &h.killers {
+        let Some(c) = world.get(k.id).filter(|c| c.alive) else { continue };
+        let much = k.sign(world.time);
+        if much <= SHOWS {
+            continue;
+        }
+        if in_view(world, c) {
+            let p = cam.to_screen(c.x, c.y);
+            let (x, y) = (p.x, p.y - (c.radius() * c.draw_scale() * DRAWN * 1.9 + 14.0) * cam.zoom - 10.0);
+            let r = 11.0;
+            let sure = much >= 1.0;
+            // (a lozenge that fills from below)
+            draw_poly(x, y, 4, r + 2.5, 0.0, Color::new(0.03, 0.03, 0.03, 0.75));
+            let n = 14;
+            for i in 0..n {
+                let v = 1.0 - (i as f32 + 0.5) / n as f32 * 2.0;
+                if (i as f32 + 0.5) / (n as f32) < much {
+                    let half = r * (1.0 - v.abs());
+                    draw_rectangle(x - half, y + v * r - r / n as f32, half * 2.0, 2.0 * r / n as f32 + 0.5, if sure { with(PULSE, 0.75 + 0.25 * (t * 9.0).sin()) } else { AMBER });
+                }
+            }
+            draw_poly_lines(x, y, 4, r + 1.5, 0.0, 1.8, if sure { PULSE } else { AMBER });
+            draw_text(if sure { "!" } else { "?" }, x - if sure { 2.5 } else { 4.0 }, y + 5.0, 17.0, Color::new(0.05, 0.03, 0.02, 1.0));
+        } else if let Some(a) = world.arc_of(k) {
+            let deg = a.to_degrees();
+            let r = (crate::sim::spy::NEAR + 34.0) * cam.zoom;
+            draw_arc(me.x, me.y, 24, r, deg - 20.0, 4.0 + 5.0 * much, 40.0, with(AMBER, 0.35 + 0.6 * much));
+        }
+    }
+}
+
+/// While he creeps or lies flat: what a hunter in his sight takes in, as far as it would make him out just as he is now. (Walls, hills
+/// and thickets hide him besides.) In the Tracking Test always.
+pub fn draw_views(world: &World, cam: &Cam) {
+    let (Some(h), Some(s)) = (&world.hunt, &world.spy) else { return };
+    if !world.watching() && (s.stance == crate::sim::spy::Stance::Standing || s.kit.asleep) {
+        return;
+    }
+    for k in h.killers.iter().filter(|k| k.plan != Plan::Sleep) {
+        let Some(c) = world.get(k.id).filter(|c| c.alive && in_view(world, c)) else { continue };
+        let at = cam.to_screen(c.x, c.y);
+        let far = world.killer_reach(k) * cam.zoom;
+        let g = k.wits.gaze;
+        let fan = |from: f32, to: f32, r: f32, col: Color| {
+            let n = 14;
+            let p = |i: usize| { let a = g + from + (to - from) * i as f32 / n as f32; vec2(at.x + a.cos() * r, at.y + a.sin() * r) };
+            for i in 0..n {
+                draw_triangle(at, p(i), p(i + 1), col);
+                draw_line(p(i).x, p(i).y, p(i + 1).x, p(i + 1).y, 1.4, with(col, col.a * 4.0));
+            }
+        };
+        fan(-FOCUS, FOCUS, far, with(VIEW, 0.17));
+        fan(FOCUS, EDGE, far * ASIDE, with(VIEW, 0.09));
+        fan(-EDGE, -FOCUS, far * ASIDE, with(VIEW, 0.09));
+    }
+}
+
 // ---------------------------------------------------------------- the Tracking Test
 
 fn plan_words(k: &Killer, now: f32) -> &'static str {
     let resting = now < k.lull;
+    match (k.plan, k.wits.odd) {
+        (Plan::Search | Plan::Trail(..) | Plan::House(_), Some(o)) if k.pause > 0.0 => return if o.3 { "looking at something it half saw" } else { "listening to a noise" },
+        _ => {}
+    }
     match k.plan {
+        _ if k.nods(now) => "nodding off where it stands",
+        Plan::Search if k.wits.waits && k.pause > 0.0 => "waiting where he should come by",
+        Plan::Fight if k.arms.hide_t > 0.0 && !k.sees => "keeping behind cover",
         Plan::Search if resting => "lying low before it comes again",
         Plan::Search if k.pause > 0.0 => "looking about",
         Plan::Search if k.lead.is_some() => "going where he should be by now",
@@ -389,6 +465,7 @@ pub enum Press {
     Away,
     Hunters(usize),
     Minds,
+    Prints,
     Look(u32),
     /// On the panel, but on nothing.
     Nothing,
@@ -445,11 +522,12 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
     }
     button(Rect::new(x + 12.0 + 4.0 * (q + g), y, q, 28.0), "Wake", d.sleep > 0.0, Press::Wake);
     y += 34.0;
-    let q = (bw - 2.0 * g) / 3.0;
+    let q = (bw - 3.0 * g) / 4.0;
     for n in 1..=2usize {
         button(Rect::new(x + 12.0 + (n - 1) as f32 * (q + g), y, q, 28.0), if n == 1 { "1 hunter" } else { "2 hunters" }, world.killers_wanted == n, Press::Hunters(n));
     }
-    button(Rect::new(x + 12.0 + 2.0 * (q + g), y, q, 28.0), "Their minds", minds, Press::Minds);
+    button(Rect::new(x + 12.0 + 2.0 * (q + g), y, q, 28.0), if world.many_prints { "Many prints" } else { "Few prints" }, world.many_prints, Press::Prints);
+    button(Rect::new(x + 12.0 + 3.0 * (q + g), y, q, 28.0), "Their minds", minds, Press::Minds);
     y += 48.0;
     if d.sleep > 0.0 {
         draw_text(&format!("Asleep for {:.1} hours more", d.sleep / 75.0), x + 12.0, y - 2.0, 16.0, GOLD);
@@ -464,7 +542,8 @@ pub fn draw_panel(world: &World, minds: bool, click: Option<Vec2>) -> Option<Pre
         let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
         draw_text(&news, x + 12.0, y, 15.0, CREAM);
         y += 17.0;
-        draw_text(&format!("health {:.0}%, fed {:.0}%, grenades {}, cams left {}", hp * 100.0, k.hunger, k.arms.grenades, k.cams), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
+        let tired = if k.plan == Plan::Sleep { format!("sleeps {:.1} h more", k.nap / HOUR) } else { format!("owes {:.1} h of sleep, tired {:.0}%", k.owed / HOUR, k.tired() * 100.0) };
+        draw_text(&format!("health {:.0}%, fed {:.0}%, {tired}", hp * 100.0, k.hunger), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
         button(Rect::new(x + w - 62.0, y - 13.0, 50.0, 20.0), "Show", false, Press::Look(k.id));
         y += 28.0;
     }

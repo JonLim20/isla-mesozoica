@@ -1142,6 +1142,10 @@ impl Game {
 
     /// The Tracking Test's own drawing over the island. What is left of the click is for the rest of the screen.
     fn draw_track_test(&mut self, click: Option<Vec2>) -> Option<Vec2> {
+        if self.minds {
+            killer_ui::draw_views(&self.world, &self.cam);
+            killer_ui::draw_signs(&self.world, &self.cam, self.t);
+        }
         killer_ui::draw_lights(&self.world, &self.cam, self.t);
         if self.minds {
             killer_ui::draw_minds(&self.world, &self.cam, self.t);
@@ -1155,6 +1159,7 @@ impl Game {
         match press {
             None => return click,
             Some(killer_ui::Press::Minds) => self.minds = !self.minds,
+            Some(killer_ui::Press::Prints) => self.world.many_prints = !self.world.many_prints,
             Some(killer_ui::Press::Look(id)) => self.look_at(id),
             Some(_) if busy => {}
             Some(killer_ui::Press::Shard) => self.world.decoy_shard(),
@@ -2489,9 +2494,9 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     show_mouse(true);
                     loading_frame().await;
                     let phone = game.view.phone;
-                    let hunters = game.world.killers_wanted;
+                    let (hunters, prints) = (game.world.killers_wanted, game.world.many_prints);
                     game = Game::new((game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761));
-                    game.world.killers_wanted = hunters;
+                    (game.world.killers_wanted, game.world.many_prints) = (hunters, prints);
                     game.view.phone = phone;
                     splash_up = true;
                     if land {

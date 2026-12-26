@@ -1,0 +1,441 @@
+// How fair the hunter killers are to a man on foot, measured without a window:
+//   --spy-test hunt-sneak     can he get past one? A hunter goes about an area where it heard something a while ago; he has to cross that
+//                             area. Three ways: upright and straight on, creeping straight on, and with his wits about him.
+//                             ISLA_TRIES=<places>, ISLA_HOUR=<0-24>, ISLA_SHOW=on
+//   --spy-test hunt-trail     a hunter comes on his tracks 40 seconds behind him as he walks a long way over the island: does it catch up
+//                             with him in five minutes, and how near does it get? ISLA_PRINTS=many for a print at every step.
+//
+// The man with his wits about him knows no more of a hunter than the game shows a player: where it is while it is in his sight (and for
+// a few seconds after), which way it looks, and the sign over it that says how nearly it has noticed him.
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    Upright,
+    Creeping,
+    Wits,
+}
+
+/// What came of one try.
+#[derive(Clone, Copy, Debug, Default)]
+struct Crossing {
+    seen: bool,
+    through: bool,
+    nearly: bool,
+    secs: f32,
+    close: f32,
+    stones: u32,
+}
+
+/// What he knows of a hunter: where, which way it looks, how nearly it has noticed him, and when he last saw it.
+#[derive(Clone, Copy)]
+struct Known {
+    x: f32,
+    y: f32,
+    gaze: f32,
+    notice: f32,
+    at: f32,
+}
+
+/// Squares he plans his way over, about 28 across: which can be walked, and from which of them walls and water part him.
+struct Ground {
+    x0: f32,
+    y0: f32,
+    w: i32,
+    h: i32,
+    free: Vec<bool>,
+}
+
+const CELL: f32 = 28.0;
+/// Steps it takes him to act on what he sees: about 0.4 s.
+const REACTS: usize = 12;
+
+impl Ground {
+    fn survey(world: &World, a: (f32, f32), b: (f32, f32), room: f32) -> Ground {
+        let (x0, y0) = ((a.0.min(b.0) - room).max(20.0), (a.1.min(b.1) - room).max(20.0));
+        let (x1, y1) = ((a.0.max(b.0) + room).min(WORLD_W - 20.0), (a.1.max(b.1) + room).min(WORLD_H - 20.0));
+        let (w, h) = (((x1 - x0) / CELL) as i32 + 1, ((y1 - y0) / CELL) as i32 + 1);
+        let free = (0..w * h).map(|k| {
+            let (x, y) = (x0 + (k % w) as f32 * CELL, y0 + (k / w) as f32 * CELL);
+            world.footing(x, y) && world.terrain.depth_at(x, y) < 0.3 && !world.indoors(x, y) && !world.rock_grid.any(x, y, 80.0, |i| dist(x, y, world.rocks[i].x, world.rocks[i].y) < world.rocks[i].r + 10.0)
+        }).collect();
+        Ground { x0, y0, w, h, free }
+    }
+
+    fn at(&self, p: (i32, i32)) -> (f32, f32) {
+        (self.x0 + p.0 as f32 * CELL, self.y0 + p.1 as f32 * CELL)
+    }
+
+    fn near(&self, p: (f32, f32)) -> (i32, i32) {
+        let q = ((((p.0 - self.x0) / CELL).round() as i32).clamp(0, self.w - 1), (((p.1 - self.y0) / CELL).round() as i32).clamp(0, self.h - 1));
+        (0..5i32).flat_map(|r| (-r..=r).flat_map(move |i| (-r..=r).map(move |j| (q.0 + i, q.1 + j)))).find(|q| self.is_free(*q)).unwrap_or(q)
+    }
+
+    fn is_free(&self, p: (i32, i32)) -> bool {
+        p.0 >= 0 && p.1 >= 0 && p.0 < self.w && p.1 < self.h && self.free[(p.1 * self.w + p.0) as usize]
+    }
+
+    /// The cheapest way, where `dear` says what a square costs over and above its breadth.
+    fn way(&self, world: &World, a: (f32, f32), b: (f32, f32), dear: impl Fn(f32, f32) -> f32) -> Option<Vec<(f32, f32)>> {
+        let (s, g) = (self.near(a), self.near(b));
+        let k = |p: (i32, i32)| (p.1 * self.w + p.0) as usize;
+        let mut cost = vec![f32::MAX; self.free.len()];
+        let mut from = vec![-1i32; self.free.len()];
+        let mut worth: Vec<f32> = vec![-1.0; self.free.len()];
+        let mut open = BinaryHeap::new();
+        cost[k(s)] = 0.0;
+        open.push((Reverse(0i64), s));
+        while let Some((_, p)) = open.pop() {
+            if p == g {
+                let mut way = vec![b];
+                let mut q = k(g) as i32;
+                while from[q as usize] >= 0 {
+                    way.push(self.at((q % self.w, q / self.w)));
+                    q = from[q as usize];
+                }
+                way.reverse();
+                return Some(way);
+            }
+            let (px, py) = self.at(p);
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                let n = (p.0 + dx, p.1 + dy);
+                if !self.is_free(n) {
+                    continue;
+                }
+                let (x, y) = self.at(n);
+                if world.wall_between(px, py, x, y) {
+                    continue;
+                }
+                let i = k(n);
+                if worth[i] < 0.0 {
+                    worth[i] = 1.0 + dear(x, y);
+                }
+                let c = cost[k(p)] + (dx as f32).hypot(dy as f32) * worth[i];
+                if c < cost[i] {
+                    cost[i] = c;
+                    from[i] = k(p) as i32;
+                    let left = ((n.0 - g.0) as f32).hypot((n.1 - g.1) as f32);
+                    open.push((Reverse(((c + left) * 100.0) as i64), n));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn turn(a: f32, b: f32) -> f32 {
+    (a - b).sin().atan2((a - b).cos())
+}
+
+impl World {
+    /// Whether anything stands between the two that hides one from the other: a wall, a hill, a rock, a thicket.
+    fn hidden(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+        self.view_share(ax, ay, bx, by) <= 0.0 || !self.line_of_sight(ax, ay, bx, by) || self.view_blocked(ax, ay, bx, by, 5.0)
+    }
+
+    pub(super) fn at_the_hour(&mut self, h: f32) {
+        self.time = DAY_SECONDS * (1.0 + (h - 6.0).rem_euclid(24.0) / 24.0);
+    }
+
+    /// Places to cross: the middle, where he starts and where he is going. Half of them by a settlement.
+    fn crossings(&self, n: usize, rng: &mut Rng) -> Vec<((f32, f32), (f32, f32), (f32, f32))> {
+        let mut out = Vec::new();
+        let nav = self.nav.clone().unwrap();
+        for k in 0..20000 {
+            if out.len() >= n {
+                break;
+            }
+            let m = if out.len() % 2 == 0 && !nav.ruins.settlements.is_empty() {
+                let s = &nav.ruins.settlements[rng.below(nav.ruins.settlements.len())];
+                let (a, r) = (rng.range(0.0, std::f32::consts::TAU), s.hw.max(s.hh) + rng.range(-200.0, 300.0));
+                (s.x + a.cos() * r, s.y + a.sin() * r)
+            } else {
+                (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0))
+            };
+            let a = k as f32 * 0.77;
+            let (p, q) = ((m.0 + a.cos() * 650.0, m.1 + a.sin() * 650.0), (m.0 - a.cos() * 650.0, m.1 - a.sin() * 650.0));
+            let good = |p: (f32, f32)| p.0 > 100.0 && p.1 > 100.0 && p.0 < WORLD_W - 100.0 && p.1 < WORLD_H - 100.0 && self.footing(p.0, p.1) && self.terrain.depth_at(p.0, p.1) <= 0.0 && !self.indoors(p.0, p.1);
+            if !good(m) || !good(p) || !good(q) {
+                continue;
+            }
+            let g = Ground::survey(self, p, q, 350.0);
+            let len = |w: &Vec<(f32, f32)>| w.windows(2).map(|q| dist(q[0].0, q[0].1, q[1].0, q[1].1)).sum::<f32>();
+            if g.way(self, p, q, |_, _| 0.0).map_or(false, |w| len(&w) < 1800.0) {
+                out.push((m, p, q));
+            }
+        }
+        out
+    }
+
+    /// What he can tell of it by looking.
+    fn makes_out(&self, id: u32, had: Option<Known>) -> Option<Known> {
+        let c = self.get(id)?;
+        if self.spy_sees(c.x, c.y, c.radius() * c.draw_scale()) {
+            let k = self.hunt.as_ref()?.killers.iter().find(|k| k.id == id)?;
+            return Some(Known { x: c.x, y: c.y, gaze: k.wits.gaze, notice: k.sign(self.time), at: self.time });
+        }
+        // (one he can't see that is noticing him: an arc by him shows from where, but not how far)
+        let k = self.hunt.as_ref()?.killers.iter().find(|k| k.id == id)?;
+        if let Some(a) = self.arc_of(k) {
+            let s = self.spy.as_ref()?;
+            return Some(Known { x: s.x + a.cos() * 240.0, y: s.y + a.sin() * 240.0, gaze: a + std::f32::consts::PI, notice: k.sign(self.time), at: self.time });
+        }
+        had
+    }
+
+    /// One moment of a man with his wits about him on his way to `to`.
+    fn wary(&self, g: &Ground, to: (f32, f32), known: Option<Known>, m: &mut Wary) -> Orders {
+        let s = self.spy.as_ref().unwrap();
+        let (x, y) = (s.x, s.y);
+        let night = sleep::night_depth(self.time_of_day());
+        let mut o = Orders::default();
+        let fresh = known.filter(|k| self.time - k.at < 25.0);
+        // (how far one makes out a man creeping, as he has learned to judge it)
+        let far = 430.0 * (1.0 - 0.45 * night);
+        m.plan_t -= STEP;
+        if m.plan_t <= 0.0 || m.way.is_empty() {
+            m.plan_t = 1.0;
+            m.way = match fresh {
+                None => g.way(self, (x, y), to, |_, _| 0.0),
+                Some(k) => {
+                    let old = self.time - k.at;
+                    g.way(self, (x, y), to, |px, py| {
+                        let d = dist(px, py, k.x, k.y);
+                        if d > far * 1.1 {
+                            return 0.0;
+                        }
+                        let near = if d < 130.0 + old * 10.0 { 14.0 * (1.4 - d / (130.0 + old * 10.0)) } else { 0.0 };
+                        if self.hidden(k.x, k.y, px, py) {
+                            return near * 0.5;
+                        }
+                        let off = turn((py - k.y).atan2(px - k.x), k.gaze).abs();
+                        let looks = if off < 0.9 { 1.0 } else if off < 1.7 { 0.45 } else { 0.12 };
+                        near + 9.0 * looks * (1.15 - d / (far * 1.1))
+                    })
+                }
+            }.unwrap_or_default();
+        }
+        while m.way.len() > 1 && dist(m.way[0].0, m.way[0].1, x, y) < 22.0 {
+            m.way.remove(0);
+        }
+        let on = m.way.first().copied().unwrap_or(to);
+        o.go = (on.0 - x, on.1 - y);
+        o.look = Some(on);
+        let mut want = Stance::Standing;
+        if let Some(k) = fresh {
+            let d = dist(k.x, k.y, x, y);
+            let old = self.time - k.at;
+            let hid = self.hidden(k.x, k.y, x, y);
+            let off = turn((y - k.y).atan2(x - k.x), k.gaze).abs();
+            // (he keeps an eye on it)
+            if d < 500.0 && (self.time * 0.5).fract() < 0.55 {
+                o.look = Some((k.x, k.y));
+            }
+            if d < far * 1.12 && !(hid && d > 220.0) {
+                want = Stance::Crouched;
+                let facing = off < 1.0 && old < 2.0 && !hid;
+                if k.notice > 0.3 && !hid || (facing && d < far * 0.66) {
+                    // looked at: flat on the ground and not a finger stirred, till it looks elsewhere. (Too near for that: away, behind it)
+                    want = Stance::Prone;
+                    if d > 95.0 || off < 0.5 {
+                        o.go = (0.0, 0.0);
+                    }
+                    m.still += STEP;
+                } else {
+                    m.still = 0.0;
+                }
+                // it stands in his way and won't move on: a stone, to one side of it and beyond
+                m.held = if d < 330.0 { m.held + STEP } else { (m.held - STEP).max(0.0) };
+                if m.held > 9.0 && s.kit.stones > 0 && d > 130.0 && self.time - m.threw > 16.0 && k.notice < 0.3 {
+                    let a = (to.1 - y).atan2(to.0 - x) + if ((k.y - y) * (to.0 - x) - (k.x - x) * (to.1 - y)) > 0.0 { 1.35 } else { -1.35 };
+                    o.look = Some((x + a.cos() * 280.0, y + a.sin() * 280.0));
+                    if m.aim_t > 0.35 {
+                        o.rock = true;
+                        o.go = (0.0, 0.0);
+                        m.threw = self.time;
+                        m.stones += 1;
+                        m.held = 0.0;
+                        m.aim_t = 0.0;
+                    } else {
+                        m.aim_t += STEP;
+                    }
+                }
+            }
+        }
+        if s.up_t <= 0.0 && s.stance != want {
+            match want {
+                Stance::Prone => o.prone = true,
+                Stance::Crouched => o.crouch = true,
+                Stance::Standing => (o.crouch, o.prone) = (s.stance == Stance::Crouched, s.stance == Stance::Prone),
+            }
+        }
+        o
+    }
+
+    fn crosses(base: &World, place: ((f32, f32), (f32, f32), (f32, f32)), how: Way, n: u64) -> Crossing {
+        let (mid, a, b) = place;
+        let mut w = base.clone();
+        w.set_down(a.0, a.1);
+        let id = w.one_hunter(0.0, 100.0);
+        let mut rng = Rng::new(n * 101 + 17);
+        let at = (0..60).map(|_| (mid.0 + rng.range(-170.0, 170.0), mid.1 + rng.range(-170.0, 170.0))).find(|p| w.terrain.is_land(p.0, p.1) && w.terrain.depth_at(p.0, p.1) < 0.2 && !w.indoors(p.0, p.1)).unwrap_or(mid);
+        w.put_killer(id, at);
+        let i = w.index[&id];
+        w.creatures[i].heading = rng.range(0.0, 6.2);
+        w.hunter(id).wits.gaze = w.creatures[i].heading;
+        let now = w.time;
+        let mut h = w.hunt.take().unwrap();
+        h.reroll(n);
+        w.learn(&mut h, 0, Clue { what: Sign::Noise, x: mid.0, y: mid.1, err: 260.0, at: now - 45.0, head: None });
+        w.hunt = Some(h);
+        {
+            let k = w.hunter(id);
+            (k.hunger, k.cam_t) = (100.0, f32::MAX);
+        }
+        w.me().kit.stones = 3;
+        let g = Ground::survey(&w, a, b, 420.0);
+        let straight = g.way(&w, a, b, |_, _| 0.0).unwrap_or_default();
+        let mut m = Wary::default();
+        let mut known = None;
+        let mut late = VecDeque::new();
+        let mut out = Crossing { close: 1e9, ..Default::default() };
+        let mut k = 0;
+        let t0 = w.time;
+        while w.time - t0 < 300.0 {
+            let s = w.spy.as_ref().unwrap();
+            let (x, y) = (s.x, s.y);
+            if dist(x, y, b.0, b.1) < 45.0 {
+                out.through = true;
+                break;
+            }
+            let o = if how == Way::Wits {
+                known = w.makes_out(id, known);
+                // (and he takes a moment to act on what he sees)
+                late.push_back(known);
+                let known = if late.len() > REACTS { late.pop_front().unwrap() } else { None };
+                w.wary(&g, b, known, &mut m)
+            } else {
+                while k + 1 < straight.len() && dist(straight[k].0, straight[k].1, x, y) < 22.0 {
+                    k += 1;
+                }
+                let p = straight.get(k).copied().unwrap_or(b);
+                Orders { go: (p.0 - x, p.1 - y), look: Some(p), crouch: how == Way::Creeping && s.stance == Stance::Standing && s.up_t <= 0.0, ..Default::default() }
+            };
+            w.weather = Weather::Mild;
+            w.tick(o);
+            w.spare_him();
+            let c = *w.get(id).unwrap();
+            let q = w.hunter(id);
+            let (sees, notice) = (q.sees, q.notice);
+            out.nearly |= notice > 0.35;
+            let s = w.spy.as_ref().unwrap();
+            out.close = out.close.min(dist(c.x, c.y, s.x, s.y));
+            if sees {
+                out.seen = true;
+                break;
+            }
+        }
+        out.secs = w.time - t0;
+        out.stones = m.stones;
+        out
+    }
+
+    pub(super) fn trailed(seed: u32) {
+        let tries: usize = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
+        let mut base = World::alone(seed);
+        base.at_the_hour(10.0);
+        let mut rng = Rng::new(seed as u64 * 13 + 5);
+        let (mut n, mut found, mut near, mut kept, mut soft, mut steps, mut long) = (0, 0, 0.0, 0.0, 0, 0, 0.0);
+        while n < tries {
+            let mut p = || (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0));
+            let (a, b) = (p(), p());
+            if !(15000.0..19000.0).contains(&dist(a.0, a.1, b.0, b.1)) || !base.terrain.is_land(a.0, a.1) || base.indoors(a.0, a.1) || base.takes_prints(a.0, a.1) <= 0.0 {
+                continue;
+            }
+            let mut w = base.clone();
+            let Some(way) = w.long_way(a, b) else { continue };
+            n += 1;
+            w.set_down(a.0, a.1);
+            let id = w.one_hunter(0.0, 3500.0);
+            w.hunter(id).pause = 1e6;
+            let (mut k, mut t, mut out, mut trail, mut close, mut first) = (0, 0.0, 0.0, 0.0, 1e9f32, None);
+            while t < 340.0 {
+                let s = w.spy.as_ref().unwrap();
+                let (x, y) = (s.x, s.y);
+                while k + 1 < way.len() && dist(way[k].0, way[k].1, x, y) < 70.0 {
+                    k += 1;
+                }
+                // (round what stands in his way, as anyone would)
+                let me = Creature { tx: way[k].0, ty: way[k].1, ..*w.get(s.id).unwrap() };
+                let q = w.way_round(&me).unwrap_or(way[k]);
+                w.weather = Weather::Mild;
+                w.tick(Orders { go: (q.0 - x, q.1 - y), look: Some(q), ..Default::default() });
+                w.spare_him();
+                t += STEP;
+                if first.is_none() {
+                    first = w.hunt.as_ref().unwrap().prints.first().copied();
+                }
+                if t >= 40.0 && out == 0.0 {
+                    // (it comes upon the first of them)
+                    let p = first.map_or(a, |p| (p.x, p.y));
+                    w.put_killer(id, (p.0 + 25.0, p.1 + 25.0));
+                    let k = w.hunter(id);
+                    (k.pause, k.hunger, k.cam_t, k.lead) = (0.0, 100.0, f32::MAX, None);
+                }
+                if t >= 40.0 {
+                    out += STEP;
+                    let c = *w.get(id).unwrap();
+                    let s = w.spy.as_ref().unwrap();
+                    close = close.min(dist(c.x, c.y, s.x, s.y));
+                    let k = w.hunter(id);
+                    trail += if matches!(k.plan, Plan::Trail(..)) { STEP } else { 0.0 };
+                    if k.sees {
+                        found += 1;
+                        break;
+                    }
+                }
+            }
+            for q in way.iter().take(k + 1) {
+                steps += 1;
+                soft += matches!(w.terrain.biome_at(q.0, q.1), Biome::Coast | Biome::River) as i32;
+            }
+            near += close;
+            kept += trail;
+            long += out;
+        }
+        println!("TRAIL {seed} {} {n} {found} {:.0} {:.0} {:.0} {soft} {steps}", if base.many_prints { "many" } else { "few" }, near / n as f32, kept, long);
+    }
+
+    pub(super) fn sneaks(seed: u32) {
+        let tries: usize = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
+        let hour: f32 = std::env::var("ISLA_HOUR").ok().and_then(|v| v.parse().ok()).unwrap_or(13.0);
+        let mut base = World::alone(seed);
+        base.at_the_hour(hour);
+        let mut rng = Rng::new(seed as u64 * 7 + 3);
+        let places = base.crossings(tries, &mut rng);
+        for how in [Way::Upright, Way::Creeping, Way::Wits] {
+            let got: Vec<Crossing> = places.iter().enumerate().map(|(n, p)| World::crosses(&base, *p, how, n as u64)).collect();
+            let n = got.len();
+            let c = |f: &dyn Fn(&Crossing) -> bool| got.iter().filter(|q| f(q)).count();
+            println!("SNEAK {seed} {hour} {how:?} {n} {} {} {} {:.0} {}", c(&|q| q.through), c(&|q| q.seen), c(&|q| q.nearly), got.iter().filter(|q| q.through).map(|q| q.secs).sum::<f32>() / c(&|q| q.through).max(1) as f32, got.iter().map(|q| q.stones).sum::<u32>());
+            if std::env::var("ISLA_SHOW").is_ok() {
+                for (q, p) in got.iter().zip(&places) {
+                    println!("   {:?} {q:?}", (p.0 .0 as i32, p.0 .1 as i32));
+                }
+            }
+        }
+    }
+}
+
+/// What he keeps in mind on the way.
+#[derive(Default)]
+struct Wary {
+    way: Vec<(f32, f32)>,
+    plan_t: f32,
+    still: f32,
+    held: f32,
+    threw: f32,
+    aim_t: f32,
+    stones: u32,
+}
+
