@@ -1399,7 +1399,8 @@ impl World {
         let pace = if s.sprinting { 30.0 } else { 20.0 };
         if s.stride > pace && s.dodge_t <= 0.0 {
             s.stride = 0.0;
-            let ground = if c.depth > 0.08 {
+            // (the depth is that of rivers and lakes: at the shore he wades in the sea)
+            let ground = if c.depth > 0.08 || !self.terrain.is_land(c.x, c.y) {
                 "spy_step_water"
             } else if self.terrain.on_deck(c.x, c.y) {
                 "spy_step_wood"

@@ -2564,6 +2564,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 let msg = if au.muted { "Sound off (X to turn it back on)" } else { "Sound on" };
                 game.world.push_log(msg.to_string(), (200, 220, 255));
             }
+            au.at_end = false;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }

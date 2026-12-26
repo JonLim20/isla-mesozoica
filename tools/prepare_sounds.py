@@ -107,7 +107,7 @@ def main():
             return
         ch = 2 if name.startswith("music_") else 1
         x = limit(prepare(name, decode(path, ch)))
-        enc = ["-b:a", "128k"] if ch == 2 else ["-q:a", "5"]
+        enc = ["-b:a", "96k"] if ch == 2 else ["-q:a", "5"]
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", str(ch), "-i", "-", "-c:a", "libmp3lame", *enc, "-map_metadata", "-1", os.path.join(out, name + ".mp3")], input=x.astype(np.float32).tobytes(), check=True)
 
     with ThreadPoolExecutor(os.cpu_count()) as ex:

@@ -52,6 +52,11 @@ const DRY: f32 = 210.0;
 const WALL_LOUD: f32 = 0.55;
 const WALL_CLEAR: f32 = 1100.0;
 
+/// The highest pitch left of a sound from `d` away.
+pub fn clearness(d: f32) -> f32 {
+    (CLEAR * (REF / d.max(1.0)).powf(DULLING)).clamp(DULLEST, CLEAR)
+}
+
 /// How a sound reaches the two ears.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Heard {
@@ -112,7 +117,7 @@ impl Listener {
         // (the last stretch before `reach` fades to nothing, so that sounds don't cut out)
         let edge = ((reach - d) / (reach * 0.25)).min(1.0);
         let gain = (REF / d).powf(STEEPNESS).min(LOUDEST);
-        let mut h = Heard { gain: gain * edge, side: dx / flat * WIDEST, up: -dy / flat, cutoff: (CLEAR * (REF / d).powf(DULLING)).clamp(DULLEST, CLEAR), echo: ECHO * gain.sqrt() * (1.0 - DRY / d).max(0.0) * edge };
+        let mut h = Heard { gain: gain * edge, side: dx / flat * WIDEST, up: -dy / flat, cutoff: clearness(d), echo: ECHO * gain.sqrt() * (1.0 - DRY / d).max(0.0) * edge };
         if walled {
             h.gain *= WALL_LOUD;
             h.cutoff = h.cutoff.min(WALL_CLEAR);
