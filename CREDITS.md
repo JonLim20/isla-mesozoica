@@ -43,3 +43,5 @@ erased from every branch's history on 24 Dec 2026.
 Libraries: serde and bincode (MIT/Apache-2.0) for saved games; symphonia (MPL-2.0) to decode sounds on the desktop.
 
 Library: macroquad (MIT/Apache-2.0).
+
+Graphics library: macroquad 0.4.16 by not-fl3 and others (MIT or Apache-2.0), kept in `vendor/macroquad` with one line changed; see `vendor/README.md`.

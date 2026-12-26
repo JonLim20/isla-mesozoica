@@ -26,6 +26,10 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
+# macroquad with one line put right, which could turn all text into black blocks: see vendor/README.md
+[patch.crates-io]
+macroquad = { path = "vendor/macroquad" }
+
 [profile.dev]
 opt-level = 2
 
