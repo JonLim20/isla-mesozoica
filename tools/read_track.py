@@ -160,7 +160,7 @@ def report(run, k, timeline):
             print(f'  What hunter killer {n} sensed and did')
             for l in of['hk']:
                 if l['id'] == i:
-                    print(f'    {clock(l["r"] - r0)}  {l["say"]}  ({l["d"]:.0f} from him)')
+                    print(f'    {clock(l["r"] - r0)}  {l["what"]}: {l["say"] or "-"}  ({l["d"]:.0f} from him)')
         for l in of['hk_file']:
             print(f'  {l["name"]}: ' + ('alive at the end' if l['alive'] else 'dead') + ''.join(f'\n     {s}' for s in ([l['say']] if isinstance(l['say'], str) else l['say'])))
     if of['music']:

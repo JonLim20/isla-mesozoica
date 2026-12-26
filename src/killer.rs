@@ -1077,7 +1077,7 @@ impl World {
             if q.wits.had && !sees && now - q.seen.map_or(now, |g| g.at) > LOST_AFTER {
                 q.wits.had = false;
                 h.tell(now, c.id, "Lost sight of you.".into());
-                h.jot(now, &c, "loses", "", (him.x, him.y));
+                h.jot(now, &c, "loses", "lost sight of him", (him.x, him.y));
                 let q = &h.killers[k];
                 if now >= q.lull && q.plan != Plan::Break {
                     if let Some(s) = self.spy.as_mut() {

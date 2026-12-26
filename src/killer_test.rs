@@ -1459,7 +1459,6 @@ impl World {
                         continue;
                     }
                     let t0 = w.time;
-                    let aim = w.me().aim;
                     w.tick(Orders { interact: true, ..Default::default() });
                     while w.time - t0 < 4.0 && !w.nav.as_ref().unwrap().ruins.buildings[d.b].openings[d.k].breach {
                         w.tick(Orders::default());
@@ -1604,7 +1603,21 @@ impl World {
             let (mut h, s, now) = (w.hunt.take().unwrap(), w.spy.as_ref().map(|s| (s.x, s.y)).unwrap(), w.time);
             w.learn(&mut h, 0, Clue { what: Sign::Shot, x: s.0, y: s.1, err: 20.0, at: now, head: None });
             w.hunt = Some(h);
-            w.ticks(20.0, Orders::default());
+            // (watched by the play tracker, which must write all of it down; ISLA_OUT=<file> keeps the recording, for tools/read_track.py)
+            let mut rec = crate::track::Recorder::default();
+            for t in 0..600 {
+                w.tick(Orders::default());
+                if t == 599 {
+                    w.me().end = Some(End::Dead);
+                }
+                rec.watch(&w, &crate::track::Frame { dt: STEP, going: true, sounds: true, ..Default::default() });
+            }
+            let text = rec.take();
+            let lines = |e: &str| text.lines().filter(|l| l.contains(&format!("\"e\":\"{e}\""))).count();
+            check(lines("hk") >= 3 && lines("hk_file") == 1 && lines("killers") > 5, format!("the recording has {} lines of what it did, {} of where it was, and its file ({})", lines("hk"), lines("killers"), lines("hk_file")));
+            if let Ok(p) = std::env::var("ISLA_OUT") {
+                let _ = std::fs::write(p, &text);
+            }
             let (sums, files, h) = (w.killer_sums(), w.killer_files(), w.hunt.as_ref().unwrap());
             check(h.diary.count() > 1 && files.len() == 1 && !files[0].3.is_empty() && sums.len() >= 2 && h.files[0].id == id && !h.files[0].found.is_empty(), format!("{} notes in the diary; {sums:?}; {:?}", h.diary.count(), files[0].2));
         }

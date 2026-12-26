@@ -269,7 +269,7 @@ impl World {
                     k.lull = self.time + h.rng.range(LULL_HIT.0, LULL_HIT.1);
                     k.arms.smart = 0.0;
                     if k.plan == Plan::Fight {
-                        self.breaks_off(h, &mut k, &c);
+                        self.breaks_off(h, &mut k, &c, None);
                     }
                 }
                 self.roars_by_itself(h, &mut k, &c);
@@ -402,7 +402,8 @@ impl World {
                 k.nap = 0.0;
             }
             if c.health < VIGOUR * ENOUGH && k.plan != Plan::Break && !self.sees_it_through(k, c) {
-                self.breaks_off(h, k, c);
+                let his = k.seen.map_or(false, |g| self.time - g.at <= FROM_HIM);
+                self.breaks_off(h, k, c, Some(his));
             }
         }
     }
@@ -413,10 +414,13 @@ impl World {
         }
     }
 
-    fn breaks_off(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+    /// It draws off. `driven`: it was forced to, by him or (false) by an animal; otherwise it does so of its own accord, having hurt him or
+    /// got nowhere.
+    fn breaks_off(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, driven: Option<bool>) {
         h.tally.broke_off += 1;
-        // (driven off by him, or by an animal)
-        h.file(c.id).fled[k.seen.map_or(true, |g| self.time - g.at > FROM_HIM) as usize] += 1;
+        if let Some(his) = driven {
+            h.file(c.id).fled[!his as usize] += 1;
+        }
         k.arms.beam = None;
         k.arms.rush = 0.0;
         k.plan = Plan::Break;
@@ -479,6 +483,7 @@ impl World {
             k.arms.hunted = self.time;
             if k.plan != Plan::Break {
                 self.says("killer_retreat", 1.0, c.x, c.y, 1800.0);
+                h.file(c.id).fled[1] += 1;
             }
             k.plan = Plan::Break;
             k.set_out();
@@ -953,9 +958,10 @@ impl World {
         let night = sleep::night_depth(self.time_of_day());
         // had enough for the moment: off to one side, and a trap behind it
         if k.arms.smart > SMARTS || k.since > BOUT {
+            let driven = (k.arms.smart > SMARTS).then_some(true);
             k.arms.smart = 0.0;
             k.lull = self.time + h.rng.range(LULL.0, LULL.1);
-            self.breaks_off(h, k, c);
+            self.breaks_off(h, k, c, driven);
             return false;
         }
         // dark, and he is hard to make out: a flare over him
