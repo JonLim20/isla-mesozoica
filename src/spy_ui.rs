@@ -77,6 +77,10 @@ pub enum Slot {
     Water,
 }
 
+/// The panel of signs over his health: how high it is, and how far a noise is heard for each bar of its meter. (Lying down he
+/// makes one bar as he moves, crouched two, a door or a walk four or five, a run or the crank seven, a shot all of them.)
+const SIGNS_H: f32 = 64.0;
+const NOISE: [f32; 9] = [20.0, 60.0, 90.0, 125.0, 180.0, 280.0, 360.0, 1000.0, 2000.0];
 const BAR: [Slot; 8] = [Slot::Hold(Tool::Revolver), Slot::Hold(Tool::Bow), Slot::Hold(Tool::Rifle), Slot::Hold(Tool::Scanner), Slot::Hold(Tool::Binoculars), Slot::Bandage, Slot::Food, Slot::Water];
 const DIGITS: [KeyCode; 8] = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8];
 
@@ -1195,7 +1199,11 @@ impl Front {
         gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / (STAMINA * k.snug.lifts(kit::FRESH_WIND)), Color::new(0.85, 0.75, 0.35, 1.0));
         let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
         let climb = GAIT.get().climb;
-        text(&if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() }, bx, y + 65.0, 18.0, CREAM);
+        let stance = if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() };
+        // (the plain ones are on the signs above)
+        if !k.asleep && !["Standing", "Crouched", "Prone"].contains(&stance.as_str()) {
+            text(&stance, bx, y + 65.0, 18.0, CREAM);
+        }
         let blink = (self.t * 3.0).fract() < 0.6;
         if s.bleeding > 0.0 {
             text("BLEEDING", bx, y + 86.0, 18.0, if blink { RED } else { DIM });
@@ -1219,8 +1227,10 @@ impl Front {
             text(name, gx, y + 108.0, 16.0, if wants[j] > 0.0 { if blink { RED } else { DIM } } else { CREAM });
             gauge(gx, y + 114.0, 82.0, 8.0, f, col);
         }
+        let y = y - SIGNS_H - 8.0;
+        self.signs(w, s, x, y);
         // his pack
-        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}   Smoke {}", k.herbs, kit::MOST_HERBS, if k.smoke_ready() { "ready".into() } else { let m = (k.smoke_t / (DAY_SECONDS / 24.0) * 60.0).ceil() as u32; format!("in {}:{:02}", m / 60, m % 60) })];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("Herbs {}/{}", k.herbs, kit::MOST_HERBS)];
         if k.bow || k.arrows > 0 {
             lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
         }
@@ -1371,6 +1381,46 @@ impl Front {
             }
             self.steadiness(s, mx, my);
         }
+    }
+
+    /// Three signs over his health: how he holds himself, how loud he is, and his smoke.
+    fn signs(&self, w: &World, s: &Spy, x: f32, y: f32) {
+        let k = &s.kit;
+        panel(x, y, 290.0, SIGNS_H);
+        let foot = y + SIGNS_H - 9.0;
+        let faint = Color::new(CREAM.r, CREAM.g, CREAM.b, 0.22);
+        // standing, crouched, lying down, asleep: the one he is in lit
+        let now = if k.asleep { 3 } else { match s.stance { Stance::Standing => 0, Stance::Crouched => 1, Stance::Prone => 2 } };
+        for j in 0..4 {
+            let c = vec2(x + 24.0 + j as f32 * 31.0, y + 24.0);
+            if j == now {
+                draw_rectangle(c.x - 15.0, c.y - 17.0, 30.0, 34.0, Color::new(GOLD.r, GOLD.g, GOLD.b, 0.18));
+                draw_rectangle_lines(c.x - 15.0, c.y - 17.0, 30.0, 34.0, 2.0, GOLD);
+            }
+            figure(j, c, if j == now { GOLD } else { faint });
+        }
+        mid_text(["Standing", "Crouched", "Lying down", "Asleep"][now], x + 70.5, foot, 16.0, CREAM);
+        // how far off a hunter would hear him (the walls of a room keep half of it in, as they do for `muffled`)
+        let far = k.heard() * if w.indoors(s.x, s.y) { 0.5 } else { 1.0 };
+        let level = NOISE.iter().filter(|n| far >= **n).count();
+        for j in 0..NOISE.len() {
+            let h = 9.0 + j as f32 * 2.4;
+            let col = if j < 3 { Color::new(0.45, 0.78, 0.42, 1.0) } else if j < 6 { Color::new(0.92, 0.78, 0.36, 1.0) } else { RED };
+            draw_rectangle(x + 147.0 + j as f32 * 9.0, y + 41.0 - h, 7.0, h, if j < level { col } else { faint });
+        }
+        mid_text(&if level == 0 { "Silent".to_string() } else { format!("Heard {:.0} m", far / ending::METRE) }, x + 187.0, foot, 16.0, if level > 6 { RED } else { CREAM });
+        // the smoke: a cloud, and the ring round it filling up until it is ready
+        let c = vec2(x + 260.0, y + 24.0);
+        let ready = k.smoke_ready();
+        let col = if ready { Color::new(0.88, 0.90, 0.90, 1.0) } else { Color::new(0.88, 0.90, 0.90, 0.3) };
+        for (dx, dy, r) in [(-5.5, 2.5, 5.0), (5.5, 2.5, 5.0), (0.0, -2.5, 6.5), (0.0, 3.5, 4.5)] {
+            draw_circle(c.x + dx, c.y + dy, r, col);
+        }
+        let full = 1.0 - (k.smoke_t / kit::SMOKE_AGAIN).clamp(0.0, 1.0);
+        draw_circle_lines(c.x, c.y, 17.0, 2.0, faint);
+        draw_arc(c.x, c.y, 40, 15.5, -90.0, 3.0, 360.0 * full, if ready { Color::new(0.45, 0.78, 0.42, 1.0) } else { CYAN });
+        let m = (k.smoke_t.max(0.0) / crate::sleep::HOUR * 60.0).ceil() as u32;
+        mid_text(&if ready { "Smoke".to_string() } else { format!("{}:{:02}", m / 60, m % 60) }, c.x, foot, 16.0, if ready { CREAM } else { DIM });
     }
 
     /// The keys he has, down the left side as far as `bottom`: lit are those of use to him now. (The tools have their numbers on the toolbar.)
@@ -2063,6 +2113,40 @@ fn label(s: &str, x: f32, y: f32, size: f32, col: Color) {
     let m = measure_text(s, None, size as u16, 1.0);
     draw_rectangle(x - m.width * 0.5 - 5.0, y - size * 0.75, m.width + 10.0, size, Color::new(0.04, 0.07, 0.08, 0.75));
     mid_text(s, x, y, size, col);
+}
+
+/// A little man about `c`: standing, crouched, lying down or asleep.
+fn figure(how: usize, c: Vec2, col: Color) {
+    let p = |x: f32, y: f32| vec2(c.x + x, c.y + y);
+    let limb = |a: Vec2, b: Vec2, w: f32| {
+        draw_line(a.x, a.y, b.x, b.y, w, col);
+        draw_circle(b.x, b.y, w * 0.5, col);
+    };
+    let head = |at: Vec2| draw_circle(at.x, at.y, 3.6, col);
+    match how {
+        0 => {
+            head(p(0.0, -11.0));
+            limb(p(0.0, -7.0), p(0.0, 3.0), 6.0);
+            limb(p(-1.0, 3.0), p(-3.0, 13.0), 3.0);
+            limb(p(1.0, 3.0), p(3.0, 13.0), 3.0);
+        }
+        1 => {
+            head(p(5.0, -4.0));
+            limb(p(3.0, -1.0), p(-4.0, 5.0), 6.0);
+            limb(p(-4.0, 5.0), p(4.0, 7.0), 3.0);
+            limb(p(4.0, 7.0), p(1.0, 13.0), 3.0);
+            limb(p(-4.0, 6.0), p(-6.0, 13.0), 3.0);
+        }
+        _ => {
+            head(p(9.0, 8.0));
+            limb(p(5.0, 10.0), p(-3.0, 11.0), 5.0);
+            limb(p(-3.0, 11.0), p(-11.0, 12.0), 3.0);
+            if how == 3 {
+                draw_text("z", c.x - 2.0, c.y + 1.0, 18.0, col);
+                draw_text("z", c.x + 5.0, c.y - 7.0, 14.0, col);
+            }
+        }
+    }
 }
 
 fn gauge(x: f32, y: f32, w: f32, h: f32, f: f32, col: Color) {

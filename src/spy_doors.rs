@@ -12,6 +12,8 @@ const GIVES_UP: u32 = 4;
 const BLOW_GAP: f32 = 1.6;
 /// How near a battered door has to be to wake him and be told of.
 const HEARS_BLOWS: f32 = 900.0;
+/// How far off hunters hear a door open or shut.
+const DOOR_HEARD: f32 = 130.0;
 /// How long one shut in rests before it tries the door again.
 const TRIES_AGAIN: f32 = 20.0;
 /// Twigs for a barricade, for making a door or barricade stronger, and what each of the two gives back taken down.*
@@ -167,7 +169,8 @@ impl World {
                 Self::know_door(s, b, k);
                 self.set_door(b, k, true, false);
                 s.cue_at("door_open", 0.8, at.0, at.1, 700.0);
-                self.hunters_hear(at.0, at.1, 130.0);
+                s.kit.sounds(DOOR_HEARD, 0.8);
+                self.hunters_hear(at.0, at.1, DOOR_HEARD);
             } else {
                 match self.doorway_clear(c, b, k) {
                     Err(why) => s.note(why),
@@ -175,7 +178,8 @@ impl World {
                         Self::know_door(s, b, k);
                         self.set_door(b, k, false, false);
                         s.cue_at("door_close", 0.8, at.0, at.1, 700.0);
-                        self.hunters_hear(at.0, at.1, 130.0);
+                        s.kit.sounds(DOOR_HEARD, 0.8);
+                        self.hunters_hear(at.0, at.1, DOOR_HEARD);
                     }
                 }
             }

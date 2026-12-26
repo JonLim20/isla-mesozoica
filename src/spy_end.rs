@@ -7,7 +7,7 @@ use crate::sim::stories::when;
 use serde::{Deserialize, Serialize};
 
 /// Units to the metre: he walks 43 a second, which for a man is 1.4 metres.
-const METRE: f32 = 30.0;
+pub const METRE: f32 = 30.0;
 /// Seconds between two looks at where he is and who is near, and how far he goes before it is a new point of the path.
 const LOOK: f32 = 0.5;
 const STEP: f32 = 45.0;
