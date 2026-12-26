@@ -170,7 +170,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.s.kit.smoke_ready() && v.hunter.map_or(false, |d| d < 170.0),
         holds: |v| v.s.kit.smoke_ready() && v.hunter.is_some(),
         knows: SMOKE,
-        steps: &[step(|_| "Let the hunter come close, then dodge with [Space]. That lets off a smoke bomb where you stand: it stuns everything in the cloud for 2 seconds, and nothing can see you through it. The next one is ready 6 hours later.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
+        steps: &[step(|_| "Let the hunter come close, then dodge with [Space]. That lets off a smoke bomb where you stand: it stuns everything in the cloud for 2 seconds, and nothing can see you through it. The next one is ready 9 hours later.".into(), |v| v.did & SMOKE != 0, Point::Nothing)],
     },
     Lesson {
         id: "treed",

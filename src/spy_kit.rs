@@ -60,7 +60,7 @@ pub const SMOKE_R: f32 = 80.0;
 pub const SMOKE_SECS: f32 = 14.0;
 const SMOKE_STUNS: f32 = 2.0;
 /// A dodge lets one off where he stands, and then not again for so long.*
-pub const SMOKE_AGAIN: f32 = 6.0 * HOUR;
+pub const SMOKE_AGAIN: f32 = 9.0 * HOUR;
 const SCENT_THROUGH_SMOKE: f32 = 260.0;
 /// Fires: how long one lasts*, what a twig adds, how near he must be to cook, how long that takes, how far a fire keeps the
 /// smaller plant- and egg-eaters off, and how far it draws the bigger hunters by day and by night.
@@ -381,6 +381,9 @@ pub struct Kit {
     pub winding: bool,
     #[serde(skip)]
     crank_t: f32,
+    /// The noise he is making, for the screen: how far off middling ears hear it, and for how long it still stands.
+    #[serde(skip)]
+    din: (f32, f32),
 }
 
 impl Kit {
@@ -431,6 +434,7 @@ impl Kit {
             smoke_t: 0.0,
             winding: false,
             crank_t: 0.0,
+            din: (0.0, 0.0),
         }
     }
 
@@ -452,6 +456,18 @@ impl Kit {
         // (three waves out of step: dips that come irregularly, more often and deeper the less is left)
         let wave = (time * 9.7).sin() + (time * 5.3 + 1.0).sin() + (time * 2.1 + 2.0).sin();
         (0.35 + 0.65 * left) * if wave > 0.6 + 1.6 * left { 0.45 } else { 1.0 }
+    }
+
+    /// He makes a noise heard `reach` away: the meter shows it for `secs`, unless it shows a louder one.
+    pub(super) fn sounds(&mut self, reach: f32, secs: f32) {
+        if reach >= self.din.0 || self.din.1 <= 0.0 {
+            self.din = (reach, secs);
+        }
+    }
+
+    /// How far off he is heard at the moment. (Not what he throws: that is heard where it lands.)
+    pub fn heard(&self) -> f32 {
+        self.din.0
     }
 
     pub fn smoke_ready(&self) -> bool {
@@ -802,6 +818,10 @@ impl World {
         let inside = self.indoors(c.x, c.y);
         let pace = if s.kit.asleep || !s.moving { AT_REST } else if s.stance != Stance::Standing { AT_EASE } else { 1.0 };
         let k = &mut s.kit;
+        k.din.1 -= dt;
+        if k.din.1 <= 0.0 {
+            k.din.0 = if k.din.0 < 10.0 { 0.0 } else { k.din.0 * (-6.0 * dt).exp() };
+        }
         let day = dt / DAY_SECONDS;
         let hours = dt / HOUR;
         let was = (k.food, k.wet, k.owed);
@@ -1058,7 +1078,7 @@ impl World {
     pub(in crate::sim) fn smoke_dodge(&mut self, s: &mut Spy, c: &Creature) {
         if s.kit.smoke_ready() {
             s.kit.smoke_t = SMOKE_AGAIN;
-            s.note("Smoke! Ready again in 6 hours.");
+            s.note("Smoke! Ready again in 9 hours.");
             self.smoke_burst(s, c.x, c.y);
         }
     }
@@ -1183,14 +1203,15 @@ impl World {
         }
         j.left -= dt;
         j.noise_t -= dt;
+        let loud = match j.work {
+            Work::Barricade(..) | Work::Reinforce(..) => 300.0,
+            Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
+            Work::Butcher => 120.0,
+            _ => 0.0,
+        };
+        s.kit.sounds(loud, 0.2);
         if j.noise_t <= 0.0 {
             j.noise_t = 1.5;
-            let loud = match j.work {
-                Work::Barricade(..) | Work::Reinforce(..) => 300.0,
-                Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
-                Work::Butcher => 120.0,
-                _ => 0.0,
-            };
             if loud > 0.0 {
                 self.hunters_hear(c.x, c.y, loud);
             }
@@ -1535,13 +1556,15 @@ impl World {
             return;
         }
         s.kit.lamp = (s.kit.lamp + dt * HOUR / WIND_SECS / LAMP_LASTS).min(1.0);
+        let room = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
+        let shut = room.map_or(false, |r| self.outlets(&s.kit.air.open, r).is_empty());
+        let loud = CRANK_LOUD * if shut { SHUT_IN } else { 1.0 };
+        s.kit.sounds(loud, 0.2);
         // (the time to the next noise is kept from one go to the next: short goes are no quieter)
         s.kit.crank_t -= dt;
         if s.kit.crank_t <= 0.0 {
             s.kit.crank_t = CRANK_EVERY;
-            let room = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y));
-            let shut = room.map_or(false, |r| self.outlets(&s.kit.air.open, r).is_empty());
-            self.hunters_hear(c.x, c.y, CRANK_LOUD * if shut { SHUT_IN } else { 1.0 });
+            self.hunters_hear(c.x, c.y, loud);
         }
     }
 

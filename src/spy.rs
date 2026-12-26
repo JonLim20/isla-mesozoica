@@ -707,6 +707,9 @@ impl World {
             "worn" => (s.kit.food, s.kit.wet, s.kit.owed, self.time) = (-0.1, -0.1, 7.5, (self.time / 45.0).floor() * 45.0 + 45.2),
             "dodge" => {
                 (s.dodged, s.bleeding, s.health) = (0.2, 40.0, 38.0);
+                // (his last smoke some hours ago, and running until just now)
+                s.kit.smoke_t = kit::SMOKE_AGAIN * 0.6;
+                s.kit.sounds(FOOTFALL * SPRINT.heard, 30.0);
                 s.sensed.push((s.aim + 2.6, 0.9));
             }
             "dead" => {
@@ -1453,7 +1456,9 @@ impl World {
         if s.noise_t <= 0.0 {
             s.noise_t = 0.5;
             if c.speed_now > 4.0 {
-                self.hunters_hear(c.x, c.y, FOOTFALL * s.gait().heard);
+                let loud = FOOTFALL * s.gait().heard;
+                s.kit.sounds(loud, 0.6);
+                self.hunters_hear(c.x, c.y, loud);
             }
         }
     }
@@ -1881,6 +1886,7 @@ impl World {
     /// enraged, and the bigger hunters come to see.
     fn gunshot(&mut self, s: &mut Spy, x: f32, y: f32, scares: f32, draws: f32, struck: Option<u32>) {
         s.used_to.clear();
+        s.kit.sounds(draws, 1.2);
         let me = Creature { x, y, ..self.creatures[self.index[&s.id]] };
         let mut told: Vec<u32> = Vec::new();
         for j in 0..self.creatures.len() {
@@ -1988,7 +1994,9 @@ impl World {
             if s.chirp_t <= 0.0 {
                 s.chirp_t = CHIRPS;
                 s.cue("shard_chirp", 0.3);
-                self.hunters_hear(c.x, c.y, CHIRP_HEARD + CHIRP_MORE * (s.secured.len() - 1) as f32);
+                let loud = CHIRP_HEARD + CHIRP_MORE * (s.secured.len() - 1) as f32;
+                s.kit.sounds(loud, 0.8);
+                self.hunters_hear(c.x, c.y, loud);
             }
         }
         if s.scan_t > 0.0 {
