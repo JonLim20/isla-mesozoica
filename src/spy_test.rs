@@ -1142,6 +1142,22 @@ impl World {
             came += w.get(h).map_or(false, |c| c.heed == Heed::Meal || c.target_id.is_some()) as i32;
         }
         check("a thrown stone", n > 2 && fled * 4 >= n * 3 && came * 2 >= n, format!("of {n}: {fled} Dryosaurus bolted, {came} Carnotaurus came to look"));
+        // the noise meter: what each gait and the crank come to, and nothing standing still
+        let mut w = World::alone(seed);
+        // (the way with the most room to walk)
+        let at = (w.me().x, w.me().y);
+        let go = (0..8).map(|a| a as f32 * std::f32::consts::FRAC_PI_4).map(|a| (a.cos(), a.sin())).max_by(|a, b| {
+            let mut far = |g: (f32, f32)| { w.set_down(at.0, at.1); w.ticks(6.0, Orders { go: g, ..none }); dist(w.me().x, w.me().y, at.0, at.1) };
+            far(*a).total_cmp(&far(*b))
+        }).map(|g| Orders { go: g, ..none }).unwrap();
+        w.set_down(at.0, at.1);
+        w.ticks(3.0, none);
+        let mut meter = |o: Orders, stance: Stance| { w.me().stance = stance; w.me().stamina = 10.0; w.set_down(at.0, at.1); w.ticks(3.0, o); let loud = w.me().kit.heard(); w.ticks(3.0, none); (loud, w.me().kit.heard()) };
+        let said = [meter(Orders { sprint: true, ..go }, Stance::Standing), meter(go, Stance::Standing), meter(go, Stance::Crouched), meter(go, Stance::Prone)];
+        w.me().kit.lamp = 0.1;
+        w.ticks(1.0, Orders { wind: true, ..none });
+        let crank = w.me().kit.heard();
+        check("the noise meter", said.iter().zip([380.0, 190.0, 76.0, 28.5]).all(|(q, want)| (q.0 - want).abs() < 1.0 && q.1 == 0.0) && crank == 400.0, format!("running {:.0}, walking {:.0}, crouched {:.0}, crawling {:.0}, winding {crank:.0}; still after each {:?}", said[0].0, said[1].0, said[2].0, said[3].0, said.map(|q| q.1)));
         // smoke stuns for two seconds, giants too, and hides him from all but a nose downwind
         let mut w = World::alone(seed);
         w.wind_now = (1.0, 0.0);
@@ -1152,7 +1168,7 @@ impl World {
             w.tick(none);
             stun += w.is_dazed(q) as i32 as f32 * STEP;
         }
-        // (a dodge while it isn't ready is only a dodge; six hours later it goes off again)
+        // (a dodge while it isn't ready is only a dodge; nine hours later it goes off again)
         let mut dodge = |w: &mut World| { w.ticks(5.0, none); let (n, t) = (w.me().kit.clouds.len(), w.me().kit.smoke_t); w.tick(Orders { dodge: true, ..none }); (w.me().dodge_t > 0.0, w.me().kit.clouds.len() > n, t / 75.0) };
         let early = dodge(&mut w);
         w.me().kit.smoke_t -= early.2 * 75.0 - 5.5;
@@ -1165,7 +1181,7 @@ impl World {
         w.me().kit.clouds = vec![kit::Cloud { x: me.x, y: me.y, age: 0.0 }];
         w.wind_now = (1.0, 0.0);
         let hid = (w.smoke_hides(&up, &me), w.smoke_hides(&down, &me));
-        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (5.4..6.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
+        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (8.4..9.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
         // a T. rex's own roar for him: not as it creeps, once as it charges, and again only after it has let him be
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
