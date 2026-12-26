@@ -53,6 +53,8 @@ const FLINCHES: f32 = 44.0;
 /// The share of its health at which it has had enough, and what it takes in a few seconds before it moves off for a moment.
 const ENOUGH: f32 = 0.45;
 const SMARTS: f32 = 42.0;
+/// How far off its blows on a door wake him (the same as any animal's).
+const WAKES: f32 = 900.0;
 /// How far off it minds big animals that want its life.*
 const BESET: f32 = 420.0;
 /// It runs from two when the second is within so many times what it covers while the rifle charges.*
@@ -1328,7 +1330,8 @@ impl World {
                 h.tell(self.time, id, format!("Broke down the door of {}.", if in_there { "the house you were in" } else { "a house you weren't in" }));
             }
             s.cue_at("door_hit_small", 1.0, at.0, at.1, 1600.0);
-            s.kit.alarm = true;
+            // (it may be a house he isn't in: that wakes him only if he can hear it)
+            s.kit.alarm |= self.nav.as_ref().map_or(false, |n| n.room_at(s.x, s.y).map(|r| r.0) == Some(b)) || dist(s.x, s.y, at.0, at.1) < WAKES;
             if down {
                 self.breaks_door(h, &mut s, b, k);
             }
@@ -1347,7 +1350,9 @@ impl World {
         self.set_door(b, k, false, true);
         h.tally.doors += 1;
         s.cue_at("door_break", 1.0, at.0, at.1, 2200.0);
-        s.note("The door is down!");
+        if self.nav.as_ref().map_or(false, |n| n.room_at(s.x, s.y).map(|r| r.0) == Some(b)) {
+            s.note("The door is down!");
+        }
     }
 
     pub(in crate::sim) fn bursts(&mut self, h: &mut Hunt, x: f32, y: f32) {

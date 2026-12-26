@@ -274,6 +274,27 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
+## Missions with the changes after Jon's own run (evening of 26 Dec 2026)
+
+The same 16 missions (islands 1 to 4, careful and ordinary, other animals leaving him alone), with the high bar for breaking doors, fast doors about, smoke, wounds that a meal heals only half the time, and silent shards:
+
+| | One hunter | Two hunters |
+|---|---|---|
+| Got away | 8 of 8 | 4 of 8 |
+| Died | 0 | 3 (a hunter; a shock trap; a Deinonychus) |
+| Ran out of time at the dock | 0 | 1 |
+| First met after | 19 to 39 minutes; once never | 16 to 30 minutes; once never |
+| Harm the hunters did him a mission | 0 to 138 | 0 to 175 |
+| Doors broken down a mission | 0.5 (in 2 of 8 missions) | 1.1 (in 6 of 8) |
+| Hunters killed by dinosaurs | 0 of 8 | 0 of 16 |
+| Hunters he shot dead | 0 | 2 of 16 |
+
+- 12 of 16 got away, against 13 before: no real difference in all. With two it was 4 of 8 against 6, too few to tell from chance.
+- No dinosaur killed a hunter, against 6 of 24 before. That may be chance, or that they now stop to eat when hurt. Not looked into.
+- **Speed**: writing down what the hunters do takes 0.002 ms a frame, and the Tracking Test without a window runs as fast as without it (6 minutes in 12 to 13 s either way).
+- **Checked too**: all rule checks (`hunters` parts 0 to 8 and 10 to 15, `rules`, `kit`, `smoke`, `tree`), the unit tests, and The Living Island, which came out the same as before with the same seed. After these missions one more thing was put right: a door broken in a house far away woke him and told him it was down.
+- **Not tested**: played by a person, listened to, or on a phone.
+
 ## Missions now that they come with the first shard (later on 26 Dec 2026)
 
 The same 16 missions as in the next section (islands 1 to 4, careful and ordinary, other animals leaving him alone), with none before the first shard, their roars, and twice as many Spiteful animals:

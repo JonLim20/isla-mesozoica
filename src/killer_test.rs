@@ -1490,7 +1490,7 @@ impl World {
                 ("his trail to its door, a shot and a body", vec![(Sign::Print, 0.0, 5.0), (Sign::Shot, 300.0, 60.0), (Sign::Body, 300.0, 60.0), (Sign::Shard, 500.0, 60.0)]),
                 ("his trail to its door and smoke from it", vec![(Sign::Print, 0.0, 5.0), (Sign::Smoke, 0.0, 5.0)]),
             ];
-            let mut broke = Vec::new();
+            let (mut broke, mut slept, mut woken) = (Vec::new(), 0, 0);
             for (what, clues) in &sets {
                 let (mut tried, mut down) = (0, 0);
                 for t in 0..4usize {
@@ -1511,16 +1511,29 @@ impl World {
                     let k = &mut h.killers[0];
                     (k.plan, k.goal, k.since) = (Plan::House(b), out, 0.0);
                     w.hunt = Some(h);
+                    // (he sleeps meanwhile, in a house far away)
+                    let far = homely.iter().map(|&q| &nav.ruins.buildings[q]).find(|q| dist(q.x, q.y, p.x, p.y) > 2500.0);
+                    if let Some(q) = far {
+                        let bed = q.to_world(q.rooms[0].mid().0, q.rooms[0].mid().1);
+                        w.set_down(bed.0, bed.1);
+                        (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                    }
                     while w.time - now < 60.0 {
                         w.tick(Orders::default());
                     }
                     tried += 1;
-                    down += (w.hunt.as_ref().unwrap().files.iter().map(|f| f.doors).sum::<u32>() > 0) as i32;
+                    let broken = w.hunt.as_ref().unwrap().files.iter().map(|f| f.doors).sum::<u32>() > 0;
+                    down += broken as i32;
+                    if broken && far.is_some() {
+                        slept += 1;
+                        woken += (!w.me().kit.asleep || w.me().notes.iter().any(|n| n.0.contains("door is down"))) as i32;
+                    }
                 }
                 broke.push((*what, down, tried));
             }
             println!("     {broke:?}");
             check(broke[..3].iter().all(|q| q.1 == 0) && broke[3..].iter().all(|q| q.1 * 2 >= q.2), "a door shut fast it leaves alone for a clue or two, and breaks down when there are many, though he is far away".into());
+            check(slept >= 3 && woken == 0, format!("a door broken in a house far away woke him {woken} times of {slept}"));
 
             // smoke from a window: who comes to look
             let rooms = w.window_rooms();
@@ -1604,17 +1617,19 @@ impl World {
             w.learn(&mut h, 0, Clue { what: Sign::Shot, x: s.0, y: s.1, err: 20.0, at: now, head: None });
             w.hunt = Some(h);
             // (watched by the play tracker, which must write all of it down; ISLA_OUT=<file> keeps the recording, for tools/read_track.py)
-            let mut rec = crate::track::Recorder::default();
+            let (mut rec, mut spent) = (crate::track::Recorder::default(), 0.0);
             for t in 0..600 {
                 w.tick(Orders::default());
                 if t == 599 {
                     w.me().end = Some(End::Dead);
                 }
+                let clock = std::time::Instant::now();
                 rec.watch(&w, &crate::track::Frame { dt: STEP, going: true, sounds: true, ..Default::default() });
+                spent += clock.elapsed().as_secs_f32();
             }
             let text = rec.take();
             let lines = |e: &str| text.lines().filter(|l| l.contains(&format!("\"e\":\"{e}\""))).count();
-            check(lines("hk") >= 3 && lines("hk_file") == 1 && lines("killers") > 5, format!("the recording has {} lines of what it did, {} of where it was, and its file ({})", lines("hk"), lines("killers"), lines("hk_file")));
+            check(lines("hk") >= 3 && lines("hk_file") == 1 && lines("killers") > 5, format!("the recording has {} lines of what it did, {} of where it was, and its file ({}); writing it took {:.3} ms a frame", lines("hk"), lines("killers"), lines("hk_file"), spent * 1000.0 / 600.0));
             if let Ok(p) = std::env::var("ISLA_OUT") {
                 let _ = std::fs::write(p, &text);
             }
