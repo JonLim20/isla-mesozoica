@@ -409,6 +409,7 @@
 {"name": "spy tree and binoculars", "group": "spy", "value": "trees of radius 24 or more; 4 s to climb, costing 0.15 food and 0.25 water (half a drink); sight x1.6; binoculars x2.2, x1.5 up a tree", "estimated": true},
 {"name": "spy tree siege", "group": "spy", "value": "hunters too small to reach him rage 9 s + 1.3 x Aggression, watch 12 s + 3.5 x Intelligence (packs in turns of 12 s, up to three turns longer), then walk off; (Intelligence - 2) x 0.11, at most 0.65 (x 0.625 for one on its own, about 1 in 4), that it creeps back and hides 90-250 from the tree for 20 s + 7 x Intelligence, and runs at him once he is 75 from the trunk; hit from the tree it runs out of bow range", "estimated": true},
 {"name": "extraction helicopter", "group": "spy", "value": "even chance instead of the boat (Jon), on a height with a flare; same hours", "estimated": true},
+{"name": "spy picks things up", "group": "spy", "value": "as he passes within 34, no key: sticks, flints, herbs, arrows, rounds, bandages, batteries, if he has room", "source": "Jon, 26 Dec 2026"},
 {"name": "sticks come back", "group": "spy", "value": "about half of a picked place in 12 h, most in a day; 2,600 on the island", "estimated": true},
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},

@@ -162,9 +162,7 @@ impl World {
         }
         let off = |p: (f32, f32)| turn_between((p.1 - y).atan2(p.0 - x), s.aim).abs();
         match self.at_hand_place(s, x, y) {
-            // (something at his feet comes first)
-            Some((_, true)) => None,
-            Some((p, false)) if off(p) < off(at) => None,
+            Some(p) if off(p) < off(at) => None,
             _ => Some((b, k)),
         }
     }

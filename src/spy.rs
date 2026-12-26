@@ -524,22 +524,22 @@ impl Spy {
     }
 
     /// Pockets a find for gun `g`. False if he has no room for it.
-    fn takes_rounds(&mut self, g: usize) -> bool {
+    fn takes_rounds(&mut self, g: usize) {
         let n = FOUND_ROUNDS[g].min(GUNS[g].most.saturating_sub(self.ammo_for(g)));
         let name = GUNS[g].name.to_lowercase();
-        if n == 0 {
-            self.note(format!("Found {name} rounds, but can't carry any more."));
-            return false;
-        }
         self.spare[g] += n;
         self.cue("ammo_pickup", 0.6);
         self.note(format!("Found {n} {name} round{}.", if n == 1 { "" } else { "s" }));
-        true
     }
 
-    /// Rounds within reach.
+    /// Rounds, a bandage or a battery within reach that he has room for.
     fn ammo_at_hand(&self, w: &World) -> Option<usize> {
-        self.ammo.iter().position(|a| dist(a.x, a.y, self.x, self.y) < REACH && !w.wall_between(a.x, a.y, self.x, self.y))
+        let room = |g: usize| match g {
+            WRAP => self.bandages < MOST_BANDAGES,
+            CELL => self.kit.spare < kit::MOST_BATTERIES,
+            _ => self.ammo_for(g) < GUNS[g].most,
+        };
+        self.ammo.iter().position(|a| room(a.gun) && dist(a.x, a.y, self.x, self.y) < REACH && !w.wall_between(a.x, a.y, self.x, self.y))
     }
 
     pub fn ammo_for(&self, g: usize) -> u32 {
@@ -1223,7 +1223,7 @@ impl World {
         c.fracture_t = (c.fracture_t - dt).max(0.0);
         s.clean_bleed = c.fracture_t;
 
-        // (one press does one thing: what lies at his feet first, then the scanner's find and the way out, then the rest)
+        // (one press does one thing: the scanner's find and the way out first, then the rest)
         let mut o = *o;
         if s.kit.asleep || s.kit.up.is_some() {
             o = self.held_still(&mut s, &mut c, &o, dt);
@@ -1233,7 +1233,7 @@ impl World {
         self.spy_hands(&mut s, &mut c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
         self.spy_boat(&mut s, &c, o);
-        self.spy_finds(&mut s, o);
+        self.spy_finds(&mut s);
         self.spy_doors(&mut s, &c, o, dt);
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
@@ -1575,35 +1575,25 @@ impl World {
         }
     }
 
-    /// Picking up rounds and bandages.
-    fn spy_finds(&mut self, s: &mut Spy, o: &mut Orders) {
-        if !o.interact || s.scan_t > 0.0 || s.bandage_t > 0.0 || s.reload_t > 0.0 || s.kit.job.is_some() {
+    /// Whatever lies loose and he has room for, he picks up as he passes: sticks, flints, herbs, arrows, rounds, bandages, batteries.
+    fn spy_finds(&mut self, s: &mut Spy) {
+        if s.kit.asleep || s.kit.up.is_some() {
             return;
         }
+        self.gather(s);
         let Some(k) = s.ammo_at_hand(self) else { return };
-        o.interact = false;
-        let g = s.ammo[k].gun;
-        let took = if g == CELL {
-            let room = s.kit.spare < kit::MOST_BATTERIES;
-            if room {
+        match s.ammo.remove(k).gun {
+            CELL => {
                 s.kit.spare += 1;
                 s.cue("battery_swap", 0.6);
+                s.note("A fresh battery: 3 hours of light, when the lamp is dead.");
             }
-            s.note(if room { "A fresh battery: 3 hours of light, when the lamp is dead." } else { "Found a battery, but can't carry any more." });
-            room
-        } else if g != WRAP {
-            s.takes_rounds(g)
-        } else if s.bandages < MOST_BANDAGES {
-            s.bandages += 1;
-            s.cue("ammo_pickup", 0.6);
-            s.note(format!("1 bandage ({} of {MOST_BANDAGES})", s.bandages));
-            true
-        } else {
-            s.note("Found a bandage, but can't carry any more.");
-            false
-        };
-        if took {
-            s.ammo.remove(k);
+            WRAP => {
+                s.bandages += 1;
+                s.cue("ammo_pickup", 0.6);
+                s.note(format!("1 bandage ({} of {MOST_BANDAGES})", s.bandages));
+            }
+            g => s.takes_rounds(g),
         }
     }
 
@@ -2150,10 +2140,6 @@ impl World {
                 return Some(format!("[E] Board the {}", b.name()));
             }
         }
-        if let Some(k) = s.ammo_at_hand(self) {
-            let g = s.ammo[k].gun;
-            return Some(if g == WRAP { "[E] Take the bandage".into() } else if g == CELL { "[E] Take the battery".into() } else { format!("[E] Take the {} rounds", GUNS[g].name.to_lowercase()) });
-        }
         match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
             // (at a door or window too he can put out a fire in reach)
             Some(p) if self.can_douse(s, s.x, s.y) => Some(match p.contains("[F]") {
@@ -2176,9 +2162,6 @@ impl World {
             if self.time >= b.comes && dist(s.x, s.y, step.0, step.1) < 60.0 {
                 return Some((vec![(step.0, step.1, 24.0)], "Board"));
             }
-        }
-        if let Some(k) = s.ammo_at_hand(self) {
-            return Some((vec![(s.ammo[k].x, s.ammo[k].y, 11.0)], match s.ammo[k].gun { WRAP => "Bandage", CELL => "Battery", _ => "Rounds" }));
         }
         if self.door_prompt(s).is_some() {
             let (b, k) = self.door_faced(s, s.x, s.y)?;
