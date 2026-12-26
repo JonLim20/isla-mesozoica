@@ -831,10 +831,16 @@ impl World {
         check("things to gather", n(kit::Find::Twig) > 1500 && n(kit::Find::Stone) > 700 && n(kit::Find::Herb) > 500 && wet == 0, format!("{} twigs, {} stones, {} herbs", n(kit::Find::Twig), n(kit::Find::Stone), n(kit::Find::Herb)));
         // picking up, and no more than he can carry
         w.me().kit.loot = (0..20).map(|i| kit::Loot { x: x0 + (i % 5) as f32, y: y0 + 10.0, what: kit::Find::Twig }).collect();
-        w.tick(tap);
+        w.me().ammo = [0, 1, WRAP, CELL].map(|gun| Ammo { x: x0, y: y0 + 12.0, gun }).to_vec();
+        w.me().spare[1] = GUNS[1].most;
+        w.tick(none);
+        w.ticks(0.5, none);
         // (another may have fallen somewhere else meanwhile)
         let left = w.me().kit.loot.iter().filter(|l| dist(l.x, l.y, x0, y0) < 20.0).count();
-        check("gathering", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
+        check("gathering as he passes, no key", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
+        let s = w.me();
+        check("rounds, bandage and battery too, not what he has no room for", s.ammo.len() == 1 && s.ammo[0].gun == 1 && s.bandages == 4 && s.kit.spare == 1, format!("left {:?}, {} bandages, {} spare battery", s.ammo.iter().map(|a| a.gun).collect::<Vec<_>>(), s.bandages, s.kit.spare));
+        (s.bandages, s.kit.spare, s.spare) = (3, 0, [5, 0]);
         // crafting: not without the makings
         w.me().kit.loot.clear();
         w.tick(Orders { craft: Some(Craft::Bow), ..none });

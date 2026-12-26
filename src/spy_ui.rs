@@ -1469,7 +1469,7 @@ impl Front {
         let short = s.gun().map_or(false, |g| s.loaded[g] == 0 && s.spare[g] > 0);
         let makes = CRAFTS.iter().any(|c| k.can_make(*c, s.bandages).is_ok());
         let mut keys = vec![
-            ("E", "Pick up, use, open", prompt.contains("[E]")),
+            ("E", "Use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
             ("F", "Take apart", prompt.contains("[F]")),
             ("L", if k.lamp < kit::FADES { "Lamp (hold: wind it)" } else if k.lamp_on { "Lamp off" } else { "Lamp on" }, if k.lamp < kit::FADES { night > 0.1 && !near } else { night > 0.4 && !k.lamp_on }),
