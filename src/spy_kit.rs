@@ -1,4 +1,4 @@
-// What the spy carries, finds, makes and lives on: twigs, stones and herbs, the bow, the machete, rocks and smoke, fires,
+// What the spy carries, finds, makes and lives on: twigs, stones and River Reeds (`herbs` in the code), the bow, the machete, rocks and smoke, fires,
 // food, water and sleep, the headlamp and its crank, the scent he leaves, treetops, and finding himself by the stars.
 //
 // The numbers at the top are starting values, there to be changed. Those marked * are Dr. Lim's own.
@@ -38,7 +38,7 @@ const ARROW_HURTS: f32 = 30.0;
 const ARROW_STINGS: f32 = 0.3;
 /// A critical arrow does so many times the damage*.
 const ARROW_CRIT: f32 = 2.0;
-const BOW_GAP: f32 = 1.1;
+pub const BOW_GAP: f32 = 1.1;
 const SMALL_GAME: f32 = 10.0;
 const ARROW_KEPT: f32 = 0.6;
 /// The machete.
@@ -143,7 +143,7 @@ pub enum Craft {
 pub const CRAFTS: [Craft; 4] = [Craft::Fire, Craft::Bow, Craft::Arrow, Craft::Bandage];
 
 impl Craft {
-    /// Its name, and the twigs, stones and herbs it takes.
+    /// Its name, and the twigs, stones and River Reeds it takes.
     pub fn what(self) -> (&'static str, [u32; 3]) {
         match self {
             Craft::Fire => ("Fire", [3, 3, 0]),
@@ -362,7 +362,7 @@ pub struct Kit {
     blade_cd: f32,
     /// Seconds since he last swung the machete.
     pub swung: f32,
-    pub(super) bow_cd: f32,
+    pub bow_cd: f32,
     /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
     #[serde(skip)]
     pub air: smoke::Air,
@@ -523,7 +523,7 @@ impl Kit {
         match what {
             Find::Twig => (&mut self.twigs, MOST_TWIGS, "stick", "pickup_twig"),
             Find::Stone => (&mut self.stones, MOST_STONES, "flint", "pickup_stone"),
-            Find::Herb => (&mut self.herbs, MOST_HERBS, "river herb", "pickup_herb"),
+            Find::Herb => (&mut self.herbs, MOST_HERBS, "River Reed", "pickup_herb"),
             Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
         }
     }
@@ -573,7 +573,7 @@ impl World {
     /// Everything he lands with, and what lies about for him.
     pub(super) fn pack_kit(&mut self) -> Kit {
         let mut loot = Vec::with_capacity(TWIGS + STONES + HERBS);
-        // twigs under trees, stones round boulders and along the hills, herbs by the rivers
+        // twigs under trees, stones round boulders and along the hills, River Reeds by the rivers
         for (what, n, base) in [(Find::Twig, TWIGS, self.trees.len()), (Find::Stone, STONES, self.rocks.len())] {
             for _ in 0..if base == 0 { 0 } else { n * 2 } {
                 if loot.iter().filter(|l: &&Loot| l.what == what).count() >= n {
@@ -1462,7 +1462,7 @@ impl World {
         })
     }
 
-    /// Picks up the sticks, flints, herbs and arrows within reach, as many as he has room for.
+    /// Picks up the sticks, flints, River Reeds and arrows within reach, as many as he has room for.
     pub(in crate::sim) fn gather(&self, s: &mut Spy) {
         if !s.kit.loot.iter().any(|l| dist(l.x, l.y, s.x, s.y) < REACH) {
             return;

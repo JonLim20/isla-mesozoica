@@ -606,6 +606,20 @@ impl World {
                     s.aim = 0.6;
                 }
             }
+            "bow" => {
+                // (ISLA_FACE: which way he faces, in quarter turns from the right)
+                s.aim = std::env::var("ISLA_FACE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * std::f32::consts::FRAC_PI_2;
+                (s.tool, s.kit.bow, s.kit.arrows) = (Tool::Bow, true, 6);
+            }
+            "reeds" => {
+                // on a bank with many about
+                let reeds: Vec<(f32, f32)> = s.kit.loot.iter().filter(|l| l.what == kit::Find::Herb).map(|l| (l.x, l.y)).collect();
+                let near = |p: &(f32, f32)| reeds.iter().filter(|q| dist(p.0, p.1, q.0, q.1) < 200.0).count();
+                if let Some(&p) = reeds.iter().max_by_key(|p| near(p)) {
+                    at = (p.0 + 45.0, p.1 + 10.0);
+                    s.aim = std::f32::consts::PI;
+                }
+            }
             "extract" => {
                 s.shard.taken = true;
                 s.tool = Tool::Scanner;
@@ -1487,7 +1501,7 @@ impl World {
         }
         if let Some(t) = o.tool.filter(|&t| t != s.tool) {
             if t == Tool::Bow && !s.kit.bow {
-                s.note("No bow. Make one: 6 sticks and 2 river herbs.");
+                s.note("No bow. Make one: 6 sticks and 2 River Reeds.");
                 s.cue("ui_error", 0.3);
                 return;
             }
@@ -1607,7 +1621,7 @@ impl World {
         }
     }
 
-    /// Whatever lies loose and he has room for, he picks up as he passes: sticks, flints, herbs, arrows, rounds, bandages, batteries.
+    /// Whatever lies loose and he has room for, he picks up as he passes: sticks, flints, River Reeds, arrows, rounds, bandages, batteries.
     fn spy_finds(&mut self, s: &mut Spy) {
         if s.kit.asleep || s.kit.up.is_some() {
             return;
