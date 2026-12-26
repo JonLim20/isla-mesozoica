@@ -600,6 +600,12 @@ impl World {
                 }
                 s.tool = Tool::Rifle;
             }
+            "wade" => {
+                if let Some(p) = self.beach() {
+                    at = p;
+                    s.aim = 0.6;
+                }
+            }
             "extract" => {
                 s.shard.taken = true;
                 s.tool = Tool::Scanner;
@@ -884,9 +890,33 @@ impl World {
         true
     }
 
-    /// Whether he can stand here: on land, or wading a step or two off it.
+    /// Whether he can stand here: on land, wading in the shallows of a beach, or a step or two off any shore.
     pub(super) fn footing(&self, x: f32, y: f32) -> bool {
-        [(0.0, 0.0), (12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0), (8.5, 8.5), (8.5, -8.5), (-8.5, 8.5), (-8.5, -8.5)].iter().any(|q| self.terrain.is_land(x + q.0, y + q.1))
+        [(0.0, 0.0), (12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0), (8.5, 8.5), (8.5, -8.5), (-8.5, 8.5), (-8.5, -8.5)].iter().any(|q| self.terrain.is_land(x + q.0, y + q.1)) || self.terrain.wadeable(x, y)
+    }
+
+    /// A place to wade, well out from a gentle beach (for the pictures and the checks).
+    pub(super) fn beach(&self) -> Option<(f32, f32)> {
+        let t = &self.terrain;
+        (0..60000).map(|i| ((i % 300) as f32 * WORLD_W / 300.0, (i / 300) as f32 * WORLD_H / 200.0)).find(|p| {
+            let near = |d: f32| (0..16).filter(|k| { let a = *k as f32 * 0.3927; t.is_land(p.0 + a.cos() * d, p.1 + a.sin() * d) }).count();
+            t.wadeable(p.0, p.1) && t.sea_depth(p.0, p.1) > 0.25 && near(60.0) == 0 && near(300.0) > 5 && near(600.0) < 12 && !self.rock_grid.any(p.0, p.1, 400.0, |_| true)
+        })
+    }
+
+    /// Whether an animal can go on here: on land, or into the shallows of the sea after him, and back out of them.
+    pub(super) fn holds(&self, c: &Creature, x: f32, y: f32) -> bool {
+        self.terrain.is_land(x, y) || self.spy.as_ref().map_or(false, |s| s.id != c.id) && (self.after_spy(c) || !self.terrain.is_land(c.x, c.y)) && self.terrain.wadeable(x, y)
+    }
+
+    /// Whether this animal is hunting him, or furious with him.
+    pub(super) fn after_spy(&self, c: &Creature) -> bool {
+        self.spy.as_ref().map_or(false, |s| c.target_id == Some(s.id) || c.irate_at == Some(s.id))
+    }
+
+    /// How deep the water is with him on the island: fresh, or the sea's shallows. (Without him nothing goes into the sea.)
+    pub(super) fn wet_to(&self, x: f32, y: f32) -> f32 {
+        self.terrain.depth_at(x, y).max(self.terrain.sea_depth(x, y))
     }
 
     /// Cartridges dropped here and there in and around the settlements, few of them.
@@ -1320,7 +1350,7 @@ impl World {
         let (h0, ahead) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + go.0 * 30.0, c.y + go.1 * 30.0));
         let grade = (ahead - h0) / 30.0;
         let slope = if grade > 0.0 { 1.0 / (1.0 + CLIMBS * grade) } else { 1.0 };
-        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * self.paving(c);
+        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * (1.0 - 0.75 * self.terrain.sea_depth(c.x, c.y)) * self.paving(c);
         if c.fracture_t > 0.0 {
             v *= 0.5; // held down
         }
@@ -1366,7 +1396,7 @@ impl World {
                 }
             }
             (nx, ny) = self.slide_along(c.x, c.y, nx, ny, GIRTH);
-            // (and along the shore: he can wade a step or two)
+            // (and along the shore: he can wade a little way out)
             let ok = |x: f32, y: f32| self.footing(x, y) && !(self.nav.is_some() && self.wall_between(c.x, c.y, x, y));
             if s.kit.up.is_some() || s.kit.asleep {
                 // (he stays where he is)
@@ -1391,7 +1421,7 @@ impl World {
         let went = dist(x0, y0, c.x, c.y);
         c.heading = s.aim;
         c.speed_now = if dt > 0.0 { went / dt } else { 0.0 };
-        c.depth = self.terrain.depth_at(c.x, c.y);
+        c.depth = self.wet_to(c.x, c.y);
         c.travelled += went;
         c.walk_phase += went / 6.0;
         // footsteps

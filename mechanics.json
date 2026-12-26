@@ -413,6 +413,7 @@
 {"name": "sticks come back", "group": "spy", "value": "about half of a picked place in 12 h, most in a day; 2,600 on the island", "estimated": true},
 {"name": "spy run saved", "group": "spy", "value": "on landing, every 20 s, on leaving or closing; to a file in the browser", "estimated": true},
 {"name": "spy uphill", "group": "spy", "value": "speed / (1 + 0.7 x grade)", "estimated": true},
+{"name": "wading in the sea", "group": "spy", "value": "to 0.012 of elevation under the surface, at most 120 from land; up to 0.4 deep, 30% slower; hunters follow", "estimated": true},
 {"name": "extraction boat", "group": "spy", "value": "comes 6 hours after the call but not before two full days on the island, 12 after a missed one; stays 3 hours (Jon)", "unit": "game hours", "estimated": true},
 {"name": "spy sound marks", "group": "spy", "value": "top and bottom edges only, 1.7 s, the same edge again after 3 s, up to 0.16 rad out, for sounds of unseen animals further than 120 and more than 24 degrees above or below", "estimated": true},
 {"name": "T. rex roar at the spy", "group": "spy", "value": "when a grown one charges, once a hunt, again after 60 s without a charge; heard up to 3000", "source": "Jon, 25 Dec 2026; values estimated"},

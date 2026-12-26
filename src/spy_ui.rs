@@ -2019,7 +2019,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep or mail (mail-read, mail-list, mail-pause; made-up transmissions); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2582,6 +2582,16 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         show(q, (2.0 - 2.0 * g.fade).min(1.0));
     }
     show(pose, (2.0 * g.fade).min(1.0));
+    // (wading, the water stands round his legs)
+    if let Some(c) = world.get(s.id).filter(|c| c.depth > 0.08 && still != 5) {
+        let d = (c.depth / 0.5).min(1.0);
+        let hip = if pose.col != 1 { 0.0 } else if pose.flip { 0.19 } else { -0.19 };
+        let side = if still == 0 { hip - tilt.sin() * 0.45 } else { 0.0 };
+        let (x, y) = (p.x + side * h, p.y + h * (0.43 - 0.08 * d));
+        draw_ellipse(x, y, h * 0.27, h * (0.06 + 0.08 * d), 0.0, Color::new(0.24, 0.50, 0.58, 0.5 + 0.3 * d));
+        let r = (t * if s.moving { 1.6 } else { 0.5 }).fract();
+        draw_ellipse_lines(x, y, h * (0.27 + 0.16 * r), h * (0.12 + 0.07 * r), 0.0, 1.5, Color::new(0.88, 0.96, 0.98, 0.7 * (1.0 - r)));
+    }
 }
 
 /// His fires, smoke, things to gather, things in the air, barricades, and the helicopter.
