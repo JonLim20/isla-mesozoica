@@ -120,11 +120,11 @@ while he crouches or lies flat, the lit area in which it would make him out just
 
 | | Day before | Day now | Night before | Night now |
 |---|---|---|---|---|
-| Upright, straight on | 20% | @DU | 35% | @NU |
-| Creeping, straight on | 43% | @DC | 48% | @NC |
-| With his wits about him | 54% | @DW | 43% | @NW |
+| Upright, straight on | 19% | 24% | 30% | 39% |
+| Creeping, straight on | 38% | 48% | 47% | 65% |
+| With his wits about him | 55% | 80% | 43% | 76% |
 
-"With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way, throws a stone when it stands in his way. Each figure is out by up to 5 points either way.
+"With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way, throws a stone when it stands in his way. Each figure comes from 288 tries over 8 islands and is out by up to 6 points either way.
 
 ## How one fights him
 

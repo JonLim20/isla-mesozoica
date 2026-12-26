@@ -1119,6 +1119,10 @@ impl World {
         let fit = c.health / VIGOUR;
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
+            // (big animals on its heels: nothing else until it has shaken them off)
+            if now - k.arms.hunted < 2.5 && k.since < 45.0 {
+                return;
+            }
             if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED) {
                 // (far enough off, it waits)
                 if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
@@ -1496,13 +1500,22 @@ impl World {
         // (it gives the giants a berth)
         if want > 0.0 {
             let mut near = Vec::new();
-            self.creature_grid.query(c.x, c.y, 200.0, &mut near);
+            self.creature_grid.query(c.x, c.y, 260.0, &mut near);
             for &j in &near {
                 let q = &self.creatures[j as usize];
                 if q.id == c.id || !q.alive || self.is_spy(q.id) || k.plan == Plan::Prey(q.id) {
                     continue;
                 }
-                let berth = q.radius() + c.radius() + if q.radius() > 14.0 && !self.is_dazed(q.id) { 95.0 } else { 6.0 };
+                let quiet = matches!(k.plan, Plan::Search | Plan::Trail(..) | Plan::Break | Plan::House(_));
+                let room = if q.radius() <= 14.0 || self.is_dazed(q.id) {
+                    6.0
+                } else if q.is_carn() && q.state != State::Sleeping && quiet && k.arms.threat != Some(q.id) {
+                    // (wide of the big hunters that are awake: a fight with them only costs it time and tells him where it is)
+                    170.0f32.min(left * 0.6).max(95.0)
+                } else {
+                    95.0
+                };
+                let berth = q.radius() + c.radius() + room;
                 let d = dist(q.x, q.y, c.x, c.y).max(1.0);
                 let toward = ((q.x - c.x) * ux + (q.y - c.y) * uy) / d;
                 if d < berth && toward > 0.1 && left > 60.0 {

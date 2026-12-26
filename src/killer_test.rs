@@ -42,12 +42,14 @@ struct Pilot {
     near: f32,
     hp: f32,
     told: f32,
+    /// The health of each hunter, to tell when something harms it.
+    hunters: std::collections::HashMap<u32, f32>,
 }
 
 thread_local!(static PILOT: RefCell<Option<Pilot>> = RefCell::new(None));
 
 fn pilot(style: Style, seed: u32, until: f32) {
-    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9, hp: 100.0, told: 0.0 }));
+    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9, hp: 100.0, told: 0.0, hunters: Default::default() }));
 }
 
 pub(super) fn overdue(w: &World) -> bool {
@@ -60,6 +62,18 @@ pub(super) fn prefers(w: &World, x: f32, y: f32) -> f32 {
         Some(p) if p.style == Style::Careful && w.takes_prints(x, y) > 0.0 => 1.6,
         _ => 1.0,
     })
+}
+
+/// How far round from straight away from the nearest animal after it a hunter's goal lies.
+fn by_angle(c: &Creature, goal: (f32, f32), w: &World) -> String {
+    let q = w.creatures.iter().filter(|q| q.alive && (q.target_id == Some(c.id) || q.irate_at == Some(c.id))).min_by(|a, b| dist(a.x, a.y, c.x, c.y).total_cmp(&dist(b.x, b.y, c.x, c.y)));
+    let Some(q) = q else {
+        let near: Vec<String> = w.creatures.iter().filter(|q| q.alive && q.id != c.id && dist(q.x, q.y, c.x, c.y) < 160.0).map(|q| format!("{} {:.0} {:?}", q.def().name, dist(q.x, q.y, c.x, c.y), q.state)).collect();
+        return format!("nothing after it, near it {near:?}");
+    };
+    let turn = (goal.1 - c.y).atan2(goal.0 - c.x) - (c.y - q.y).atan2(c.x - q.x);
+    let turn = turn.sin().atan2(turn.cos()).abs();
+    format!("its goal {:.0} degrees from straight away", turn.to_degrees())
 }
 
 /// After each step, before the sounds are cleared: did he hear the rifle charge?
@@ -76,6 +90,16 @@ pub(super) fn listens(w: &mut World) {
                 p.told = w.time;
             }
             p.hp = i;
+            // (and what other animals do to the hunters)
+            for k in w.hunt.iter().flat_map(|h| h.killers.iter()) {
+                let Some(c) = w.get(k.id) else { continue };
+                let had = p.hunters.insert(k.id, c.health).unwrap_or(c.health);
+                if had - c.health > 4.0 {
+                    let by: Vec<String> = w.creatures.iter().filter(|q| q.alive && (q.target_id == Some(c.id) || q.irate_at == Some(c.id))).map(|q| format!("{} {:.0} off, {:?}, hp {:.0}{}", q.def().name, dist(q.x, q.y, c.x, c.y), q.state, q.health, if w.is_dazed(q.id) { ", held" } else { "" })).collect();
+                    let to = by_angle(c, k.goal, w);
+                    println!("H {:.0} hunter {} {:?} hp {had:.0} to {:.0}, goes {:.0}, {to}: {} | beam {:?} stunned {} threat {:?}", w.time, k.id, k.plan, c.health, c.speed_now, by.join("; "), k.arms.beam.map(|b| (b.at, (b.t * 100.0) as i32)), w.is_dazed(k.id), k.arms.threat);
+                }
+            }
         }
         for c in &s.cues {
             if let ("killer_charge", Some((x, y, reach))) = (c.name, c.at) {
