@@ -431,6 +431,7 @@ impl World {
 
     pub(super) fn nights(seed: u32) {
         let tries: u64 = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        let furious = std::env::var("ISLA_FURIOUS").is_ok();
         let mut base = World::alone(seed);
         base.killers_wanted = 2;
         let nav = base.nav.clone().unwrap();
@@ -465,6 +466,12 @@ impl World {
                 w.somewhere_in(town.x, town.y, town.hw.max(town.hh) * 0.6, t * 17 + 3, Sign::Deino, 200.0);
                 (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
                 let t0 = w.time;
+                if furious {
+                    // (it has been after him for 25 minutes without a sight of him: see killer_mood.rs)
+                    let h = w.hunt.as_mut().unwrap();
+                    h.first = Some(t0 - 1500.0);
+                    h.killers[0].wits.whim_t = t0 + r.range(0.0, 45.0);
+                }
                 n += 1;
                 while w.time - t0 < 120.0 {
                     w.keeps_well(id);
@@ -479,7 +486,7 @@ impl World {
                     }
                 }
             }
-            println!("NIGHT {seed} doors {how}: found {found} of {n}, led by {by:?}");
+            println!("NIGHT {seed} {}doors {how}: found {found} of {n}, led by {by:?}", if furious { "(furious) " } else { "" });
         }
     }
 

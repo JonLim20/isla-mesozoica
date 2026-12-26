@@ -42,13 +42,13 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - The Spy's Tale (24 Dec 2026): `src/spy.rs` (rules), `src/spy_kit.rs` (pack, crafting, fires, needs, throwing, trees, stars), `src/spy_doors.rs` (doors, barricades), `src/spy_ui.rs` (choice of modes, dialogue,
   screens, saving a run), `src/spy_tips.rs` (timely tips), `src/spy_test.rs`; "The Spy's Tale" in MECHANICS.md, with what is still to come (the words and voices of the five recordings). Many numbers are first guesses for Jon to try. Only Jon writes the dialogue
   (`assets/spys_tale_dialogue.json`). Not yet played through by a person.
-- Hunter killers and the Tracking Test (25 Dec 2026), **on the branch `claude/project-thread-8snunl` only, by Jon's wish**: `docs/HUNTER_KILLERS.md` has everything. On 26 Dec 2026 they got
+- Hunter killers and the Tracking Test (built 25 and 26 Dec 2026 on a branch, on `main` since the evening of 26 Dec 2026, when Jon said they were ready): `docs/HUNTER_KILLERS.md` has everything. Jon wants the testing features (Tracking Test, choice of none, one or two, recording, simulated players) kept in for now. On 26 Dec 2026 they got
   sharper wits and fairer senses (`src/killer_sense.rs`, `src/killer_guess.rs`), signs on screen of what they have noticed, 4 hours of sleep a day in naps with a price for
   going without, and scattered footprints off soft ground (`ISLA_PRINTS=many` or the button *Few prints* in the Tracking Test brings back a print at every step; Jon is to choose).
   Later the same day: there are none until his first shard, then they come at the far side of the island with a message and a voice from Mission Control; Jon's roars, deaths, retreat and music
   (`src/killer_music.rs`, `tools/cut_hunter_music.py`; in the browser the music is fetched from `web/music`). **Waiting for Jon**: the words and voices for a hunter killer's death (`assets/hunter_warning.json` has
-  placeholders), playing it, and whether it goes on main.
-  Spiteful dinosaurs, about 2 in 11 of those that hunt on land, follow his footprints too (`src/spite.rs`, in the same document), and their life stories tell of it. The branch also holds the Spy's Tale balance changes of 26 Dec (more time to dodge, 2 meals on landing, fewer bandages).
+  placeholders).
+  Spiteful dinosaurs, about 2 in 11 of those that hunt on land, follow his footprints too (`src/spite.rs`, in the same document), and their life stories tell of it. The Spy's Tale balance changes of 26 Dec (more time to dodge, 2 meals on landing, fewer bandages) came to `main` with them.
   After Jon's own run against two of them (26 Dec 2026): a door made fast no longer gives him away, and one in ten is so before he lands; they break such doors only on many clues; smoke from windows is a clue; they now and then look along the pier; meals heal one wound
   at even odds; carried shards are silent; fight music lasts the whole fight; a file on each hunter is kept for the recording and the end screen (`src/killer_file.rs`). His rule for being found asleep: it must come from carelessness or, rarely, bad luck, never from something the player couldn't know.
 - Distress cries (24 Dec 2026): `src/cries.rs`; "Distress cries" in MECHANICS.md. Tested on 8 islands x 2 days only.

@@ -579,7 +579,7 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
     for (i, k) in h.killers.iter().enumerate() {
         let col = OWN[i % 2];
         let hp = world.get(k.id).map_or(0.0, |c| c.health / VIGOUR);
-        draw_text(&format!("Hunter {}: {}", i + 1, if world.keeps_apart(k) { "leaving that ground to the other one" } else { plan_words(k, now) }), x + 12.0, y, 16.0, col);
+        draw_text(&format!("Hunter {}: {}", i + 1, if world.keeps_apart(k) { "leaving that ground to the other one" } else if let Some(w) = k.wits.whim.filter(|_| matches!(k.plan, Plan::Search | Plan::House(_))) { w.what.words() } else { plan_words(k, now) }), x + 12.0, y, 16.0, col);
         y += 17.0;
         let news = k.lead.map_or("knows nothing of him yet".into(), |l| format!("last clue: {}, {} ago", l.what.words(), ago(now - l.at)));
         draw_text(&news, x + 12.0, y, 15.0, CREAM);
@@ -587,7 +587,10 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
         let tired = if k.plan == Plan::Sleep { format!("naps {:.1} h more", k.nap / HOUR) } else { format!("sleep owed {:.1} h, tired {:.0}%", k.owed / HOUR, k.tired() * 100.0) };
         draw_text(&format!("hp {:.0}%, fed {:.0}%, {tired}", hp * 100.0, k.hunger), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
         button(Rect::new(x + w - 62.0, y - 13.0, 50.0, 20.0), "Show", false, Press::Look(k.id));
-        y += 28.0;
+        y += 16.0;
+        let came = h.first.unwrap_or(now);
+        draw_text(&format!("temper: {} ({:.0}%)", k.mood(now, came), k.vexed(now, came) * 100.0), x + 12.0, y, 14.0, Color::new(0.7, 0.71, 0.66, 1.0));
+        y += 22.0;
     }
     if h.killers.is_empty() {
         let why = if h.first.is_none() { "No hunters yet: they come when he finds a shard." } else { "All are dead. Choose 1 or 2 hunters for new ones." };

@@ -102,6 +102,21 @@ const CLOSE_BY: f32 = 1300.0;
 const MAYBE_CLOSE: f32 = 0.12;
 const BETWEEN_MEALS: f32 = 45.0;
 
+/// It keeps out of the way of other animals*, and fights one only if it must: for its food once it is this hungry, or when it can't get
+/// away: the animal is as fast as it is, it is held up, or it has run for so long and still has it on its heels.
+const NEEDS_IT: f32 = 28.0;
+const RUNS: f32 = 14.0;
+const AS_FAST: f32 = 0.93;
+/// It gets out of the way of a big animal that is after it once that is so near.
+const TOO_NEAR: f32 = 230.0;
+/// And lets no other hunter bump into it.
+const ELBOWS: f32 = 90.0;
+/// It leaves alone what is this near a big hunter that is awake, a body or an animal to kill, unless it needs it.
+const GUARDED: (f32, f32) = (280.0, 650.0);
+/// How far off it makes out a big animal.
+const SPOTS: f32 = 700.0;
+/// It gives big hunters that are awake so wide a berth, and what is armoured or horned so much. (killer_walks)
+pub(super) const BERTH: (f32, f32) = (290.0, 150.0);
 /// How long its two roars last (Jon's recordings, `killer_yell_1` and `_2`). It roars to clear animals off (above), and of its own
 /// accord*: in a fight, and now and then as it looks for him, so that he may hear from far off where one is. So long from one to the next.
 pub const ROARS: [f32; 2] = [5.3, 4.8];
@@ -176,6 +191,9 @@ pub struct Arms {
     #[serde(skip)]
     pub mend_at: f32,
     pub foe: Option<(usize, f32)>,
+    /// How long it has been running from animals.
+    #[serde(skip)]
+    pub(in crate::sim) run_t: f32,
     fired: f32,
     pub laser_t: f32,
     /// It keeps behind cover for so much longer; and the last time it only made as if to fire.
@@ -191,7 +209,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { his: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { his: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -359,6 +377,7 @@ impl World {
         }
         a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
         a.smart = (a.smart - 12.0 * dt).max(0.0);
+        a.run_t = if k.plan == Plan::Break && self.time - a.hunted < 2.5 { a.run_t + dt } else { (a.run_t - 0.4 * dt).max(0.0) };
         if a.grenades < GRENADES {
             a.grenade_t += dt;
             if a.grenade_t >= GRENADE_BACK {
@@ -385,9 +404,15 @@ impl World {
                 }
                 a.foe = Some((q.sp, self.time));
             }
+            let by = by.or(near.iter().map(|&j| &self.creatures[j as usize]).filter(|q| q.id != c.id && q.alive).min_by(|p, q| dist(p.x, p.y, c.x, c.y).total_cmp(&dist(q.x, q.y, c.x, c.y))));
+            if by.is_none() { h.jot(self.time, c, "bitten", format!("by nothing near, {lost:.0} lost {:?}", k.plan), (c.x, c.y)); }
+            if let Some(q) = by {
+                h.jot(self.time, c, "bitten", format!("by a {} ({:?}) while {:?}, {lost:.0} lost, health {:.0}", q.def().name, q.state, k.plan, c.health), (q.x, q.y));
+            }
         }
         a.last = c.health;
         if lost > 0.5 {
+            h.tally.beasts.hurt += if a.his { 0.0 } else { lost };
             h.file(c.id).harmed(lost, std::mem::take(&mut a.his));
             a.smart += lost;
             // (an animal's bite doesn't: it stands and fires)
@@ -448,6 +473,42 @@ impl World {
         out
     }
 
+    /// Whether it stands up to an animal that is after it. It would rather be gone*, but for a meal that it needs, or when that is no use.
+    fn stands_to(&self, k: &Killer, c: &Creature, q: &Creature) -> bool {
+        let needs = matches!(k.plan, Plan::Feed | Plan::Prey(_)) && k.hunger < NEEDS_IT;
+        let legs = CHARGE * k.legs() * c.injury_speed().max(WOUNDED);
+        needs || k.plan == Plan::Fight || k.stuck > 0.3 || k.arms.run_t > RUNS || q.def().max_speed * q.speed_mult() * AS_FAST > legs
+    }
+
+    /// The nearest animal, big enough to hurt it, that has come for it or walks up to it to drive it off; else the nearest hunter that is
+    /// awake and about to bump into it (false). (Its own prey, the Deinonychus and the other one aside.)
+    fn too_close(&self, k: &Killer, c: &Creature) -> Option<(u32, bool)> {
+        let mut near = Vec::new();
+        self.creature_grid.query(c.x, c.y, TOO_NEAR + 30.0, &mut near);
+        let mut best: Option<(f32, u32, bool)> = None;
+        for q in near.iter().map(|&j| &self.creatures[j as usize]) {
+            if !q.alive || q.id == c.id || q.sp == DEINO || q.growth() < 0.5 || q.state == State::Sleeping || q.flee_t > 0.0 || k.plan == Plan::Prey(q.id) || self.is_spy(q.id) || self.is_killer(q.id) || self.is_dazed(q.id) || !(self.too_much(q) || q.is_carn() && q.radius() > c.radius() * 0.65) {
+                continue;
+            }
+            let d = dist(q.x, q.y, c.x, c.y) - q.radius() - c.radius();
+            // (a big one that comes to the body it is eating from means to have it)
+            let wants_it = k.plan == Plan::Feed && q.is_carn() && q.radius() > c.radius() * 0.9 && d < ELBOWS + 60.0;
+            let after = q.target_id == Some(c.id) || q.irate_at == Some(c.id) || wants_it;
+            if d < if after { TOO_NEAR } else if q.is_carn() { ELBOWS } else { 25.0 } && best.map_or(true, |b| (!after, d) < (!b.2, b.0)) {
+                best = Some((d, q.id, after));
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
+    /// Whether a big hunter that is awake is within `reach` of a place, as far as it can see from where it is.
+    fn hunter_by(&self, c: &Creature, (x, y): (f32, f32), reach: f32) -> bool {
+        self.creature_grid.any(x, y, reach, |j| {
+            let q = &self.creatures[j as usize];
+            q.alive && q.id != c.id && q.sp != DEINO && q.is_carn() && q.radius() > c.radius() * 1.02 && q.state != State::Sleeping && !self.is_spy(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, x, y) < reach && self.can_see(c, q, SPOTS * self.vision_mult())
+        })
+    }
+
     /// It is firing at an animal that is upon it, and lives to finish: running from it now would only turn its back.*
     fn sees_it_through(&self, k: &Killer, c: &Creature) -> bool {
         let Some((b, q)) = k.arms.beam.and_then(|b| Some((b, self.get(b.at?)?))) else { return false };
@@ -458,7 +519,32 @@ impl World {
     /// Two big animals at once are more than it can hold with one rifle, and hurt it won't stand up to one that is too much for its teeth:
     /// it runs, away from all of them.* (It is faster than most, and takes them on one at a time when they string out.)
     fn runs_from_beasts(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
-        if k.arms.melee_only || k.plan == Plan::Sleep {
+        if k.arms.melee_only {
+            return;
+        }
+        // (it has no quarrel with any of them: it is off before that comes to anything*)
+        if k.arms.beam.is_none() && k.plan != Plan::Break && k.plan != Plan::Fight {
+            if let Some((q, after)) = self.too_close(k, c).and_then(|(id, after)| Some((*self.get(id)?, after))).filter(|q| !self.stands_to(k, c, &q.0)) {
+                k.nap = 0.0;
+                k.pause = 0.0;
+                if after {
+                    h.tally.beasts.dodged += 1;
+                    k.arms.hunted = self.time;
+                    k.plan = Plan::Break;
+                    k.set_out();
+                    k.pace = CHARGE;
+                    k.goal = self.way_off(h, k, c);
+                } else if k.aside.is_none() && !(k.plan == Plan::Feed && c.speed_now < 5.0) {
+                    let a = (c.y - q.y).atan2(c.x - q.x);
+                    let at = |t: f32| (c.x + (a + t).cos() * 150.0, c.y + (a + t).sin() * 150.0);
+                    if let Some(p) = [0.0f32, 0.7, -0.7, 1.3, -1.3].iter().map(|t| at(*t)).find(|p| self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 && !self.wall_between(c.x, c.y, p.0, p.1)) {
+                        (k.aside, k.arms.aside_t) = (Some(p), 1.2);
+                        k.pace = k.pace.max(CRUISE);
+                    }
+                }
+            }
+        }
+        if k.plan == Plan::Sleep {
             return;
         }
         let after = self.beasts_after(c, BESET);
@@ -505,7 +591,7 @@ impl World {
         self.creature_grid.query(c.x, c.y, 900.0, &mut others);
         others.retain(|&j| {
             let q = &self.creatures[j as usize];
-            q.alive && matches!(q.sp, TREX | CARN) && q.growth() > 0.6 && after.iter().all(|a| a.0 != q.id) && self.can_see(c, q, 700.0 * self.vision_mult())
+            q.alive && matches!(q.sp, TREX | CARN) && q.growth() > 0.6 && after.iter().all(|a| a.0 != q.id) && self.can_see(c, q, SPOTS * self.vision_mult())
         });
         let mut best = None;
         for n in 0..20 {
@@ -598,17 +684,23 @@ impl World {
     }
 
     fn minds_animals(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) {
-        if k.arms.threat_t > 0.0 || k.plan == Plan::Sleep {
+        if k.arms.threat_t > 0.0 {
             return;
         }
         k.arms.threat_t = 0.3;
-        self.rivals_look(h, k, c);
+        // (asleep, it still wakes to something big that walks up to it)
         self.runs_from_beasts(h, k, c);
+        if k.plan == Plan::Sleep {
+            return;
+        }
+        self.rivals_look(h, k, c);
         let _ = dt;
         let now = self.time;
         let mut near = Vec::new();
         self.creature_grid.query(c.x, c.y, 340.0, &mut near);
         let mut worst: Option<(f32, u32)> = None;
+        // (the nearest that it won't put up with)
+        let mut foe: Option<(f32, u32)> = None;
         for &j in &near {
             let q = self.creatures[j as usize];
             let d = dist(q.x, q.y, c.x, c.y);
@@ -638,15 +730,26 @@ impl World {
             let after = q.target_id == Some(c.id) || q.irate_at == Some(c.id);
             // (one that minds its own business it leaves alone and walks round, unless that one stands over its food or won't let it by)
             let away = q.state == State::Fleeing || q.flee_t > 0.0;
-            let held_up = match k.plan { Plan::Feed => dist(q.x, q.y, k.goal.0, k.goal.1) < 130.0, _ => k.stuck > 0.5 };
-            let looms = q.is_carn() && q.radius() > c.radius() * 1.05 && d < 170.0 + q.radius() && !away && held_up;
+            let held_up = match k.plan { Plan::Feed => k.hunger < NEEDS_IT && dist(q.x, q.y, k.goal.0, k.goal.1) < 230.0, _ => k.stuck > 0.8 };
+            let looms = q.is_carn() && q.radius() > c.radius() * 1.05 && d < if k.plan == Plan::Feed { 300.0 } else { 170.0 + q.radius() } && !away && held_up;
             // (a display of temper from far off is no fight yet: it goes on its way)
             let near = if !after { 260.0 } else if q.state == State::Irate { 200.0 } else { 330.0 };
-            if (after || looms) && d < near && worst.map_or(true, |w| d < w.0) && k.plan != Plan::Prey(q.id) {
-                worst = Some((d, q.id));
+            if (after || looms) && d < near && k.plan != Plan::Prey(q.id) {
+                if worst.map_or(true, |w| d < w.0) {
+                    worst = Some((d, q.id));
+                }
+                if (looms || self.stands_to(k, c, &q)) && foe.map_or(true, |w| d < w.0) {
+                    foe = Some((d, q.id));
+                }
             }
         }
-        k.arms.threat = worst.map(|w| w.1);
+        if k.arms.threat.is_none() && foe.is_some() {
+            h.tally.beasts.came += 1;
+        }
+        k.arms.threat = foe.map(|w| w.1);
+        h.tally.beasts.after += if worst.is_some() { 0.3 } else { 0.0 };
+        let big = |q: &Creature| q.alive && q.id != c.id && q.sp != DEINO && q.is_carn() && q.radius() > 14.0 && q.state != State::Sleeping && k.plan != Plan::Prey(q.id) && !self.is_killer(q.id) && !self.is_spy(q.id);
+        h.tally.beasts.near += if near.iter().map(|&j| &self.creatures[j as usize]).any(|q| big(q) && dist(q.x, q.y, c.x, c.y) < 300.0) { 0.3 } else { 0.0 };
         // a yell clears the smaller ones off, at a body above all
         let crowd = near.iter().filter(|&&j| {
             let q = &self.creatures[j as usize];
@@ -758,7 +861,7 @@ impl World {
     /// No Deinonychus in the line of fire.*
     fn clear_shot(&self, c: &Creature, q: &Creature) -> bool {
         let (_, _, struck) = self.ray(c, (q.y - c.y).atan2(q.x - c.x), PULSE_FAR);
-        struck.map_or(true, |j| self.creatures[j].sp != DEINO)
+        struck.map_or(true, |j| self.creatures[j].id == q.id)
     }
 
     /// It does `dmg` to animal `j`.
@@ -778,6 +881,10 @@ impl World {
             h.file(c.id).killed(q.sp);
             if h.killers.iter().any(|k| k.id == c.id && k.plan == Plan::Prey(q.id)) {
                 h.tally.for_food += 1;
+            } else {
+                let plan = h.killers.iter().find(|k| k.id == c.id).map(|k| k.plan);
+                let s = format!("{} {:?} after {} irate {} plan {plan:?}", q.def().name, q.state, q.target_id == Some(c.id), q.irate_at == Some(c.id));
+                h.tally.beasts.killed.push(s);
             }
             self.creatures[j] = q;
             return;
@@ -911,6 +1018,9 @@ impl World {
         h.jot(self.time, c, "fires", if b.at.is_none() { "at him" } else { "at an animal" }, (hx, hy));
         self.says("killer_pulse", 1.0, c.x, c.y, 4000.0);
         k.arms.fired = self.time;
+        if let Some(id) = b.at {
+            h.tally.beasts.shots[(k.plan != Plan::Prey(id)) as usize] += 1;
+        }
         let him = self.spy.as_ref().map(|s| s.id);
         let mut hit = false;
         let id = struck.map(|j| self.creatures[j].id);
@@ -1111,9 +1221,10 @@ impl World {
 
     /// The best body to eat from within reach.
     /// (`fresh`: one it hasn't had its meal from.)
-    pub(super) fn meat_for(&self, c: &Creature, k: &Killer, fresh: bool) -> Option<(f32, f32)> {
+    pub(in crate::sim) fn meat_for(&self, c: &Creature, k: &Killer, fresh: bool) -> Option<(f32, f32)> {
         let shy = k.seen.filter(|g| self.time - g.at < 60.0);
-        self.carcasses.iter().filter(|b| b.meat > 12.0 && !(fresh && k.arms.eaten.contains(&(b.x, b.y))) && dist(b.x, b.y, c.x, c.y) < 1500.0 && !shy.map_or(false, |g| dist(g.x, g.y, b.x, b.y) < 380.0) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y))
+        let needs = k.hunger < NEEDS_IT;
+        self.carcasses.iter().filter(|b| b.meat > 12.0 && !(fresh && k.arms.eaten.contains(&(b.x, b.y))) && dist(b.x, b.y, c.x, c.y) < 1500.0 && !shy.map_or(false, |g| dist(g.x, g.y, b.x, b.y) < 380.0) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y) && (needs || dist(b.x, b.y, c.x, c.y) < 80.0 || !self.hunter_by(c, (b.x, b.y), GUARDED.0)))
             .map(|b| (dist(b.x, b.y, c.x, c.y) - b.meat.min(150.0) * 2.0, (b.x, b.y))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
     }
 
@@ -1162,18 +1273,25 @@ impl World {
 
     /// Something to kill for food: basically anything will do*, the easier and nearer the better, above all when it is hurt itself.
     /// (The rifle holds the biggest where they stand, but that takes long and is heard.)
-    pub(super) fn quarry_for(&self, h: &mut Hunt, c: &Creature) -> Option<u32> {
+    /// Nor does it look for trouble: it takes what its teeth can kill, out of sight of the big hunters, unless there is nothing else and it needs it.
+    pub(super) fn quarry_for(&self, h: &mut Hunt, k: &Killer, c: &Creature) -> Option<u32> {
         let mut near = Vec::new();
         self.creature_grid.query(c.x, c.y, 1100.0, &mut near);
         let fit = c.health / VIGOUR;
+        let needs = k.hunger < NEEDS_IT;
         let mut best: Option<(f32, u32)> = None;
         for &j in &near {
             let q = &self.creatures[j as usize];
+            // (one of the big ones takes the rifle, which is long work and heard from afar)
+            let trouble = self.too_much(q) || q.is_carn() && q.radius() > c.radius() * 0.9;
+            if trouble && !needs {
+                continue;
+            }
             if !q.alive || matches!(q.sp, DEINO | DSUC) || q.id == h.him || self.is_spy(q.id) || (fit < 0.7 && self.too_much(q)) || self.indoors(q.x, q.y) || q.depth > 0.4 {
                 continue;
             }
-            let v = dist(q.x, q.y, c.x, c.y) + q.health * if q.is_carn() || armoured(q) { 2.5 } else { 0.8 } - q.def().max_health.min(150.0) * 2.0 + h.rng.range(0.0, 120.0);
-            if best.map_or(true, |b| v < b.0) {
+            let v = dist(q.x, q.y, c.x, c.y) + q.health * if q.is_carn() || armoured(q) { 2.5 } else { 0.8 } - (q.def().max_health * q.size() * 0.4).min(100.0 - k.hunger * 0.7) * 8.0 + h.rng.range(0.0, 120.0) + if trouble { 500.0 } else { 0.0 };
+            if best.map_or(true, |b| v < b.0) && (needs || !self.hunter_by(c, (q.x, q.y), GUARDED.1)) {
                 best = Some((v, q.id));
             }
         }
@@ -1191,7 +1309,9 @@ impl World {
         let stood = self.is_dazed(id);
         (k.goal, k.pace) = ((q.x + q.vx * 0.3, q.y + q.vy * 0.3), CHARGE * 1.1);
         let giant = self.too_much(&q) && !k.arms.melee_only;
-        if d < 420.0 && (d > 60.0 || giant) && k.arms.shoot_t <= 0.0 && (giant || !stood) && self.clear_shot(c, &q) && !self.wall_between(c.x, c.y, q.x, q.y) {
+        // (what it can run down it runs down: the rifle is for those that are too big for its teeth, or too fast)
+        let fast = q.def().max_speed * q.speed_mult() > CHARGE * k.legs() * c.injury_speed().max(WOUNDED);
+        if d < 420.0 && (d > 60.0 && fast || giant) && k.arms.shoot_t <= 0.0 && (giant || !stood) && self.clear_shot(c, &q) && !self.wall_between(c.x, c.y, q.x, q.y) {
             self.starts_charge(k, c, Some(id), (q.y - c.y).atan2(q.x - c.x));
             return true;
         }
@@ -1202,7 +1322,7 @@ impl World {
     }
 
     /// Too much for its teeth: a T. rex, a Brachiosaurus*, and what is armoured or horned.
-    fn too_much(&self, q: &Creature) -> bool {
+    pub(in crate::sim) fn too_much(&self, q: &Creature) -> bool {
         q.radius() > 17.5 || (armoured(q) && q.growth() > 0.6)
     }
 

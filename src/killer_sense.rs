@@ -100,6 +100,11 @@ pub struct Wits {
     pub(super) sorted: bool,
     /// It had him in sight, and he hasn't been told yet that it has lost him.
     pub(super) had: bool,
+    /// What it is about against all reason, and when it may next have such a whim. (killer_mood.rs)
+    #[serde(skip)]
+    pub whim: Option<mood::Whim>,
+    #[serde(skip)]
+    pub(in crate::sim) whim_t: f32,
 }
 
 impl Wits {

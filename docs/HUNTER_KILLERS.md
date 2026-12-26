@@ -1,10 +1,8 @@
 # The hunter killers (The Spy's Tale)
 
-Asked for by Jon on 25 Dec 2026. **On the branch `claude/project-thread-8snunl` only: Jon said not to put it on `main` yet.** Don't
-merge it, and don't publish it over the shared build, until he says so. Everything needed to carry on from another account is here.
+Asked for by Jon on 25 Dec 2026, built on a branch, and on `main` since the evening of 26 Dec 2026, when he said it was ready. Everything needed to carry on from another account is here.
 
-Everything on `main` up to #92 (`98099e8`: airport town, 3 to 6 villages, siege under the tree, transmissions) is in the branch since 26 Dec 2026. When `main` moves on, merge it in
-again and run the checks below.
+**The testing features stay in for now***: the Tracking Test, the choice of none, one or two hunters, the recording of each hunter, and the simulated players.
 
 Numbers marked * are Jon's. All others are first values, tuned with the simulations below, for him to change after playing.
 
@@ -24,7 +22,8 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer.rs` | The mind: clues, footprints, plans, finding the way, trail cams, talking to Deinonychus, when it sleeps |
 | `src/killer_sense.rs` | Which way it looks, how it notices him, its ears, what it wonders at, doubt, what it learns of his ways, tiredness |
 | `src/killer_guess.rs` | Where he may be: guesses that go somewhere, picking where to go, waiting for him, where a trail gives out |
-| `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off, getting away from big animals |
+| `src/killer_fight.rs` | Rifle, teeth, grenades, flares, shock traps, yell, armour, eating, hunting, rivals, breaking off, keeping out of other animals' way |
+| `src/killer_mood.rs` | Its temper: how frustrated it is, and the rash things it does then |
 | `src/spite.rs` | Ordinary dinosaurs that are Spiteful and follow his footprints too |
 | `src/killer_file.rs` | The file kept on each: what clues it has come upon and what they are worth (when it breaks a door down), its diary for the recording, its part in the run for the end screen |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
@@ -56,7 +55,7 @@ Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hu
   With one hunter chosen the words are changed as little as possible to fit one, and there is no voice. With none there is no message.
 - **When one dies** Mission Control says so in the same way*. Those words are placeholders for Jon to write (`one_dead` and `last_dead` in the JSON file).
 - His footprints are kept from the start, for spiteful animals and for hunters that come on them later.
-- A mission saved on this branch before 26 Dec 2026's sounds is taken up with its hunters put down afresh, or without them until the first shard.
+- A mission saved by a test build from before that is taken up with its hunters put down afresh, or without them until the first shard.
 
 ## What one sounds like, and the music (Jon, 26 Dec 2026)
 
@@ -208,8 +207,7 @@ while he crouches or lies flat, the lit area in which it would make him out just
 - **Want of sleep*** (numbers mine): kept awake it owes a fifth of an hour for each hour. From 2.5 hours owed (some 12 hours on its feet) it gets worse at everything, and is at its worst at 6 (30 hours): sees 30% less far, is 45% slower to be sure,
   hears 35% less far, walks 18% slower, its aim strays 3.5 times as much, its next pulse comes 40% later, it misreads one print in four, nods off as it stands (its lamps go dim), and lies down sooner after the last news. So noise and shards keep it up, and that tells on it.
 - **Hunting**: anything* but Deinonychus and the hidden Deinosuchus. With its teeth it beats a Carnotaurus* and loses to a T. rex* and a Brachiosaurus*.
-- **It leaves alone what leaves it alone*** (26 Dec 2026): it walks 170 clear of big hunters that are awake, and fires only at one that comes for it, stands over its food or won't let it by. Never at one that is
-  running away, and not at a mere display of temper more than 200 off. (Before, it fired at any big hunter within 170, resting or fleeing, 20 to 30 times a mission. Each shot told everyone where it was, and drew rivals.)
+- **It keeps out of other animals' way***, unless it has no choice or needs to eat*. See "Keeping clear of other animals" below.
 - **Big animals that want its life**: one alone it holds with the rifle, or fights with its teeth if that will do. From two at once it runs before the second is upon it, and so it does from one it can't bite down once it is under 65% health. It works out for 20 directions how the
   chase would go for 4 seconds and takes the best. If it can live to finish a shot at the one upon it, it finishes it first. The pursuer gives up as with any animal that runs. (Before, it ran from where the *spy* was, sometimes straight at the T. rex.)
 - **The rifle on animals**: 50* and a stun of 2 s*, and it fires every 1.5 s, so a T. rex on its own is held for good*. Each shot is heard 2,600 away and
@@ -218,6 +216,51 @@ while he crouches or lies flat, the lit area in which it would make him out just
 - **Rivals***: a T. rex or Carnotaurus that sees one fighting within 900 may take it for a rival and attack it: 55% likely at middling
   Aggression, 9 points more or less for each point of Aggression.
 - **Deinonychus***: neither ever attacks the other.
+
+## Keeping clear of other animals (Jon, evening of 26 Dec 2026)
+
+It fights another animal only if it must or if it needs the meal*. In code: `stands_to`, `runs_from_beasts`, `minds_animals`, `meat_for` and `quarry_for` in `killer_fight.rs`.
+
+- **It walks round them**: up to 290 clear of big hunters that are awake, 150 of others that could hurt it, and it steps aside for one about to walk into it.
+- **One that warns it, or comes for it, it gets away from** before it is close (`TOO_NEAR`, 230), waking from a nap or leaving its meal to do so. That is not a "forced retreat" on the end screen: those are only fights it had to leave.
+- **It stands and fights** only when it needs the meal it is at (hunger under `NEEDS_IT`, 28 of 100), is in the middle of a fight with him, is stuck, has been chased for more than 14 s (`RUNS`), or the animal is as fast as it is.
+- **It hunts to eat**, not to top up: only when it is hungry, hurt or has a wound to be rid of. It picks prey that is not armoured, not a big meat-eater and has no big hunter near it, unless it is starving; and it runs its prey down and bites, so that no shot is heard. The rifle is for giants and
+  for what it can't catch.
+- **It leaves a body to a big hunter that is awake by it**, unless it needs that meal.
+- **It never fires with another animal in the line**, and yells to clear its way only when it can't get by.
+
+*Measured* (`--spy-test hunt-beasts`; 12 islands, 30 minutes each, two hunters and nobody to hunt; for each hunter an hour):
+
+| | Before | Now |
+|---|---|---|
+| Animals killed (of those, for food) | 15.2 (11.7) | 12.3 (12.2) |
+| Shots at prey | 33.5 | 4.7 |
+| Shots at other animals | 71.9 | 4.4 |
+| Rivals that came for it | 3.5 | 2.3 |
+| Animals it had to stand up to | 10.9 | 1.3 |
+| Health lost to animals | 221 | 101 |
+| Seconds with an animal after it | 106 | 34 |
+| Seconds near a big hunter that is awake | 255 | 118 |
+| Hunters killed by animals | 0.1 | 0.2 |
+
+One run of the 12 islands to the next differs a good deal in the smaller figures (the health lost was 45 and 53 in two earlier runs with the same rules). The last row is one or two deaths in 12 hunter-hours either way.
+
+## Its temper (Jon, evening of 26 Dec 2026)
+
+Jon asked for a chance that they don't do the good or rational thing*, above all when they are frustrated because they haven't spotted him*, such as a change of strategy* or a look behind a door at random, with scant evidence that anybody is there*.
+
+- **How frustrated it is** (`vexed`, 0 to 1) grows with the time since it last saw him, or since it came: calm for the first 4 minutes, quite furious after 20. The one of them has less patience than the other. Seeing him calms it.
+- **Whims.** Every 45 s in which it has had no news of him for a minute, it may do something that isn't the best it could do: 4% likely when calm, 34% when furious.
+
+| Whim | What it does |
+|---|---|
+| A house at random* | Goes to any house within 900 and looks inside, with next to nothing to say he is there. One that is made fast it batters down only if it is more than half vexed, and then in 3 cases of 10 |
+| Doubles back | Goes back to where it has been |
+| Another settlement* | Leaves that part of the island and tries another settlement, 1,200 to 6,000 off |
+| Lies in wait* | Stops searching and waits by a road, or where it is, for 40 to 90 s |
+
+- **It is luck if that finds him.** A whim is thrown with the hunters' own dice and goes by nothing but what the hunter knows; part 16 checks that a furious one still walks the same way wherever he is. Any fresh news ends it.
+- **How he can tell**: a frustrated one roars half the time it changes its mind. The Tracking Test shows its temper and its whim, the recording has a `whim` line for each, and the end screen tells of them in the hunter's story.
 
 ## What is kept about each, and the end screen (Jon, 26 Dec 2026)
 
@@ -245,7 +288,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 - The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
 - **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
   animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. There are no hunters until the first press of *He finds a shard*, which also brings Mission Control's message. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
-  hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its line of text says what it is about and how tired it is.
+  hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its lines of text say what it is about, how tired it is and what temper it is in.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
 - `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
@@ -255,13 +298,14 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-15 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-16 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
 ISLA_SEED=3 ISLA_PRINTS=many ./target/release/isla_mesozoica --spy-test hunt-trail      # does it catch up along his tracks? (without ISLA_PRINTS: few)
-ISLA_SEED=3 ISLA_TRIES=110 ./target/release/isla_mesozoica --spy-test hunt-nights       # is he found asleep? doors shut, made fast, open, with a fire
+ISLA_SEED=3 ISLA_TRIES=110 ./target/release/isla_mesozoica --spy-test hunt-nights       # is he found asleep? doors shut, made fast, open, with a fire (ISLA_FURIOUS=1: by a furious one)
 ISLA_SEED=3 ISLA_TRIES=20 ./target/release/isla_mesozoica --spy-test hunt-pier          # do they go up the pier, and find him there?
+ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-beasts      # how much have they to do with other animals? (ISLA_SHOW=1: their diaries)
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
 python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
 python3 tools/hunt_sims.py runs --spared --seeds 1-8 --hunters 1,2       # other animals leave him alone (ISLA_SPARED=on)
@@ -274,7 +318,30 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
-## Missions with the changes after Jon's own run (evening of 26 Dec 2026)
+## Missions with hunters that avoid other animals and have a temper (evening of 26 Dec 2026)
+
+The same 16 missions (islands 1 to 4, careful and ordinary, other animals leaving him alone) as in the next section, before and now:
+
+| | One hunter, before | now | Two hunters, before | now |
+|---|---|---|---|---|
+| Got away | 8 of 8 | 8 of 8 | 4 of 8 | 5 of 8 |
+| Died | 0 | 0 | 3 | 2 (a hunter; a shock trap) |
+| Ran out of time or got stuck | 0 | 0 | 1 | 1 |
+| First met after | 19 to 39 min; once never | 18 to 49 min; twice never | 16 to 30 min; once never | 16 to 41 min; once never |
+| Meetings a mission | 2.0 | 2.1 | 4.3 | 2.5 |
+| Animals killed by each hunter (for food) | 9.8 (7.1) | 8.9 (8.9) | 9.1 (6.8) | 8.8 (8.8) |
+| Rivals that came for each | 3.6 | 1.0 | 1.9 | 1.8 |
+| Doors broken down a mission | 0.5 | 0.1 | 1.1 | 0.4 |
+| Hunters killed by dinosaurs | 0 of 8 | 0 of 8 | 0 of 16 | 1 of 16 (a Carnotaurus) |
+| Hunters he shot dead | 0 | 1 of 8 | 2 of 16 | 1 of 16 |
+
+- **As hard as before, as far as 16 missions can tell** (13 got away, 12 before). They kill only to eat now. With two he met them less often, which may be chance. Not looked into.
+- **Found asleep** (`hunt-nights`, 440 nights each way; "furious": after 25 minutes without a sight of him, `ISLA_FURIOUS=1`): behind shut doors 8% (furious 9%, before 6%), behind fast ones 5% (7%, before 5%), with doors open 17% (17%, before 19%), with a fire 12% (13%, before 10%). So a random look into a house stays rare luck.
+- **The pier** (`hunt-pier`): 25 of 240 searches (33 before). **Getting past one** (`hunt-sneak`, 8 islands, 96 tries each): with his wits about him 81% by day and 78% at night (80% and 76% before).
+- **Checked too**: all rule checks (`hunters` parts 0 to 8 and 10 to 16, `rules`, `kit`, `smoke`, `tree`), the unit tests, and The Living Island, which came out the same as on `main` on two islands over a day and a half.
+- **Not tested**: played by a person, listened to, or on a phone.
+
+## Missions with the changes after Jon's own run (26 Dec 2026)
 
 The same 16 missions (islands 1 to 4, careful and ordinary, other animals leaving him alone), with the high bar for breaking doors, fast doors about, smoke, wounds that a meal heals only half the time, and silent shards:
 

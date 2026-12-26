@@ -24,6 +24,8 @@ pub mod fight;
 pub mod sense;
 #[path = "killer_guess.rs"]
 pub mod guess;
+#[path = "killer_mood.rs"]
+pub mod mood;
 #[path = "spite.rs"]
 pub mod spite;
 use fight::*;
@@ -255,7 +257,7 @@ pub enum Plan {
 
 /// The other hunter killer, as this one knows it: where it is, whether this one leaves the ground there to it, and whether it is on his heels.
 #[derive(Clone, Copy)]
-struct Other {
+pub(in crate::sim) struct Other {
     x: f32,
     y: f32,
     first: bool,
@@ -382,6 +384,29 @@ pub struct Tally {
     /// Seconds spent at each plan.
     pub time: [f32; 8],
     pub clues: Vec<(Sign, u32)>,
+    #[serde(skip)]
+    pub beasts: Beasts,
+    /// What it did on a whim: tried a house, doubled back, went elsewhere, lay in wait. (killer_mood.rs)
+    #[serde(skip)]
+    pub whims: [u32; 4],
+}
+
+/// What it has had to do with other animals. (For the tests.)
+#[derive(Clone, Default, Debug)]
+pub struct Beasts {
+    /// Pulses at prey, and at what was in its way or came for it. What animals have cost it in health.
+    pub shots: [u32; 2],
+    pub hurt: f32,
+    /// Seconds with one after it, and seconds within 300 of a big hunter that is awake and not its prey.
+    pub after: f32,
+    pub near: f32,
+    /// How often it got out of the way of one that was after it.
+    pub dodged: u32,
+    /// Animals it set out to kill, and those that came for it: once each time.
+    pub hunts: u32,
+    pub came: u32,
+    /// What it killed that wasn't its prey, and what that was about.
+    pub killed: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1344,7 +1369,7 @@ impl World {
             k.arms.beam = None;
             set(k, Plan::Search);
         }
-        let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 85.0));
+        let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
         let mend = !wants && self.eats_to_mend(k, c, news);
         if (wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED)) || mend {
@@ -1359,7 +1384,9 @@ impl World {
                     return;
                 }
             }
-            if let Some(id) = self.quarry_for(h, c) {
+            // (it doesn't hunt only to top up what it has had)
+            if let Some(id) = (fit < 0.62 || k.hunger < HUNGRY || mend).then(|| self.quarry_for(h, k, c)).flatten() {
+                h.tally.beasts.hunts += 1;
                 k.plan = Plan::Prey(id);
                 k.since = 0.0;
                 return;
@@ -1433,6 +1460,10 @@ impl World {
             k.rooms.clear();
             k.pause = 4.0; // (it stands and listens first)
             k.goal = self.before_door(c, b);
+            return;
+        }
+        // against all reason*
+        if self.on_a_whim(h, k, c, other, news) {
             return;
         }
         // now and then a trail cam, by a settlement or where it lost him
@@ -1654,7 +1685,8 @@ impl World {
             far(x).total_cmp(&far(y))
         });
         let Some(r) = todo else { return false };
-        if held.iter().sum::<usize>() < 3 && news > 60.0 && k.since > 15.0 {
+        let (set_on, breaks) = k.set_on(b);
+        if held.iter().sum::<usize>() < 3 && news > 60.0 && k.since > 15.0 && !set_on {
             return false;
         }
         let m = p.to_world(p.rooms[r].mid().0, p.rooms[r].mid().1);
@@ -1667,7 +1699,7 @@ impl World {
         }
         if self.can_get_to(c, m.0, m.1) {
             k.goal = m;
-        } else if !self.breaks_in(h, k, c, b, r, false) {
+        } else if !self.breaks_in(h, k, c, b, r, breaks) {
             k.rooms.push(r);
         }
         true
@@ -1745,20 +1777,19 @@ impl World {
         // (it gives the giants a berth)
         if want > 0.0 {
             let mut near = Vec::new();
-            self.creature_grid.query(c.x, c.y, 260.0, &mut near);
+            self.creature_grid.query(c.x, c.y, BERTH.0 + 40.0, &mut near);
             for &j in &near {
                 let q = &self.creatures[j as usize];
                 if q.id == c.id || !q.alive || self.is_spy(q.id) || k.plan == Plan::Prey(q.id) {
                     continue;
                 }
-                let quiet = matches!(k.plan, Plan::Search | Plan::Trail(..) | Plan::Break | Plan::House(_));
                 let room = if q.radius() <= 14.0 || self.is_dazed(q.id) {
                     6.0
-                } else if q.is_carn() && q.state != State::Sleeping && quiet && k.arms.threat != Some(q.id) {
-                    // (wide of the big hunters that are awake: a fight with them only costs it time and tells him where it is)
-                    170.0f32.min(left * 0.6).max(95.0)
-                } else {
+                } else if k.plan == Plan::Fight || q.state == State::Sleeping {
                     95.0
+                } else {
+                    // (wide of the big hunters that are awake: a fight with them only costs it time and tells him where it is*)
+                    (if q.is_carn() { BERTH.0 } else if armoured(q) { BERTH.1 } else { 95.0 }).min(left * 0.6).max(95.0)
                 };
                 let berth = q.radius() + c.radius() + room;
                 let d = dist(q.x, q.y, c.x, c.y).max(1.0);

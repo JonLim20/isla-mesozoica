@@ -1051,6 +1051,137 @@ impl World {
             let p: Vec<_> = ids.iter().filter_map(|i| w.get(*i)).map(|c| (c.x, c.y)).collect();
             check(p.len() == 2 && dist(p[0].0, p[0].1, p[1].0, p[1].1) > APART * 0.75, format!("and some minutes later they are far apart again: {:.0}", dist(p[0].0, p[0].1, p[1].0, p[1].1)));
         }
+        if on(16) {
+            // it keeps out of the way of other animals, unless it can't or needs its meal
+            for (sp, how) in [(TREX, "walks its way"), (CARN, "walks its way"), (TREX, "sleeps"), (TREX, "eats, and needs it"), (TREX, "eats, and doesn't need it")] {
+                let (mut hurt, mut shots, mut far, mut lived) = (0.0, 0, 0.0f32, 0);
+                let tries = 6;
+                for n in 0..tries {
+                    let mut w = World::arena(seed + n as u32);
+                    let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                    let id = w.one_hunter(0.0, 100.0);
+                    w.set_down(s.0 - 3000.0, s.1);
+                    let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+                    let foe = w.beast(sp, (at.0 + 220.0, at.1));
+                    let q = w.index[&foe];
+                    // (it warns it off first, as they do)
+                    (w.creatures[q].irate, w.creatures[q].irate_at, w.creatures[q].state) = (10.0, Some(id), State::Irate);
+                    if how.starts_with("eats") {
+                        let mut b = w.carcasses.first().cloned().unwrap_or(Carcass { x: 0.0, y: 0.0, meat: 0.0, max: 0.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 });
+                        (b.x, b.y, b.meat, b.max, b.sp) = (at.0, at.1, 110.0, 110.0, PARA);
+                        w.carcasses = vec![b];
+                    }
+                    let k = w.hunter(id);
+                    (k.cam_t, k.owed, k.hunger) = (f32::MAX, 0.0, match how { "eats, and needs it" => 8.0, "eats, and doesn't need it" => 60.0, _ => 95.0 });
+                    match how {
+                        "sleeps" => (k.plan, k.nap, k.owed) = (Plan::Sleep, 60.0, 60.0),
+                        "walks its way" => {}
+                        _ => (k.plan, k.goal) = (Plan::Feed, at),
+                    }
+                    for i in 0..60 {
+                        w.ticks(1.0 / 3.0, Orders::default());
+                        if std::env::var("ISLA_SHOW").is_ok() && n < 2 && i < 34 {
+                            if let (Some(c), Some(f)) = (w.get(id).copied(), w.get(foe).copied()) {
+                                let k = w.hunter(id);
+                                println!("  {how} {n} {i}: {:?} hunger {:.0} hp {:.0} v {:.0} beam {:?} threat {:?} aside {} run {:.1} stuck {:.1} | {:?} d {:.0} v {:.0} at it {} {}", k.plan, k.hunger, c.health, c.speed_now, k.arms.beam.map(|b| b.t), k.arms.threat, k.aside.is_some(), k.arms.run_t, k.stuck, f.state, dist(c.x, c.y, f.x, f.y), f.speed_now, f.target_id == Some(id), f.irate_at == Some(id));
+                            }
+                        }
+                    }
+                    let b = &w.hunt.as_ref().unwrap().tally.beasts;
+                    (hurt, shots) = (hurt + b.hurt, shots + b.shots[1]);
+                    if let (Some(c), Some(f)) = (w.get(id), w.get(foe)) {
+                        far += dist(c.x, c.y, f.x, f.y) / tries as f32;
+                    }
+                    lived += w.get(id).is_some() as i32;
+                }
+                let stands = how == "eats, and needs it";
+                check(lived == tries && if stands { shots > 0 } else { shots <= 4 && hurt < 130.0 * tries as f32 / 4.0 && far > 250.0 }, format!("a {} comes for one that {how}: {shots} pulses at it, {hurt:.0} health lost, {far:.0} apart after 20 s ({tries} tries)", SPECIES[sp].name));
+            }
+            // of two bodies it goes to the one that no big hunter stands by, though that is farther
+            let (mut safe, mut dared) = (0, 0);
+            for n in 0..6u32 {
+                for hunger in [40.0, 8.0] {
+                    let mut w = World::arena(seed + n);
+                    let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                    let id = w.one_hunter(0.0, 10.0);
+                    w.set_down(s.0 - 3000.0, s.1);
+                    let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
+                    let body = |x: f32| Carcass { x: at.0 + x, y: at.1, meat: 110.0, max: 110.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 };
+                    w.carcasses = vec![body(330.0), body(-390.0)];
+                    w.beast(TREX, (at.0 + 345.0, at.1 + 20.0));
+                    w.hunter(id).hunger = hunger;
+                    let c = *w.get(id).unwrap();
+                    let k = w.hunter(id).clone();
+                    let m = w.meat_for(&c, &k, false);
+                    if hunger > 20.0 { safe += (m == Some((at.0 - 390.0, at.1))) as i32 } else { dared += (m == Some((at.0 + 330.0, at.1))) as i32 }
+                }
+            }
+            check(safe >= 5 && dared >= 5, format!("a T. rex by the nearer of two bodies: hungry, it goes to the other ({safe} of 6); famished, to the nearer ({dared} of 6)"));
+
+            // and its temper
+            let mut w = World::alone(seed);
+            let id = w.one_hunter(0.0, 4000.0);
+            let (now, came) = (w.time, w.time);
+            let k = w.hunter(id);
+            let v: Vec<f32> = [0.0, 200.0, 600.0, 1000.0, 1800.0].iter().map(|t| k.vexed(now + t, came)).collect();
+            check(v[0] == 0.0 && v.windows(2).all(|q| q[1] >= q[0]) && v[2] > 0.1 && v[4] == 1.0, format!("it loses its patience as time goes by without a sight of him: {v:.2?} after 0, 200, 600, 1000 and 1800 s"));
+            let mut p = [[0u32; 4]; 3];
+            let mut breaks = [0, 0, 0];
+            for (n, late) in [(0, 0.0), (1, 1800.0), (2, 1800.0)] {
+                let mut w = World::alone(seed);
+                w.at_the_hour(12.0);
+                let id = w.one_hunter(0.0, 4000.0);
+                // (in a settlement, with ground behind it that it has been over)
+                let t = { let q = &w.nav.as_ref().unwrap().ruins.settlements[0]; (q.x, q.y) };
+                w.put_killer(id, t);
+                w.time += late + 100.0;
+                let (now, c) = (w.time, *w.get(id).unwrap());
+                let mut h = w.hunt.take().unwrap();
+                h.first = Some(now - late);
+                for i in 0..2000 {
+                    let mut k = h.killers[0].clone();
+                    (k.wits.whim, k.wits.whim_t, k.pause, k.lead) = (None, 0.0, 0.0, None);
+                    k.wits.looked = vec![(t.0 + 700.0, t.1, now - 100.0)];
+                    if n == 2 {
+                        k.lead = Some(Clue { what: Sign::Shot, x: t.0, y: t.1, err: 50.0, at: now - 10.0, head: None });
+                    }
+                    if w.on_a_whim(&mut h, &mut k, &c, None, if n == 2 { 10.0 } else { 1e9 }) {
+                        let q = k.wits.whim.unwrap().what;
+                        p[n][q.nth()] += 1;
+                        breaks[n] += matches!(q, killer::mood::What::Door(_, true)) as i32;
+                    }
+                    let _ = i;
+                }
+            }
+            let sum = |n: usize| p[n].iter().sum::<u32>();
+            check(sum(0) > 40 && sum(0) < 130 && sum(1) > 560 && sum(1) < 800 && p[1].iter().all(|q| *q > 60) && breaks[0] == 0 && breaks[1] > 20, format!("asked 2000 times, it acts on a whim {} times while it is calm and {} when furious (a house, back, away, in wait: {:?}); it would batter a door down {} and {} times", sum(0), sum(1), p[1], breaks[0], breaks[1]));
+            check(sum(2) == 0, format!("with fresh news of him it keeps to that: {} whims", sum(2)));
+
+            // furious, it still knows nothing of him that it hasn't been told
+            let go = |move_him: bool| {
+                let mut w = World::alone(seed);
+                w.land_killers();
+                if move_him {
+                    let p = w.clearing(150.0);
+                    w.set_down(p.0, p.1);
+                }
+                let now = w.time;
+                w.hunt.as_mut().unwrap().first = Some(now - 2000.0);
+                let mut way = Vec::new();
+                for _ in 0..(400.0 / STEP) as usize {
+                    w.weather = Weather::Mild;
+                    w.tick(Orders::default());
+                    if !w.hunt.as_ref().unwrap().tally.clues.is_empty() {
+                        break;
+                    }
+                    way.push(w.killer_ids.iter().map(|i| w.get(*i).map(|c| (c.x, c.y)).unwrap()).collect::<Vec<_>>());
+                }
+                (way, w.hunt.as_ref().unwrap().tally.whims)
+            };
+            let ((p, q), (r, _)) = (go(false), go(true));
+            let n = p.len().min(r.len());
+            check(n > 400 && p[..n - 1] == r[..n - 1] && q.iter().sum::<u32>() > 0, format!("furious, they still go the same way wherever he is ({:.0} s of it, {q:?} whims)", n as f32 * STEP));
+        }
         if on(12) {
             // spiteful animals (spite.rs)
             let (mut many, mut some, mut kinds) = (0, 0, std::collections::BTreeMap::new());
@@ -1918,11 +2049,37 @@ pub(super) fn main(seed: u32, what: &str) {
             println!("decoy on island {seed}: {mins} min in {:.0} s; walked {:.0}, caught {} times, last after {:?} s; other animals after him {others}; health {near}; alive {}", clock.elapsed().as_secs_f32(), d.walked, d.caught, d.took, w.get(w.spy.as_ref().unwrap().id).is_some());
             println!("{:?}", h.tally);
         }
+        // (hunters among the animals, with a decoy who is never near them: what they have to do with the others)
+        "hunt-beasts" => {
+            let mut w = World::new(seed);
+            assert!(w.start_decoy());
+            w.land_killers();
+            let (t0, clock) = (w.time, std::time::Instant::now());
+            let mins: f32 = std::env::var("ISLA_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
+            let (show, mut told) = (std::env::var("ISLA_SHOW").is_ok(), 0);
+            while w.time - t0 < mins * 60.0 {
+                w.go_on(STEP);
+                let d = &w.hunt.as_ref().unwrap().diary;
+                if show && d.count() > told {
+                    d.since(told).iter().for_each(|e| println!("D {:.0} {} {}: {}", e.t - t0, e.id, e.what, e.say));
+                    told = d.count();
+                }
+            }
+            let h = w.hunt.as_ref().unwrap();
+            let (t, b) = (&h.tally, &h.tally.beasts);
+            let time: Vec<i32> = t.time.iter().map(|v| *v as i32).collect();
+            let fled: u32 = h.files.iter().map(|f| f.fled[1]).sum();
+            println!("BEASTS {seed} kills {} food {} rivals {} fled {fled} yells {} dodged {} shots_food {} shots_else {} hurt {:.0} after {:.0} near {:.0} hunts {} came {} fed {:.0} died {} met {} time {time:?} secs {:.0}", t.kills, t.for_food, t.rivals, t.yells, b.dodged, b.shots[0], b.shots[1], b.hurt, b.after, b.near, b.hunts, b.came, t.fed, t.died.len(), t.met, clock.elapsed().as_secs_f32());
+            println!("WHIMS {seed} {:?} doors {}", t.whims, t.doors);
+            for k in &b.killed {
+                println!("KILLED {k}");
+            }
+        }
         "hunt-sites" => {
             for s in &World::new(seed).nav.unwrap().ruins.settlements {
                 println!("SITE {} {}", s.x, s.y);
             }
         }
-        _ => println!("hunters, hunt-sim or hunt-replay"),
+        _ => println!("hunters, hunt-sneak, hunt-trail, hunt-nights, hunt-pier, hunt-beasts, hunt-sim, hunt-decoy or hunt-replay"),
     }
 }
