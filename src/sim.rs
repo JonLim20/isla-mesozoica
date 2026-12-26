@@ -2206,6 +2206,15 @@ impl World {
     pub fn ponds_active(&self) -> bool {
         self.pond_level > 0.35
     }
+    /// Boulder `i` as a body `r` in radius meets it: to one too wide for its arch, the broken portal is a single thing to go round.
+    fn rock_for(&self, i: usize, r: f32) -> Rock {
+        let rk = self.rocks[i];
+        if rk.kind != crate::ruins::PORTAL {
+            return rk;
+        }
+        let whole = self.nav.as_ref().and_then(|n| n.ruins.portal).and_then(|p| p.round(r));
+        whole.map_or(rk, |(x, y, r)| Rock { x, y, r, ..rk })
+    }
     /// Direction the wind blows toward (unit vector); it veers slowly over the day.
     pub fn wind_dir(&self) -> (f32, f32) {
         let a = self.wind_angle();
@@ -9135,7 +9144,7 @@ impl World {
                 let mut out = Vec::new();
                 self.rock_grid.query(ahead.0, ahead.1, 90.0, &mut out);
                 for &i in &out {
-                    let rk = self.rocks[i as usize];
+                    let rk = self.rock_for(i as usize, c.radius());
                     let clear = rk.r + c.radius() + 10.0;
                     if rk.kind == crate::ruins::PLANE {
                         // (an aeroplane is gone round as a whole, by the nose or the tail)
@@ -9325,7 +9334,7 @@ impl World {
             let mut out = Vec::new();
             self.rock_grid.query(nx, ny, 70.0, &mut out);
             for &i in &out {
-                let rk = self.rocks[i as usize];
+                let rk = self.rock_for(i as usize, c.radius());
                 let min = rk.r + c.radius() * 0.6;
                 let od = dist(nx, ny, rk.x, rk.y);
                 if od < min && od > 0.01 {
@@ -9350,7 +9359,7 @@ impl World {
             for k in 0..8 {
                 let a = a0 + k as f32 * 2.4;
                 let (px, py) = (c.x + a.cos() * 8.0, c.y + a.sin() * 8.0);
-                let clear = out.iter().all(|&i| { let q = self.rocks[i as usize]; dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
+                let clear = out.iter().all(|&i| { let q = self.rock_for(i as usize, c.radius()); dist(px, py, q.x, q.y) >= (q.r + c.radius() * 0.6).min(dist(c.x, c.y, q.x, q.y) + 2.0) });
                 if clear && self.holds(c, px, py) && (self.nav.is_none() || dist(self.walls_stop(c, px, py).0, self.walls_stop(c, px, py).1, px, py) < 3.0) {
                     c.side = a;
                     c.side_t = self.rng.range(0.8, 4.0);

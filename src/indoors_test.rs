@@ -190,6 +190,40 @@ impl World {
                 }).count();
                 println!("aeroplanes that hide what is right behind them: {} of {}", hides, nav.ruins.planes.len());
             }
+            // every kind from side to side of the broken portal, from all round it: through the arch, or past the whole of it
+            "portal" => {
+                let Some(p) = nav.ruins.portal else { return println!("no portal on this island") };
+                for sp in 0..NSP {
+                    let (mut tries, mut past, mut through, mut secs) = (0, 0, 0, 0.0);
+                    let r = SPECIES[sp].base_radius;
+                    for k in 0..24 {
+                        let a = k as f32 * std::f32::consts::TAU / 24.0;
+                        let (from, to) = ((p.x + a.cos() * 170.0, p.y + a.sin() * 170.0), (p.x - a.cos() * 170.0, p.y - a.sin() * 170.0));
+                        if [from, to].iter().any(|q| !w.terrain.is_land(q.0, q.1) || w.rocks.iter().any(|k| dist(k.x, k.y, q.0, q.1) < k.r + r)) {
+                            continue;
+                        }
+                        w.wipe(0.3, Weather::Mild);
+                        w.put(sp, from.0, from.1);
+                        tries += 1;
+                        let (mut t, mut under) = (0.0, false);
+                        while t < 1500.0 / SPECIES[sp].max_speed + 20.0 {
+                            let gone = w.walk(to.0, to.1, 20.0, dt * 0.5, dt).is_some();
+                            t += dt;
+                            under |= dist(w.creatures[0].x, w.creatures[0].y, p.x, p.y) < 14.0;
+                            if gone {
+                                past += 1;
+                                through += under as u32;
+                                secs += t;
+                                break;
+                            }
+                        }
+                        if t >= 1500.0 / SPECIES[sp].max_speed + 20.0 {
+                            println!("stuck {} at {:+.0},{:+.0} from it, for {:+.0},{:+.0}", SPECIES[sp].name, w.creatures[0].x - p.x, w.creatures[0].y - p.y, to.0 - p.x, to.1 - p.y);
+                        }
+                    }
+                    println!("portal {:<18} tried {:3} past {:3} (through the arch {:2}) mean {:.0}s", SPECIES[sp].name, tries, past, through, secs / past.max(1) as f32);
+                }
+            }
             // a herd sent through a building's rooms, all at once: how many are in by the time limit, and out again
             "herd" => {
                 for sp in [DRYO, PSIT, PROTO, STRU, VELO, PARA] {

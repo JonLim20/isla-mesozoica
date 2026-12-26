@@ -33,6 +33,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - Island 26450 x 18600 (50% more area than the original), a new shape per seed (natural generator), rain ponds.
 - A 30-minute day with night, sleep need, shelter and body clocks (22 Dec 2026): `src/sleep.rs`, "Day, night and sleep" in
   MECHANICS.md. Skips are to nighttime (to daytime at night), 1 day, 6 hours, 1 hour. Nights are the base for the later player modes.
+- A broken portal in the jungle near the middle of every island (26 Dec 2026): a landmark that does nothing yet; Jon's picture also has it repaired. "The broken portal" in MECHANICS.md.
 - An airport town on every island and 3 to 6 villages (25 Dec 2026): "The airport town" in MECHANICS.md. Aeroplanes are solid.
 - Abandoned settlements animals can use (23 Dec 2026): `src/ruins.rs` lays them out, `src/indoors.rs` is how animals use them; "Buildings
   animals can use" in MECHANICS.md. Windows give a limited view (24 Dec 2026); `World::view_share` is the rule for animals and a later player. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.

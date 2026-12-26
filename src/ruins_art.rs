@@ -629,6 +629,18 @@ fn floors(nav: &Nav, house: usize, cam: &Cam) {
     }
 }
 
+/// The broken portal, or only its arch and pillars, to go over what stands behind them.
+pub fn portal(tex: &Texture2D, cam: &Cam, p: &Portal, arch: bool) {
+    if !seen(cam, p.x, p.y, Portal::TALL) {
+        return;
+    }
+    let src = Rect::new(if arch { tex.width() * 0.5 } else { 0.0 }, 0.0, tex.width() * 0.5, tex.height());
+    let h = Portal::TALL * cam.zoom;
+    let w = h * src.w / src.h;
+    let s = cam.to_screen(p.x, p.y);
+    draw_texture_ex(tex, s.x - w * 0.5, s.y - h * Portal::ABOVE, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), ..Default::default() });
+}
+
 /// Roofs go over the animals, and so do the wings of the aeroplanes.
 pub fn draw_roofs(world: &World, cam: &Cam) {
     let Some(r) = world.nav.as_ref().map(|n| &n.ruins) else { return };
@@ -734,7 +746,7 @@ pub fn draw_labels(world: &World, cam: &Cam) {
     }
 }
 
-/// ISLA_RUINS=<view>: points the camera of a screenshot at a settlement. Views: island, harbour, pier, port, town, village:<n>,
+/// ISLA_RUINS=<view>: points the camera of a screenshot at a settlement. Views: island, portal, portal:1, harbour, pier, port, town, village:<n>,
 /// outpost:<n>, or a kind of building, such as factory:<n>, with a few animals set down inside it.
 pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
     let Some(nav) = world.nav.clone() else { return };
@@ -770,6 +782,17 @@ pub fn stage(world: &mut World, cam: &mut Cam, view: &str) {
             let Some(q) = world.creatures.iter_mut().filter(|q| q.sp == sp && q.is_adult() && !ruins.piers[0].decks().iter().any(|d| d.holds(q.x, q.y))).next() else { continue };
             (q.x, q.y) = at;
             q.heading = p.angle + std::f32::consts::FRAC_PI_2 * if k % 2 == 0 { 1.0 } else { -1.0 };
+        }
+    } else if what == "portal" {
+        let Some(p) = ruins.portal else { return println!("no portal on this island") };
+        // (portal:1 from further off)
+        let w = if nth == 0 { 420.0 } else { 1800.0 };
+        fit(p.x, p.y - 20.0, w, w * 0.6);
+        // animals behind it, before it and in the archway
+        for (sp, x, y) in [(TREX, 80.0, 62.0), (PARA, -28.0, -30.0), (VELO, 3.0, -4.0), (DRYO, -60.0, 45.0)] {
+            if let Some(q) = world.creatures.iter_mut().find(|q| q.sp == sp && q.is_adult()) {
+                (q.x, q.y, q.heading) = (p.x + x, p.y + y, 0.3);
+            }
         }
     } else if what == "island" {
         fit(crate::terrain::WORLD_W * 0.5, crate::terrain::WORLD_H * 0.5, crate::terrain::WORLD_W, crate::terrain::WORLD_H);

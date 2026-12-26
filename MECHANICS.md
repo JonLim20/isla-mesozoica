@@ -2862,6 +2862,19 @@ Every new island has a third, smaller town round an airfield (`Maker::airport` i
   Oviraptor 136 -> 106 (p 0.05), Protoceratops 80 -> 56 (p 0.14; lost on 3 -> 5), Dryosaurus 58 -> 76 (p 0.06), T. rex 17 -> 18; the rest within
   chance. Why Deinosuchus falls has not been looked into. Run before that day's later changes to The Spy's Tale were merged in.
 
+### The broken portal (Jon, 26 Dec 2026; sizes estimated unless marked Jon)
+Every new island has one ruined stone arch, with rubble, steps and a dead console (`Portal` in `src/ruins.rs`). For now it is only a landmark: it does nothing.
+- **Where** (Jon: somewhere in the middle, with a lot of leeway, in flat jungle): anywhere in an oval round the middle of the land, 25% of the map's width and height
+  each way (6600 x 4650). The ground there is jungle (over 90% of the places looked at within 400), level (a slope under 0.05), and at least 500 from any settlement. An
+  island with no such place gets the nearest thing to it.
+- **Size**: three times the spy's height (Jon), 102 units from the top of the arch to the foot of the steps.
+- **Solid**: the two pillars, the blocks before them and the console. They stop shots and hide what is behind them, like boulders. Bodies up to 13 in radius walk through
+  the arch; bigger ones go round the whole of it. The arch is drawn over what stands behind it. Nothing grows on it, and no tree's crown covers it.
+- It is saved with the island, after the aeroplanes; older islands load without one.
+- 40 islands (`--ruins-stats 40`): one on every island, always on jungle, 92-100% jungle round it, slope 0.015-0.049. `--indoor-test portal` on 8 islands: every kind got past
+  it from every side, 3648 of 3648 tries.
+- The balance of the species was not tested again: it adds five small stones to an island and clears a few trees.
+
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:
 - **To the player** it is drawn very faint: 25% solid*, 15% where the water is deep enough to swim*, fading over the first bit of depth at the bank. This holds
