@@ -133,6 +133,7 @@
 {"name": "wall between, loudness and highest pitch", "group": "sound", "value": "0.55, 1100 Hz", "estimated": true},
 {"name": "voice reach", "group": "sound", "value": "1600 + 2400 x loudness; giants 5000", "estimated": true},
 {"name": "footfall reach", "group": "sound", "value": "900 / 1200 / 2000 / 3200 by body class", "estimated": true},
+{"name": "surf reach on foot", "group": "sound", "value": 1500, "estimated": true},
 {"name": "animal chatter interval", "group": "sound", "value": "1.8-4.3", "unit": "s", "estimated": true},
 {"name": "ambience loops", "group": "sound", "value": "wind, peak wind, cicadas, crickets, deep night, birds, surf, rain, running water, small and large rooms, rain on a roof", "estimated": true},
 {"name": "sample rate", "group": "sound", "value": 44100, "unit": "Hz", "source": "the game library's mixer rate"},

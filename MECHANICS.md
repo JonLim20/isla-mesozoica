@@ -2613,6 +2613,11 @@ It is only what the player hears: the animals' own hearing is untouched.
 - The first version (6 dB a doubling, 4.5 kHz at 1200) didn't have enough contrast between near and far for Jon; these are the stronger values.
 - Volume and side follow the view while a sound plays (in the browser tone does too; on the desktop it stays as it was at the start).
 - Surf and running water come from the side of the view they are on. Controls, news and the other ambience have no place.
+- **Surf on foot** (26 Dec 2026): in The Spy's Tale it carries 1500 inland (`SURF_REACH` in `src/audio.rs`; it used to stop where the shore left the view),
+  so the coast can be found by ear: 0.7 x (1 - distance / 1500)^1.5, from the side the nearest sea is on, duller with distance like other
+  sounds. It is heard on about a third of the land (was 15%). Animals take no notice.
+- **Wading in the sea** splashes under the spy's feet as rivers and lakes do (it used to sound like grass).
+- **The end screen's themes** play at 0.8 (were 0.4) with the island at 35% under them, and fade out in 1.5 s when the screen is left.
 - `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
   `--spatial-demo out.wav round` a T. rex and a Deinonychus from eight ways round the spy, clockwise from the top.
 

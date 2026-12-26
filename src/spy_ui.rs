@@ -501,6 +501,7 @@ impl Front {
             if self.live && is_key_pressed(KeyCode::X) {
                 au.muted = !au.muted;
             }
+            au.at_end = self.stage == Stage::Over;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }
