@@ -1811,6 +1811,19 @@ impl World {
         }
         let s = w.spy.as_ref().unwrap();
         check("revolver and scanner together", presses.iter().all(|p| p.0.press(p.1) == p.2) && fired == 1 && idle && s.shard.found, format!("{fired} shot, no scan with it: {idle}, the shard found: {}", s.shard.found));
+        // the call for the lift: known beforehand, so that he can be asked, and only when it would really go out
+        let mut w = World::alone(seed);
+        let press = Orders { scan: true, ..none };
+        w.me().tool = Tool::Scanner;
+        let early = w.would_radio(&press);
+        w.me().shard.taken = true;
+        let ready = (w.would_radio(&press), w.would_radio(&Orders { fire: true, ..none }), w.would_radio(&none));
+        w.me().tool = Tool::Both;
+        let both = (w.would_radio(&press), w.would_radio(&Orders { fire: true, ..none }));
+        w.tick(press);
+        let called = w.me().boat.is_some();
+        w.ticks(1.0, none);
+        check("asked before the radio call", !early && ready == (true, true, false) && both == (true, false) && called && !w.would_radio(&press), format!("too early {early}, scanner {ready:?}, with the revolver {both:?}, called {called}"));
         // an Ankylosaurus: one bullet in five does nothing, the rest a fifth less
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(ANKY, a as f32 * 0.26, 150.0)).unwrap();

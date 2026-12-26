@@ -2692,7 +2692,7 @@ home" means: that is left open on purpose.
   or more (`HOUSES`; clinics, schools, the factory, the hotel); shacks, barns and net stores never hold one. Rooms scanned and the stars' bearings count for one shard only. Those he carries chirp every 9 s*, heard by hunters
   within 150 for one and 25 more for each further one. Five marks beside the clock count them. Each has a recording* whose words show for 10 s: **placeholders** until Jon writes them
   (`assets/shard_recordings.json`; `shard_recording_1` to `_5` play by themselves once they are in `assets/sounds`). Radioing before he has all five gets "Not yet".
-- **Getting out**: with all five*, the scanner radios for a lift, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
+- **Getting out**: with all five*, the scanner radios for a lift, once he has said yes to "Are you sure you want to extract? Make sure you know where you are."* (nothing moves while he is asked): it is, by an even chance* a boat to the port town's pier or a helicopter to a flare on one of the island's heights*, named by its map
   square. It comes 6 hours (7.5 minutes) after the call, but not before he has been on the island two full days* (an hour), wakes him if he is asleep, and stays 3 hours*; missed, another can be called
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.

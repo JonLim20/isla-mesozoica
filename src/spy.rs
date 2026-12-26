@@ -600,6 +600,10 @@ impl World {
                 }
                 s.tool = Tool::Rifle;
             }
+            "extract" => {
+                s.shard.taken = true;
+                s.tool = Tool::Scanner;
+            }
             "room" | "scan" => {
                 at = (s.shard.x + 14.0, s.shard.y + 6.0);
                 s.aim = 2.8;
@@ -2028,6 +2032,11 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Whether these orders would call for the lift. (The screen asks him first if he means it.)
+    pub fn would_radio(&self, o: &Orders) -> bool {
+        self.spy.as_ref().map_or(false, |s| s.end.is_none() && !s.kit.asleep && s.shard.taken && s.boat.is_none() && s.scan_t <= 0.0 && s.shot_cd <= 0.0 && s.tool.has(Tool::Scanner) && (o.scan || (o.fire && s.tool == Tool::Scanner)))
     }
 
     fn spy_radio(&mut self, s: &mut Spy) {
