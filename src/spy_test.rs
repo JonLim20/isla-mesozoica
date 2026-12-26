@@ -1826,13 +1826,14 @@ impl World {
             }
         }
         check("bullets on an Ankylosaurus", (160..240).contains(&none_done) && least > 35.9 && most < 36.1, format!("{none_done} of 1000 turned, the rest took {least:.1} to {most:.1} of 45"));
-        // a hungry T. rex: with and without a dodge
-        for dodge in [false, true] {
-            let (mut deaths, mut saved, mut n) = (0, 0, 0);
+        // a hungry T. rex and a Deinonychus: standing still, a dodge the moment the blow starts, and one as late as a person's
+        // (in Jon's first eight recordings his first key came 0.1 to 0.5 s after a blow began)
+        for (sp, dodge) in [(TREX, None), (TREX, Some(0.0)), (TREX, Some(0.3)), (TREX, Some(0.45)), (DEINO, Some(0.0)), (DEINO, Some(0.3)), (DEINO, Some(0.45))] {
+            let (mut deaths, mut saved, mut hurt, mut n) = (0, 0, 0, 0);
             for k in 0..48 {
                 let mut w = World::alone(seed + k % 2);
                 w.rng = Rng::new(k as u64 * 57 + 11);
-                let Some(q) = w.put_near(TREX, k as f32 * 0.52, 120.0) else { continue };
+                let Some(q) = w.put_near(sp, k as f32 * 0.52, 120.0) else { continue };
                 let id = w.spy.as_ref().unwrap().id;
                 {
                     let i = w.index[&q];
@@ -1844,7 +1845,8 @@ impl World {
                 }
                 n += 1;
                 for _ in 0..600 {
-                                        w.tick(Orders { dodge: dodge && !w.spy.as_ref().unwrap().strikes.is_empty(), ..none });
+                    let now = dodge.map_or(false, |late| w.spy.as_ref().unwrap().strikes.iter().any(|s| s.1 >= late));
+                    w.tick(Orders { dodge: now, ..none });
                     let s = w.spy.as_ref().unwrap();
                     if s.dodged < 0.05 {
                         saved += 1;
@@ -1854,10 +1856,15 @@ impl World {
                         deaths += 1;
                         break;
                     }
+                    if dodge.is_some() && s.hurt < 0.05 {
+                        hurt += 1;
+                        break;
+                    }
                 }
             }
-            let ok = if dodge { saved * 2 >= n } else { deaths * 4 >= n * 3 };
-            check(if dodge { "T. rex, dodging" } else { "T. rex, standing still" }, ok, format!("of {n}: {deaths} killed, {saved} blows dodged"));
+            let ok = if dodge.is_some() { saved * 2 >= n } else { deaths * 4 >= n * 3 };
+            let how = dodge.map_or("standing still".into(), |late| format!("dodging after {late} s"));
+            check(&format!("{}, {how}", SPECIES[sp].name), ok, format!("of {n}: {deaths} killed, {hurt} hurt, {saved} blows dodged"));
         }
         // a wound bleeds until bandaged, then heals a little
         let mut w = World::alone(seed);
