@@ -80,9 +80,43 @@ pub enum Slot {
 /// The panel of signs over his health: how high it is, and how far a noise is heard for each bar of its meter. (Lying down he
 /// makes one bar as he moves, crouched two, a door or a walk four or five, a run or the crank seven, a shot all of them.)
 const SIGNS_H: f32 = 64.0;
+/// The eye: how far he must be seen for it to turn yellow and red, and to stand wide open. (A man walking by day is yellow, one
+/// running or with his lamp on in the dark is red.)
+const SEEN_LITTLE: f32 = 200.0;
+const SEEN_FAR: f32 = 420.0;
+const WIDE_OPEN: f32 = 600.0;
 const NOISE: [f32; 9] = [20.0, 60.0, 90.0, 125.0, 180.0, 280.0, 360.0, 1000.0, 2000.0];
 const BAR: [Slot; 8] = [Slot::Hold(Tool::Revolver), Slot::Hold(Tool::Bow), Slot::Hold(Tool::Rifle), Slot::Hold(Tool::Scanner), Slot::Hold(Tool::Binoculars), Slot::Bandage, Slot::Food, Slot::Water];
 const DIGITS: [KeyCode; 8] = [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4, KeyCode::Key5, KeyCode::Key6, KeyCode::Key7, KeyCode::Key8];
+
+/// An eye at `c`, `wide` open (0 shut, 1 staring).
+fn eye(c: Vec2, wide: f32, col: Color) {
+    let (hw, hh) = (19.0, 1.0 + 12.0 * wide);
+    let lid = |u: f32| hh * (1.0 - u * u);
+    let n = 16;
+    for j in 0..n {
+        let (u, v) = (j as f32 / n as f32 * 2.0 - 1.0, (j + 1) as f32 / n as f32 * 2.0 - 1.0);
+        let (a, b) = (lid(u), lid(v));
+        let at = |u: f32, h: f32| vec2(c.x + u * hw, c.y + h);
+        if wide > 0.0 {
+            let white = Color::new(0.90, 0.92, 0.88, 0.16);
+            draw_triangle(at(u, -a), at(v, -b), at(v, b), white);
+            draw_triangle(at(u, -a), at(v, b), at(u, a), white);
+            draw_line(at(u, -a).x, at(u, -a).y, at(v, -b).x, at(v, -b).y, 2.0, col);
+        }
+        draw_line(at(u, a).x, at(u, a).y, at(v, b).x, at(v, b).y, 2.0, col);
+    }
+    if wide > 0.0 {
+        let r = (hh - 1.5).clamp(1.5, 7.5);
+        draw_circle(c.x, c.y, r, col);
+        draw_circle(c.x, c.y, r * 0.45, Color::new(0.05, 0.07, 0.07, 1.0));
+    } else {
+        // (shut: lashes)
+        for u in [-0.55, 0.0, 0.55] {
+            draw_line(c.x + u * hw, c.y + 1.0, c.x + u * hw * 1.25, c.y + 7.0, 2.0, col);
+        }
+    }
+}
 
 /// A sighting under way: how far off each star still is before he turns the arm, which he is at (2: the scanner's dial), and
 /// his misses so far.
@@ -1438,7 +1472,7 @@ impl Front {
     /// Three signs over his health: how he holds himself, how loud he is, and his smoke.
     fn signs(&self, w: &World, s: &Spy, x: f32, y: f32) {
         let k = &s.kit;
-        panel(x, y, 290.0, SIGNS_H);
+        panel(x, y, 384.0, SIGNS_H);
         let foot = y + SIGNS_H - 9.0;
         let faint = Color::new(CREAM.r, CREAM.g, CREAM.b, 0.22);
         // standing, crouched, lying down, asleep: the one he is in lit
@@ -1452,6 +1486,13 @@ impl Front {
             figure(j, c, if j == now { GOLD } else { faint });
         }
         mid_text(["Standing", "Crouched", "Lying down", "Asleep"][now], x + 70.5, foot, 16.0, CREAM);
+        // how far off a hunter could see him: an eye, the wider open the plainer he is to see
+        let c = vec2(x + 184.0, y + 24.0);
+        let wide = (k.shown / WIDE_OPEN).min(1.0).powf(0.7);
+        let col = if k.shown < SEEN_LITTLE { Color::new(0.45, 0.78, 0.42, 1.0) } else if k.shown < SEEN_FAR { Color::new(0.92, 0.78, 0.36, 1.0) } else { RED };
+        eye(c, wide, col);
+        mid_text(&if k.shown <= 0.0 { "Hidden".to_string() } else { format!("Seen {:.0} m", k.shown / ending::METRE) }, c.x, foot, 16.0, if k.shown >= SEEN_FAR { RED } else { CREAM });
+        let x = x + 94.0;
         // how far off a hunter would hear him (the walls of a room keep half of it in, as they do for `muffled`)
         let far = k.heard() * if w.indoors(s.x, s.y) { 0.5 } else { 1.0 };
         let level = NOISE.iter().filter(|n| far >= **n).count();
@@ -2084,6 +2125,7 @@ impl Front {
             f.journey = ending::Journey::made_up(&mut game.world);
             f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, _ => 0 });
         }
+        game.world.meter_sight();
         f.map = what == "map" || what == "fixes";
         f.craft = what == "craft";
         f.calling = (what == "extract").then_some(0.0);

@@ -99,6 +99,8 @@ const REACH: f32 = 34.0;
 /// Through a window: how often a second a hunter outside may notice him, and from how far at most.
 const NOTICES: f32 = 0.12;
 const WINDOW_FAR: f32 = 340.0;
+/// From this near a hunter finds him in the open whatever he does (`can_see`).
+const CLOSE: f32 = 68.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
 /// How many there are to bring out.
@@ -2272,6 +2274,35 @@ impl World {
         }
     }
 
+    /// How far off a middling hunter would see a man walking in the open, at this hour and in this weather.
+    pub fn plain_to_see(&self) -> f32 {
+        let night = sleep::night_depth(self.time_of_day());
+        let eyes = (0..SPECIES.len()).filter(|&k| SPECIES[k].diet == Diet::Carn && k != DSUC).map(|k| SPECIES[k].vision * (1.0 - (1.0 - sleep::night_eyes(k)) * night));
+        let (n, sum) = eyes.fold((0.0, 0.0), |a, v| (a.0 + 1.0, a.1 + v));
+        sum / n * self.vision_mult()
+    }
+
+    /// The meter of how plain he is to see: the rules of `can_see`, for a middling hunter (Alertness 5) on level ground, from
+    /// the side he shows most. It never tells whether anything is looking.
+    pub fn meter_sight(&mut self) {
+        let Some(s) = &self.spy else { return };
+        let (x, y) = (s.x, s.y);
+        let far = self.plain_to_see() * s.seen() * if self.in_cover(x, y) { 0.5 } else { 1.0 };
+        // (from close to, out in the open, it finds him anyway)
+        let far = far.max(CLOSE);
+        let shown = if !self.indoors(x, y) && s.kit.clouds.is_empty() {
+            far
+        } else {
+            // (walls, windows, doors and smoke: the furthest of the places round him that has him in view)
+            let seen_from = |a: f32, d: f32| {
+                let (qx, qy) = (x + a.cos() * d, y + a.sin() * d);
+                self.view_share(qx, qy, x, y) * far >= d && !self.smoke_between(qx, qy, x, y)
+            };
+            (1..=12).rev().map(|k| far * k as f32 / 12.0).find(|&d| (0..32).any(|k| seen_from(k as f32 * std::f32::consts::TAU / 32.0, d))).unwrap_or(0.0)
+        };
+        self.spy.as_mut().unwrap().kit.shown = shown;
+    }
+
     /// What he notices: hunters after him in sight, things moving behind him, herds growing used to him.
     fn spy_senses(&mut self, dt: f32) {
         let Some(s) = self.spy.as_mut() else { return };
@@ -2281,6 +2312,7 @@ impl World {
         }
         let gone = 0.1 - s.look_t;
         s.look_t = 0.1;
+        self.meter_sight();
         self.rex_roars();
         let s = self.spy.as_ref().unwrap();
         let (mut sensed, mut aware, mut met, mut seen) = (Vec::new(), false, Vec::new(), Vec::new());

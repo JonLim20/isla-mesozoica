@@ -379,6 +379,9 @@ pub struct Kit {
     /// The noise he is making, for the screen: how far off middling ears hear it, and for how long it still stands.
     #[serde(skip)]
     din: (f32, f32),
+    /// How far off a middling hunter could make him out now, for the screen.
+    #[serde(skip)]
+    pub shown: f32,
 }
 
 impl Kit {
@@ -430,6 +433,7 @@ impl Kit {
             winding: false,
             crank_t: 0.0,
             din: (0.0, 0.0),
+            shown: 0.0,
         }
     }
 
