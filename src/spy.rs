@@ -44,8 +44,9 @@ const DODGE: f32 = 0.38;
 const DODGE_GAP: f32 = 1.4;
 const DODGE_SPEED: f32 = 190.0;
 /// How long an animal takes over a blow at him, once he is in its reach: the moment to dodge. What a dodge too late for a
-/// clean escape from a deadly blow costs.
-const WIND_UP: f32 = 0.42;
+/// clean escape from a deadly blow costs. (0.42 until 26 Dec 2026: in Jon's recordings none of the 11 blows that hit him was dodged,
+/// his first key coming 0.1 to 0.5 s after they began, and a dodge had to be pressed by about 0.4.)
+const WIND_UP: f32 = 0.6;
 const GRAZE: f32 = 35.0;
 /// How far he sees in front of him: by day, in the depth of night, and in a room. Half the angle of it, and how far he
 /// notices things all round.
@@ -80,6 +81,9 @@ const BANDAGE_HEALS: f32 = 25.0;
 /// What lies about indoors: how many rooms have a few rounds, and how many a bandage.
 const FINDS_AMMO: f32 = 1.0 / 6.0;
 const FINDS_BANDAGE: f32 = 1.0 / 12.0;
+/// The share of those bandages that are really there: 1 room in 20 has one. (Dropped after all else is drawn, so that a seed keeps
+/// the doors, sticks and flints it had when it was 1 in 12.)
+const BANDAGES_LEFT: f32 = 0.6;
 /// And a fresh battery for the headlamp.
 const FINDS_BATTERY: f32 = 1.0 / 25.0;
 /// How many rounds a find gives: for the revolver, or for the rifle (one or the other, as likely).
@@ -926,7 +930,9 @@ impl World {
                     let (x, y) = h.to_world(self.rng.range(room.x0, room.x1), self.rng.range(room.y0, room.y1));
                     let clear = [(12.0, 0.0), (-12.0, 0.0), (0.0, 12.0), (0.0, -12.0)].iter().all(|q| !nav.wall_between(x, y, x + q.0, y + q.1));
                     if clear && nav.room_at(x, y) == Some((b, r)) && self.terrain.depth_at(x, y) < 0.05 {
-                        ammo.push(Ammo { x, y, gun });
+                        if gun != WRAP || luck < FINDS_BANDAGE * BANDAGES_LEFT {
+                            ammo.push(Ammo { x, y, gun });
+                        }
                         break;
                     }
                 }

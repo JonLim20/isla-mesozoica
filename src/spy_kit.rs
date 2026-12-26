@@ -12,6 +12,8 @@ pub const MOST_STONES: u32 = 8;
 pub const MOST_HERBS: u32 = 9;
 pub const MOST_ARROWS: u32 = 10;
 pub const MOST_FOOD: u32 = 5;
+/// Meals in his pack as he lands. (3 until 26 Dec 2026: in Jon's recordings he never had fewer than 2 left.)
+const LANDS_WITH: u32 = 2;
 pub const FLASK: u32 = 4;
 pub const MOST_BATTERIES: u32 = 2;
 /// What lies about the island for him to find.
@@ -387,7 +389,7 @@ impl Kit {
             arrows: 0,
             bow: false,
             smoke: 0,
-            rations: 3,
+            rations: LANDS_WITH,
             raw: 0,
             flask: FLASK,
             dirty: false,
