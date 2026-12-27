@@ -376,6 +376,25 @@ The stand-in players (`Style` in `killer_test.rs`) react only to what a player c
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
 
+## Missions with hunters that get away for good (evening of 27 Dec 2026)
+
+The same 16 missions as in the next section, before and with: going by what it hears as it gets away, no way to food past him, a yell each time one joins a fight, and a thunderblast that cuts his fan short:
+
+| | One hunter, before | now | Two hunters, before | now |
+|---|---|---|---|---|
+| Got away | 7 of 8 | 7 of 8 | 6 of 8 | 8 of 8 |
+| Died | 0 | 0 | 1 (a Deinonychus) | 0 |
+| Ran out of time or got stuck | 1 | 1 | 1 | 0 |
+| First met after | 19 to 34 min; twice never | 18 to 47 min | 15 to 36 min; once never | 15 to 34 min |
+| Meetings a mission | 1.3 | 1.8 | 3.4 | 4.1 |
+| Health they took off him a mission | 31 | 3 | 43 | 58 |
+| Yells, all missions | 15 | 26 | 35 | 43 |
+| Hunters that died | 1 of 8 (shot) | 0 | 2 of 16 (one shot, one by a Carnotaurus) | 1 of 16 (a Carnotaurus) |
+
+- **As hard as before, as far as 16 missions can tell** (15 got away, 13 before). No hunter killed him.
+- They were played before the T. rex got faster (pull request 119); with other animals leaving him alone that should matter little, but it was not measured.
+- **Not tested**: played by a person, listened to, or on a phone.
+
 ## Missions with hunters that look after themselves (later on 27 Dec 2026)
 
 The same 16 missions as in the next section (islands 1 to 4, careful and ordinary, other animals leaving him alone), before and with: fresh word of him before a meal, breaking off for good, the thunderblast and its ten seconds, and real roars at every shard:
