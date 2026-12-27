@@ -68,7 +68,7 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
 - **Retreat*** as it draws off, and one of two **deaths***.
 - **Music***. First shard: the song from 0:00 to 0:29. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other.
   A fight begins with the first blow on the door of the building he is in, or a grenade at him, though it hasn't seen him; and one that draws off to come again is still in it for up to 20 s (`DRAWS_OFF`). It is over when the hunter has died or is back to looking for him*: 4 s later (`CALM`), on the next bar, comes the rest
-  of the song, from 2:10*, so it runs on for 4 to 7 s in all, and after that the music for having seen one again if it was in the last 30 s. (Before, only the seconds of actual attack counted, with 2 s after them. In Jon's run of 26 Dec that was about 8 s of music for a fight of 40.) The recording logs which piece plays (`music`).
+  of the song, from 2:10*, so it runs on for 4 to 7 s in all, and after that the music for having seen one again if it was in the last 30 s. (Before, only the seconds of actual attack counted, with 2 s after them. In Jon's run of 26 Dec that was about 8 s of music for a fight of 40.) The recording logs which piece plays (`music`). With the game paused the closing piece used to begin again each time it ended; since 27 Dec 2026 a piece that has played out stays silent until another one is wanted (`played` in `src/audio.rs`).
 - **The cuts are on the beat**: a bar is 2.82 s, and his 0:29 and 2:10 were moved to the nearest bar lines, 0:28.4 and 2:10.1, exactly 36 bars apart. So the loop runs into itself without a seam.
 - **Loudness**: the music is held well under the island (`HUNT_MUSIC`; the fight music is 1.25 times as loud as the one for having seen one, `FIGHT_GAIN`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 3 dB,
   a Deinonychus calling at 1,000 3 dB, a T. rex at 1,000 5 dB, the rifle charging at 700 9 dB, his own steps 14 dB, a roar at the edge of its reach 9 dB (each 2 to 3 dB less than before the fight music was made louder). A Deinonychus 2,000 away is about lost in it. This was measured, not listened to.
@@ -198,7 +198,9 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
 - It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
 - **It has 300 health*** and plates: a shot from in front does 25%, from elsewhere 40%, and in full while it charges the rifle, eats, sleeps or
   is stunned, or on a critical. No shot does more than 60. So it takes 10 shots of the revolver in front or 7 from behind, 27 or 17 of the rifle, and
-  at least 5 or 7 in the moments it is open. Smoke stuns it as it does the big hunters.
+  at least 5 or 7 in the moments it is open. Smoke stuns it for 2 s, as it does the big hunters, and so does a fanned burst of three shots or more, for 0.8 s.
+  (Until 27 Dec 2026 a stun by the spy himself held it still but left its plates shut: he is lifted out of the world while he shoots, and `killer_shot`
+  looked for his stuns in the world. Now a rifle shot at a stunned one does 45, not 18, and `hunters` part 2 checks it.)
 - At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
 
 ## The rest of its life
@@ -265,6 +267,7 @@ Jon asked for a chance that they don't do the good or rational thing*, above all
 
 - **It is luck if that finds him.** A whim is thrown with the hunters' own dice and goes by nothing but what the hunter knows; part 16 checks that a furious one still walks the same way wherever he is. Any fresh news ends it.
 - **How he can tell**: a frustrated one roars half the time it changes its mind. The Tracking Test shows its temper and its whim, the recording has a `whim` line for each, and the end screen tells of them in the hunter's story.
+- **Hurts and stuns in the recording** (27 Dec 2026): his own hits are `hit` ("by you, from N away"; they read "bitten by a Dryosaurus" before) and each stun is `stunned`, with what did it.
 
 ## What is kept about each, and the end screen (Jon, 26 Dec 2026)
 

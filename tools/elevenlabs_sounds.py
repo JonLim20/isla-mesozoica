@@ -33,9 +33,29 @@ RADIO = {
 DRY = " Single isolated sound, close and dry, no background, no music."
 PROTO = "Stocky boar-sized horned-faced dinosaur with a parrot beak, deep gravelly throat like a warthog and a bellowing koala, reptilian, never a bleat: "
 BABY = "Baby of a stocky horned-faced dinosaur with a parrot beak, small raspy creaking voice like a baby crocodile and a piglet, never a bleat: "
+RAPTOR = "Movie raptor dinosaur with a piercing raspy voice: "
+CREATURE = " Creature sound effect, one animal, close and dry, no background, no music."
+GORE = " Foley sound effect, close and dry, no voice, no background, no music."
 ONE = " One animal, close and dry, no background, no music."
 # name: (takes, seconds, prompt)
 EFFECTS = {
+    # the Velociraptor's screeching voice (its first one sounded like a turkey)
+    "velociraptor_call": (3, 1.2, RAPTOR + "a raspy screech with a snarling growl underneath." + CREATURE),
+    "velociraptor_alarm": (2, 0.8, RAPTOR + "one sudden short harsh screech, a warning." + CREATURE),
+    "velociraptor_threat": (2, 1.3, RAPTOR + "a gravelly snarl swelling into a hissing shriek." + CREATURE),
+    "velociraptor_pack": (3, 1.6, RAPTOR + "a long piercing raspy screech with a growling edge, signalling its pack to attack." + CREATURE),
+    "velociraptor_shutout": (2, 1.4, RAPTOR + "an angry frustrated shriek and snarl." + CREATURE),
+    "velociraptor_hurt": (2, 0.7, RAPTOR + "one short pained raspy shriek." + CREATURE),
+    "velociraptor_death": (1, 1.5, RAPTOR + "a last weak raspy screech fading into a long breath out." + CREATURE),
+    "velociraptor_distress": (2, 1.5, RAPTOR + "a ragged raspy scream, terrified and in pain." + CREATURE),
+    "velociraptor_young_call": (2, 0.8, RAPTOR + "as a tiny hatchling, a small soft raspy squeak, content." + CREATURE),
+    "velociraptor_young_lost": (2, 1.3, RAPTOR + "as a tiny hatchling, thin raspy pleading screeches for its mother." + CREATURE),
+    # (the large ones were then slowed to 0.85 of their pitch)
+    "eat_meat_small": (3, 1.1, "Zombie-film gore: a small piece of wet meat torn and ripped, slimy, fleshy, juicy." + GORE),
+    "eat_meat_large": (3, 1.5, "Zombie-film gore: a huge slab of wet meat torn and ripped apart, slimy, fleshy, heavy and juicy." + GORE),
+    "eat_fish": (3, 1.1, "A predator bites into a whole raw fish: slippery wet flesh tearing, thin bones crackling, a quick gulp. Foley, one bite only, close and dry, no voice, no growl, no background, no music."),
+    # the rifle, put together by tools/mix_rifle.py
+    "rifle_part": (2, 1.8, "One single supersonic high-calibre rifle gunshot, instant ear-splitting crack on top of a heavy bass thump, loud, violent and powerful." + DRY),
     "protoceratops_call": (3, 1.2, PROTO + "two low rolling grunts and a click of the beak, relaxed, calling to its group." + ONE),
     "protoceratops_alarm": (2, 0.7, PROTO + "two quick hard croaking barks, a sudden warning." + ONE),
     "protoceratops_threat": (2, 1.2, PROTO + "a harsh rattling growl ending in a loud snap of the beak." + ONE),

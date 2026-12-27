@@ -713,6 +713,35 @@ impl World {
                 }
             }
             check(w.get(rex).is_none() && w.get(id).map_or(false, |c| c.health > 250.0) && stood > all * 0.9, format!("the rifle holds a T. rex where it stands until it is dead ({hp:.0} health): {:.0} s, stunned {:.0}% of it, its own health {:.0}", w.time - t0, stood / all.max(0.1) * 100.0, w.get(id).map_or(0.0, |c| c.health)));
+            // his burst of three stuns one as it does the great hunters, and its plates stand open while it lasts (Jon asked, 27 Dec 2026)
+            let mut w = World::arena(seed);
+            let id = w.one_hunter(0.0, 90.0);
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            w.put_killer(id, (s.0 + 90.0, s.1));
+            w.me().loaded[0] = 3;
+            let (mut stood, mut moved, mut full, mut was, mut t) = (0.0f32, 0.0f32, 0.0f32, None::<(f32, f32)>, 0.0f32);
+            while t < 6.0 && (stood == 0.0 || w.is_dazed(id)) {
+                let at = w.get(id).map(|c| (c.x, c.y));
+                w.tick(Orders { tool: Some(Tool::Revolver), look: at, aim: true, ..Default::default() });
+                t += STEP;
+                if w.is_dazed(id) {
+                    if let (Some(a), Some(c)) = (was, w.get(id)) {
+                        moved += dist(a.0, a.1, c.x, c.y);
+                    }
+                    if full == 0.0 {
+                        let (j, me) = (w.index[&id], *w.get(w.spy.as_ref().unwrap().id).unwrap());
+                        w.creatures[j].health = 300.0;
+                        let mut s = w.spy.take().unwrap();
+                        w.wing(&mut s, &me, j, 45.0);
+                        w.spy = Some(s);
+                        full = 300.0 - w.creatures[j].health;
+                    }
+                    was = w.get(id).map(|c| (c.x, c.y));
+                    stood += STEP;
+                }
+            }
+            let told = w.hunt.as_ref().unwrap().diary.all.iter().any(|e| e.what == "stunned" && e.say.contains("burst"));
+            check((0.7..0.95).contains(&stood) && moved < 1.0 && (44.0..46.0).contains(&full) && told, format!("a burst of three stuns it for {stood:.2} s, moved {moved:.1}; a rifle shot then does {full:.0}; in its diary {told}"));
         }
         if on(3) {
             // teeth alone
