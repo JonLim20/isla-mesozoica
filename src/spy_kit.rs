@@ -1,4 +1,4 @@
-// What the spy carries, finds, makes and lives on: twigs, stones and River Reeds (`herbs` in the code), the bow, the machete, rocks and smoke, fires,
+// What the spy carries, finds, makes and lives on: twigs, stones and River Reeds (`herbs` in the code), the bow, the machete, smoke, fires,
 // food, water and sleep, the headlamp and its crank, the scent he leaves, treetops, and finding himself by the stars.
 //
 // The numbers at the top are starting values, there to be changed. Those marked * are Dr. Lim's own.
@@ -49,14 +49,13 @@ const BLADE_HURTS: f32 = 40.0;
 const BLADE_GAP: f32 = 0.7;
 /// The same swimming, when every swing is slower.
 const BLADE_GAP_WET: f32 = 1.0;
-/// Throwing a stone. How far a landing startles prey, and how far hunters hear it.
-pub const THROW: f32 = 280.0;
-const ROCK_STARTLES: f32 = 150.0;
-const ROCK_HEARD: f32 = 420.0;
+/// An arrow that lands: how far it startles prey, and how far hunters hear it.
 const ARROW_STARTLES: f32 = 70.0;
 const ARROW_HEARD: f32 = 220.0;
 /// Smoke: how wide, how long it hangs, how long it stuns*, and how far downwind his scent gives him away all the same.
 pub const SMOKE_R: f32 = 80.0;
+/// How near a giant after him is when the screen reminds him of it.
+pub const SMOKE_THINKS: f32 = 320.0;
 pub const SMOKE_SECS: f32 = 14.0;
 const SMOKE_STUNS: f32 = 2.0;
 /// A dodge lets one off where he stands, and then not again for so long.*
@@ -234,8 +233,8 @@ pub struct Cloud {
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Thrown {
+    /// (He throws no stones since 27 Dec 2026, and no smoke since 26 Dec 2026: only here so that older runs load.)
     Rock,
-    /// (Not thrown since 26 Dec 2026: only here so that older runs load.)
     Smoke,
     /// An arrow, and the animal in its way.
     Arrow(Option<u32>, bool),
@@ -476,7 +475,7 @@ impl Kit {
         }
     }
 
-    /// How far off he is heard at the moment. (Not what he throws: that is heard where it lands.)
+    /// How far off he is heard at the moment. (Not his arrows: they are heard where they land.)
     pub fn heard(&self) -> f32 {
         self.din.0
     }
@@ -736,7 +735,7 @@ impl World {
         if !s.kit.aloft() {
             return still;
         }
-        Orders { aim: o.aim, fire: o.fire, scan: o.scan, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, wind: o.wind, rock: o.rock, ..still }
+        Orders { aim: o.aim, fire: o.fire, scan: o.scan, reload: o.reload, tool: o.tool, bandage: o.bandage, eat: o.eat, drink: o.drink, lamp: o.lamp, wind: o.wind, ..still }
     }
 
     /// A step of everything in his pack.
@@ -1053,11 +1052,7 @@ impl World {
         for f in landed {
             let (x, y) = f.to;
             match f.what {
-                Thrown::Rock => {
-                    s.cue_at("rock_land", 0.9, x, y, 900.0);
-                    self.knock(s.id, x, y, ROCK_STARTLES, ROCK_HEARD);
-                    self.trap_struck(x, y);
-                }
+                Thrown::Rock => {}
                 Thrown::Arrow(at, wall) | Thrown::Keen(at, wall) => {
                     let crit = matches!(f.what, Thrown::Keen(..));
                     let mark = at.and_then(|id| self.index.get(&id).copied()).filter(|&j| self.creatures[j].alive && dist(self.creatures[j].x, self.creatures[j].y, x, y) < self.creatures[j].radius() + 30.0);
@@ -1361,10 +1356,10 @@ impl World {
         s.cue("bow_fire", 0.6);
     }
 
-    /// Bow, machete, and what he throws.
+    /// Bow and machete.
     fn arms(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
         let _ = dt;
-        if s.swimming && !s.kit.asleep && (o.fire || o.dodge || o.reload || o.rock) {
+        if s.swimming && !s.kit.asleep && (o.fire || o.dodge || o.reload) {
             s.note("Not while swimming. Only the machete works: V or middle click.");
         }
         if s.kit.asleep || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 {
@@ -1372,20 +1367,6 @@ impl World {
         }
         if s.tool == Tool::Bow && !s.swimming && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
             self.loose(s, c, o, CRIT);
-        }
-        if o.rock && !s.swimming && s.kit.job.is_none() {
-            if s.kit.stones == 0 {
-                s.note("No flint to throw.");
-                s.cue("ui_error", 0.3);
-            } else {
-                let far = o.look.map_or(THROW, |l| dist(l.0, l.1, c.x, c.y)).clamp(20.0, THROW);
-                let a = s.aim + normal(&mut self.rng, 0.0, 0.03 * s.kit.shake());
-                let (end, _, _) = self.ray(c, a, far);
-                let to = (c.x + a.cos() * end, c.y + a.sin() * end);
-                s.kit.stones -= 1;
-                s.kit.flights.push(Flight { from: (c.x, c.y), to, t: 0.0, secs: 0.25 + end / 450.0, what: Thrown::Rock });
-                s.cue("rock_throw", 0.6);
-            }
         }
         if o.machete && s.kit.blade_cd <= 0.0 && s.kit.job.is_none() {
             s.kit.blade_cd = if s.swimming { BLADE_GAP_WET } else { BLADE_GAP };
@@ -1557,7 +1538,7 @@ impl World {
     /// a room keep some of that in, and more with every way out shut.
     pub(in crate::sim) fn crank(&mut self, s: &mut Spy, c: &Creature, o: &Orders, dt: f32) {
         let busy = s.moving || s.swimming || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 || s.reload_t > 0.0 || s.scan_t > 0.0 || s.kit.asleep || s.kit.job.is_some();
-        let other = o.fire || o.aim || o.dodge || o.machete || o.rock || o.scan || o.interact || o.hold || o.reload || o.bandage || o.eat || o.drink;
+        let other = o.fire || o.aim || o.dodge || o.machete || o.scan || o.interact || o.hold || o.reload || o.bandage || o.eat || o.drink;
         let was = s.kit.winding;
         s.kit.winding = o.wind && !busy && !other && s.hurt >= 0.1 && s.kit.lamp < 1.0;
         if !s.kit.winding {

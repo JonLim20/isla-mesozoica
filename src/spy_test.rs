@@ -3,7 +3,7 @@
 //   walk   he goes on foot from the landing to the shard, scans room after room, radios, and boards the boat; nothing can kill him
 //   run    the same with the island as dangerous as it is, played by a simple-minded stand-in (what became of him, and when)
 //   guns   what shots do to the animals around, and which way each kind goes
-//   kit    bow, machete, stones, smoke, panic, crafting, fires, food, water, sleep, lamp, crank, windows' view, doors, nests, trees, stars, helicopter, scent, saving
+//   kit    bow, machete, smoke, panic, crafting, fires, food, water, sleep, lamp, crank, windows' view, doors, nests, trees, stars, helicopter, scent, saving
 //   smoke  windows, smoke in rooms small and large, what it does to him and to animals, and what smells get out
 //   tree   what hunters too small to reach him do under his tree: rage, watch, leave or hide, jump him, and run when shot
 //   rules  dodging, bleeding, bandages, stances, getting up, ammunition, a missed boat, and death
@@ -1137,20 +1137,25 @@ impl World {
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);
         check("machete", cut && w.me().kit.raw == 1, format!("wounds {cut}, {} raw meat", w.me().kit.raw));
-        // a stone startles the small and draws the hungry
+        // an arrow landing startles the small and draws the hungry
         let (mut fled, mut came, mut n) = (0, 0, 0);
         for k in 0..8 {
             let mut w = World::alone(seed);
             w.rng = Rng::new(k as u64 * 31 + 5);
             let a = k as f32 * 0.78;
-            let at = (x0 + a.cos() * 200.0, y0 + a.sin() * 200.0);
-            let (Some(p), Some(h)) = (w.put_near(DRYO, a, 260.0), w.put_near(CARN, a + 0.9, 330.0)) else { continue };
+            let (Some(p), Some(h)) = (w.put_near(DRYO, a, 240.0), w.put_near(CARN, a + 0.6, 300.0)) else { continue };
+            // (it comes down a little short of the Dryosaurus)
+            let at = w.get(p).map(|c| (c.x - (c.x - x0) * 0.15, c.y - (c.y - y0) * 0.15)).unwrap();
             let i = w.index[&h];
             w.creatures[i].hunger = 40.0;
             w.creatures[i].heading = a;
+            (w.me().kit.bow, w.me().kit.arrows) = (true, 1);
+            w.tick(Orders { tool: Some(Tool::Bow), look: Some(at), fire: true, ..none });
+            // (a rock or a wall in the way stops it too far off to be heard)
+            if w.me().kit.flights.last().map_or(true, |f| dist(f.to.0, f.to.1, at.0, at.1) > 30.0) {
+                continue;
+            }
             n += 1;
-            w.me().kit.stones = 1;
-            w.tick(Orders { look: Some(at), rock: true, ..none });
             for _ in 0..60 {
                 w.tick(none);
                 if w.get(p).map_or(false, |c| c.state == State::Fleeing) {
@@ -1160,7 +1165,7 @@ impl World {
             }
             came += w.get(h).map_or(false, |c| c.heed == Heed::Meal || c.target_id.is_some()) as i32;
         }
-        check("a thrown stone", n > 2 && fled * 4 >= n * 3 && came * 2 >= n, format!("of {n}: {fled} Dryosaurus bolted, {came} Carnotaurus came to look"));
+        check("an arrow landing", n > 2 && fled * 4 >= n * 3 && came * 2 >= n, format!("of {n}: {fled} Dryosaurus bolted, {came} Carnotaurus came to look"));
         // the noise meter: what each gait and the crank come to, and nothing standing still
         let mut w = World::alone(seed);
         // (the way with the most room to walk)

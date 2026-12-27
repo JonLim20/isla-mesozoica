@@ -297,7 +297,6 @@ pub struct Orders {
     /// Taking apart, or putting out.
     pub take_apart: bool,
     pub machete: bool,
-    pub rock: bool,
     pub eat: bool,
     pub drink: bool,
     pub lamp: bool,
@@ -1207,7 +1206,7 @@ impl World {
         let near = |q: &Creature| dist(q.x, q.y, s.x, s.y);
         self.creatures
             .iter()
-            .filter(|q| q.alive && q.is_carn() && q.target_id == Some(s.id) && s.recalls(q.id, self.time) && near(q) < kit::THROW + 40.0)
+            .filter(|q| q.alive && q.is_carn() && q.target_id == Some(s.id) && s.recalls(q.id, self.time) && near(q) < kit::SMOKE_THINKS)
             .filter(|q| crate::audio::weight_class(q.def().base_radius) == 3 && q.growth() > 0.8 && !s.dazed.iter().any(|d| d.0 == q.id))
             .filter(|q| !self.wall_between(q.x, q.y, s.x, s.y) && !self.smoke_between(q.x, q.y, s.x, s.y))
             .min_by(|a, b| near(a).total_cmp(&near(b)))

@@ -925,7 +925,7 @@ impl World {
             check(a.1 > 0.0 && (b.x - a.0).abs() < 6.0 && b.health < hp - 5.0 && b.health > hp - 20.0, format!("a shock trap holds his legs ({:.1} s) and costs {:.0} health", TRAP_HOLDS, hp - b.health));
             w.hunt.as_mut().unwrap().show.traps = vec![Trap { x: s.0 + 200.0, y: s.1, t: 5.0 }];
             w.trap_struck(s.0 + 195.0, s.1);
-            check(w.hunt.as_ref().unwrap().show.traps.is_empty(), "a stone sets one off".into());
+            check(w.hunt.as_ref().unwrap().show.traps.is_empty(), "an arrow sets one off".into());
 
             // a grenade in a room
             let mut w = World::arena(seed);
@@ -1941,7 +1941,7 @@ impl World {
                 }
             }
             check(n >= 12 && warned > 0.4 && odd == n && struck >= 1.45, format!("found {n} of 16 times: the sign over it is up at least {warned:.1} s before it is sure, and its first blow comes no sooner than {struck:.1} s after that"));
-            // a stone turns its head, and he can go by behind it
+            // a noise to one side turns its head, and he can go by behind it
             let mut turned = 0;
             for k in 0..12 {
                 let (mut w, id) = place(k as f32 * 0.52, 300.0, 1.5);
@@ -1953,7 +1953,7 @@ impl World {
                 let c = *w.get(id).unwrap();
                 turned += (((p.1 - c.y).atan2(p.0 - c.x) - w.hunter(id).wits.gaze).cos() > 0.82) as i32;
             }
-            check(turned >= 10, format!("a stone turns its head: {turned} of 12"));
+            check(turned >= 10, format!("a noise turns its head: {turned} of 12"));
             // but not for ever: it learns
             // (too far off to see him from there)
             let (mut w, id) = place(0.0, EYES * 1.6, std::f32::consts::PI);
