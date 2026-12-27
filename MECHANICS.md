@@ -2368,6 +2368,15 @@ small game on the run.
 - **Ways** are planned on a grid of 4-unit cells that knows how much clear ground is round each one: out by the best door of the
   building it is in, in by the best door of the one it is going to. An animal keeps to the way it chose for up to 40 s, unless its goal moves. If wedged
   for a second it backs off to where there is more room. Where no wall lies across the line it steers as it does in open country.
+- **No dithering at corners** (27 Dec 2026; values estimated). Every one of these is about not thinking again at every step:
+  - A hunter that a wall has just come to hide is borne in mind for 3 s, where it was last seen. (Before, an animal at a corner saw it, turned away,
+    lost sight of it, turned back, and so on several times a second.)
+  - An animal that turns aside for a hunter in its way, near buildings, keeps to that for up to 6 s or until it is there.
+  - One running from a hunter, or keeping its distance, holds to its way round a building for 1.5 s, unless that leads towards the hunter.
+  - One bound for somewhere beyond a settlement leaves it only where no building stands between it and its goal. (Before, it could stop at the edge and
+    stand there for good.)
+  - Something close up against a wall is come at from its own side of the wall. One that can get no nearer, with nothing pressing it, stands still.
+  - One still wedged after backing off, within 90 of where it is going, waits its turn for 4 s.
 - An animal of any kind that gets nowhere for a while between boulders, at a wall or at an inlet steps aside in a free direction for 0.8 to 4 s. This
   also helps away from buildings.
 - Food, prey, carcasses, nests and small game in a room it can't get into are left alone. What a hunter does when its
