@@ -1002,6 +1002,23 @@ impl World {
         w4.wild.wet = 0.9;
         w4.ticks(2.5, held);
         check("not in the rain", w4.wild.quiet(), String::new());
+        // his trail: what the flames reach is gone, and the rest stays
+        let mut w5 = base.clone();
+        if w5.hunt.is_none() {
+            w5.begin_hunt();
+        }
+        let lay = |k: usize| (spot.0 - 600.0 + 40.0 * (k % 31) as f32, spot.1 - 600.0 + 40.0 * (k / 31) as f32);
+        let now = w5.time;
+        w5.hunt.as_mut().unwrap().prints = (0..961).map(|k| spy::killer::Print { n: k as u32 + 1, x: lay(k).0, y: lay(k).1, t: now, age: 0.0, life: 1e6, a: 0.0, blood: k % 2 == 0 }).collect();
+        w5.start_fire(spot.0, spot.1, 60.0);
+        for _ in 0..(40.0 / STEP) as usize {
+            w5.tick(none);
+        }
+        let burnt = |x: f32, y: f32| w5.wild.scar_at(x, y, w5.time) > 0.0;
+        // (his own steps since are not counted)
+        let left: Vec<(f32, f32)> = w5.hunt.as_ref().unwrap().prints.iter().filter(|p| p.life == 1e6).map(|p| (p.x, p.y)).collect();
+        let gone = (0..961).filter(|&k| burnt(lay(k).0, lay(k).1)).count();
+        check("fire wipes out footprints", gone > 0 && left.len() == 961 - gone && left.iter().all(|p| !burnt(p.0, p.1)), format!("961 laid, {gone} on ground that burnt, {} left, all of them off it", left.len()));
         // he stands in it
         let mut took = 0.0;
         for t in 0..(60.0 / STEP) as usize {

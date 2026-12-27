@@ -480,6 +480,7 @@ impl World {
                 }
             }
         }
+        self.burn_tracks();
         // buildings
         let Some(nav) = self.nav.clone().filter(|_| !self.wild.houses.is_empty()) else {
             self.measure_fire();
@@ -513,6 +514,15 @@ impl World {
             self.light_house(o);
         }
         self.measure_fire();
+    }
+
+    /// (Jon, 27 Dec 2026) Fire wipes out his footprints, and blood on the ground, wherever it burns: nothing can follow a trail past there.
+    fn burn_tracks(&mut self) {
+        let wild = &self.wild;
+        if let Some(h) = self.hunt.as_mut() {
+            h.prints.retain(|p| !wild.flames_at(p.x, p.y));
+        }
+        self.blood.retain(|b| !wild.flames_at(b.x, b.y));
     }
 
     /// Everything in the flames is burnt.
