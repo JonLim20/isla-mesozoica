@@ -119,7 +119,7 @@ and never twice running. Settlements where he has taken a shard interest it less
 | Blood | Where he bleeds he leaves a mark at every step on any ground that takes prints |
 | Wounded* and dead animals | Bullet wounds say he was somewhere near. It has to see them, and each counts once |
 | Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
-| Trail cam | It saw or heard him, or somebody switched it off* |
+| Trail cam | It saw or heard him, or somebody switched it off* or shot it* |
 | Fire | One out in the open, or through an open door |
 | Smoke* | Coming out of a window or door of the house he has a fire in: seen from 900 by day, 450 at night, if nothing stands before it (`SMOKE_SEEN`). It is drawn, so he can see it too |
 | A door made fast | **Nothing***. It was a clue until 26 Dec 2026, which he couldn't know, and it led one to Jon asleep: with a hunter near, he was found behind reinforced doors in 61% of tries and behind shut ones in 2%. Now one street door in ten* is made fast before he lands, so that his own is nothing special |
@@ -173,6 +173,14 @@ If it has seen him go in, or he is in its sight, it comes in whatever the door i
 
 **Trail cams*.** At most five each*, seldom put out, by settlements and where it lost him. One turns once in 20 s, sees 200 and
 hears 80. He can switch one off from behind in 2 seconds* (E). Its owner comes to look*.
+
+He can also shoot one to pieces* (28 Dec 2026): any hit from the revolver or the rifle does it, and with the bow the second arrow*
+(`cam_shot`). After the first arrow it still turns, watches and listens, and its owner knows nothing yet; the arrow stands in it. The owner
+of a broken one learns what it learns from one switched off, no more: that it went dark, and where. A gunshot every hunter hears by itself
+(up to 7,000 off), so the bow is the quiet way from afar. A shot stops in a cam that stands in its way (11 to each side, `CAM_R`); a
+wreck stops nothing. Aimed right at one, standing, unaimed: the revolver hits it 9 times in 10 from 180 (6 m) and 3 in 4 from 250, the
+rifle always from 250 and 19 in 20 from 400, the bow always from 250 (it reaches 300). The machete and the hunters' own pulses don't
+break one. An arrow stuck in one is forgotten when the run is saved and loaded; a wreck isn't.
 
 ## Getting past one
 
@@ -598,7 +606,7 @@ Seen from above like the rest of the island, transparent background (PNG), light
 | 1 | ~~Hunter killer, parts sheet~~ | **Done** (25 Dec 2026) |
 | 2 | ~~Pulse rifle for its back~~ | **Done**: it is part of the bodies |
 | 3 | Damaged hunter killer (if you like) | The same row with plates torn off and sparks, for when it is under half health |
-| 4 | Trail cam | A small camera on three legs, seen from above, lens to the right. Three versions: working (green light), alarmed (red light), switched off (dark) |
+| 4 | Trail cam | A small camera on three legs, seen from above, lens to the right. Five versions: working (green light), alarmed (red light), switched off (dark), with an arrow in it, and shot to pieces |
 | 5 | Shock trap | A flat round trap with four prongs. Two versions: dark, and lit blue |
 | 6 | Grenade | Small and round with a red light. Two versions: light off, light on |
 | 7 | Flare | A burning flare on a small parachute, and a soft round orange glow |

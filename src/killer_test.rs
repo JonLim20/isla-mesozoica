@@ -970,6 +970,9 @@ impl World {
                 w.ticks(1.0, go);
                 let q = w.spy.as_ref().unwrap();
                 free = free.min(dist(q.x, q.y, p.0, p.1));
+                // (the giant has shown what it was there for; since it got faster on 27 Dec 2026 it would kill the hunter in what follows)
+                w.creatures.retain(|c| c.id != beasts[1]);
+                w.rebuild_index();
                 // (put beside him again and again, with his hands full, and with a small animal at its feet that it would eat)
                 let t0 = w.hunt.as_ref().unwrap().tally.clone();
                 let hp = w.spy.as_ref().unwrap().health;
@@ -1094,7 +1097,7 @@ impl World {
             w.land_killers();
             let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
             let id = w.killer_ids[0];
-            let cam = TrailCam { x: s.0 + 120.0, y: s.1, a: 0.0, owner: id, off: false, alert: 0.0 };
+            let cam = TrailCam::new(s.0 + 120.0, s.1, 0.0, id);
             w.hunt.as_mut().unwrap().cams.push(cam);
             w.ticks(3.0, Orders::default());
             let early = w.hunt.as_ref().unwrap().tally.clues.len();
@@ -1103,13 +1106,46 @@ impl World {
             let mut w = World::arena(seed);
             w.land_killers();
             let id = w.killer_ids[0];
-            w.hunt.as_mut().unwrap().cams.push(TrailCam { x: s.0 + 18.0, y: s.1, a: 0.0, owner: id, off: false, alert: 0.0 });
+            w.hunt.as_mut().unwrap().cams.push(TrailCam::new(s.0 + 18.0, s.1, 0.0, id));
             w.tick(Orders { interact: true, ..Default::default() });
             let busy = w.spy.as_ref().unwrap().kit.job.map(|j| (j.name(), j.total));
             w.ticks(1.8, Orders::default());
             let still = !w.hunt.as_ref().unwrap().cams[0].off;
             w.ticks(0.4, Orders::default());
             check(still && w.hunt.as_ref().unwrap().cams[0].off && w.hunter(id).lead.map(|l| l.what) == Some(Sign::CamOff), format!("E takes one out in 2 s ({busy:?}), and its hunter knows"));
+            // (and his shots at one, 150 off, that looks the other way)
+            for (tool, takes) in [(Tool::Revolver, 1), (Tool::Rifle, 1), (Tool::Bow, 2)] {
+                let mut w = World::arena(seed);
+                w.land_killers();
+                let id = w.killer_ids[0];
+                let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                w.hunt.as_mut().unwrap().cams = vec![TrailCam::new(s.0 + 150.0, s.1, 4.5, id)];
+                let me = w.spy.as_mut().unwrap();
+                (me.tool, me.kit.bow, me.kit.arrows) = (tool, true, 20);
+                let at = Some((s.0 + 150.0, s.1));
+                w.ticks(2.0, Orders { look: at, ..Default::default() });
+                // (hits, whether it still watched after each, and whether its owner knew)
+                let (mut hits, mut held, mut knew) = (0, 0, false);
+                for _ in 0..12 {
+                    let was = w.hunt.as_ref().unwrap().cams[0];
+                    w.tick(Orders { look: at, fire: true, ..Default::default() });
+                    w.ticks(1.6, Orders { look: at, ..Default::default() });
+                    let q = w.hunt.as_ref().unwrap().cams[0];
+                    if q.wrecked() {
+                        hits += 1;
+                        break;
+                    } else if q.arrows > was.arrows {
+                        (hits, held) = (hits + 1, held + !q.off as i32);
+                        knew |= w.hunter(id).lead.map(|l| l.what) == Some(Sign::CamOff);
+                    }
+                }
+                let h = w.hunt.as_ref().unwrap();
+                let told = h.tally.clues.iter().any(|c| c.0 == Sign::CamOff);
+                check(hits == takes && held == takes - 1 && !knew && h.cams[0].wrecked() && told, format!("{tool:?}: {hits} on target break a trail cam (still watching after {held}), and its hunter knows only then"));
+                // (what is left of it stops nothing)
+                let c = *w.get(w.spy.as_ref().unwrap().id).unwrap();
+                check(w.cam_in_way(&c, 0.0, 600.0).is_none(), "and the wreck stops no shot".into());
+            }
 
             // shock trap
             let mut w = World::arena(seed);

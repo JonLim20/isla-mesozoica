@@ -1769,7 +1769,11 @@ impl World {
         } * if s.aiming { 0.5 } else { 1.0 } * if c.speed_now > 4.0 { 2.4 } else { 1.0 } * if s.sprinting { 2.0 } else { 1.0 } * s.kit.shake();
         let a = s.aim + wide + normal(&mut self.rng, 0.0, gun.spread * steady);
         let (ux, uy) = (a.cos(), a.sin());
-        let (end, hit_wall, struck) = self.ray(c, a, gun.range);
+        let (mut end, hit_wall, mut struck) = self.ray(c, a, gun.range);
+        let trail_cam = self.cam_in_way(c, a, end);
+        if let Some((_, d)) = trail_cam {
+            (end, struck) = (d, None);
+        }
         let (hx, hy) = (c.x + ux * end, c.y + uy * end);
         s.tracers.push((c.x + ux * 14.0, c.y + uy * 14.0, hx, hy, 0.0));
         s.cue(gun.fire, 1.0);
@@ -1784,6 +1788,10 @@ impl World {
                 }
                 self.shoot(s, c, j, gun.damage * if crit { CRIT_DAMAGE } else { 1.0 }, a, crit, Hit::Bullet);
                 self.hunt_shot(j);
+            }
+            None if trail_cam.is_some() => {
+                s.cue_at("bullet_hit_armour", 0.8, hx, hy, 1500.0);
+                self.cam_shot(s, trail_cam.unwrap().0, false);
             }
             None => s.cue_at(if hit_wall { "bullet_hit_wall" } else { "bullet_hit_ground" }, 0.5, hx, hy, 1500.0),
         }

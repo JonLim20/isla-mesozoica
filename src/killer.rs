@@ -110,6 +110,9 @@ const LIKELY: (usize, usize) = (7, 4);
 const HIS_WALK: f32 = 42.0;
 /// Trail cams: at most so many each*, never sooner than this after the last, how far one sees and hears, half its angle, once round.
 const CAMS: u32 = 5;
+/// How wide one is to a shot of his, and how many arrows it takes*. (Any bullet breaks it*.)
+pub const CAM_R: f32 = 11.0;
+const CAM_ARROWS: u8 = 2;
 const CAM_GAP: f32 = 420.0;
 pub const CAM_SEES: f32 = 200.0;
 const CAM_HEARS: f32 = 80.0;
@@ -350,7 +353,22 @@ pub struct TrailCam {
     pub a: f32,
     pub owner: u32,
     pub off: bool,
+    /// Seconds it still flashes after it has seen him; below nothing once it is shot to pieces. (So that a saved run keeps its shape.)
     pub alert: f32,
+    /// Arrows in it that haven't broken it yet. (Not saved.)
+    #[serde(skip)]
+    pub arrows: u8,
+}
+
+impl TrailCam {
+    pub fn new(x: f32, y: f32, a: f32, owner: u32) -> TrailCam {
+        TrailCam { x, y, a, owner, off: false, alert: 0.0, arrows: 0 }
+    }
+
+    /// Shot to pieces: nothing hits what is left of it any more.
+    pub fn wrecked(&self) -> bool {
+        self.off && self.alert < 0.0
+    }
 }
 
 /// Something heard: where, how far an ordinary ear hears it, and what it was.
@@ -1537,7 +1555,7 @@ impl World {
             if h.rng.chance(0.6) {
                 k.cams -= 1;
                 h.tally.cams += 1;
-                h.cams.push(TrailCam { x: c.x, y: c.y, a: h.rng.range(0.0, 6.2), owner: k.id, off: false, alert: 0.0 });
+                h.cams.push(TrailCam::new(c.x, c.y, h.rng.range(0.0, 6.2), k.id));
             }
         }
         // (out along the pier, right to its end, and a good look round there)
@@ -2132,7 +2150,9 @@ impl World {
             _ => {
                 h.show.nades.push(Nade::at((at.0 + 150.0, at.1 - 35.0), (at.0 + 90.0, at.1 + 95.0), 1.2));
                 h.show.traps.push(Trap { x: at.0 + 65.0, y: at.1 - 90.0, t: 3.0 });
-                h.cams.push(TrailCam { x: at.0 + 185.0, y: at.1 + 60.0, a: 2.6, owner: ids[1], off: false, alert: 0.0 });
+                h.cams.push(TrailCam::new(at.0 + 185.0, at.1 + 60.0, 2.6, ids[1]));
+                h.cams.push(TrailCam { arrows: 1, ..TrailCam::new(at.0 + 120.0, at.1 + 80.0, 1.2, ids[1]) });
+                h.cams.push(TrailCam { off: true, alert: -1.0, ..TrailCam::new(at.0 + 60.0, at.1 + 80.0, 0.4, ids[1]) });
                 k.arms.shoot_t = 9.0;
                 for n in 0..7 {
                     h.prints.push(Print { n: n + 1, x: at.0 + 45.0 * n as f32, y: at.1 + 14.0 * (n as f32 * 1.1).sin(), t: now, age: 30.0 * (7 - n) as f32, life: PRINT_GRASS, a: 0.1, blood: n == 6 });
@@ -2192,7 +2212,7 @@ impl World {
         Some(at)
     }
 
-    // ---------------------------------------------------------------- his hands on a trail cam
+    // ---------------------------------------------------------------- his hands, and his shots, on a trail cam
 
     /// The trail cam within his reach.
     pub fn cam_at_hand(&self, s: &Spy) -> Option<usize> {
@@ -2207,6 +2227,51 @@ impl World {
         h.tally.cams_off += 1;
         s.cue("cam_off", 0.7);
         s.note("Trail cam disabled. Its hunter will come to see why.");
+        self.hunt_hears(x, y, 0.0, Sign::CamOff);
+    }
+
+    /// The trail cam that a shot from `c` in direction `a` strikes first within `range`, and how far off.
+    pub(in crate::sim) fn cam_in_way(&self, c: &Creature, a: f32, range: f32) -> Option<(usize, f32)> {
+        let (ux, uy) = (a.cos(), a.sin());
+        let cams = self.hunt.as_ref()?.cams.iter().enumerate().filter(|(_, q)| !q.wrecked());
+        cams.filter_map(|(i, q)| {
+            let (dx, dy) = (q.x - c.x, q.y - c.y);
+            let (along, off) = (dx * ux + dy * uy, (dx * uy - dy * ux).abs());
+            let d = (along - (CAM_R * CAM_R - off * off).max(0.0).sqrt()).max(0.0);
+            (along > 0.0 && off < CAM_R && d <= range).then_some((i, d))
+        })
+        .min_by(|p, q| p.1.total_cmp(&q.1))
+    }
+
+    /// The trail cam an arrow that comes down at (x, y) sticks in.
+    pub(super) fn cam_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.hunt.as_ref()?.cams.iter().position(|q| !q.wrecked() && dist(q.x, q.y, x, y) < CAM_R + 2.0)
+    }
+
+    /// A shot of his strikes trail cam `i`: any bullet breaks it, and so does the second arrow*. Its owner learns no more than from one he
+    /// has switched off: that it went dark. (A gun it hears by itself, as every other animal does; a bow it doesn't.)
+    pub(super) fn cam_shot(&mut self, s: &mut Spy, i: usize, arrow: bool) {
+        let Some(h) = self.hunt.as_mut() else { return };
+        let Some(q) = h.cams.get_mut(i).filter(|q| !q.wrecked()) else { return };
+        let (x, y) = (q.x, q.y);
+        h.show.bolts.push((x - 7.0, y - 5.0, x + 7.0, y + 6.0, 0.0));
+        if arrow {
+            q.arrows += 1;
+            if q.arrows < CAM_ARROWS {
+                s.note("Your arrow is stuck in the trail cam. It still works: one more will break it.");
+                return;
+            }
+        }
+        let was_off = q.off;
+        (q.off, q.alert) = (true, -1.0);
+        s.cue_at("trap_zap", 0.6, x, y, 900.0);
+        if was_off {
+            s.note("Trail cam destroyed.");
+            return;
+        }
+        h.tally.cams_off += 1;
+        s.cue_at("cam_off", 0.7, x, y, 900.0);
+        s.note("Trail cam destroyed. Its hunter will come to see why.");
         self.hunt_hears(x, y, 0.0, Sign::CamOff);
     }
 
