@@ -45,9 +45,11 @@ pub fn gait(c: &Creature, t: f32) -> (f32, f32) {
     (lurch, turn)
 }
 
-/// The colour an animal close to death is washed with (white for the rest).
+/// The colour an animal close to death is washed with (white for the rest), and the black of its burns.
 pub fn pallor(c: &Creature) -> Color {
-    if level(c) == 3 { Color::new(0.86, 0.79, 0.77, 1.0) } else { WHITE }
+    let p = if level(c) == 3 { Color::new(0.86, 0.79, 0.77, 1.0) } else { WHITE };
+    let soot = 1.0 - 0.7 * c.burn.clamp(0.0, 1.0);
+    Color::new(p.r * soot, p.g * soot, p.b * soot, 1.0)
 }
 
 /// A number from 0 to 1 that stays the same for this animal and this `k`.

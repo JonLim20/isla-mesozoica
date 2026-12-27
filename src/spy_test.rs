@@ -341,6 +341,7 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
+            "fire" => World::torch_test(seed),
             "arrow" => println!("{:?}", World::arrow_lands(seed)),
             "smoke" => World::smoke_test(seed),
             "stir" => World::stir_test(seed),
@@ -964,6 +965,212 @@ impl World {
         println!("{}", if bad == 0 { "all well".into() } else { format!("{bad} FAILED") });
     }
 
+    /// Setting the brush alight from a campfire, and what fire does to him and to those about.
+    fn torch_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, detail: String| {
+            bad += !ok as i32;
+            println!("{} {what}: {detail}", if ok { "ok  " } else { "FAIL" });
+        };
+        let none = Orders::default();
+        let held = Orders { torch: true, ..none };
+        // a campfire where the brush will carry fire, in a dry spell
+        let mut base = World::alone(seed);
+        base.wild.stormy = 0.0;
+        (base.weather, base.weather_timer, base.wild.wet) = (Weather::Dry, 1e9, 0.1);
+        let spot = (0..4000).map(|k| (WORLD_W * (0.1 + 0.8 * ((k * 37) % 101) as f32 / 101.0), WORLD_H * (0.1 + 0.8 * ((k * 53) % 97) as f32 / 97.0)))
+            .find(|p| base.terrain.biome_at(p.0, p.1) == Biome::Plains && !base.indoors(p.0, p.1) && base.clone().start_fire(p.0, p.1, 60.0)).unwrap();
+        base.set_down(spot.0, spot.1);
+        base.me().kit.fires.push(kit::Fire::lit(spot.0 + 20.0, spot.1));
+        let says = base.spy_prompt().unwrap_or_default();
+        check("the prompt offers it", says.contains("Hold [F]"), says);
+        let mut w = base.clone();
+        w.ticks(1.0, held);
+        let early = !w.wild.quiet();
+        w.ticks(1.3, held);
+        check("held for 2 seconds", !early && !w.wild.quiet(), format!("alight after 1.0 s: {early}, after 2.3 s: {}", !w.wild.quiet()));
+        let mut w2 = base.clone();
+        w2.ticks(1.5, held);
+        w2.ticks(0.2, none);
+        w2.ticks(1.5, held);
+        check("letting go begins again", w2.wild.quiet(), String::new());
+        let mut w3 = base.clone();
+        w3.tick(Orders { take_apart: true, ..none });
+        check("a tap only puts the campfire out", w3.wild.quiet() && w3.me().kit.fires[0].left <= 0.0, String::new());
+        let mut w4 = base.clone();
+        w4.weather = Weather::Monsoon;
+        w4.wild.wet = 0.9;
+        w4.ticks(2.5, held);
+        check("not in the rain", w4.wild.quiet(), String::new());
+        // his trail: what the flames reach is gone, and the rest stays
+        let mut w5 = base.clone();
+        if w5.hunt.is_none() {
+            w5.begin_hunt();
+        }
+        let lay = |k: usize| (spot.0 - 600.0 + 40.0 * (k % 31) as f32, spot.1 - 600.0 + 40.0 * (k / 31) as f32);
+        let now = w5.time;
+        w5.hunt.as_mut().unwrap().prints = (0..961).map(|k| spy::killer::Print { n: k as u32 + 1, x: lay(k).0, y: lay(k).1, t: now, age: 0.0, life: 1e6, a: 0.0, blood: k % 2 == 0 }).collect();
+        w5.start_fire(spot.0, spot.1, 60.0);
+        for _ in 0..(40.0 / STEP) as usize {
+            w5.tick(none);
+        }
+        let burnt = |x: f32, y: f32| w5.wild.scar_at(x, y, w5.time) > 0.0;
+        // (his own steps since are not counted)
+        let left: Vec<(f32, f32)> = w5.hunt.as_ref().unwrap().prints.iter().filter(|p| p.life == 1e6).map(|p| (p.x, p.y)).collect();
+        let gone = (0..961).filter(|&k| burnt(lay(k).0, lay(k).1)).count();
+        check("fire wipes out footprints", gone > 0 && left.len() == 961 - gone && left.iter().all(|p| !burnt(p.0, p.1)), format!("961 laid, {gone} on ground that burnt, {} left, all of them off it", left.len()));
+        // a body the flames reach is charred, and its meat is ready to eat; one beyond them is as it was
+        let mut w6 = base.clone();
+        let body = |x: f32, y: f32| Carcass { x, y, meat: 90.0, max: 90.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0, charred: false };
+        w6.carcasses = vec![body(spot.0, spot.1), body(spot.0 + 6000.0, spot.1)];
+        w6.start_fire(spot.0, spot.1, 60.0);
+        w6.set_down(spot.0 + 3000.0, spot.1);
+        for _ in 0..(400.0 / STEP) as usize {
+            if w6.wild.scar_at(spot.0, spot.1, w6.time) > 0.0 && !w6.wild.flames_at(spot.0, spot.1) {
+                break;
+            }
+            w6.tick(none);
+        }
+        let black: Vec<bool> = w6.carcasses.iter().map(|k| k.charred).collect();
+        w6.wild.burning.clear();
+        w6.weather = Weather::Mild;
+        let food = |w: &mut World| (w.me().kit.raw, w.me().kit.rations);
+        let mut cuts = Vec::new();
+        for x in [spot.0, spot.0 + 6000.0] {
+            let mut w = w6.clone();
+            w.carcasses.iter_mut().for_each(|k| if k.x == x { (k.x, k.y) = spot } else { k.x = -9e5 });
+            w.set_down(spot.0 - 20.0, spot.1);
+            w.me().kit.rations = 0;
+            w.me().kit.raw = 0;
+            w.ticks(1.0, none);
+            w.tick(Orders { machete: true, ..none });
+            w.ticks(3.3, none);
+            cuts.push(food(&mut w));
+        }
+        check("fire chars a body and cooks its meat", black == [true, false] && cuts == [(0, 1), (1, 0)], format!("charred {black:?}, (raw, cooked) cut {cuts:?}"));
+        // storms: an hour of dry thunder, the rain, an hour after it, and no lightning at any other time
+        let mut w7 = base.clone();
+        (w7.weather_timer, w7.wild.stormy, w7.wild.strikes_an_hour) = (1.0, 1.0, 10.0);
+        w7.time = 0.0;
+        let (mut stray, mut wetfire, mut before, mut after, mut waits, mut seen) = (0, 0, 0, 0, Vec::new(), (w7.wild.flash.map(|f| f.2), w7.wild.strikes.1));
+        let mut since = 0.0;
+        for _ in 0..(3000.0 / 0.05) as usize {
+            let was = w7.wild.storm;
+            w7.step(0.05);
+            let is = w7.wild.storm;
+            use wildfire::Storm::*;
+            match (was, is) {
+                (None | Passes(_), Gathers(_)) => since = w7.time,
+                (Gathers(_), Rains) => waits.push(w7.time - since),
+                _ => {}
+            }
+            let now = (w7.wild.flash.map(|f| f.2), w7.wild.strikes.1);
+            if now.0 != seen.0 {
+                match is {
+                    Gathers(_) => before += 1,
+                    Passes(_) => after += 1,
+                    Rains => wetfire += (now.1 != seen.1) as i32,
+                    None => stray += 1,
+                }
+            }
+            seen = now;
+        }
+        let (least, most) = waits.iter().fold((f32::MAX, 0.0f32), |m, t| (m.0.min(*t), m.1.max(*t)));
+        check("storms", w7.wild.storms > 2 && stray == 0 && wetfire == 0 && before > 0 && after > 0 && least > 73.0 && most < 77.0, format!("{} storms, rain {least:.0} to {most:.0} s after the first sign; {before} strikes before, {after} after, {stray} at other times; fires lit in the rain {wetfire}", w7.wild.storms));
+        // his burn: it slows him until he bandages it, and doesn't bleed
+        let mut w8 = base.clone();
+        w8.me().bandages = 1;
+        w8.start_fire(spot.0, spot.1, 60.0);
+        let mut n = 0;
+        while w8.me().kit.burn < 0.4 && n < 4000 {
+            w8.tick(none);
+            n += 1;
+            if let Some(q) = w8.wild.burning.first().map(|q| wildfire::Wildfire::mid(q.cell)) {
+                w8.set_down(q.0, q.1);
+            }
+        }
+        let (burn, legs, bled) = (w8.me().kit.burn, w8.me().kit.legs(), w8.me().bleeding);
+        w8.wild.burning.clear();
+        w8.wild.stormy = 0.0;
+        w8.set_down(spot.0 - 3000.0, spot.1);
+        w8.tick(Orders { bandage: true, ..none });
+        w8.ticks(4.0, none);
+        let cured = w8.me().kit.legs();
+        check("his burn, and a bandage for it", burn >= 0.4 && legs < 0.9 && bled <= 0.0 && w8.me().kit.burn == 0.0 && cured > legs + 0.1 && w8.me().bandages == 0, format!("burnt {burn:.2}, legs {legs:.2} then {cured:.2}, bleeding {bled:.0}"));
+        // a save keeps the fire, the burnt ground, the storm, the burns and the charred bodies
+        let mut w9 = base.clone();
+        w9.immigration = true;
+        w9.carcasses.push(body(spot.0, spot.1));
+        w9.start_fire(spot.0, spot.1, 60.0);
+        w9.set_down(spot.0 + 3000.0, spot.1);
+        w9.ticks(20.0, none);
+        w9.wild.storm = wildfire::Storm::Passes(40.0);
+        let me = w9.me().id;
+        let j = w9.index[&me];
+        w9.creatures[j].burn = 0.5;
+        let meta = crate::SaveMeta { version: crate::SAVE_VERSION, cam: (0.0, 0.0, 1.0), selected: None, speed: 0 };
+        let bytes = crate::island_bytes(&meta, &w9).unwrap();
+        let mut back = crate::island_from(&bytes).unwrap().1;
+        let same = back.fires_out();
+        let same = bincode::serialize(&same).unwrap() == bincode::serialize(&w9.fires_out()).unwrap();
+        let (cells, before) = (back.wild.burning.len(), back.wild.now.cells);
+        back.wild.stormy = 0.0;
+        (0..200).for_each(|_| back.step(0.1));
+        let old = crate::island_from(&bytes[..bytes.len() - bincode::serialize(&w9.fires_out()).unwrap().len()]).unwrap().1;
+        check("a save keeps the fire", same && cells > 0 && back.wild.now.cells > before && back.carcasses.iter().any(|k| k.charred) && old.wild.quiet(), format!("{cells} cells burning, {} more lit after it was loaded; an older save opens without fire: {}", back.wild.now.cells - before, old.wild.quiet()));
+        // hunter killers keep out of the flames, and burn in them
+        let mut wk = base.clone();
+        wk.begin_hunt();
+        let id = wk.one_hunter(0.0, 500.0);
+        let mut hot = wk.clone();
+        let him = hot.me().id;
+        if !hot.start_fire(spot.0 + 400.0, spot.1, 200.0) {
+            hot.start_fire(spot.0, spot.1, 60.0);
+        }
+        let (mut near, mut cooked, mut steps) = (f32::MAX, 0.0f32, 0);
+        hot.me().health = HEALTH;
+        for _ in 0..(60.0 / STEP) as usize {
+            let i = hot.index[&him];
+            hot.creatures[i].health = HEALTH;
+            hot.me().health = HEALTH;
+            hot.me().kit.burn = 0.0;
+            hot.tick(none);
+            let Some(q) = hot.get(id).copied() else { break };
+            if !hot.wild.quiet() {
+                near = near.min(killer::fire::fire_from(&hot.wild, q.x, q.y));
+                cooked += hot.wild.flames_at(q.x, q.y) as i32 as f32 * STEP;
+                steps += 1;
+            }
+        }
+        check("hunters keep out of the flames", steps > 100 && cooked < 0.5, format!("over {:.0} s of fire, {near:.0} from the flames at the nearest, {cooked:.1} s in them", steps as f32 * STEP));
+        let had = wk.get(id).unwrap().health;
+        let i = wk.index[&id];
+        for _ in 0..8 {
+            wk.sear_killer(i, 0.17 * 0.25);
+        }
+        let q = *wk.get(id).unwrap();
+        check("hunters burn", q.health < had * 0.9 && q.alive && q.injury_speed() < 1.0, format!("2 s in it takes {:.0} of {had:.0}, and leaves it at {:.0}% of its speed", had - q.health, q.injury_speed() * 100.0));
+        for _ in 0..80 {
+            wk.sear_killer(i, 0.17 * 0.25);
+        }
+        wk.tick(none);
+        check("and can die of it", wk.get(id).is_none() && wk.killer_ids.is_empty(), String::new());
+        // he stands in it
+        let mut took = 0.0;
+        for t in 0..(60.0 / STEP) as usize {
+            let at = w.wild.burning.first().map(|q| wildfire::Wildfire::mid(q.cell));
+            let Some((x, y)) = at.filter(|_| w.me().end.is_none()) else { break };
+            let id = w.me().id;
+            if let Some(&i) = w.index.get(&id) {
+                (w.creatures[i].x, w.creatures[i].y) = (x, y);
+            }
+            w.tick(none);
+            took = t as f32 * STEP;
+        }
+        check("the flames kill him", w.me().end.is_some() && w.me().fate == "Burnt to death" && (2.0..12.0).contains(&took), format!("{:?} after {took:.1} s", w.me().fate));
+        println!("{}", if bad == 0 { "all fire checks passed".to_string() } else { format!("{bad} failed") });
+    }
+
     fn kit_test(seed: u32) {
         let mut bad = 0;
         let mut check = |what: &str, ok: bool, detail: String| {
@@ -1271,7 +1478,7 @@ impl World {
         let cut = w.get(q).map_or(true, |c| c.health < c.max_health() - 30.0);
         w.creatures.retain(|c| c.id != q);
         w.rebuild_index();
-        w.carcasses.push(Carcass { x: x0 + 20.0, y: y0, meat: 60.0, max: 60.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0 });
+        w.carcasses.push(Carcass { x: x0 + 20.0, y: y0, meat: 60.0, max: 60.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
         w.ticks(1.0, none);
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);

@@ -317,6 +317,9 @@ pub struct Audio {
     pub hush: f32,
     /// Sounds that go on round him (a fire, a helicopter), silent when not wanted.
     going_on: HashMap<&'static str, Playing>,
+    /// The last flash of lightning heard of, and the thunder still on its way: when it is here, and how loud.
+    flash: Option<f32>,
+    claps: Vec<(f32, f32)>,
     /// The hunter killers' music: which piece is wanted, those that play, and how far they are held down for something he should hear.
     score: Score,
     tunes: Vec<Tune>,
@@ -388,6 +391,8 @@ impl Audio {
             noted: Vec::new(),
             hush: 0.0,
             going_on: HashMap::new(),
+            flash: None,
+            claps: Vec::new(),
             score: Score::new(),
             tunes: Vec::new(),
             played: None,
@@ -672,6 +677,33 @@ impl Audio {
         true
     }
 
+    /// Thunder: after each flash, the later and the duller the further off it struck; and a storm mutters in between.
+    fn thunder(&mut self, world: &World, dt: f32) {
+        use crate::sim::wildfire::Storm;
+        if let Some((x, y, at)) = world.wild.flash.filter(|f| Some(f.2) != self.flash && world.time - f.2 < 1.0) {
+            self.flash = Some(at);
+            let d = dist(self.ears.x, self.ears.y, x, y);
+            // (sound goes 343 m a second, 30 units to the metre)
+            self.claps.push((self.t + d / 10_300.0, 0.25 + 0.85 * (1.0 - d / 16_000.0).max(0.0).powi(2)));
+        }
+        let near = match world.wild.storm {
+            Storm::None => 0.0,
+            Storm::Gathers(t) => 1.0 - t / crate::sleep::HOUR,
+            Storm::Rains => 1.0,
+            Storm::Passes(t) => t / crate::sleep::HOUR,
+        };
+        if near > 0.0 && self.roll() < dt / 22.0 {
+            let loud = 0.08 + 0.2 * near * self.roll();
+            self.claps.push((self.t, loud));
+        }
+        let t = self.t;
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.claps).into_iter().partition(|c| c.0 <= t);
+        self.claps = later;
+        for (_, loud) in now {
+            self.cue("thunder", loud);
+        }
+    }
+
     /// Play this frame's sounds: dinosaur voices for calls, roars, alarms, wounds and deaths, blows and falls, now and
     /// then a voice from an animal in view, eating and drinking, footfalls for animals in view, and the ambience.
     pub fn update(&mut self, world: &mut World, to_screen: impl Fn(f32, f32) -> (f32, f32), sw: f32, sh: f32, zoom: f32, dt: f32, live: bool, to_world: impl Fn(f32, f32) -> (f32, f32)) {
@@ -686,6 +718,7 @@ impl Audio {
         if !live {
             return;
         }
+        self.thunder(world, dt);
         // at most three voices and three blows a frame: deaths first, then wounds, then cries for help, then the rest, the nearest first of each
         let ears = self.ears;
         let order = |e: &(usize, f32, f32, usize)| match e.0 {
@@ -1046,7 +1079,7 @@ fn wanted() -> Vec<String> {
     }
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
-    let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
+    let rest = "thunder river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
     let spy = "radio_hunters_two killer_death killer_retreat killer_yell killer_thunder radio_scream music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_theme ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_lost music_menu music_victory parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
