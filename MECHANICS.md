@@ -2995,7 +2995,28 @@ WASD/arrows or drag: pan. Wheel or +/-: zoom. Click: select. F: follow. Esc: rel
 Click a census row to jump to that species. Click the minimap (hidden at the start; O turns it on) to jump there. F5: new island (after a warning; F5 again or Enter confirms, Esc cancels; Reset island in the phone view).
 E: name the selected creature. B: bookmark it. K: save its stats to saved_creatures.txt (which also
 bookmarks it). H: Hall of Honoured Elders (75%+ of lifespan). L: bookmarks. G: forecast. J: island history. Z: the selected animal's life story. C: stories of the island.
+0 (zero): a dry spell and a fire at the pointer.
 V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save the island. F9: load it.
 Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
 F7: recolonisation from the sea on or off (wave 1; off makes extinctions final).
+
+### Wildfires (Jon, 27 and 28 Dec 2026; numbers marked * are Jon's, the rest estimated)
+Code: `src/wildfire.rs` (rules), `src/wildfire_art.rs` (placeholder flames), `src/killer_fire.rs` (hunter killers). Fire has dice of its own: `ISLA_FIRES=off` leaves fires and storms out, and the island then runs as it did before them.
+- **How one starts.** In The Spy's Tale, hold F at a burning campfire for 2 s* (a tap still puts it out); not in rain, indoors, or where nothing within 130 will burn. By lightning: each rain has a 15% chance to be a storm*. A storm gathers for
+  an hour (75 s) before its rain, the sky darkening. In that hour and in the hour after the rain* lightning strikes land at random, 0.25 times an hour, and lights what is dry enough; strikes during the rain light nothing. About 0.6 storms a day, and a lightning fire about once in 20 days (rough: from 7 storms).
+  In The Living Island, 0 (zero) brings a dry spell and a fire at the pointer, for trying it out. Campfires never spread by themselves.
+- **How big it gets is never rolled for.** It spreads over 50-unit cells: grass 17 units a second, highlands 9, coast 7, jungle 5, times dryness, wind (to e^1.25 downwind, e^-1.75 upwind at full strength), slope, and how much is left to eat there (grazed land burns at a quarter). Ground wetness goes to 1 in rain (60 s), 0.35 in mild
+  weather (200 s) and 0 in dry (130 s). Greener patches, fixed for each island, burn only when it is drier still. Rivers, lakes, roads, floors and ground burnt within 0.6 days stop it; embers cross 120 to 340 units in a hard dry wind.
+- **What it burns.** Plants and leaves (they come back 1.6x as fast for 2 days), nests, small game in the open (80%; burrows are safe), a fifth of the meat of bodies. Footprints and blood on the ground* where the flames reach.
+- **Bodies the flames reach are charred*** and their meat is cooked already*. Living animals darken with their burns.
+- **Animals** leave when flames come within 200, or up to 620 downwind, run half as far again as they need, and panic near flames ("a bit more afraid"*). Clever ones go across the wind, to water or burnt ground. In flames an animal of radius 10 loses 17% of its health a second, bigger ones less.
+  **Burns**: up to 45% slower and twice as thirsty; over 35% nothing heals and the animal wastes. The worst heals in 1.5 days, twice as fast at rest.
+- **The spy** loses 17 health a second in flames. His burn costs up to 35% of his speed and doubles his thirst; a bandage of River Reeds sees to it at once*, or it heals in a day. It doesn't bleed. Up a tree the flames don't reach him.
+- **Hunter killers fear fire and burn***: they keep 170 from flames, break off a fight for them, go round, or wait where there is no way round. Their armour lets 60% of the harm through (about 30 of 300 health a second), and their burns heal three times as fast.
+- **Buildings.** Stone and concrete keep fire out, and animals inside stay there. Shacks, barns, boat sheds and net stores burn for 150 s, cost 9% of health a second inside, and are left blackened but standing.
+- **Saves** keep the fire, burnt ground, wetness, storm, burns and charred bodies (after the portal; older saves open without any).
+- **Sound**: Jon's three recordings of thunder, later and quieter the further off the flash, and a storm mutters between. The flames' crackle is the campfire's.
+
+`--fire-test real` (72 fires: 8 places on each of islands 3, 4 and 5, in damp, dry and drought): median share of the island burnt 0, 2.1% and 3.5%, worst 0.6%, 9.4% and 15.1%; 0, 6 and 13 animals killed of about 470. Before they were made more afraid 0, 10 and 21.
+Not tested: many days with fires for the balance of species, or by hand on a phone.

@@ -309,6 +309,8 @@ pub struct Orders {
     pub hold: bool,
     /// Taking apart, or putting out.
     pub take_apart: bool,
+    /// F held at a campfire: he sets the brush alight.
+    pub torch: bool,
     pub machete: bool,
     pub eat: bool,
     pub drink: bool,
@@ -1594,7 +1596,7 @@ impl World {
             if s.bandages == 0 {
                 s.note("No bandages left.");
                 s.cue("ui_error", 0.3);
-            } else if s.bleeding <= 0.0 && c.health > HEALTH - 5.0 {
+            } else if s.bleeding <= 0.0 && c.health > HEALTH - 5.0 && s.kit.burn < 0.05 {
                 s.note("Nothing to bandage.");
             } else {
                 s.bandage_t = BANDAGE_SECS;
@@ -1606,6 +1608,7 @@ impl World {
             s.bandage_t -= dt;
             if s.bandage_t <= 0.0 {
                 s.bandages -= 1;
+                s.kit.burn = 0.0;
                 s.bleeding = 0.0;
                 s.healing = BANDAGE_HEALS;
             }
@@ -2446,6 +2449,22 @@ impl World {
     }
 
     /// Takes the spy off the island if he has just died: he is no animal's death to count.
+    /// The flames cost him this share of his health.
+    pub(super) fn singe_spy(&mut self, share: f32) {
+        let now = self.time;
+        let Some(s) = self.spy.as_mut() else { return };
+        // (a burn, not a wound that bleeds; it stops whatever he was doing about his others)
+        s.health -= HEALTH * share;
+        (s.hurt, s.healing, s.bandage_t) = (0.0, 0.0, 0.0);
+        s.kit.burn = (s.kit.burn + share * 1.6).min(1.0);
+        s.kit.alarm |= s.kit.asleep;
+        if now - s.kit.singed > 1.5 {
+            s.kit.singed = now;
+            s.cue("spy_hurt", 0.8);
+            s.note("You are burning! Get out of the flames, then bandage the burn.");
+        }
+    }
+
     pub(super) fn bury_spy(&mut self) {
         let Some(s) = self.spy.as_mut().filter(|s| s.end.is_none()) else { return };
         let Some(&i) = self.index.get(&s.id) else { return };
@@ -2455,7 +2474,7 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
+        s.fate = if s.by.is_empty() { if self.time - s.kit.singed < 3.0 { "Burnt to death" } else if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

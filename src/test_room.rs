@@ -115,7 +115,7 @@ impl World {
                 self.creatures.push(c);
             } else {
                 let meat = c.def().max_health * c.size() * 0.8;
-                self.carcasses.push(Carcass { x, y, meat, max: meat, sp, age: 0.0, heading: rng.range(0.0, 6.28), scale: c.size() * c.draw_scale() });
+                self.carcasses.push(Carcass { x, y, meat, max: meat, sp, age: 0.0, heading: rng.range(0.0, 6.28), charred: false, scale: c.size() * c.draw_scale() });
             }
         }
         self.rebuild_index();

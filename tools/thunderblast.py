@@ -1,6 +1,6 @@
 """The thunderblast that a hunter killer lets go as it flees (Jon, 27 Dec 2026). Cut from his own three recordings of thunder.
 
-    python3 tools/thunderblast.py assets/sounds/unused assets/sounds
+    python3 tools/thunderblast.py assets/sounds assets/sounds
 
 Three takes, killer_thunder_1 to 3: each begins at the loudest crack of thunder_1 to 3, because the blast is over in a second, and rolls
 away. Needs ffmpeg.
