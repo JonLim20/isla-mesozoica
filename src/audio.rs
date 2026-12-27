@@ -724,10 +724,11 @@ impl Audio {
                 let big = weight_class(c.radius()) >= 2;
                 // (what it sounds like, how loud, and the time from one to the next)
                 let (name, loud, gap) = match c.state {
-                    State::Feeding => (if big { "eat_meat_large" } else { "eat_meat_small" }, 0.75, 0.7),
+                    // (a rip of flesh takes longer than a bite of leaves)
+                    State::Feeding => (if big { "eat_meat_large" } else { "eat_meat_small" }, 0.75, if big { 1.7 } else { 1.1 }),
                     State::RaidingNest if c.speed_now < 3.0 => ("eat_egg", 0.75, 1.2),
                     State::Grazing => (if big { "eat_plants_large" } else { "eat_plants_small" }, 0.4, if big { 0.9 } else { 0.6 }),
-                    State::Fishing if c.speed_now < 3.0 => ("eat_fish", 0.6, 0.9),
+                    State::Fishing if c.speed_now < 3.0 => ("eat_fish", 0.6, 1.0),
                     State::Drinking if c.speed_now < 3.0 => (if big { "drink_large" } else { "drink_small" }, 0.5, if big { 2.4 } else { 1.6 }),
                     _ => continue,
                 };
