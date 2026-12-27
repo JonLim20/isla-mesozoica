@@ -4,6 +4,7 @@
 //   run    the same with the island as dangerous as it is, played by a simple-minded stand-in (what became of him, and when)
 //   guns   what shots do to the animals around, and which way each kind goes
 //   kit    bow, machete, smoke, panic, crafting, fires, food, water, sleep, lamp, crank, windows' view, doors, nests, trees, stars, helicopter, scent, saving
+//   arrow  whether an arrow landing startles small game and draws hunters (kit runs it too)
 //   smoke  windows, smoke in rooms small and large, what it does to him and to animals, and what smells get out
 //   tree   what hunters too small to reach him do under his tree: rage, watch, leave or hide, jump him, and run when shot
 //   rules  dodging, bleeding, bandages, stances, getting up, ammunition, a missed boat, and death
@@ -340,7 +341,7 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
-            "arrow" => World::arrow_lands(seed),
+            "arrow" => println!("{:?}", World::arrow_lands(seed)),
             "smoke" => World::smoke_test(seed),
             "stir" => World::stir_test(seed),
             "tree" => World::tree_test(seed),
@@ -1275,7 +1276,8 @@ impl World {
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);
         check("machete", cut && w.me().kit.raw == 1, format!("wounds {cut}, {} raw meat", w.me().kit.raw));
-        World::arrow_lands(seed);
+        let (ok, found) = World::arrow_lands(seed);
+        check("an arrow landing", ok, found);
         // the noise meter: what each gait and the crank come to, and nothing standing still
         let mut w = World::alone(seed);
         // (the way with the most room to walk)
@@ -1836,7 +1838,7 @@ impl World {
 
     /// An arrow landing startles the small and draws the hungry. Each try is also run without the shot, and an animal that does the
     /// same then (it may have noticed the man) doesn't count.
-    fn arrow_lands(seed: u32) {
+    fn arrow_lands(seed: u32) -> (bool, String) {
         let none = Orders::default();
         let base = World::alone(seed);
         let (mut fled, mut small, mut came, mut big) = (0, 0, 0, 0);
@@ -1851,7 +1853,8 @@ impl World {
             let i = w.index[&h];
             w.creatures[i].hunger = 40.0;
             w.creatures[i].heading = a;
-            (w.me().tool, w.me().kit.bow, w.me().kit.arrows) = (Tool::Bow, true, 1);
+            // (lying flat, or the Carnotaurus sees him and thinks of nothing else)
+            (w.me().tool, w.me().kit.bow, w.me().kit.arrows, w.me().stance) = (Tool::Bow, true, 1, Stance::Prone);
             // (`other` is taken off the island first: the one would hunt the other)
             let go = |shoot: bool, other: u32| {
                 let mut w = w.clone();
@@ -1860,26 +1863,28 @@ impl World {
                 w.tick(Orders { look: Some(at), fire: shoot, ..none });
                 // (a rock, a wall or an animal in the way stops it short)
                 let there = w.me().kit.flights.last().map(|f| dist(f.to.0, f.to.1, at.0, at.1) < 30.0);
-                let (mut bolted, mut heeds) = (false, false);
+                let (mut bolted, mut heeds, mut busy) = (false, false, false);
                 for _ in 0..60 {
                     w.tick(none);
                     bolted |= w.get(p).map_or(false, |c| c.state == State::Fleeing);
                     heeds |= w.get(h).map_or(false, |c| c.heed == Heed::Meal && dist(c.heed_at.0, c.heed_at.1, at.0, at.1) < 120.0);
+                    busy |= w.get(h).map_or(false, |c| c.target_id.is_some());
                 }
-                (there, bolted, heeds)
+                (there, bolted, heeds, busy)
             };
             let (bolts, looks) = (go(true, h), go(true, p));
             if bolts.0 == Some(true) && !go(false, h).1 {
                 small += 1;
                 fled += bolts.1 as i32;
             }
-            if looks.0 == Some(true) && !go(false, p).2 {
+            let still = go(false, p);
+            if looks.0 == Some(true) && !still.2 && !still.3 {
                 big += 1;
                 came += looks.2 as i32;
             }
         }
         let ok = small > 2 && big > 2 && fled * 4 >= small * 3 && came * 2 >= big;
-        println!("{} an arrow landing: {fled} of {small} Dryosaurus bolted, {came} of {big} Carnotaurus came to look", if ok { "ok  " } else { "FAIL" });
+        (ok, format!("{fled} of {small} Dryosaurus bolted, {came} of {big} Carnotaurus came to look"))
     }
 
     fn put_near(&mut self, sp: usize, a: f32, d: f32) -> Option<u32> {
