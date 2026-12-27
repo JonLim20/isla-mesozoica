@@ -367,6 +367,8 @@ pub struct Front {
     report: Option<ending::Report>,
     /// The end screen was opened again from The Living Island.
     from_island: bool,
+    /// The menu's theme has begun since the menu was last come to. (It plays once, and goes on under the last run's end screen.)
+    themed: bool,
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32, bool)>,
     heard_on: bool,
@@ -389,7 +391,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -570,6 +572,11 @@ impl Front {
                 au.muted = !au.muted;
             }
             au.at_end = self.stage == Stage::Over;
+            au.at_menu = self.stage == Stage::Menu || (self.stage == Stage::Last && !self.from_island && next == Next::Stay);
+            if au.at_menu && !self.themed {
+                game.cues.push("music_menu");
+            }
+            self.themed = au.at_menu;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }
@@ -1086,7 +1093,7 @@ impl Front {
             self.craft = false;
             self.sextant = None;
             let won = game.world.spy.as_ref().map_or(false, |s| s.end == Some(End::Extracted));
-            game.cues.push(if won { "music_extracted" } else { "music_lost" });
+            game.cues.push(if won { "music_victory" } else { "music_lost" });
             self.report = None;
             self.go(Stage::Over);
         }
@@ -2157,7 +2164,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2186,7 +2193,7 @@ impl Front {
         }
         if what == "first-shard" {
             game.world.stage_spy("scan");
-        } else if what == "warning" || what == "hunter-dead" {
+        } else if what == "warning" || what == "hunter-dead" || what == "scream" {
             // (he has just taken it: ISLA_SECS seconds into the message)
             game.world.stage_spy("scan");
             game.world.spy_frame(&Orders { interact: true, ..Default::default() }, 1.0 / 60.0, || false);
@@ -2194,10 +2201,16 @@ impl Front {
                 game.world.stage_fall();
             }
             // (the scream over his radio comes before it)
-            for _ in 0..160 {
-                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
-            }
-            game.wire = crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(9.0)));
+            let scream = crate::killer_ui::Wire::comes(&mut game.world);
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok());
+            game.wire = if what == "scream" {
+                scream.map(|w| w.at(secs.unwrap_or(1.5)))
+            } else {
+                for _ in 0..260 {
+                    game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
+                }
+                crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(secs.unwrap_or(9.0)))
+            };
         } else if what == "roar" {
             game.world.stage_roar();
         } else if what.starts_with("hunter") {

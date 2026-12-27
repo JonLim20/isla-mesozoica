@@ -3,7 +3,7 @@ heavy radio static on shard pickup"). Made of his own roars, `roar1.opus` and `r
 
     python3 tools/radio_scream.py <folder with his .opus files> assets/sounds
 
-Four takes, killer_static_1 to 4: each roar as it is, and each a little slower and deeper. The set opens with a burst of static, the scream
+Four takes, radio_scream_1 to 4: each roar as it is, and each a little slower and deeper. The set opens with a burst of static, the scream
 breaks through it squeezed into a radio's narrow band and overdriven, drops out for a moment here and there, and goes under again.
 Needs ffmpeg and numpy. The noise comes from a fixed seed: the files come out the same every time.
 """
@@ -90,7 +90,7 @@ def main():
     src, to = sys.argv[1], sys.argv[2]
     for k, (name, start, end, speed) in enumerate(TAKES):
         x = scream(decode(os.path.join(src, name + ".opus")), start, end, speed, 40 + k)
-        path = os.path.join(to, f"killer_static_{k + 1}.mp3")
+        path = os.path.join(to, f"radio_scream_{k + 1}.mp3")
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-", "-c:a", "libmp3lame", "-b:a", "64k", "-map_metadata", "-1", path], input=x.astype(np.float32).tobytes(), check=True)
 
 

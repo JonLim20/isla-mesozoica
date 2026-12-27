@@ -31,6 +31,7 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer_music.rs` | Which piece of their music plays when (`src/audio.rs`, `hunt_sounds`, plays it, and the roars) |
 | `tools/cut_hunter_music.py` | Cuts the music and the voices from Jon's recordings |
 | `tools/radio_scream.py` | Makes the scream over his radio from Jon's two roars |
+| `tools/thunderblast.py` | Cuts the sound of the thunderblast from Jon's recordings of thunder |
 | `assets/hunter_warning.json` | What Mission Control says of them, and what is said of the first shard |
 | `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
 | `src/killer_test.rs` | The checks and the stand-in players |
@@ -52,7 +53,7 @@ Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hu
 - **There are none on the island until he picks up his first shard***. With it both come at the far side of the island from him* and close in: 11,400 to 19,600 away on 8 islands tried, further than 94% or more of the land. They are put down apart as far as that allows (2,400 to 16,000),
   and the nearer one makes for him at once, because the shard told them where he was. (`World::begin_hunt` at landing, `hunt_shard` and `killers_come` at the shard.)
 - **Before that**, the first shard has a line of its own once it is found and he is next to it or points at it*: "The first shard. It looks fairly harmless, but somehow you know touching it will have consequences." Not in a mission without hunters.
-- **Mission Control** then has word of them*: the message runs across the top of the screen while one of Jon's two voices says it, picked at random*, over the start of the song. It begins 2.6 s after he has picked the shard up, when the scream over his radio is done: that is the transmission they have intercepted. The words pass at the pace of the voice (`Wire` in `killer_ui.rs`), but by its length only: they were not matched word by word.
+- **Mission Control** then has word of them*: the message runs across the top of the screen while one of Jon's two voices says it, picked at random*, over the start of the song. It begins 4 s after he has picked the shard up (`SCREAMS`), when the scream over his radio is done and the word of it has stood there long enough to read. The words pass at the pace of the voice (`Wire` in `killer_ui.rs`), but by its length only: they were not matched word by word.
   With one hunter chosen the words are changed as little as possible to fit one, and there is no voice. With none there is no message.
 - **When one dies** Mission Control says so in the same way*. Those words are placeholders for Jon to write (`one_dead` and `last_dead` in the JSON file).
 - His footprints are kept from the start, for spiteful animals and for hunters that come on them later.
@@ -64,11 +65,15 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
 
 - **Roar***: `killer_yell_1` and `_2`, picked by chance. It roars to clear its way (see "The yell"), when it comes upon him, every 20 to 34 s in a fight with him*, and every 2.5 to 5 minutes while it looks for him, unless it is hungry or half notices something*. Measured: one every 3 minutes or so while it searches.
   It is heard over a ninth of the island* (4,171), still clear at the edge of that (`roar_heard`). It breaks off at once when it draws off or dies*.
-- **What a roar does***: every animal of Utahraptor size or smaller within 320 stands rooted for 1.2 s, then runs. The clearing yell sends them running all over its reach, the others within 500 (in a fight) or 900. The player is never stunned.
+- **What a roar does***: every animal of Utahraptor size or smaller within 320 stands rooted for 1.2 s, then runs. The clearing yell sends them running all over its reach, the others within 500 (in a fight) or 900. A roar never stuns the player (the thunderblast does: see "How one fights him").
 - **Which way a roar came from***: left and right are in the speakers. Because those can't tell north from south, the same two faint curves as for any other animal ("Sound marks" in MECHANICS.md) show at the top or bottom edge, tinted red*, for as long as the roar lasts. (Until later on 26 Dec 2026 it was a red sign with words.)
 - **Retreat*** as it draws off, and one of two **deaths***.
-- **A scream over his radio*** at every shard he picks up, as long as one of them is alive (Jon, 27 Dec 2026: "Play a hunter scream with heavy radio static on shard pickup"): `killer_static_1` to `_4`, 2.6 s, made of his two roars by `tools/radio_scream.py`: squeezed into a radio's narrow band, overdriven, with drop-outs, under
+- **A scream over his radio*** at every shard he picks up, as long as one of them is alive (Jon, 27 Dec 2026: "Play a hunter scream with heavy radio static on shard pickup"): `radio_scream_1` to `_4`, 2.6 s, made of his two roars by `tools/radio_scream.py`: squeezed into a radio's narrow band, overdriven, with drop-outs, under
   static some 8 dB below it. Only he hears it: nothing on the island does, and it doesn't say where they are. With no hunters in the mission, or none left, there is none.
+  With it a band across the top of the screen, headed YOUR RADIO, says for 6 s that it came over the radio and isn't necessarily near* ("make it clear that the roar from picking up a shard is from the radio, with a message, and not necessarily nearby"; at the first shard 4 s, then Mission Control).
+  The words are placeholders (`scream` in the JSON file).
+- **And they really roar***, each where it stands, as he picks up any shard: "all available hunters do actually roar when its picked up, causing an indicator if nearby". One that sleeps wakes up for it*. Only one that is stunned or fleeing at that moment doesn't. It is an ordinary roar: heard within 4,171, with the sound marks, and it scares
+  the small animals round it. At the first shard they have only just come and are too far off to be heard. (`answers` in `Arms`.)
 - **Music***. First shard: the whole song, once, 2 minutes 27 (`music_hunter_theme`; Jon, 27 Dec 2026; only its first 29 s before). Seeing one meanwhile doesn't change it. A fight in its first 28 s, or after 2:10, brings the fight music at once; in between it is at that stretch of itself anyway and goes on, and the fight music takes over
   from it at 2:10 if the fight isn't over. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other.
   A fight begins with the first blow on the door of the building he is in, or a grenade at him, though it hasn't seen him; and one that draws off to come again is still in it for up to 20 s (`DRAWS_OFF`). It is over when the hunter has died or is back to looking for him*: 4 s later (`CALM`), on the next bar, comes the rest
@@ -212,7 +217,14 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
   - *It keeps going*: driven off, it runs for up to 14 s (`GRIM`) and no longer turns on him because he is near. It used to, within 90, which got the one in Jon's second run killed. It still turns if it can't get away, or if it sees that his hands are busy and has half its health.
   - *It runs for cover*: of 36 places 110 to 800 off, never back past him, it takes the one that gets it out of his sight soonest (`to_cover`): a wall or a rock rather than leaves, which hide it but stop no bullet, and then on from one to the next.
   - *Measured* (`hunt-duel`; 120 fights each way by the houses of 3 islands against a man who hardly misses, with both guns loaded; how many it died in, before and now): coming upon him 2 m off unhurt 73% and 43%; at 3 m 61% and 47%, and with 210 health, as in that run, **94% and 62%**; at 8 m 90% and 68%, hurt 94% and 73%.
-    It turned back within 6 s 0.9 times a fight at 3 m, and now hardly ever. So a good shot still kills it about half the time.
+    It turned back within 6 s 0.9 times a fight at 3 m, and now hardly ever. With the thunderblast (next) it is 43% at 2 m, 39% at 3 m, 48% hurt at 3 m, 68% at 8 m and 76% hurt. So a good shot still kills it about half the time.
+- **Thunderblast*** (Jon, 27 Dec 2026: "Give it a 1 second area stun if it decides flee with the thunderblast effect radiating out from it. Decide the area for me. It will not attack anything 10 seconds after that stun for sure"). Whenever it is driven to flee, by him or by an animal, a ring of lightning runs out from it with a clap of thunder
+  (`thunders`). It hurts nothing. Everything within **270, about 9 metres** (`THUNDER`; my choice: as far as his own fanned burst stuns, so whoever shoots from further off is safe from it) with no wall between is stunned for 1 s*: animals of any size, Deinonychus and the other hunter too, and him. He can't move, shoot, roll or do anything.
+  - *For the next 10 s it attacks nothing at all** (`TRUCE`): no teeth, rifle, grenades, traps or blows on doors, even if it is cornered or he is helpless. It lays no trap as it goes either; it still does when it draws off without having been forced to.
+  - *Nothing else gets him while he is stunned*: animals near enough to strike are stunned as well, a blow already on its way to him misses, grenades near him go out, and the other hunter's shot at him is called off and can't begin again until he can move.
+  - It is as loud as a grenade: it scares animals, and may draw curious ones.
+  - It doesn't flee from an animal that it has its teeth in and is about to beat (`sees_it_through`), or it would lose to a Carnotaurus after all.
+  - *The look and the sound*: the game had no effect called a thunderblast. The ring is drawn in code (`thunderblast` in `killer_ui.rs`), and the clap is cut from Jon's own `thunder_1` to `_3`, which had no use yet (`killer_thunder_1` to `_3`, by `tools/thunderblast.py`).
 
 ## The rest of its life
 
@@ -309,7 +321,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its lines of text say what it is about, how tired it is and what temper it is in.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|hunter-far|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|hunter-far|hunter-thunder|spiteful|tip-sneak|first-shard|scream|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
   (`ISLA_SECS` seconds into a message, `ISLA_WAY=<degrees from east>` for the roar, `ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 

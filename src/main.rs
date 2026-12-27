@@ -287,7 +287,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin", "isla_victory_theme.txt"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2690,13 +2690,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.world.push_log(msg.to_string(), (200, 220, 255));
             }
             au.at_end = false;
+            au.at_menu = false;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }
             let live = !game.paused && game.ff_left == 0;
             // (the Tracking Test: what the hunter killers do is heard from where the camera is)
             let theirs = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.cues));
-            for c in theirs.iter().filter(|c| live) {
+            for c in theirs.iter().filter(|_| live) {
                 match c.at {
                     Some((x, y, reach)) if c.name.starts_with("killer_") => au.cue_at(c.name, &game.world, x, y, reach, c.volume),
                     None if c.name.starts_with("radio_") => au.cue(c.name, c.volume),

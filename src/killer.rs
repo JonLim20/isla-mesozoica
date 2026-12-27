@@ -371,6 +371,11 @@ pub struct Tally {
     pub stuck: u32,
     pub traps: u32,
     pub zapped: u32,
+    /// Thunderblasts as one fled, and those that caught him.
+    #[serde(skip)]
+    pub thunder: u32,
+    #[serde(skip)]
+    pub thunder_him: u32,
     /// Those that died: when, and of what.
     pub died: Vec<(f32, String)>,
     /// T. rexes and Carnotauruses that took one on because they saw it fight.
@@ -443,6 +448,9 @@ pub struct Hunt {
     pub first: Option<f32>,
     #[serde(skip)]
     warning: Option<usize>,
+    /// He has taken a shard and they scream over his radio, until the screen has told him.
+    #[serde(skip)]
+    scream: bool,
     /// One has died, and how many are left, until the screen has told him.
     #[serde(skip)]
     fell: Option<usize>,
@@ -610,7 +618,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -785,11 +793,17 @@ impl World {
             }
         }
         self.hunt_hears(x, y, f32::MAX, Sign::Shard);
+        // they scream over his radio*, and each really roars where it is*
+        let about = self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive));
+        if let Some(h) = self.hunt.as_mut().filter(|_| about) {
+            h.scream = true;
+            h.killers.iter_mut().for_each(|k| k.arms.answers = true);
+        }
     }
 
-    /// Whether any of them is alive, to scream over the radio as he takes a shard*.
-    pub(in crate::sim) fn killers_about(&self) -> bool {
-        self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive))
+    /// Whether they have just screamed over his radio, once for every shard.
+    pub fn killers_scream(&mut self) -> bool {
+        self.hunt.as_mut().map_or(false, |h| std::mem::take(&mut h.scream))
     }
 
     /// How many of them have come, once, as he takes his first shard.
@@ -1371,7 +1385,7 @@ impl World {
             }
             set(k, Plan::Search);
         }
-        if since < 5.0 && (fit > 0.5 || since < 1.5) && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
+        if since < 5.0 && (fit > 0.5 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
             set(k, Plan::Fight);
             return;
         }
@@ -1739,6 +1753,9 @@ impl World {
                 h.tell(self.time, c.id, "Tried a door that was shut fast, and went on.".into());
                 return false;
             }
+            if k.arms.truce > 0.0 {
+                return false; // (it strikes nothing so soon after its thunderblast)
+            }
             k.arms.door_cd = 1.1;
             h.show.blows.push((b, i, c.id));
         }
@@ -1889,7 +1906,7 @@ impl World {
     }
 
     /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
-    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-sneak`, `hunter-found`
+    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-thunder` (its thunderblast), `hunter-sneak`, `hunter-found`
     /// and `hunter-far` (the sign over it and what it sees).
     /// One of them roars out of his sight, for a picture.
     pub fn stage_roar(&mut self) {
@@ -1959,6 +1976,13 @@ impl World {
             friend = d.id;
             self.creatures.push(d);
         }
+        if what == "hunter-thunder" {
+            let mut d = self.new_creature(CARN, at.0 + 60.0, at.1 + 130.0, 1.0, true, false);
+            d.age = d.def().growth_s() * 1.3;
+            d.heading = -0.8;
+            friend = d.id;
+            self.creatures.push(d);
+        }
         self.rebuild_index();
         let now = self.time;
         let Some(h) = self.hunt.as_mut() else { return };
@@ -1990,6 +2014,18 @@ impl World {
                 }
             }
             "hunter-peace" => h.show.lasers.push((ids[1], friend, 0.2)),
+            // (its thunderblast as it flees, ISLA_SECS seconds into it)
+            "hunter-thunder" => {
+                let age = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                k.plan = Plan::Break;
+                (k.lull, k.arms.truce, k.arms.traps) = (now + 9.0, 9.0, 0);
+                k.goal = (at.0 + 700.0, at.1 - 160.0);
+                h.show.thunder.push((at.0 + 150.0, at.1 - 35.0, age));
+                if let Some(s) = self.spy.as_mut() {
+                    s.stunned = fight::THUNDER_STUNS;
+                }
+                self.stunned.push((friend, fight::THUNDER_STUNS));
+            }
             _ => {
                 h.show.nades.push(Nade::at((at.0 + 150.0, at.1 - 35.0), (at.0 + 90.0, at.1 + 95.0), 1.2));
                 h.show.traps.push(Trap { x: at.0 + 65.0, y: at.1 - 90.0, t: 3.0 });

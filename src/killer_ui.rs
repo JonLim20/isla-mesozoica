@@ -221,6 +221,12 @@ pub fn draw_metal(world: &World, cam: &Cam, t: f32) {
             sparks(s, r * 1.2, t * 9.0 + k as f32 * 2.1, PULSE);
         }
     }
+    // (and on him, when a thunderblast has caught him)
+    if let Some(s) = world.spy.as_ref().filter(|s| s.stunned > 0.0) {
+        for k in 0..4 {
+            sparks(cam.to_screen(s.x, s.y), 17.0 * cam.zoom, t * 11.0 + k as f32 * 2.1, STORM);
+        }
+    }
 }
 
 /// The metal of the drawn shapes (R switches the art): plates along the back, the rifle on it, an eye.
@@ -344,6 +350,9 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
         draw_circle(s.x, s.y, BLAST * 0.5 * z * (1.0 - k), Color::new(1.0, 0.95, 0.8, 0.9 * (1.0 - k)));
         draw_circle_lines(s.x, s.y, BLAST * z * (0.6 + 0.9 * k), 3.0, Color::new(0.9, 0.85, 0.8, 0.5 * (1.0 - k)));
     }
+    for &(x, y, age) in &h.show.thunder {
+        thunderblast(at(x, y), THUNDER * z, age, x * 0.013 + y * 0.029);
+    }
     for &(x, y, age) in &h.show.yells {
         let s = at(x, y);
         for k in 0..4 {
@@ -351,6 +360,37 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
             if f > 0.0 {
                 draw_circle_lines(s.x, s.y, yell_reach() * f * z, 4.0, Color::new(1.0, 0.9, 0.75, 0.45 * (1.0 - f)));
             }
+        }
+    }
+}
+
+/// The thunderblast: a ring that runs out to where it stops stunning, with lightning in it.
+const STORM: Color = Color::new(0.70, 0.86, 1.0, 1.0);
+
+fn thunderblast(s: Vec2, reach: f32, age: f32, seed: f32) {
+    let k = (age / THUNDER_SHOWS).clamp(0.0, 1.0);
+    // (the ring is there in a quarter of a second, and then dies away)
+    let out = (age / 0.26).min(1.0).powf(0.7);
+    let fade = 1.0 - k;
+    draw_circle(s.x, s.y, reach * out, with(STORM, 0.20 * fade * fade));
+    draw_circle(s.x, s.y, reach * 0.34 * (1.0 - k * 0.6), Color::new(1.0, 1.0, 1.0, 0.75 * (1.0 - (k * 3.2).min(1.0))));
+    draw_poly_lines(s.x, s.y, 72, reach * out, 0.0, 7.0, with(STORM, 0.75 * fade));
+    draw_poly_lines(s.x, s.y, 72, reach * out * 0.985, 0.0, 2.5, Color::new(1.0, 1.0, 1.0, 0.9 * fade));
+    draw_poly_lines(s.x, s.y, 72, reach * out * 0.72, 0.0, 3.0, with(STORM, 0.35 * fade));
+    // bolts from the middle to the ring, struck anew a few times
+    let strike = (age * 14.0).floor();
+    for b in 0..11 {
+        let n = |q: f32| ((seed + strike * 3.7 + b as f32 * 17.23 + q * 5.91).sin() * 43758.547).fract();
+        let a = b as f32 / 11.0 * std::f32::consts::TAU + n(0.0) * 0.35;
+        let far = reach * out * (0.82 + 0.18 * n(1.0).abs());
+        let mut p = s;
+        for j in 1..=7 {
+            let f = j as f32 / 7.0;
+            let side = if j == 7 { 0.0 } else { n(j as f32 + 1.0) * reach * 0.075 };
+            let q = s + vec2(a.cos(), a.sin()) * far * f + vec2(-a.sin(), a.cos()) * side;
+            draw_line(p.x, p.y, q.x, q.y, 9.0, with(STORM, 0.30 * fade));
+            draw_line(p.x, p.y, q.x, q.y, 2.6, Color::new(0.95, 0.98, 1.0, 0.95 * fade));
+            p = q;
         }
     }
 }
@@ -613,8 +653,10 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
 /// How long after the call sign the voice begins, and how long each message takes to say: Jon's two voices for the first (25.3 and 25.8 s),
 /// and a guess for those that have none yet. The words go by as fast as that, so that they are read about as they are spoken.
 const SPEAKS: f32 = 1.4;
-/// How long the scream over his radio lasts (killer_static): Mission Control waits for it.
-const SCREAMS: f32 = 2.6;
+/// A shard: how long the word of the scream over his radio stands there, and how soon after it Mission Control speaks at the first one.
+/// (The recording, radio_scream, lasts 2.6 s.)
+const SCREAM_SHOWS: f32 = 6.0;
+const SCREAMS: f32 = 4.0;
 const SAYS_TWO: f32 = 25.5;
 const SAYS_ONE: f32 = 21.0;
 const SAYS_DEAD: f32 = 7.0;
@@ -623,7 +665,7 @@ pub const WIRE_HIGH: f32 = 34.0;
 pub const PANEL_TOP: f32 = 134.0;
 
 /// Jon's words (assets/hunter_warning.json): the message as they come, for two of them and for one, and what is said of the first shard.
-/// Those for when one dies are placeholders.
+/// Those for when one dies are placeholders, and so are those for the scream over his radio.
 fn words(which: &str) -> String {
     let all: std::collections::HashMap<String, String> = serde_json::from_str(include_str!("../assets/hunter_warning.json")).expect("the warning");
     all[which].clone()
@@ -636,6 +678,9 @@ pub fn shard_words() -> String {
 
 /// Mission Control's word of them, running across the top of the screen: as he takes his first shard and they come, and when one dies.
 pub struct Wire {
+    /// Who speaks; and whether the words stand still in the middle rather than run past.
+    head: &'static str,
+    stands: bool,
     words: String,
     voice: Option<&'static str>,
     says: f32,
@@ -647,7 +692,14 @@ impl Wire {
     /// If there is news of them, the message. (Its voice is one of the takes there are of it, by chance; those not recorded yet, as
     /// radio_hunters_one, radio_hunter_dead and radio_hunters_dead, are silent until there is a file of that name in assets/sounds.)
     pub fn comes(world: &mut World) -> Option<Wire> {
-        // (the scream they have intercepted comes first)
+        // (at every shard they scream over his radio*, with word that it is from there and needn't be near*. Only he hears it.)
+        if world.killers_scream() {
+            if let Some(s) = world.spy.as_mut() {
+                s.cue("radio_scream", 0.75);
+            }
+            return Some(Wire { head: "YOUR RADIO", stands: true, words: words("scream"), voice: None, says: SCREAM_SHOWS, t: 0.0, gone: false });
+        }
+        // (Mission Control waits for it)
         if world.first_shard().map_or(false, |t| (0.0..SCREAMS).contains(&(world.time - t))) {
             return None;
         }
@@ -659,7 +711,7 @@ impl Wire {
         if let Some(s) = world.spy.as_mut() {
             s.cue("radio_call", 0.4);
         }
-        Some(Wire { words: words(which), voice: Some(voice), says, t: 0.0, gone: false })
+        Some(Wire { head: "MISSION CONTROL", stands: false, words: words(which), voice: Some(voice), says, t: 0.0, gone: false })
     }
 
     /// `t` seconds into it, for a picture.
@@ -680,16 +732,24 @@ impl Wire {
             }
         }
         let sw = screen_width();
-        let size = 25;
-        let wide = measure_text(&self.words, None, size, 1.0).width;
-        let head = "MISSION CONTROL";
+        let head = self.head;
         let hw = measure_text(head, None, 18, 1.0).width + 40.0;
+        let mut size = 25;
+        let mut wide = measure_text(&self.words, None, size, 1.0).width;
+        while self.stands && size > 12 && wide > sw - hw - 24.0 {
+            size -= 1;
+            wide = measure_text(&self.words, None, size, 1.0).width;
+        }
         // (it glides in while the call sign sounds; from then on the word being said is always at the same place, a little right of the middle)
         let said = hw + (sw - hw) * 0.55;
         let speed = wide / self.says;
         let glide = (1.0 - self.t / SPEAKS).max(0.0);
-        let x = said + (sw - said) * glide * glide - speed * (self.t - SPEAKS).max(0.0);
-        let left = (x + wide - hw) / speed;
+        let (x, left) = if self.stands {
+            (hw + (sw - hw - wide) * 0.5, self.says - self.t)
+        } else {
+            let x = said + (sw - said) * glide * glide - speed * (self.t - SPEAKS).max(0.0);
+            (x, (x + wide - hw) / speed)
+        };
         self.gone = self.t > SPEAKS && left <= 0.0;
         // (the band comes and goes softly)
         let a = (self.t / 0.4).min(left / 0.8).clamp(0.0, 1.0);
@@ -698,7 +758,15 @@ impl Wire {
         for edge in [y, y + WIRE_HIGH - 2.0] {
             draw_rectangle(0.0, edge, sw, 2.0, red);
         }
-        draw_text(&self.words, x, y + 24.0, size as f32, Color::new(0.97, 0.93, 0.84, a));
+        if self.stands {
+            // (static)
+            for k in 0..46 {
+                let n = ((self.t * 24.0).floor() * 7.3 + k as f32 * 12.9898).sin() * 43758.547;
+                let (u, v) = (n.fract().abs(), (n * 1.37).fract().abs());
+                draw_rectangle(hw + u * (sw - hw), y + 3.0 + v * (WIRE_HIGH - 8.0), 3.0 + 26.0 * (n * 2.11).fract().abs(), 1.5, Color::new(0.85, 0.9, 0.95, 0.22 * a));
+            }
+        }
+        draw_text(&self.words, x, y + 24.0 - (25 - size) as f32 * 0.35, size as f32, Color::new(0.97, 0.93, 0.84, a));
         draw_rectangle(0.0, y + 2.0, hw, WIRE_HIGH - 4.0, Color::new(0.16, 0.05, 0.04, a));
         let on = (self.t * 2.2).fract() < 0.6;
         draw_circle(15.0, y + WIRE_HIGH * 0.5, 5.0, if on { red } else { Color::new(0.4, 0.12, 0.10, a) });

@@ -460,6 +460,9 @@ pub struct Spy {
     /// How much longer a shock trap holds his legs. (Too short to be worth saving.)
     #[serde(skip)]
     pub shocked: f32,
+    /// And how much longer a hunter killer's thunderblast has him stunned: he can do nothing at all. (Nor this.)
+    #[serde(skip)]
+    pub stunned: f32,
     pub kills: u32,
     /// Those he has killed, for the end screen to pick up.
     #[serde(skip)]
@@ -931,6 +934,7 @@ impl World {
             landed: self.time,
             shots: 0,
             shocked: 0.0,
+            stunned: 0.0,
             kills: 0,
             slain: Vec::new(),
             struck: Vec::new(),
@@ -1328,6 +1332,10 @@ impl World {
         let mut o = *o;
         if s.kit.asleep || s.kit.up.is_some() {
             o = self.held_still(&mut s, &mut c, &o, dt);
+        }
+        if s.stunned > 0.0 {
+            s.stunned -= dt;
+            o = Orders::default();
         }
         let o = &mut o;
         let was = (c.x, c.y, s.stance, s.tool, s.shots);
@@ -2121,10 +2129,6 @@ impl World {
             s.cue(RECORDINGS[n.min(SHARDS - 1)], 0.8);
             s.secured.push(s.shard.room.0);
             self.hunt_shard(c.x, c.y);
-            // (only he hears it: it is in his radio, not on the island)
-            if self.killers_about() {
-                s.cue("killer_static", 0.75);
-            }
             let next = if n + 1 < SHARDS { self.next_shard(&s.secured, indoors::shoulder(c) + 1.0, Some((c.x, c.y))) } else { None };
             match next {
                 Some(next) => {

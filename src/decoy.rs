@@ -75,11 +75,6 @@ impl World {
     pub fn decoy_shard(&mut self) {
         let Some((x, y)) = self.spy.as_ref().map(|s| (s.x, s.y)) else { return };
         self.hunt_shard(x, y);
-        if self.killers_about() {
-            if let Some(s) = self.spy.as_mut() {
-                s.cue("killer_static", 0.75);
-            }
-        }
         let now = self.time;
         if let Some(h) = self.hunt.as_mut() {
             h.scene(now, "he took a shard: they all know where he is".into());

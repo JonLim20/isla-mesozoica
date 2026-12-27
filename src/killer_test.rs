@@ -928,6 +928,71 @@ impl World {
             let got = [turns(false, 0.0, 250.0), turns(true, 0.0, 250.0), turns(true, 0.0, 100.0), turns(false, 1.0, 100.0)];
             check(got == [false, true, false, true], format!("near him it turns after all: his gun ready {}, his hands busy {}, the same but badly hurt {}, with no way out {}", got[0], got[1], got[2], got[3]));
 
+            // the thunderblast as it flees: what it stuns, him too, and that it attacks nothing for ten seconds
+            let (mut held, mut free, mut shots) = (0.0f32, 1e9f32, 0);
+            let (mut stood, mut early, mut hurt, mut again) = ([0; 4], 0, 0.0f32, 0);
+            for t in 0..6u64 {
+                let mut w = World::arena(seed);
+                w.spared = true;
+                let id = w.one_hunter(0.0, 120.0);
+                w.hunt.as_mut().unwrap().reroll(500 + t);
+                let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                // (one well inside its reach, a giant, one of its own kin, and one outside)
+                let beasts = [(DRYO, 100.0, 170.0), (TREX, 120.0, -230.0), (DEINO, 60.0, 120.0), (DRYO, 120.0, 340.0)].map(|(sp, x, y)| w.beast(sp, (s.0 + x, s.1 + y)));
+                let now = w.time;
+                let k = w.hunter(id);
+                k.seen = Some(Glimpse { x: s.0, y: s.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                (k.arms.last, k.notice, k.plan, k.arms.smart) = (VIGOUR, 1.0, Plan::Fight, 60.0);
+                let go = Orders { tool: Some(Tool::Revolver), go: (-1.0, 0.0), fire: true, ..Default::default() };
+                let n = w.spy.as_ref().unwrap().shots;
+                w.tick(go);
+                for (k, q) in beasts.iter().enumerate() {
+                    stood[k] += w.is_dazed(*q) as i32;
+                }
+                let p = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                w.ticks(THUNDER_STUNS - 0.1, go);
+                let q = w.spy.as_ref().unwrap();
+                held = held.max(dist(q.x, q.y, p.0, p.1));
+                shots += q.shots - n;
+                let p = (q.x, q.y);
+                w.ticks(1.0, go);
+                let q = w.spy.as_ref().unwrap();
+                free = free.min(dist(q.x, q.y, p.0, p.1));
+                // (put beside him again and again, with his hands full, and with a small animal at its feet that it would eat)
+                let t0 = w.hunt.as_ref().unwrap().tally.clone();
+                let hp = w.spy.as_ref().unwrap().health;
+                let mut left = TRUCE - THUNDER_STUNS - 1.2;
+                while left > 0.0 {
+                    let (s, now) = (w.spy.as_ref().map(|s| (s.x, s.y)).unwrap(), w.time);
+                    if (left * 2.0).fract() < STEP * 2.0 {
+                        w.put_killer(id, (s.0 + 70.0, s.1));
+                        let k = w.hunter(id);
+                        k.seen = Some(Glimpse { x: s.0, y: s.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: true, weak: true });
+                        k.plan = if left > 4.0 { Plan::Fight } else { Plan::Prey(beasts[0]) };
+                        k.notice = 1.0;
+                    }
+                    w.tick(Orders { reload: true, ..Default::default() });
+                    early += w.hunt.as_ref().unwrap().killers.iter().any(|k| k.arms.beam.is_some()) as i32;
+                    left -= STEP;
+                }
+                let a = &w.hunt.as_ref().unwrap().tally;
+                early += (a.bites + a.pulses + a.grenades + a.traps + a.kills - t0.bites - t0.pulses - t0.grenades - t0.traps - t0.kills) as i32;
+                hurt += hp - w.spy.as_ref().unwrap().health;
+                // (and once that is over it is itself again)
+                let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                w.ticks(1.0, Orders::default());
+                w.put_killer(id, (s.0 + 200.0, s.1));
+                let k = w.hunter(id);
+                (k.lull, k.notice, k.arms.grim) = (0.0, 1.0, 0.0);
+                let t0 = w.time;
+                while w.time - t0 < 30.0 && w.hunt.as_ref().unwrap().tally.pulses + w.hunt.as_ref().unwrap().tally.bites == 0 {
+                    w.tick(Orders::default());
+                }
+                again += (w.time - t0 < 30.0) as i32;
+            }
+            check(stood == [6, 6, 6, 0] && held < 2.0 && shots == 0 && free > 25.0, format!("its thunderblast stuns a Dryosaurus, a T. rex and a Deinonychus near it, not a Dryosaurus further off ({stood:?} of 6); he moves {held:.1} and fires {shots} shots in the second he is stunned, and {free:.0} in the next"));
+            check(early == 0 && hurt <= 0.0 && again >= 5, format!("in the ten seconds after it, put beside him while he reloads, or beside its prey, it attacks {early} times and costs him {hurt:.0} health; after that it attacks again {again} times of 6"));
+
             // what it takes to kill
             let mut out = Vec::new();
             for (gun, dmg) in [("revolver", 120.0), ("rifle", 45.0), ("arrow", 6.0)] {
@@ -1506,6 +1571,30 @@ impl World {
             let ran = w.get(small).map_or(0.0, |q| dist(q.x, q.y, p0.0, p0.1));
             check(froze && !stood && still < 12.0 && ran > 100.0 && went > 30.0, format!("a roar roots a Dryosaurus {still:.0} from where it stood for a second, then it runs ({ran:.0}); a T. rex isn't rooted ({stood}), and he walks on ({went:.0})"));
 
+            // a shard: they scream over his radio, once, and each really roars where it is, out of its sleep too; not one that is fleeing
+            let mut w = World::arena(seed);
+            w.killers_wanted = 2;
+            w.land_killers();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            w.killers_scream();
+            let ids = w.killer_ids.clone();
+            let mut got = Vec::new();
+            for plan in [Plan::Sleep, Plan::Break] {
+                w.put_killer(ids[0], (s.0 + 700.0, s.1));
+                let now = w.time;
+                let k = w.hunter(ids[0]);
+                (k.plan, k.nap, k.owed, k.arms.roar, k.lull) = (plan, 60.0, 80.0, None, now + 20.0);
+                w.hunter(ids[1]).arms.roar = None;
+                w.ticks(0.2, Orders::default());
+                let quiet = w.killer_roars().is_empty();
+                w.hunt_shard(s.0, s.1);
+                let heard = (w.killers_scream(), w.killers_scream());
+                w.ticks(0.2, Orders::default());
+                let on = ids.iter().map(|i| w.hunter(*i).arms.roar.is_some()).collect::<Vec<_>>();
+                got.push((quiet, heard, on, w.hunter(ids[0]).plan == Plan::Sleep));
+            }
+            check(got == [(true, (true, false), vec![true, true], false), (true, (true, false), vec![false, true], false)], format!("as he takes a shard they scream over his radio, once; each roars where it is: one asleep, which it wakes, and the other {:?}, one fleeing and the other {:?}", got[0].2, got[1].2));
+
             // it roars in a fight, and breaks off when it draws off or dies, each with its own sound
             let (mut roars, mut secs, mut told) = (0, 0.0, 0);
             let mut cut = [(0, 0), (0, 0)];
@@ -1519,6 +1608,7 @@ impl World {
                 // (it knows he is there)
                 let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
                 w.hunt_shard(s.0, s.1);
+                w.hunter(id).arms.answers = false;
                 let mut end = 90.0f32;
                 let t0 = w.time;
                 let mut done = false;

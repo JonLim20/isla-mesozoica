@@ -2624,8 +2624,12 @@ It is only what the player hears: the animals' own hearing is untouched.
 - **Wading in the sea** splashes under the spy's feet as rivers and lakes do (it used to sound like grass).
 - **The spy's footsteps** (26 Dec 2026): sand, water, stone, leaves, concrete (indoors) and paving (outdoors, new: it shared concrete's) are cut from
   recorded walks (`tools/cut_steps.py`), 4 to 6 takes each. Grass, mud and planks are as before.
-- **The end screen's themes**: victory 3 minutes, defeat 32 s, both Jon's picks. Another victory theme, its voices nearly alone from 0:40 to 0:50,
-  waits in `assets/sounds/unused/music_triumph_voices.mp3` for a use (another 2.2 MB in the browser file). In the browser the long one is decoded only when it plays. They play at 0.8 (were 0.4) with the island at 35% under them, and fade out in 1.5 s when the screen is left.
+- **The end screen's themes**, all Jon's picks: two for a victory, 3 minutes each (27 Dec 2026), and one for a defeat, 32 s. The first victory has either of the two
+  at random, and it goes round and round until the screen is left. The next victory has the other, also after the game was closed in between
+  (which played last is kept beside the save: `isla_victory_theme.txt`, in the browser `victory-theme`). The defeat plays once.
+- **The menu's theme** (Jon, 27 Dec 2026), 3 minutes, plays once each time the menu is come to and isn't repeated. It goes on under the last run's end screen, opened from there.
+- The themes play at 0.8 with the island at 35% under them, and fade out in 1.5 s when their screen is left. In the browser they are fetched from `web/music` and decoded only when
+  they play. Two earlier victory themes wait in `assets/sounds/unused` for a use: `music_extracted.mp3` and `music_triumph_voices.mp3` (its voices nearly alone from 0:40 to 0:50).
 - `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
   `--spatial-demo out.wav round` a T. rex and a Deinonychus from eight ways round the spy, clockwise from the top.
 
@@ -2822,7 +2826,9 @@ Word of him less than 2 minutes old comes before a meal*, unless one is starving
 Until he has one, the first shard says that touching it will have consequences*.
 **Heard*** (Jon's recordings): a roar carries a ninth of the island*, in fights every 20 to 34 s and otherwise every 2.5 to 5 minutes; small animals within 320 freeze for 1.2 s, then run; it breaks off when the hunter draws off or dies*. The sound marks show whether it came from above or below, tinted red*.
 Music: the whole hunter killer theme once, after his first shard*; a piece while one is in sight, until 30 s after*; and other music while it is in a fight with him*, from its first blow on his door until 4 to 7 s after it has died or lost him (`src/killer_music.rs`).
-**Each shard he picks up*** sets off a hunter killer's scream through heavy static on his radio, as long as one is alive. Only he hears it. On the first shard Mission Control speaks after it.
+**Each shard he picks up*** sets off a hunter killer's scream through heavy static on his radio, as long as one is alive, with a message that it came over the radio and isn't necessarily near*. Only he hears it. On the first shard Mission Control speaks after it.
+At the same moment each of them really roars where it is*, one that sleeps wakes for it*, and one near enough shows by the sound marks. Only one that is stunned or fleeing doesn't.
+**Thunderblast***: one that is driven to flee first stuns everything within 270 (about 9 m) for 1 s*, him too, with a ring of lightning and a clap of thunder. It does no harm, walls stop it, and for the next 10 s that hunter attacks nothing at all*.
 **Doors***: one that is only shut they open; one made fast they break down only on many clues that he is about, whether he is in there or not*. The door itself tells them nothing*. Smoke from a window does*. Seldom one looks along the pier*.
 **Wounds***: a meal has an even chance of healing one of them*, and one that has a wound and thinks him far off stops to eat for that*. What they kill glows green*. The end screen says what they killed, how often they were forced to retreat and how often they were hurt*, with a page for each (`src/killer_file.rs`).
 **Temper***: the longer one goes without a sight of him (calm to 4 minutes, furious after 20) the more often it does something rash*: tries a house at random*, doubles back, goes off to another settlement* or lies in wait*. Every 45 s without news, 4% likely when calm to 34% when furious (`src/killer_mood.rs`).
