@@ -441,7 +441,7 @@ impl World {
     // ---------------------------------------------------------------- the rules
 
     /// One hunter `d` away at angle `a` from him on open ground, the other out of the way.
-    fn one_hunter(&mut self, a: f32, d: f32) -> u32 {
+    pub(super) fn one_hunter(&mut self, a: f32, d: f32) -> u32 {
         self.land_killers();
         let s = self.spy.as_ref().unwrap();
         let at = (s.x + a.cos() * d, s.y + a.sin() * d);

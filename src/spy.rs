@@ -1594,7 +1594,7 @@ impl World {
             if s.bandages == 0 {
                 s.note("No bandages left.");
                 s.cue("ui_error", 0.3);
-            } else if s.bleeding <= 0.0 && c.health > HEALTH - 5.0 {
+            } else if s.bleeding <= 0.0 && c.health > HEALTH - 5.0 && s.kit.burn < 0.05 {
                 s.note("Nothing to bandage.");
             } else {
                 s.bandage_t = BANDAGE_SECS;
@@ -1606,6 +1606,7 @@ impl World {
             s.bandage_t -= dt;
             if s.bandage_t <= 0.0 {
                 s.bandages -= 1;
+                s.kit.burn = 0.0;
                 s.bleeding = 0.0;
                 s.healing = BANDAGE_HEALS;
             }
@@ -2447,14 +2448,18 @@ impl World {
 
     /// Takes the spy off the island if he has just died: he is no animal's death to count.
     /// The flames cost him this share of his health.
-    pub(super) fn singe_spy(&mut self, _share: f32) {
+    pub(super) fn singe_spy(&mut self, share: f32) {
         let now = self.time;
         let Some(s) = self.spy.as_mut() else { return };
+        // (a burn, not a wound that bleeds; it stops whatever he was doing about his others)
+        s.health -= HEALTH * share;
+        (s.hurt, s.healing, s.bandage_t) = (0.0, 0.0, 0.0);
+        s.kit.burn = (s.kit.burn + share * 1.6).min(1.0);
         s.kit.alarm |= s.kit.asleep;
         if now - s.kit.singed > 1.5 {
             s.kit.singed = now;
             s.cue("spy_hurt", 0.8);
-            s.note("You are burning! Get out of the flames.");
+            s.note("You are burning! Get out of the flames, then bandage the burn.");
         }
     }
 

@@ -358,8 +358,10 @@ impl World {
                 }
                 self.roars_by_itself(h, &mut k, &c);
                 self.minds_animals(h, &mut k, &mut c, dt);
-                let mut held = self.charges(h, &mut k, &mut c, dt);
-                let clear = !held && self.gives_room(&mut k, &c);
+                // (killer_fire.rs)
+                let flames = self.minds_fire(&mut k, &mut c, dt);
+                let mut held = !flames && self.charges(h, &mut k, &mut c, dt);
+                let clear = flames || !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
                     held = match k.plan {
                         Plan::Fight => self.fights(h, &mut k, &mut c, dt),
@@ -374,7 +376,9 @@ impl World {
                     };
                 }
                 let pace = k.pace;
-                if held {
+                if flames {
+                    k.pace = CHARGE;
+                } else if held {
                     k.pace = 0.0;
                 }
                 self.killer_walks(h, &mut k, &mut c, dt);
@@ -504,7 +508,7 @@ impl World {
         }
     }
 
-    fn says(&mut self, name: &'static str, volume: f32, x: f32, y: f32, reach: f32) {
+    pub(super) fn says(&mut self, name: &'static str, volume: f32, x: f32, y: f32, reach: f32) {
         if let Some(s) = self.spy.as_mut() {
             s.cue_at(name, volume, x, y, reach);
         }
@@ -1789,7 +1793,7 @@ impl World {
         }
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
-            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale(), charred: false });
+            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale(), charred: c.burn > 0.3 || c.cause == "fire" });
             self.killer_ids.retain(|i| *i != c.id);
             self.says("killer_death", 1.0, c.x, c.y, 2500.0);
             let left = self.killer_ids.len();

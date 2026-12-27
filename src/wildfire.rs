@@ -1,4 +1,4 @@
-// Wildfires (trial, Dec 2026): fire that spreads over the island cell by cell, what it does to plants, animals and buildings, and how
+// Wildfires (Jon, 27 Dec 2026): fire that spreads over the island cell by cell, what it does to plants, animals and buildings, and how
 // animals get away from it. How big a fire grows is never rolled for: it follows from how dry the ground is, the wind, the slope, what
 // grows there and how far it is grazed down, and what lies in the way (rivers, roads, bare and burnt ground).
 //
@@ -29,7 +29,7 @@ const FLUSH: f32 = 1.6;
 /// The share of its health an animal of radius 10 loses a second standing in flames. Bigger ones lose less.
 const SEARS: f32 = 0.17;
 /// A burn as bad as can be takes this long to heal, costs this share of its speed, and makes it this much thirstier.
-const BURN_HEALS: f32 = 1.5 * DAY_SECONDS;
+pub const BURN_HEALS: f32 = 1.5 * DAY_SECONDS;
 pub const BURN_SLOWS: f32 = 0.45;
 pub const BURN_PARCHES: f32 = 1.0;
 /// A burn worse than this wastes the animal, and until it is better than that no health comes back.
@@ -72,15 +72,16 @@ fn fuel_of(b: Biome) -> Option<Fuel> {
 }
 
 /// A storm: an hour of dry thunder first, then the rain, then an hour of its last lightning. (Seconds left.)
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub enum Storm {
+    #[default]
     None,
     Gathers(f32),
     Rains,
     Passes(f32),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Blaze {
     pub cell: u32,
     pub left: f32,
@@ -97,6 +98,20 @@ pub struct Tally {
     pub houses: u32,
     pub nests: u32,
     pub jumps: u32,
+}
+
+/// What a saved island keeps of its fires: what burns, what is burnt and when, how wet it is, the storm, and who is burnt or charred.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Kept {
+    wet: f32,
+    storm: Storm,
+    burning: Vec<Blaze>,
+    scars: Vec<(u32, f32)>,
+    houses: Vec<(usize, f32)>,
+    gutted: Vec<usize>,
+    counts: (u32, (u32, u32), (u32, u32, u32)),
+    burns: Vec<(u32, f32)>,
+    charred: Vec<u32>,
 }
 
 #[derive(Clone)]
@@ -210,6 +225,60 @@ impl Wildfire {
 }
 
 impl World {
+    /// The fires, to be saved.
+    pub fn fires_out(&self) -> Kept {
+        let w = &self.wild;
+        let fresh = |t: f32| self.time - t < SCAR_SECS;
+        Kept {
+            wet: w.wet,
+            storm: w.storm,
+            burning: w.burning.clone(),
+            scars: w.scar.iter().enumerate().filter(|s| fresh(*s.1)).map(|(c, t)| (c as u32, *t)).collect(),
+            houses: w.houses.clone(),
+            gutted: w.gutted.clone(),
+            counts: (w.storms, w.strikes, w.fires),
+            burns: self.creatures.iter().filter(|c| c.burn > 0.0).map(|c| (c.id, c.burn)).collect(),
+            charred: self.carcasses.iter().enumerate().filter(|k| k.1.charred).map(|k| k.0 as u32).collect(),
+        }
+    }
+
+    /// And back from a save.
+    pub fn fires_in(&mut self, k: Kept) {
+        let n = GRID_W * GRID_H;
+        let mut w = Wildfire::new(self.terrain.seed);
+        // (other dice than when the island was new, or every load would bring the same storms)
+        w.rng = Rng::new(self.terrain.seed as u64 * 77 + 13 + (self.time * 20.0) as u64);
+        (w.wet, w.storm, w.gutted, w.houses) = (k.wet.clamp(0.0, 1.0), k.storm, k.gutted, k.houses);
+        (w.storms, w.strikes, w.fires) = k.counts;
+        if !k.scars.is_empty() {
+            (w.scars, w.scar) = (true, vec![-1e9; n]);
+            for (c, t) in k.scars.into_iter().filter(|s| (s.0 as usize) < n) {
+                w.scar[c as usize] = t;
+            }
+        }
+        if !k.burning.is_empty() {
+            w.alight = vec![0; n];
+            w.burning = k.burning.into_iter().filter(|q| (q.cell as usize) < n).collect();
+            for q in &w.burning {
+                w.alight[q.cell as usize] = 1;
+            }
+            w.now.since = self.time;
+        }
+        self.wild = w;
+        for (id, b) in k.burns {
+            if let Some(&i) = self.index.get(&id) {
+                self.creatures[i].burn = b.clamp(0.0, 1.0);
+            }
+        }
+        for i in k.charred {
+            if let Some(q) = self.carcasses.get_mut(i as usize) {
+                q.charred = true;
+            }
+        }
+        self.lay_patches();
+        self.measure_fire();
+    }
+
     /// How hard it blows, 0 to 1: gusts and lulls over minutes.
     pub fn gust(&self) -> f32 {
         let (t, a) = (self.time, self.wind_base);
@@ -604,11 +673,14 @@ impl World {
             let in_house = room.map_or(false, |r| self.wild.houses.iter().any(|h| h.0 == r.0));
             let up = self.is_spy(c.id) && self.spy.as_ref().map_or(false, |s| s.kit.aloft());
             let flames = near && !up && room.is_none() && self.wild.flames_at(c.x, c.y) && c.depth < 0.15;
-            // (a hunter killer's armour keeps the fire off, for the trial)
-            if !(flames || in_house) || self.is_killer(c.id) {
+            if !(flames || in_house) {
                 continue;
             }
             let share = if flames { SEARS * (10.0 / c.radius().max(4.0)).powf(0.4) } else { HOUSE_COSTS } * TICK;
+            if self.is_killer(c.id) {
+                self.sear_killer(i, share);
+                continue;
+            }
             if self.is_spy(c.id) {
                 self.creatures[i].health -= spy::HEALTH * share;
                 self.singe_spy(share);
@@ -873,16 +945,21 @@ impl World {
                     continue;
                 }
                 let mut most = 0;
+                let (mut busy, mut busy_steps) = (0.0f32, 0);
                 while !w.wild.quiet() && w.time - from < 1500.0 {
                     if what != "real" {
                         w.wild.wet = wet;
                     }
+                    let t0 = std::time::Instant::now();
                     w.step(DT);
+                    if w.wild.burning.len() >= 500 {
+                        (busy, busy_steps) = (busy + t0.elapsed().as_secs_f32() * 1000.0, busy_steps + 1);
+                    }
                     most = most.max(w.wild.burning.len());
                 }
                 let t = w.wild.now.clone();
                 let d: Vec<String> = (0..NSP).filter(|&s| t.deaths[s] > 0).map(|s| format!("{}={}", SPECIES[s].id, t.deaths[s])).collect();
-                println!("FIRE {name} seed {seed} #{k} {biome:?} gust {gust:.2} share {:.2}% cells {} secs {:.0} most {most} jumps {} houses {} nests {} animals {before} dead {} burnt {} | {}", t.cells as f32 / land * 100.0, t.cells, w.time - from, t.jumps, t.houses, t.nests, t.deaths.iter().sum::<u16>(), t.burnt, d.join(" "));
+                println!("FIRE {name} seed {seed} #{k} {biome:?} gust {gust:.2} share {:.2}% cells {} secs {:.0} most {most} jumps {} houses {} nests {} animals {before} dead {} burnt {} stepms {:.2} | {}", t.cells as f32 / land * 100.0, t.cells, w.time - from, t.jumps, t.houses, t.nests, t.deaths.iter().sum::<u16>(), t.burnt, busy / (busy_steps.max(1)) as f32, d.join(" "));
             }
         }
     }

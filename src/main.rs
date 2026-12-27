@@ -424,6 +424,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.planes.clone())))?;
     // and the broken portal after those
     put(&mut out, bincode::serialize(&world.nav.as_ref().and_then(|n| n.ruins.portal)))?;
+    // and its fires after that
+    put(&mut out, bincode::serialize(&world.fires_out()))?;
     Ok(out)
 }
 
@@ -445,6 +447,7 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     let rest = &bytes[8 + body.position() as usize..];
     let mut tail = std::io::Cursor::new(rest);
     let mut tempers = (Vec::new(), Vec::new());
+    let mut fires = None;
     if let Ok(h) = bincode::deserialize_from::<_, history::History>(&mut tail) {
         world.history = h;
         // then the rain ponds (saves from before them have none)
@@ -463,13 +466,14 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                         if let Ok(s) = bincode::deserialize_from(&mut tail) {
                             world.stories = s;
                         }
+                        // (and the piers: none on an island from before those; the aeroplanes likewise; and the broken portal)
+                        let piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        let planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        let portal = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        // (and its fires: none on an island from before 28 Dec 2026)
+                        fires = bincode::deserialize_from(&mut tail).ok();
                         if let Some(mut r) = ruins {
-                            // (and the piers: none on an island from before those)
-                            r.piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
-                            // (and the aeroplanes likewise)
-                            r.planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
-                            // (and the broken portal)
-                            r.portal = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                            (r.piers, r.planes, r.portal) = (piers, planes, portal);
                             world.build(r);
                             world.dens_in(dens);
                         }
@@ -480,6 +484,9 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     }
     // (animals from saves before temperament get one of their own)
     world.tempers_in(tempers.0, tempers.1);
+    if let Some(f) = fires {
+        world.fires_in(f);
+    }
     Ok((meta, world))
 }
 

@@ -1560,7 +1560,7 @@ pub struct Carcass {
     pub age: f32,
     pub heading: f32,
     pub scale: f32,
-    /// Fire has been at it: black outside, and its meat is cooked (wildfire.rs; not saved yet).
+    /// Fire has been at it: black outside, and its meat is cooked (wildfire.rs; saved by `fires_out`).
     #[serde(skip)]
     pub charred: bool,
 }
@@ -2019,7 +2019,7 @@ pub struct World {
     /// Where the living of each kind stand in `creatures`, as of this step's start (`rebuild_index`).
     #[serde(skip)]
     pub of_kind: [Vec<u32>; NSP],
-    /// Fires in the brush (see wildfire.rs; not saved yet).
+    /// Fires in the brush (see wildfire.rs; saved apart, by `fires_out`).
     #[serde(skip, default = "no_fire")]
     pub wild: wildfire::Wildfire,
     /// Rain ponds (saved after the history, where older versions of the game ignore them).

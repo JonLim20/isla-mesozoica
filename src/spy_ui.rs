@@ -454,7 +454,7 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
-        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before));
+        let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before, s.kit.burn));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
         let mut out = SPY_MAGIC.to_vec();
@@ -1370,11 +1370,13 @@ impl Front {
         let blink = (self.t * 3.0).fract() < 0.6;
         if s.bleeding > 0.0 {
             text("BLEEDING", bx, y + 86.0, 18.0, if blink { RED } else { DIM });
+        } else if k.burn >= 0.05 {
+            text("BURNT", bx, y + 86.0, 18.0, Color::new(1.0, 0.6, 0.25, 1.0));
         } else if k.ill > 0.0 {
             text("ILL", bx, y + 86.0, 18.0, Color::new(0.7, 0.8, 0.35, 1.0));
         }
         let wants = k.wants();
-        if s.bleeding <= 0.0 && k.ill <= 0.0 {
+        if s.bleeding <= 0.0 && k.ill <= 0.0 && k.burn < 0.05 {
             let worst: Vec<&str> = ["STARVING", "PARCHED", "WORN OUT"].into_iter().zip(wants).filter(|q| q.1 > 0.0).map(|q| q.0).collect();
             text(&worst.join(" "), bx, y + 86.0, if worst.len() > 2 { 13.0 } else { 17.0 }, if blink { RED } else { DIM });
             let time = |t: f32| format!("{}:{:02}", (t / crate::sleep::HOUR) as i32, (t / crate::sleep::HOUR * 60.0) as i32 % 60);
@@ -3091,6 +3093,8 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
             }
             // (and the doors that were fast before he came)
             spy.kit.before = bincode::deserialize_from(&mut tail).unwrap_or_default();
+            // (and how badly he is burnt)
+            spy.kit.burn = bincode::deserialize_from::<_, f32>(&mut tail).ok().filter(|b| (0.0..=1.0).contains(b)).unwrap_or(0.0);
             h
         }
         Some(m) if m[0] == 1 => Err(()),

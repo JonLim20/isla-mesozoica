@@ -76,6 +76,11 @@ pub const SNUG_LASTS: f32 = 3.0 * HOUR;
 const SNUG_NEAR: f32 = 120.0;
 pub const FRESH_LEGS: f32 = 1.1;
 pub const FRESH_WIND: f32 = 1.25;
+/// What a burn as bad as can be costs him: this share of his speed, and this much more thirst. Left alone it takes this long to heal; a
+/// bandage of River Reeds sees to it at once.
+const BURNT_SLOWS: f32 = 0.35;
+const BURNT_PARCHES: f32 = 1.0;
+const BURNT_HEALS: f32 = DAY_SECONDS;
 pub const COOK_SECS: f32 = 10.0;
 pub const FIRE_KEEPS_OFF: f32 = 190.0;
 const FIRE_DRAWS: [f32; 2] = [350.0, 900.0];
@@ -363,6 +368,9 @@ pub struct Kit {
     /// How long he has held a brand to the brush, and when he last was in flames.
     #[serde(skip)]
     pub torch_t: f32,
+    /// How badly he is burnt, 0 to 1: slower and thirstier until he bandages it (saved at the end of a run).
+    #[serde(skip)]
+    pub burn: f32,
     #[serde(skip, default = "never")]
     pub singed: f32,
     pub clouds: Vec<Cloud>,
@@ -442,6 +450,7 @@ impl Kit {
             loot,
             fires: Vec::new(),
             torch_t: 0.0,
+            burn: 0.0,
             singed: never(),
             clouds: Vec::new(),
             flights: Vec::new(),
@@ -537,7 +546,7 @@ impl Kit {
 
     pub fn legs(&self) -> f32 {
         let [food, wet, tired] = self.wants();
-        (1.0 - 0.25 * tired - 0.12 * food - 0.12 * wet) * self.snug.lifts(FRESH_LEGS)
+        (1.0 - 0.25 * tired - 0.12 * food - 0.12 * wet) * self.snug.lifts(FRESH_LEGS) * (1.0 - BURNT_SLOWS * self.burn)
     }
 
     pub fn eyes(&self) -> f32 {
@@ -860,7 +869,8 @@ impl World {
         let hours = dt / HOUR;
         let was = (k.food, k.wet, k.owed);
         k.food -= day / LASTS * pace;
-        k.wet -= day / LASTS * pace;
+        k.wet -= day / LASTS * pace * (1.0 + BURNT_PARCHES * k.burn);
+        k.burn = (k.burn - dt / BURNT_HEALS).max(0.0);
         if let Some(u) = k.up.filter(|u| !u.down && u.t < 1.0) {
             let part = (dt / CLIMB_SECS).min(1.0 - u.t);
             k.food -= CLIMB_COSTS.0 * part;

@@ -20,6 +20,8 @@ use std::collections::BinaryHeap;
 pub mod file;
 #[path = "killer_fight.rs"]
 pub mod fight;
+#[path = "killer_fire.rs"]
+pub mod fire;
 #[path = "killer_sense.rs"]
 pub mod sense;
 #[path = "killer_guess.rs"]

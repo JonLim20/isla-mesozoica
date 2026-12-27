@@ -1077,6 +1077,84 @@ impl World {
         }
         let (least, most) = waits.iter().fold((f32::MAX, 0.0f32), |m, t| (m.0.min(*t), m.1.max(*t)));
         check("storms", w7.wild.storms > 2 && stray == 0 && wetfire == 0 && before > 0 && after > 0 && least > 73.0 && most < 77.0, format!("{} storms, rain {least:.0} to {most:.0} s after the first sign; {before} strikes before, {after} after, {stray} at other times; fires lit in the rain {wetfire}", w7.wild.storms));
+        // his burn: it slows him until he bandages it, and doesn't bleed
+        let mut w8 = base.clone();
+        w8.me().bandages = 1;
+        w8.start_fire(spot.0, spot.1, 60.0);
+        let mut n = 0;
+        while w8.me().kit.burn < 0.4 && n < 4000 {
+            w8.tick(none);
+            n += 1;
+            if let Some(q) = w8.wild.burning.first().map(|q| wildfire::Wildfire::mid(q.cell)) {
+                w8.set_down(q.0, q.1);
+            }
+        }
+        let (burn, legs, bled) = (w8.me().kit.burn, w8.me().kit.legs(), w8.me().bleeding);
+        w8.wild.burning.clear();
+        w8.wild.stormy = 0.0;
+        w8.set_down(spot.0 - 3000.0, spot.1);
+        w8.tick(Orders { bandage: true, ..none });
+        w8.ticks(4.0, none);
+        let cured = w8.me().kit.legs();
+        check("his burn, and a bandage for it", burn >= 0.4 && legs < 0.9 && bled <= 0.0 && w8.me().kit.burn == 0.0 && cured > legs + 0.1 && w8.me().bandages == 0, format!("burnt {burn:.2}, legs {legs:.2} then {cured:.2}, bleeding {bled:.0}"));
+        // a save keeps the fire, the burnt ground, the storm, the burns and the charred bodies
+        let mut w9 = base.clone();
+        w9.immigration = true;
+        w9.carcasses.push(body(spot.0, spot.1));
+        w9.start_fire(spot.0, spot.1, 60.0);
+        w9.set_down(spot.0 + 3000.0, spot.1);
+        w9.ticks(20.0, none);
+        w9.wild.storm = wildfire::Storm::Passes(40.0);
+        let me = w9.me().id;
+        let j = w9.index[&me];
+        w9.creatures[j].burn = 0.5;
+        let meta = crate::SaveMeta { version: crate::SAVE_VERSION, cam: (0.0, 0.0, 1.0), selected: None, speed: 0 };
+        let bytes = crate::island_bytes(&meta, &w9).unwrap();
+        let mut back = crate::island_from(&bytes).unwrap().1;
+        let same = back.fires_out();
+        let same = bincode::serialize(&same).unwrap() == bincode::serialize(&w9.fires_out()).unwrap();
+        let (cells, before) = (back.wild.burning.len(), back.wild.now.cells);
+        back.wild.stormy = 0.0;
+        (0..200).for_each(|_| back.step(0.1));
+        let old = crate::island_from(&bytes[..bytes.len() - bincode::serialize(&w9.fires_out()).unwrap().len()]).unwrap().1;
+        check("a save keeps the fire", same && cells > 0 && back.wild.now.cells > before && back.carcasses.iter().any(|k| k.charred) && old.wild.quiet(), format!("{cells} cells burning, {} more lit after it was loaded; an older save opens without fire: {}", back.wild.now.cells - before, old.wild.quiet()));
+        // hunter killers keep out of the flames, and burn in them
+        let mut wk = base.clone();
+        wk.begin_hunt();
+        let id = wk.one_hunter(0.0, 500.0);
+        let mut hot = wk.clone();
+        let him = hot.me().id;
+        if !hot.start_fire(spot.0 + 400.0, spot.1, 200.0) {
+            hot.start_fire(spot.0, spot.1, 60.0);
+        }
+        let (mut near, mut cooked, mut steps) = (f32::MAX, 0.0f32, 0);
+        hot.me().health = HEALTH;
+        for _ in 0..(60.0 / STEP) as usize {
+            let i = hot.index[&him];
+            hot.creatures[i].health = HEALTH;
+            hot.me().health = HEALTH;
+            hot.me().kit.burn = 0.0;
+            hot.tick(none);
+            let Some(q) = hot.get(id).copied() else { break };
+            if !hot.wild.quiet() {
+                near = near.min(killer::fire::fire_from(&hot.wild, q.x, q.y));
+                cooked += hot.wild.flames_at(q.x, q.y) as i32 as f32 * STEP;
+                steps += 1;
+            }
+        }
+        check("hunters keep out of the flames", steps > 100 && cooked < 0.5, format!("over {:.0} s of fire, {near:.0} from the flames at the nearest, {cooked:.1} s in them", steps as f32 * STEP));
+        let had = wk.get(id).unwrap().health;
+        let i = wk.index[&id];
+        for _ in 0..8 {
+            wk.sear_killer(i, 0.17 * 0.25);
+        }
+        let q = *wk.get(id).unwrap();
+        check("hunters burn", q.health < had * 0.9 && q.alive && q.injury_speed() < 1.0, format!("2 s in it takes {:.0} of {had:.0}, and leaves it at {:.0}% of its speed", had - q.health, q.injury_speed() * 100.0));
+        for _ in 0..80 {
+            wk.sear_killer(i, 0.17 * 0.25);
+        }
+        wk.tick(none);
+        check("and can die of it", wk.get(id).is_none() && wk.killer_ids.is_empty(), String::new());
         // he stands in it
         let mut took = 0.0;
         for t in 0..(60.0 / STEP) as usize {
