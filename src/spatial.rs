@@ -188,7 +188,9 @@ pub mod engine {
         while let Ok(o) = orders.recv() {
             match o {
                 Order::Play { id, clip, middle, heard, volumes, looped, sided, asked } => {
-                    if !looped && asked.elapsed() > LATE {
+                    // (music late is better than none: the menu's begins while the island's own sounds are still being made ready)
+                    let music = clip.len() > 20 * RATE as usize;
+                    if !looped && !music && asked.elapsed() > LATE {
                         continue;
                     }
                     let s = prepare(&clip, middle, &heard);
