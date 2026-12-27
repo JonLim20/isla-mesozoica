@@ -659,6 +659,14 @@ pub struct Creature {
     pub heed_at: (f32, f32),
     #[serde(skip)]
     pub heed_t: f32,
+    /// Among buildings: where it turned aside to for a hunter in its way, what it was making for, and how much longer it bears
+    /// the hunter in mind with a wall between them.
+    #[serde(skip)]
+    pub skirt: (f32, f32),
+    #[serde(skip)]
+    pub skirt_for: (f32, f32),
+    #[serde(skip)]
+    pub skirt_t: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -1785,7 +1793,13 @@ pub struct Seen {
     /// How broad it is across the shoulders (0: a giant, not a hunter), and how fast it runs.
     pub girth: f32,
     pub pace: f32,
+    /// Which one it is, and when it was last in sight.
+    pub id: u32,
+    pub at: f32,
 }
+
+/// How long an animal bears in mind a hunter that a wall has come to hide, in seconds.
+const BEHIND_WALL: f32 = 3.0;
 
 impl Seen {
     /// The berth an animal of Intelligence `int` gives this hunter: its reach, stretched with
@@ -2752,6 +2766,9 @@ impl World {
             heed: Heed::None,
             heed_id: 0,
             heed_at: (0.0, 0.0),
+            skirt: (0.0, 0.0),
+            skirt_for: (0.0, 0.0),
+            skirt_t: 0.0,
             heed_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
@@ -6171,6 +6188,7 @@ impl World {
         let at_ease = c.committed_to.is_none() && !matches!(c.state, State::Hunting | State::Stalking | State::Sneaking | State::Duelling | State::TrackingBlood);
         if (def.diet != Diet::Carn || at_ease) && frac > 0.05 && !matches!(c.state, State::Fleeing | State::Defending | State::Mobbing | State::Freezing | State::Irate | State::Vendetta | State::HoldingOut | State::Answering) {
             self.detour_round_predators(&mut c);
+            self.keep_aside(&mut c, (goal_x, goal_y), dt);
         }
         // (shut in a room and wanting out, it goes for the door: only where the spy is, see spy_doors.rs)
         let mut frac = frac;
@@ -6471,7 +6489,15 @@ impl World {
             }
             // (an animal at its ease keeps what it saw at its last look round, up to two steps ago)
             if s.scanned || me.sight.get(i).map_or(true, |o| o.id != c.id || o.hunters.is_none()) {
-                s.hunters = Some(me.hunters_in_view(c, c.vision().min(560.0)));
+                let mut seen = me.hunters_in_view(c, c.vision().min(560.0));
+                // (one that a wall has just come to hide isn't gone: it reckons with it a moment longer where it last saw it,
+                // or at every corner a hunter would be there one step and not the next)
+                if let Some(old) = me.sight.get(i).filter(|o| o.id == c.id).and_then(|o| o.hunters.as_ref()) {
+                    let kept = |h: &&Seen| (0.0..BEHIND_WALL).contains(&(me.time - h.at)) && seen.iter().all(|k| k.id != h.id) && me.wall_between(c.x, c.y, h.x, h.y);
+                    let kept: Vec<Seen> = old.iter().filter(kept).copied().collect();
+                    seen.extend(kept);
+                }
+                s.hunters = Some(seen);
             }
             s
         };
@@ -6626,10 +6652,10 @@ impl World {
             let sight = o.vision() * self.vision_mult() * watching;
             if giant {
                 // (room enough not to rile it: its own personal space and a little more)
-                out.push(Seen { x: o.x, y: o.y, berth: o.personal_space().max(o.radius() * 4.0) + c.radius() + 40.0, fear: o.fear(), hunting: false, girth: 0.0, pace: 0.0 });
+                out.push(Seen { x: o.x, y: o.y, berth: o.personal_space().max(o.radius() * 4.0) + c.radius() + 40.0, fear: o.fear(), hunting: false, girth: 0.0, pace: 0.0, id: o.id, at: self.time });
                 continue;
             }
-            out.push(Seen { x: o.x + o.vx * lead, y: o.y + o.vy * lead, berth: Seen::berth_for(berth, sight, int), fear: o.fear(), hunting, girth: indoors::shoulder(o), pace: o.def().max_speed * o.speed_mult() * 1.15 });
+            out.push(Seen { x: o.x + o.vx * lead, y: o.y + o.vy * lead, berth: Seen::berth_for(berth, sight, int), fear: o.fear(), hunting, girth: indoors::shoulder(o), pace: o.def().max_speed * o.speed_mult() * 1.15, id: o.id, at: self.time });
         }
         out
     }
@@ -6765,6 +6791,32 @@ impl World {
         }
         c.tx = tx;
         c.ty = ty;
+    }
+
+    /// Among buildings a step can put a wall between an animal and the hunter it turned aside for, and the next step back take it
+    /// away again; and the way round a house may lead back over the line that decides which side of the hunter to pass on. It
+    /// doesn't think again at every step, or it would dance to and fro at the corner: once it has turned aside it keeps to that,
+    /// whatever it sees of the hunter, until it is there or a few seconds have passed. (A hunter that comes for it is another
+    /// matter: it runs.)
+    fn keep_aside(&self, c: &mut Creature, goal: (f32, f32), dt: f32) {
+        const MINDS: f32 = 6.0;
+        if !self.nav.as_ref().map_or(false, |n| n.built_up(c.x, c.y)) {
+            c.skirt_t = 0.0;
+            return;
+        }
+        if c.skirt_t > 0.0 && dist(goal.0, goal.1, c.skirt_for.0, c.skirt_for.1) < 60.0 {
+            c.skirt_t -= dt;
+            // (if the hunter was at the very place it was making for, it waits a little way off)
+            let there = dist(c.x, c.y, c.skirt.0, c.skirt.1) < 20.0 && dist(c.skirt.0, c.skirt.1, goal.0, goal.1) > 250.0;
+            if !there && c.skirt_t > 0.0 {
+                (c.tx, c.ty) = c.skirt;
+                return;
+            }
+        }
+        c.skirt_t = 0.0;
+        if (c.tx, c.ty) != goal {
+            (c.skirt, c.skirt_for, c.skirt_t) = ((c.tx, c.ty), goal, MINDS);
+        }
     }
 
     /// The fearsomeness (1-10) of the most fearsome enemy within `r`: a hunter (for a plant-eater), or
