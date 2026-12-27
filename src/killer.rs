@@ -72,6 +72,15 @@ const SOONER: f32 = 100.0;
 /// For the music: a fight goes on for so long after its last sight of him while it only draws off, and so long after a blow on his door or
 /// a grenade near him.
 const DRAWS_OFF: f32 = 20.0;
+/// While it means to leave him be, word of him so near and so fresh sends it off again; what says less well than this where he is doesn't
+/// count. And neither its food nor the way there may be nearer than `SHY` to where it last knew him, if that was within `SHY_FOR`.
+const COMES_NEAR: f32 = 450.0;
+const JUST_NOW: f32 = 6.0;
+const VAGUE: f32 = 220.0;
+const SHY: f32 = 380.0;
+const SHY_FOR: f32 = 60.0;
+/// And it doesn't lie low nearer than this to where it last knew him, if that was within `SHY_FOR`: it goes on until it is so far off.
+const WELL_AWAY: f32 = 1200.0;
 pub(in crate::sim) const PRESSES: f32 = 5.0;
 /// He is told that it has lost him when it has gone so long without a sight of him.
 const LOST_AFTER: f32 = 5.0;
@@ -129,6 +138,15 @@ const SQUARE: f32 = 120.0;
 /// Where it last had him.
 fn him_at(k: &Killer) -> (f32, f32) {
     k.seen.map_or((-1e6, -1e6), |g| (g.x, g.y))
+}
+
+/// Where it last knew him to be, and when: where it saw him or was shot from, or where it has heard him since, or was told he is.
+/// (Getting away it went only by the first of these until 27 Dec 2026: it stood in its cover and let him walk up to it, though it heard
+/// him come all the way.)
+fn word_of(k: &Killer) -> Option<(f32, f32, f32)> {
+    let saw = k.seen.map(|g| (g.x, g.y, g.at));
+    let heard = k.lead.filter(|l| l.err < VAGUE && matches!(l.what, Sign::Seen | Sign::Shot | Sign::Noise | Sign::Cam | Sign::Called | Sign::Shard)).map(|l| (l.x, l.y, l.at));
+    [saw, heard].into_iter().flatten().max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
 /// What a clue came from.
@@ -1370,16 +1388,17 @@ impl World {
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
             // (right into its cover, when it runs for its life)
-            let there = if k.arms.grim > 0.0 { 30.0 } else { 90.0 };
+            let there = if fight::hides(k, c) { 30.0 } else { 90.0 };
             // (big animals on its heels: nothing else until it has shaken them off)
             if now - k.arms.hunted < 2.5 && k.since < 45.0 {
                 return;
             }
-            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
+            if now < k.lull && (k.since < 15.0 || k.sees || self.comes_near(k, c)) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
                 // (far enough off, it waits)
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && word_of(k).map_or(false, |w| dist(c.x, c.y, w.0, w.1) < 700.0) {
                     k.goal = self.way_off(h, k, c);
                 }
+                k.pace = CHARGE;
                 return;
             }
             if k.lull > now - 2.0 {
@@ -1393,6 +1412,9 @@ impl World {
             set(k, Plan::Search);
         }
         if since < 5.0 && (fit > 0.5 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
+            if k.plan != Plan::Fight {
+                self.roars_at_him(h, k, c);
+            }
             set(k, Plan::Fight);
             return;
         }
@@ -1400,6 +1422,13 @@ impl World {
             h.tally.lost += 1;
             k.arms.beam = None;
             set(k, Plan::Search);
+        }
+        // it leaves him be for now: at the sight of him, or the sound of him coming, it is off again, whatever it was about
+        if now < k.lull && k.plan != Plan::Sleep && (k.sees || self.comes_near(k, c)) {
+            set(k, Plan::Break);
+            k.goal = self.way_off(h, k, c);
+            k.pace = CHARGE;
+            return;
         }
         let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
@@ -1429,15 +1458,17 @@ impl World {
         }
         // it lies low until it is time to come back
         if now < k.lull && k.plan != Plan::Sleep {
-            if k.sees {
-                set(k, Plan::Break);
-                k.goal = self.way_off(h, k, c);
-                k.pace = CHARGE;
-                return;
-            }
             // (and goes to its own part of the island meanwhile)
             if let Some(o) = close {
                 self.parts(h, k, c, o);
+                return;
+            }
+            // (well away from him first)
+            if word_of(k).map_or(false, |w| now - w.2 < SHY_FOR && dist(w.0, w.1, c.x, c.y) < WELL_AWAY) {
+                if k.since < 0.2 || dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 {
+                    k.goal = self.way_off(h, k, c);
+                }
+                (k.pace, k.pause) = (HASTE, 0.0);
                 return;
             }
             k.goal = (c.x, c.y);
@@ -1554,6 +1585,20 @@ impl World {
             k.goal = self.well_apart(h, k, c, o);
         }
         k.since = 0.0;
+    }
+
+    /// Whether it has just heard, or been told, that he is near.
+    fn comes_near(&self, k: &Killer, c: &Creature) -> bool {
+        word_of(k).map_or(false, |w| self.time - w.2 < JUST_NOW && dist(w.0, w.1, c.x, c.y) < COMES_NEAR)
+    }
+
+    /// Whether `p`, or the straight way there, is too near to where it last knew him. (Straight away from him is always well.)
+    fn past_him(&self, k: &Killer, c: &Creature, p: (f32, f32)) -> bool {
+        word_of(k).filter(|w| self.time - w.2 < SHY_FOR).map_or(false, |w| {
+            let (dx, dy) = (p.0 - c.x, p.1 - c.y);
+            let t = (((w.0 - c.x) * dx + (w.1 - c.y) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+            dist(w.0, w.1, p.0, p.1) < SHY || dist(w.0, w.1, c.x + dx * t, c.y + dy * t) < SHY.min(0.95 * dist(w.0, w.1, c.x, c.y))
+        })
     }
 
     /// The far end of the pier, where a boat would come.

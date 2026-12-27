@@ -194,7 +194,7 @@ const TOO_CLOSE: f32 = 50.0;
 const TURNS_ON_HIM: f32 = 0.03;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Hit {
+pub(in crate::sim) enum Hit {
     Bullet,
     Arrow,
     Blade,

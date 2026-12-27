@@ -80,6 +80,8 @@ const COVERS: usize = 36;
 const COVER_FAR: (f32, f32) = (110.0, 800.0);
 const LOOKS_ALONG: f32 = 420.0;
 const BARE: (f32, f32, f32, f32) = (30.0, 12.0, 3.0, 100.0);
+/// And each step that it falls short of being 150 further from him.
+const NEARER: f32 = 0.4;
 /// How far off its blows on a door wake him (the same as any animal's).
 const WAKES: f32 = 900.0;
 /// How far off it minds big animals that want its life.*
@@ -149,10 +151,17 @@ pub(super) const BERTH: (f32, f32) = (290.0, 150.0);
 pub const ROARS: [f32; 2] = [5.3, 4.8];
 const ROARS_AT_HIM: (f32, f32) = (20.0, 34.0);
 const ROARS_AFAR: (f32, f32) = (150.0, 300.0);
+/// It yells as it joins a fight with him, unless it was in one so lately.
+const JOINS_AGAIN: f32 = 15.0;
 /// How far these send the smaller animals running; and near it, any roar roots them to the spot for a moment first.*
 const FRIGHT_AT_HIM: f32 = 500.0;
 pub const FRIGHT_AFAR: f32 = 900.0;
 const ROOTS: (f32, f32) = (320.0, 1.2);
+
+/// Whether it gets away from cover to cover: he has just driven it off, or it is badly hurt.
+pub(super) fn hides(k: &Killer, c: &Creature) -> bool {
+    k.arms.grim > 0.0 || k.plan == Plan::Break && c.health < VIGOUR * ENOUGH
+}
 
 pub fn yell_reach() -> f32 {
     (WORLD_W * WORLD_H / 9.0 / std::f32::consts::PI).sqrt()
@@ -249,11 +258,14 @@ pub struct Arms {
     pub roars: u32,
     /// Until it roars again of its own accord.
     pub roar_t: f32,
+    /// When it was last in a fight with him, or joined one: see `JOINS_AGAIN`. (Not saved.)
+    #[serde(skip)]
+    pub joined: f32,
 }
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -560,6 +572,8 @@ impl World {
         let Some(mut s) = self.spy.take() else { return };
         if let Some(p) = him {
             s.stunned = THUNDER_STUNS;
+            // (nor does he go on fanning: until 27 Dec 2026 a burst he had begun ran on)
+            (s.fanning, s.fan_t) = (false, 0.0);
             s.strikes.clear();
             s.note("A thunderblast! You can't move for a second, but it is running.");
             h.tally.thunder_him += 1;
@@ -776,7 +790,7 @@ impl World {
     /// Whether one who has just been driven off would still turn on him this near: he can't fire just now and it is fit enough, or it is
     /// stuck where it is.
     pub(in crate::sim) fn turns_on_him(&self, k: &Killer, c: &Creature) -> bool {
-        k.arms.truce <= 0.0 && (k.arms.grim <= 0.0 || k.stuck > 0.8 || k.seen.map_or(false, |g| g.open || g.weak) && c.health > VIGOUR * 0.5)
+        k.arms.truce <= 0.0 && (k.arms.grim <= 0.0 && c.health > VIGOUR * ENOUGH || k.stuck > 0.8 || k.seen.map_or(false, |g| g.open || g.weak) && c.health > VIGOUR * 0.5)
     }
 
     /// The quickest way out of the sight of one who stands at `from`: the place that is hidden from there, with the least of the way to
@@ -795,6 +809,8 @@ impl World {
                 continue;
             }
             let mut cost = if self.wall_between(c.x, c.y, at(40.0).0, at(40.0).1) { 200.0 } else { 0.0 } + if walled(p.0, p.1) { 0.0 } else { BARE.3 };
+            // (cover that is no further from him is soon no cover)
+            cost += NEARER * (dist(c.x, c.y, from.0, from.1) + 150.0 - dist(p.0, p.1, from.0, from.1)).max(0.0);
             let mut t = 15.0;
             while t < r.min(LOOKS_ALONG) {
                 let q = at(t);
@@ -820,9 +836,9 @@ impl World {
         if let Some(p) = self.way_clear(h, k, c) {
             return p;
         }
-        let from = k.seen.filter(|g| self.time - g.at < 30.0).map(|g| (g.x, g.y)).unwrap_or((c.x - c.heading.cos() * 80.0, c.y - c.heading.sin() * 80.0));
+        let from = word_of(k).filter(|w| self.time - w.2 < 30.0).map(|w| (w.0, w.1)).unwrap_or((c.x - c.heading.cos() * 80.0, c.y - c.heading.sin() * 80.0));
         let away = (c.y - from.1).atan2(c.x - from.0);
-        if k.arms.grim > 0.0 {
+        if hides(k, c) {
             if let Some(p) = self.to_cover(h, c, from, away) {
                 return p;
             }
@@ -999,6 +1015,19 @@ impl World {
         k.arms.yell_t = YELL_GAP;
         h.tally.yells += 1;
         self.roars(h, k, c, yell_reach());
+    }
+
+    /// It joins a fight with him, and yells* (Jon, 27 Dec 2026: "it should also yell when it engages in combat with you"), whoever began
+    /// it and whether or not it has made him out. (It did only if it hadn't roared for some minutes; in his run of that day it came at him
+    /// without a sound.) Not again if it only lost him for a moment.
+    pub(super) fn roars_at_him(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        let again = self.time - k.arms.joined < JOINS_AGAIN && k.arms.joined > 0.0;
+        k.arms.joined = self.time;
+        if again || k.arms.roar.is_some() {
+            return;
+        }
+        self.roars(h, k, c, FRIGHT_AT_HIM);
+        k.arms.roar_t = h.rng.range(ROARS_AT_HIM.0, ROARS_AT_HIM.1);
     }
 
     /// Now and then it roars for no other reason than to be heard.
@@ -1252,6 +1281,7 @@ impl World {
 
     /// One moment of the fight with him. True if it stands still for it.
     fn fights(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) -> bool {
+        k.arms.joined = self.time;
         let Some(g) = k.seen else { return false };
         let ago = self.time - g.at;
         let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
@@ -1415,9 +1445,8 @@ impl World {
     /// The best body to eat from within reach.
     /// (`fresh`: one it hasn't had its meal from.)
     pub(in crate::sim) fn meat_for(&self, c: &Creature, k: &Killer, fresh: bool) -> Option<(f32, f32)> {
-        let shy = k.seen.filter(|g| self.time - g.at < 60.0);
         let needs = k.hunger < NEEDS_IT;
-        self.carcasses.iter().filter(|b| b.meat > 12.0 && !(fresh && k.arms.eaten.contains(&(b.x, b.y))) && dist(b.x, b.y, c.x, c.y) < 1500.0 && !shy.map_or(false, |g| dist(g.x, g.y, b.x, b.y) < 380.0) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y) && (needs || dist(b.x, b.y, c.x, c.y) < 80.0 || !self.hunter_by(c, (b.x, b.y), GUARDED.0)))
+        self.carcasses.iter().filter(|b| b.meat > 12.0 && !(fresh && k.arms.eaten.contains(&(b.x, b.y))) && dist(b.x, b.y, c.x, c.y) < 1500.0 && !self.past_him(k, c, (b.x, b.y)) && !self.wall_between(b.x, b.y, b.x + 1.0, b.y) && (needs || dist(b.x, b.y, c.x, c.y) < 80.0 || !self.hunter_by(c, (b.x, b.y), GUARDED.0)))
             .map(|b| (dist(b.x, b.y, c.x, c.y) - b.meat.min(150.0) * 2.0, (b.x, b.y))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| b.1)
     }
 
@@ -1480,7 +1509,7 @@ impl World {
             if trouble && !needs {
                 continue;
             }
-            if !q.alive || matches!(q.sp, DEINO | DSUC) || q.id == h.him || self.is_spy(q.id) || (fit < 0.7 && self.too_much(q)) || self.indoors(q.x, q.y) || q.depth > 0.4 {
+            if !q.alive || matches!(q.sp, DEINO | DSUC) || q.id == h.him || self.is_spy(q.id) || (fit < 0.7 && self.too_much(q)) || self.indoors(q.x, q.y) || q.depth > 0.4 || self.time < k.lull && self.past_him(k, c, (q.x, q.y)) {
                 continue;
             }
             let v = dist(q.x, q.y, c.x, c.y) + q.health * if q.is_carn() || armoured(q) { 2.5 } else { 0.8 } - (q.def().max_health * q.size() * 0.4).min(100.0 - k.hunger * 0.7) * 8.0 + h.rng.range(0.0, 120.0) + if trouble { 500.0 } else { 0.0 };
@@ -1718,7 +1747,7 @@ impl World {
 
     /// He hits one. Its plates turn most of a shot from in front; none lie over its back, and it can't turn to face one while it
     /// feeds, sleeps, stands stunned or charges the rifle (the plates open for it).
-    pub(in super::super) fn killer_shot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, crit: bool, how: Hit) {
+    pub(in crate::sim) fn killer_shot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
         let front = turn_between((c.y - q.y).atan2(c.x - q.x), q.heading).abs() < FRONT;
         // (`s` is out of the world while he acts, so what he has stunned himself is asked of him: until 27 Dec 2026 neither his burst nor

@@ -13,6 +13,7 @@
 //                             it, and does it break in? And how often does it try such a door on a hunch? (ISLA_TRIES=<houses>)
 //   --spy-test hunt-still     no hunter killers: he keeps still for 90 seconds, standing, crouched and lying, 250 to 520 from a hungry
 //                             hunter (ISLA_TRIES=<places>): how often does an animal come for him?
+//   --spy-test hunt-after     he goes after a hurt one that has got away, running and creeping: does it stand and wait for him?
 //   --spy-test hunt-duel      fights at close quarters: does it look after its own skin? ISLA_NEAR=<how far off it begins>,
 //                             ISLA_FROM=<its health at the start>, ISLA_TRIES=<fights>
 //
@@ -710,6 +711,68 @@ impl World {
         }
         let m = n.max(1) as f32;
         println!("DUEL seed {seed} near {near:.0} from {from:.0}: {n} fights, hunter killed {dead}, he killed {slain}, it lost {:.0} and he {:.0} a fight (hurt in {trades}), it broke off {:.2} times and turned back within 6 s {:.2} times, {:.1} s a fight running in his sight, {:.1} pulses, {:.1} bites, {:.1} green pulses of which {:.2} hit", lost / m, harm / m, offs as f32 / m, back as f32 / m, open_s / m, pulses as f32 / m, bites as f32 / m, greens as f32 / m, green_hits as f32 / m);
+    }
+
+    /// He goes after one that he has shot up and that has got away, as Jon did on 27 Dec 2026: does it stand and let him come, or walk
+    /// into him on its way to a meal? Running and creeping, by night, with a body to eat beyond him.
+    /// For each: tries, how often he got to within 140 of it, how long it stood at a time, how often it went for the food.
+    pub(super) fn goes_after(seed: u32, tries: u64) -> [(u32, u32, f32, u32); 2] {
+        let mut out = [(0, 0, 0.0, 0); 2];
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        base.at_the_hour(23.0);
+        for (j, (how, stance)) in [("running", Stance::Standing), ("creeping", Stance::Crouched)].into_iter().enumerate() {
+            let (mut n, mut stood, mut longest, mut beside, mut ate) = (0, 0.0f32, 0.0f32, 0, 0);
+            for t in 0..tries {
+                let mut r = Rng::new(t * 57 + 11);
+                let mut w = base.clone();
+                let fine = |q: (f32, f32)| base.terrain.is_land(q.0, q.1) && base.terrain.depth_at(q.0, q.1) <= 0.0 && !base.indoors(q.0, q.1) && base.footing(q.0, q.1);
+                let spot = (0..4000).find_map(|_| {
+                    let (p, a) = ((r.range(2000.0, WORLD_W - 2000.0), r.range(2000.0, WORLD_H - 2000.0)), r.range(0.0, 6.28));
+                    let at = |d: f32| (p.0 + a.cos() * d, p.1 + a.sin() * d);
+                    (0..=14).all(|i| fine(at(i as f32 * 100.0 - 700.0))).then_some((p, at(650.0), at(-600.0)))
+                });
+                let Some((p, q, food)) = spot else { continue };
+                w.set_down(p.0, p.1);
+                let id = w.one_hunter(0.0, 0.0);
+                w.put_killer(id, q);
+                w.hunt.as_mut().unwrap().reroll(t * 3 + 1);
+                w.carcasses.push(Carcass { x: food.0, y: food.1, meat: 300.0, max: 300.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 });
+                let i = w.index[&id];
+                w.creatures[i].health = 95.0;
+                let now = w.time;
+                let k = w.hunter(id);
+                (k.arms.last, k.plan, k.goal, k.pace, k.lull, k.arms.grim, k.arms.truce) = (95.0, Plan::Break, q, 94.0, now + 90.0, 9.0, 5.0);
+                k.seen = Some(Glimpse { x: p.0, y: p.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                w.me().stance = stance;
+                let (mut still, mut most, mut near, mut fed) = (0.0f32, 0.0f32, f32::MAX, false);
+                for _ in 0..(40.0 / STEP) as usize {
+                    let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().unwrap());
+                    let d = dist(c.x, c.y, s.x, s.y);
+                    let go = (c.x - s.x, c.y - s.y);
+                    w.tick(Orders { tool: Some(Tool::Revolver), look: Some((c.x, c.y)), go, sprint: stance == Stance::Standing, ..Default::default() });
+                    w.spare_him();
+                    w.weather = Weather::Mild;
+                    let plan = w.hunt.as_ref().unwrap().killers[0].plan;
+                    fed |= plan == Plan::Feed;
+                    near = near.min(d);
+                    still = if c.speed_now < 5.0 && d < 500.0 { still + STEP } else { 0.0 };
+                    most = most.max(still);
+                    if std::env::var("ISLA_SHOW").is_ok() && ((w.time - now) / STEP) as u32 % 20 == 0 {
+                        let k = &w.hunt.as_ref().unwrap().killers[0];
+                        println!("  {t} {:.0} s: {plan:?} {d:.0} off, going {:.0} for {:.0} on, sees {}, knows {}, he goes {:.0}", w.time - now, c.speed_now, dist(c.x, c.y, k.goal.0, k.goal.1), k.sees, k.lead.map_or(String::new(), |l| format!("{} {:.0} s ago", l.what.words(), w.time - l.at)), w.get(w.spy.as_ref().unwrap().id).map_or(0.0, |q| q.speed_now));
+                    }
+                }
+                n += 1;
+                stood += most;
+                longest = longest.max(most);
+                beside += (near < 140.0) as u32;
+                ate += fed as u32;
+            }
+            out[j] = (n, beside, stood / n.max(1) as f32, ate);
+            println!("AFTER seed {seed} {how}: of {n}, it let him come to within 140 in {beside}; it stood still with him within 500 for {:.1} s at a time (longest {longest:.1}); it went for the food in {ate}", stood / n.max(1) as f32);
+        }
+        out
     }
 
     pub(super) fn piers(seed: u32) {

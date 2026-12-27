@@ -223,10 +223,11 @@ struct Voice {
     end: f32,
 }
 
-/// How loud the hunter killers' music is: well under what the island sounds like close by, so that he can still hear what is round
+/// How loud the hunter killers' music is: under what the island sounds like close by, so that he can still hear what is round
 /// him. (Mixed and measured with `--sound-music`; see docs/HUNTER_KILLERS.md.) It sinks to the first of these while one of them
 /// charges its rifle near him, to the second under a roar, and to the third while the game is paused.
-const HUNT_MUSIC: f32 = 0.5;
+/// (3.5 dB louder since 27 Dec 2026*: "make the first shard music a little bit louder", then of all of it "make it louder". It was 0.5.)
+const HUNT_MUSIC: f32 = 0.75;
 const UNDER: [f32; 3] = [0.5, 0.8, 0.45];
 /// A roar carries a ninth of the island: how loud it still is at the edge of that, where any other sound would be long gone, and how
 /// much louder half way. How low the distance dulls it at most, in Hz. How long it takes to break off.

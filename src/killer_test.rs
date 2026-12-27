@@ -284,6 +284,14 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
 }
 
 impl World {
+    /// He hits it with a bullet, wherever he stands.
+    fn killer_struck(&mut self, id: u32, dmg: f32) {
+        let Some(mut s) = self.spy.take() else { return };
+        let (c, j) = (*self.get(s.id).unwrap(), self.index[&id]);
+        self.killer_shot(&mut s, &c, j, dmg, false, crate::sim::spy::Hit::Bullet);
+        self.spy = Some(s);
+    }
+
     /// A stand-in lingers as Jon does: looks through a few rooms round about.
     fn lingers(&mut self, secs: f32) {
         let t1 = self.time + secs;
@@ -952,6 +960,10 @@ impl World {
             let got = [turns(false, 0.0, 250.0), turns(true, 0.0, 250.0), turns(true, 0.0, 100.0), turns(false, 1.0, 100.0)];
             check(got == [false, true, false, true], format!("near him it turns after all: his gun ready {}, his hands busy {}, the same but badly hurt {}, with no way out {}", got[0], got[1], got[2], got[3]));
 
+            // hurt and in its cover, it doesn't stand and wait for him to walk up to it, nor walk into him on its way to a meal
+            let got = World::goes_after(seed, 6);
+            check(got[0].0 == 6 && got[0].1 <= 1 && got[0].2 < 5.0 && got[0].3 <= 1, format!("he runs after a badly hurt one: he gets right up to it {} times of 6, it stands {:.1} s at a time with him near, and goes for food beyond him {} times", got[0].1, got[0].2, got[0].3));
+
             // the thunderblast as it flees: what it stuns, him too, and that it attacks nothing for ten seconds
             let (mut held, mut free, mut shots) = (0.0f32, 1e9f32, 0);
             let (mut stood, mut early, mut hurt, mut again) = ([0; 4], 0, 0.0f32, 0);
@@ -1016,6 +1028,28 @@ impl World {
             }
             check(stood == [6, 6, 6, 0] && held < 2.0 && shots == 0 && free > 25.0, format!("its thunderblast stuns a Dryosaurus, a T. rex and a Deinonychus near it, not a Dryosaurus further off ({stood:?} of 6); he moves {held:.1} and fires {shots} shots in the second he is stunned, and {free:.0} in the next"));
             check(early == 0 && hurt <= 0.0 && again >= 5, format!("in the ten seconds after it, put beside him while he reloads, or beside its prey, it attacks {early} times and costs him {hurt:.0} health; after that it attacks again {again} times of 6"));
+
+            // (it cuts short a fan he has begun)
+            let (mut first, mut after) = (0, 0);
+            for t in 0..4u64 {
+                let mut w = World::arena(seed);
+                w.ticks(2.0, Orders { tool: Some(Tool::Revolver), ..Default::default() });
+                let id = w.one_hunter(0.0, 120.0);
+                w.hunt.as_mut().unwrap().reroll(700 + t);
+                let now = w.time;
+                let s = w.spy.as_ref().map(|s| (s.x, s.y, s.shots)).unwrap();
+                w.me().fanning = true;
+                w.tick(Orders { tool: Some(Tool::Revolver), aim: true, ..Default::default() });
+                first += w.spy.as_ref().unwrap().shots - s.2;
+                let k = w.hunter(id);
+                k.seen = Some(Glimpse { x: s.0, y: s.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                (k.notice, k.plan, k.arms.smart) = (1.0, Plan::Fight, 60.0);
+                w.tick(Orders { tool: Some(Tool::Revolver), aim: true, ..Default::default() });
+                let n = w.spy.as_ref().unwrap().shots;
+                w.ticks(THUNDER_STUNS + 0.1, Orders { tool: Some(Tool::Revolver), ..Default::default() });
+                after += w.spy.as_ref().unwrap().shots - n;
+            }
+            check(first == 4 && after == 0, format!("its thunderblast cuts short a fan he has begun: {first} shots before it, {after} after"));
 
             // what it takes to kill
             let mut out = Vec::new();
@@ -1628,6 +1662,31 @@ impl World {
                 got.push((quiet, heard, on, w.hunter(ids[0]).plan == Plan::Sleep));
             }
             check(got == [(true, (true, false), vec![true, true], false), (true, (true, false), vec![false, true], false)], format!("as he takes a shard they scream over his radio, once; each roars where it is: one asleep, which it wakes, and the other {:?}, one fleeing and the other {:?}", got[0].2, got[1].2));
+
+            // it yells as it joins a fight, though he fired first from out of its sight and it had roared not long ago; not again at once
+            let (mut yelled, mut twice) = (0, 0);
+            for t in 0..6u64 {
+                let mut w = World::arena(seed);
+                let id = w.one_hunter(t as f32 * 1.05, 560.0);
+                w.hunt.as_mut().unwrap().reroll(900 + t);
+                w.ticks(20.0, Orders::default());
+                let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().map(|s| (s.x, s.y)).unwrap());
+                let d = dist(c.x, c.y, s.0, s.1).max(1.0);
+                w.put_killer(id, (s.0 + (c.x - s.0) / d * 560.0, s.1 + (c.y - s.1) / d * 560.0));
+                let now = w.time;
+                let k = w.hunter(id);
+                (k.arms.roar_t, k.arms.roar, k.plan, k.sees, k.notice, k.seen, k.arms.joined, k.lull) = (200.0, None, Plan::Search, false, 0.0, None, now - 60.0, 0.0);
+                w.killer_struck(id, 12.0);
+                w.ticks(0.7, Orders::default());
+                let k = w.hunter(id);
+                yelled += (k.plan == Plan::Fight && k.arms.roar.is_some()) as i32;
+                // (it loses him for a moment, and has him again)
+                (k.plan, k.arms.roar, k.arms.roar_t) = (Plan::Search, None, 200.0);
+                w.killer_struck(id, 1.0);
+                w.ticks(0.7, Orders::default());
+                twice += w.hunter(id).arms.roar.is_some() as i32;
+            }
+            check(yelled == 6 && twice == 0, format!("shot at from out of its sight, it comes for him with a yell {yelled} times of 6, though it had roared not long before; finding him again a moment later, {twice}"));
 
             // it roars in a fight, and breaks off when it draws off or dies, each with its own sound
             let (mut roars, mut secs, mut told) = (0, 0.0, 0);
@@ -2263,10 +2322,11 @@ impl World {
                 let k = w.hunter(id);
                 (k.arms.shoot_t, k.arms.bite_t, k.arms.drop_t, k.arms.grenades, k.since) = (9.0, 9.0, 9.0, 0, k.since.min(10.0));
             };
+            let base = World::arena(seed);
             for (how, name) in [(0, "stands still"), (1, "walks straight on"), (2, "runs straight on"), (3, "steps aside at a walk as they turn bright"), (7, "steps aside at a run as they turn bright"), (4, "rolls as they turn bright"), (5, "steps aside too soon, as they are fired"), (6, "turns back as they turn bright")] {
                 let (mut hits, mut shots, mut salvos, mut struck, mut straight, mut early, mut share) = (0, 0, 0, 0, true, 0, (1.0f32, 0.0f32));
                 for k in 0..24u32 {
-                    let mut w = World::arena(seed);
+                    let mut w = base.clone();
                     let a = k as f32 * 0.9;
                     let d = 180.0 + 8.0 * (k % 24) as f32;
                     let id = w.one_hunter(a, d);
@@ -2371,7 +2431,7 @@ impl World {
             // none is left in the air, and none fired, once it lets its thunderblast go; and never while a rifle is aimed at him
             let (mut late, mut both, mut fired) = (0, 0, 0);
             for k in 0..10u64 {
-                let mut w = World::arena(seed);
+                let mut w = base.clone();
                 let id = w.one_hunter(k as f32, 230.0);
                 w.hunt.as_mut().unwrap().reroll(k);
                 let mut had = 0;
@@ -2436,6 +2496,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-pier" => World::piers(seed),
         "hunt-doors" => World::fast_doors(seed),
         "hunt-duel" => World::duels(seed),
+        "hunt-after" => { World::goes_after(seed, std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24)); }
         "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),
         "hunt-decoy" => {
