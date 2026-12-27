@@ -42,6 +42,9 @@ const THE_SEEN: Piece = Piece { name: "music_hunter_seen_loop", looped: true, ri
 const THE_FIGHT: Piece = Piece { name: "music_hunter_fight_loop", looped: true, rise: 0.0, fall: 0.9, gain: FIGHT_GAIN };
 const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.0, fall: 1.5, gain: FIGHT_GAIN };
 
+/// For the testing room: each piece by itself, with what it is for.
+pub const TO_TRY: [(&str, Piece); 4] = [("first shard, the whole song", THE_THEME), ("hunter in sight", THE_SEEN), ("fight", THE_FIGHT), ("fight over", THE_END)];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Now {
     Quiet,

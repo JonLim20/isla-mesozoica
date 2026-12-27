@@ -595,7 +595,8 @@ impl Front {
 
     /// Writes the end of the run down.
     fn file(&mut self) {
-        let Some(r) = &self.report else { return };
+        // (a fight in the testing room isn't a run: it doesn't take the place of the last one)
+        let Some(r) = self.report.as_ref().filter(|_| self.room.is_none()) else { return };
         let mut out = LAST_MAGIC.to_vec();
         if self.live && bincode::serialize_into(&mut out, &(r, &self.journey, &self.journey.hurt, &self.journey.spite, &self.journey.metal)).is_ok() && write_slot(LAST_SLOT, &out) {
             KEPT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -624,12 +625,13 @@ impl Front {
         }
         // it stays until something is chosen
         let mut names = Vec::new();
-        if !won {
+        let room = self.room.is_some();
+        if !won && !room {
             names.push(("The island goes on", KeyCode::Enter));
         }
-        names.push(("Try again on a new island", if won { KeyCode::Enter } else { KeyCode::F5 }));
+        names.push((if room { "Again" } else { "Try again on a new island" }, if won || room { KeyCode::Enter } else { KeyCode::F5 }));
         names.push(("Main menu", KeyCode::Escape));
-        let picked = self.end_page(game, &names).map(|k| k + won as usize);
+        let picked = self.end_page(game, &names).map(|k| k + (won || room) as usize);
         if picked.is_some() {
             // (as it is now, with the latest of those he hurt)
             self.journey.follow(&game.world);
@@ -641,6 +643,7 @@ impl Front {
                 game.outlive_spy();
                 Next::Leave
             }
+            Some(1) if room => Next::Room,
             Some(k) => Next::NewIsland { land: k == 1 },
             None => Next::Stay,
         }

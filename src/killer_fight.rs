@@ -24,7 +24,7 @@ const STRAYS: f32 = 0.022;
 /// before it risks his guns again: his chance to break away or see to himself. And it sizes him up before the first.
 const MOVES_ON: (f32, f32) = (5.0, 8.0);
 const DRAWS_OFF: (f32, f32) = (9.0, 13.0);
-pub(super) const SIZES_UP: f32 = 2.5;
+pub const SIZES_UP: f32 = 2.5;
 /// Nor does it use its teeth in the moment it finds him.
 pub(super) const NOT_AT_ONCE: f32 = 1.5;
 /// It doesn't stay to be shot at. Once it has hurt him, been hurt (`SMARTS`), or got nowhere for `BOUT` seconds, it slips off out of

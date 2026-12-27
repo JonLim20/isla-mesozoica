@@ -283,6 +283,118 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
     })
 }
 
+/// A fight for the film (`--spy-test hunt-film` looks for one, ISLA_FILM films it): which roll of the dice (ISLA_TRY), at what hour
+/// (ISLA_HOUR), when he makes for a house (ISLA_HOUSE, seconds), and for how long it goes on (ISLA_SECS).
+struct Clip {
+    t: f32,
+    secs: f32,
+    house: Option<f32>,
+    way: Vec<(f32, f32)>,
+    left: f32,
+}
+
+thread_local!(static CLIP: RefCell<Option<Clip>> = RefCell::new(None));
+
+fn env_num(name: &str) -> Option<f32> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
+impl World {
+    pub fn film_begins(&mut self) -> bool {
+        self.film_of(env_num("ISLA_TRY").unwrap_or(0.0) as u32, env_num("ISLA_HOUR"), env_num("ISLA_HOUSE"), env_num("ISLA_SECS").unwrap_or(40.0))
+    }
+
+    fn film_of(&mut self, n: u32, hour: Option<f32>, house: Option<f32>, secs: f32) -> bool {
+        self.rng = Rng::new(n as u64 * 977 + 3);
+        if !self.open_room() {
+            return false;
+        }
+        if let Some(h) = hour {
+            self.room_hour(h);
+        }
+        self.hunt.as_mut().unwrap().reroll(n as u64 * 7 + 1);
+        // (each from another side)
+        self.me().aim = n as f32 * 1.7;
+        self.room_hunter();
+        self.weather = Weather::Mild;
+        pilot(if std::env::var("ISLA_PLAYER").as_deref() == Ok("careful") { Style::Careful } else { Style::Ordinary }, n, f32::MAX);
+        CLIP.with(|c| *c.borrow_mut() = Some(Clip { t: 0.0, secs, house, way: Vec::new(), left: 16.0 }));
+        true
+    }
+
+    /// A step of it. False when it is over.
+    pub fn film_goes_on(&mut self) -> bool {
+        let Some(mut q) = CLIP.with(|c| c.borrow_mut().take()) else { return false };
+        q.t += STEP;
+        let (x, y) = self.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+        let mut o = Orders::default();
+        // into a house, and out again after a while
+        let hides = q.house.map_or(false, |t| q.t > t) && q.left > 0.0;
+        if hides && q.way.is_empty() {
+            let nav = self.nav.clone().unwrap();
+            let mut near: Vec<(f32, (f32, f32))> = nav.ruins.buildings.iter().flat_map(|b| b.rooms.iter().map(move |r| { let m = r.mid(); b.to_world(m.0, m.1) })).map(|p| (dist(p.0, p.1, x, y), p)).filter(|p| p.0 < 420.0).collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            q.way = near.iter().take(8).find_map(|p| self.footpath((x, y), p.1, 7.0, 200.0)).unwrap_or_default();
+            if q.way.is_empty() {
+                q.house = None;
+            }
+        }
+        if hides && !q.way.is_empty() {
+            q.left -= if self.indoors(x, y) { STEP } else { 0.0 };
+            while q.way.len() > 1 && dist(q.way[0].0, q.way[0].1, x, y) < 9.0 {
+                q.way.remove(0);
+            }
+            let p = q.way[0];
+            if dist(p.0, p.1, x, y) > 8.0 {
+                (o.go, o.sprint) = ((p.0 - x, p.1 - y), !self.indoors(x, y));
+            }
+        } else if !minds_killers(self, &mut o) {
+            // (he looks about for it)
+            let a = q.t * 1.3;
+            o.look = Some((x + a.cos() * 200.0, y + a.sin() * 200.0));
+        }
+        // (ISLA_HOLD: he holds his fire for so long)
+        o.fire &= q.t > env_num("ISLA_HOLD").unwrap_or(0.0);
+        self.tick(o);
+        let on = q.t < q.secs && self.spy.as_ref().map_or(false, |s| s.end.is_none()) && !self.killer_ids.is_empty();
+        if std::env::var("ISLA_SHOW").is_ok() && (q.t / STEP).round() as i32 % 90 == 0 {
+            println!("CLIP {:.0} s, him at {x:.1} {y:.1}, the hunter at {:?}", q.t, self.killer_ids.first().and_then(|i| self.get(*i)).map(|c| (c.x, c.y)));
+        }
+        CLIP.with(|c| *c.borrow_mut() = Some(q));
+        on
+    }
+
+    /// Looks for a fight in which it uses all it has: what it used in each, and when first (ISLA_FROM and ISLA_TO: which rolls).
+    fn films(seed: u32) {
+        let base = World::new(seed);
+        for n in env_num("ISLA_FROM").unwrap_or(0.0) as u32..env_num("ISLA_TO").unwrap_or(40.0) as u32 {
+            let mut w = base.clone();
+            if !w.film_of(n, env_num("ISLA_HOUR"), env_num("ISLA_HOUSE"), env_num("ISLA_SECS").unwrap_or(40.0)) {
+                println!("no room on island {seed}");
+                return;
+            }
+            let mut first: Vec<(&str, i32)> = Vec::new();
+            loop {
+                let on = w.film_goes_on();
+                let t = CLIP.with(|c| c.borrow().as_ref().map_or(0.0, |c| c.t));
+                if let Some(h) = &w.hunt {
+                    let y = &h.tally;
+                    for (name, many) in [("green", y.greens), ("rifle", y.pulses), ("bite", y.bites), ("grenade", y.grenades), ("flare", y.flares), ("trap", y.traps), ("zap", y.zapped), ("thunder", y.thunder)] {
+                        if many > 0 && first.iter().all(|f| f.0 != name) {
+                            first.push((name, t as i32));
+                        }
+                    }
+                }
+                if !on {
+                    break;
+                }
+            }
+            let s = w.spy.as_ref().unwrap();
+            println!("FILM {seed} {n} {} {first:?} his health {:.0} hunter {:?}", first.len(), s.health, w.killer_ids.first().and_then(|i| w.get(*i)).map(|c| c.health as i32));
+        }
+    }
+}
+
 impl World {
     /// He hits it with a bullet, wherever he stands.
     fn killer_struck(&mut self, id: u32, dmg: f32) {
@@ -2496,6 +2608,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-pier" => World::piers(seed),
         "hunt-doors" => World::fast_doors(seed),
         "hunt-duel" => World::duels(seed),
+        "hunt-film" => World::films(seed),
         "hunt-after" => { World::goes_after(seed, std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24)); }
         "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),

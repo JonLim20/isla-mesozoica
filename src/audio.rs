@@ -307,6 +307,8 @@ pub struct Audio {
     /// Whether the end screen is up, or the menu. Once it is left, its theme fades out.
     pub at_end: bool,
     pub at_menu: bool,
+    /// In the testing room: this piece of the hunters' music (`killer_music::TO_TRY`), whatever goes on.
+    pub trying: Option<usize>,
     ears: Listener,
     pub muted: bool,
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
@@ -382,6 +384,7 @@ impl Audio {
             themes: Vec::new(),
             at_end: false,
             at_menu: false,
+            trying: None,
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
             spot: None,
@@ -552,6 +555,7 @@ impl Audio {
             self.bank.iter().filter(|b| b.0.starts_with("music_")).flat_map(|b| b.1).for_each(|c| engine::fetch(c));
         }
         let want = if self.at_end { None } else { self.score.follow(world, if live { dt } else { 0.0 }, dt, self.played.is_some()) };
+        let want = self.trying.filter(|_| world.spy.is_some() && !self.at_end).map(|k| crate::killer_music::TO_TRY[k].1).or(want);
         self.roar(world, dt);
         // what he should hear holds the music down, at once; it comes back slowly
         let near = self.roars.iter().any(|r| r.loud > 0.5 && r.playing.is_some());

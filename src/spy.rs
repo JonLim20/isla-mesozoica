@@ -26,6 +26,8 @@ pub mod killer;
 /// The Tracking Test.
 #[path = "decoy.rs"]
 pub mod decoy;
+#[path = "test_room.rs"]
+pub mod test_room;
 // a hunter under his tree
 #[path = "spy_tree.rs"]
 pub mod tree;

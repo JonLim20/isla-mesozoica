@@ -2492,6 +2492,19 @@ async fn run(mode: Mode, out: String, prev: isize) {
         Mode::Screenshot => std::env::var("ISLA_SPY").ok().map(|v| spy_ui::Front::stage(&v, &mut game)),
         _ => None,
     };
+    // (ISLA_FILM=<file> films a fight in the testing room instead: raw frames, see `Front::film`)
+    if let (Mode::Screenshot, Ok(to)) = (mode, std::env::var("ISLA_FILM")) {
+        let mut f = spy_ui::Front::new(false);
+        let mut out = std::io::BufWriter::new(std::fs::File::create(to).expect("the film"));
+        while f.film(&mut game) {
+            let img = get_screen_data();
+            for px in img.bytes.chunks(4) {
+                std::io::Write::write_all(&mut out, &px[..3]).expect("the film");
+            }
+            next_frame().await;
+        }
+        return;
+    }
     loop {
         let dt = get_frame_time().min(0.1);
         // (closing the window in the middle of The Spy's Tale is leaving off, not giving up)
@@ -2515,6 +2528,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     game.track_test();
                     front = None;
                 }
+                spy_ui::Next::Room => f.open_room(&mut game),
                 spy_ui::Next::NewIsland { land } => {
                     show_mouse(true);
                     loading_frame().await;

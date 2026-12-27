@@ -95,7 +95,7 @@ pub struct Wits {
     /// How far it has gone on from the last print without finding another.
     pub(super) cast: u32,
     /// When it may lie down again.
-    pub(super) nap_at: f32,
+    pub nap_at: f32,
     /// Whether its guesses have been given somewhere to go since the last clue.
     pub(super) sorted: bool,
     /// It had him in sight, and he hasn't been told yet that it has lost him.

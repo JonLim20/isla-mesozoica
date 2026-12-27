@@ -306,6 +306,8 @@ pub enum Next {
     NewIsland { land: bool },
     /// To the Tracking Test, on the island at hand.
     Track,
+    /// To the testing room, on the island at hand.
+    Room,
 }
 
 /// Something that would lose the mission left off earlier.
@@ -374,6 +376,16 @@ pub struct Front {
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32, bool)>,
     heard_on: bool,
+    /// (For the film: how often the hunter has used each of its weapons, and when last.)
+    used_n: [(u32, f32); 7],
+    /// In the testing room (src/test_room.rs), where nothing is saved: the piece of music being tried, and whether it is night.
+    room: Option<Room>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Room {
+    music: Option<usize>,
+    night: bool,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -393,7 +405,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None }
     }
 
     fn go(&mut self, to: Stage) {
@@ -403,6 +415,9 @@ impl Front {
 
     /// Puts him on the island of `game`.
     pub fn land(&mut self, game: &mut Game) {
+        if self.room.is_some() {
+            return self.open_room(game);
+        }
         if !game.world.land_spy() {
             // (an island without a settlement or a pier)
             self.go(Stage::Menu);
@@ -422,6 +437,59 @@ impl Front {
         self.go(Stage::Play);
         // (kept from the first moment)
         self.keep(game);
+    }
+
+    /// Into the testing room, or into it afresh.
+    pub fn open_room(&mut self, game: &mut Game) {
+        if !game.world.open_room() {
+            self.menu();
+            self.word = ("This island has no place for the testing room. Try another.", game.t);
+            return;
+        }
+        self.room = Some(Room::default());
+        game.wire = None;
+        self.marks.clear();
+        self.journey = Default::default();
+        self.mail.begin(Default::default());
+        self.settle(game);
+        self.keys = false;
+        self.go(Stage::Play);
+    }
+
+    /// Its keys: the hunter back in full health, his own health and pack, the time of day, and the music.
+    fn room_keys(&mut self, game: &mut Game) {
+        let Some(mut r) = self.room.filter(|_| !self.stopped() && !self.map && !self.craft) else { return };
+        if self.key(KeyCode::H) {
+            game.world.room_hunter();
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::O) {
+            game.world.room_refill();
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::N) {
+            r.night = !r.night;
+            game.world.room_clock(r.night);
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::J) {
+            r.music = match r.music {
+                None => Some(0),
+                Some(k) if k + 1 < crate::killer_music::TO_TRY.len() => Some(k + 1),
+                _ => None,
+            };
+        }
+        self.room = Some(r);
+    }
+
+    fn draw_room(&self) {
+        let Some(r) = self.room else { return };
+        let music = r.music.map_or("as the fight goes", |k| crate::killer_music::TO_TRY[k].0);
+        let rows = ["TESTING ROOM".to_string(), "[H]  hunter back, unhurt".into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
+        panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
+        for (k, s) in rows.iter().enumerate() {
+            text(s, 28.0, 40.0 + 22.0 * k as f32, 18.0, if k == 0 { GOLD } else { CREAM });
+        }
     }
 
     /// The view and the screens as he begins, or carries on.
@@ -452,7 +520,7 @@ impl Front {
 
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
-        let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
+        let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live && self.room.is_none())?;
         let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
@@ -515,7 +583,7 @@ impl Front {
     }
 
     fn forget(&mut self) {
-        if self.live && self.waiting {
+        if self.live && self.waiting && self.room.is_none() {
             write_slot(SPY_SLOT, &[]);
             self.waiting = false;
         }
@@ -544,6 +612,7 @@ impl Front {
     /// Back to the choice of modes.
     pub fn menu(&mut self) {
         self.go(Stage::Menu);
+        self.room = None;
         self.line = self.script.start.clone();
         self.used.clear();
     }
@@ -574,6 +643,7 @@ impl Front {
                 au.muted = !au.muted;
             }
             au.at_end = self.stage == Stage::Over;
+            au.trying = self.room.filter(|_| self.stage == Stage::Play).and_then(|r| r.music);
             au.at_menu = self.stage == Stage::Menu || (self.stage == Stage::Last && !self.from_island && next == Next::Stay);
             if au.at_menu && !self.themed {
                 game.cues.push("music_menu");
@@ -785,9 +855,20 @@ impl Front {
         // the Tracking Test, and how many hunters there are, for Jon to compare
         {
             let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
-            let w = ((sw - 44.0) * 0.5).min(300.0);
-            let left = Rect::new(sw * 0.5 - w - 6.0, y, w, 36.0);
-            let right = Rect::new(sw * 0.5 + 6.0, y, w, 36.0);
+            // (the testing room is for a mouse and a keyboard, like the mission)
+            let n = if self.phone { 2.0 } else { 3.0 };
+            let w = ((sw - 32.0 - 12.0 * (n - 1.0)) / n).min(280.0);
+            let x = sw * 0.5 - (w * n + 12.0 * (n - 1.0)) * 0.5;
+            let left = Rect::new(x, y, w, 36.0);
+            let right = Rect::new(x + (w + 12.0) * (n - 1.0), y, w, 36.0);
+            if !self.phone {
+                let mid = Rect::new(x + w + 12.0, y, w, 36.0);
+                self.button(mid, "Testing room", GOLD);
+                if free && self.t > 0.25 && ((over(mid) && self.click()) || self.key(KeyCode::Key5)) {
+                    game.cues.push("ui_click");
+                    return Next::Room;
+                }
+            }
             self.button(left, "Tracking Test", GOLD);
             let n = game.world.killers_wanted;
             self.button(right, &format!("Hunter killers: {}", ["none", "one", "two"][n.min(2)]), GOLD);
@@ -1015,6 +1096,7 @@ impl Front {
         if self.keys_t > 45.0 {
             self.keys = false;
         }
+        self.room_keys(game);
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
         let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
@@ -1060,6 +1142,7 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            self.draw_room();
             self.draw_heard(game);
             if self.craft && !self.stopped() {
                 self.craft_menu(game);
@@ -2105,8 +2188,8 @@ impl Front {
         self.hear_file(game);
         self.say_word(game, sh * 0.26 + 30.0);
         let files = cfg!(target_arch = "wasm32") || !self.live;
-        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission", if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
-        let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| k != 2 || files).collect();
+        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", if self.room.is_some() { "Leave the testing room" } else { "Give up the mission" }, if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
+        let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| (k != 2 || files) && (self.room.is_none() || !matches!(k, 1 | 2))).collect();
         // (beside the tips)
         let r = Rect::new(sw * 0.5 + 160.0, sh * 0.32 + 54.0, 200.0, 44.0);
         self.button(r, if self.heard_on { "Sound marks: on" } else { "Sound marks: off" }, GOLD);
@@ -2169,6 +2252,69 @@ impl Front {
 
     // ---------------------------------------------------------------- for pictures
 
+    /// One frame of a film of a fight in the testing room, fought by the stand-in player: 15 a second. False once it is over.
+    pub fn film(&mut self, game: &mut Game) -> bool {
+        if self.stage == Stage::Menu {
+            self.live = false;
+            self.tips = Tips::new(false);
+            // (an island just made, as the search for the fight had it)
+            game.world = World::new(game.world.terrain.seed as u32);
+            assert!(game.world.film_begins());
+            self.settle(game);
+            self.keys = false;
+            self.stage = Stage::Play;
+            game.cam.zoom = 1.25;
+        }
+        for _ in 0..2 {
+            if !game.world.film_goes_on() {
+                return false;
+            }
+        }
+        let dt = 1.0 / 15.0;
+        self.t += dt;
+        game.t += dt;
+        game.art.update(&game.world, dt);
+        // the view takes in both of them
+        let w = &game.world;
+        let Some(s) = &w.spy else { return false };
+        let foe = w.killer_ids.first().and_then(|i| w.get(*i)).map(|c| (c.x, c.y)).filter(|p| dist(p.0, p.1, s.x, s.y) < 420.0);
+        let to = foe.map_or((s.x, s.y), |p| (s.x * 0.55 + p.0 * 0.45, s.y * 0.55 + p.1 * 0.45));
+        let wide = foe.map_or(0.0, |p| ((p.0 - s.x).abs() / screen_width()).max((p.1 - s.y).abs() / screen_height()));
+        let zoom = if wide > 0.0 { (0.62 / wide).clamp(1.0, 1.7) } else { 1.4 };
+        let k = if self.t < 0.1 { 1.0 } else { 2.2 * dt };
+        game.cam.x += (to.0 - game.cam.x) * k;
+        game.cam.y += (to.1 - game.cam.y) * k;
+        game.cam.zoom += (zoom - game.cam.zoom) * k;
+        self.draw_island(game);
+        // how both are doing, and what it uses
+        let (sw, sh, w) = (screen_width(), screen_height(), &game.world);
+        let him = w.spy.as_ref().map_or(0.0, |s| s.health / HEALTH);
+        let it = w.killer_ids.first().and_then(|i| w.get(*i)).map_or(0.0, |c| c.health / crate::sim::spy::killer::VIGOUR);
+        for (x, name, much, col) in [(16.0, "Spy", him, Color::new(0.45, 0.78, 0.42, 1.0)), (sw - 236.0, "Hunter killer", it, RED)] {
+            panel(x, sh - 58.0, 220.0, 46.0);
+            text(name, x + 10.0, sh - 39.0, 18.0, CREAM);
+            gauge(x + 10.0, sh - 32.0, 200.0, 11.0, much, col);
+        }
+        let mut now = Vec::new();
+        if let Some(t) = w.hunt.as_ref().map(|h| &h.tally) {
+            for (k, (name, n)) in [("GREEN PULSES", t.greens), ("PULSE RIFLE", t.pulses), ("TEETH", t.bites), ("GRENADE", t.grenades), ("FLARE", t.flares), ("SHOCK TRAP", t.traps), ("THUNDERBLAST", t.thunder)].into_iter().enumerate() {
+                if n > self.used_n[k].0 {
+                    self.used_n[k] = (n, game.t);
+                }
+                if n > 0 && game.t - self.used_n[k].1 < 1.8 {
+                    now.push(name);
+                }
+            }
+        }
+        if !now.is_empty() {
+            let now = now.join(" + ");
+            let wide = measure_text(&now, None, 34, 1.0).width + 40.0;
+            panel(sw * 0.5 - wide * 0.5, 16.0, wide, 46.0);
+            mid_text(&now, sw * 0.5, 49.0, 34.0, GOLD);
+        }
+        true
+    }
+
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
     /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
@@ -2179,6 +2325,10 @@ impl Front {
         let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
+            "test-room" => {
+                f.open_room(game);
+                return f;
+            }
             "talk" | "choice" => {
                 f.go(Stage::Talk);
                 f.said = 1e6;
