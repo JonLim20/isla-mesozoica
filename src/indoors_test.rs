@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|dither`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -522,6 +522,9 @@ impl World {
                     }
                 }
             }
+            // an ordinary island left to itself: how often animals in a settlement, and out in the country, go to and fro without
+            // getting anywhere, or stand trying to walk (ISLA_SECS=<seconds watched>, ISLA_WHO=<how many of them to describe>)
+            "dither" => w.dither(seed, dt),
             // the pull of a favourite bed: moved 900 away after 0 or 4 good nights in a room, does it go back?
             _ => {
                 for nights in [0u8, 4] {
@@ -554,6 +557,88 @@ impl World {
             }
         }
         println!("ways planned {}", w.routes.plans);
+    }
+}
+
+/// Six seconds of an animal's walk.
+#[derive(Clone, Copy, Default)]
+struct Pace {
+    from: (f32, f32),
+    last: (f32, f32),
+    goal: (f32, f32),
+    state: Option<State>,
+    t: f32,
+    walked: f32,
+    /// Times it turned about, set itself another goal, and changed what it was doing.
+    turns: u32,
+    goals: u32,
+    changes: u32,
+    way: Option<f32>,
+    way_t: f32,
+}
+
+impl World {
+    fn dither(&mut self, seed: u32, dt: f32) {
+        const SPAN: f32 = 6.0;
+        let num = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let (secs, mut who) = (num("ISLA_SECS", 300.0), num("ISLA_WHO", 0.0) as u32);
+        *self = World::new(seed);
+        // (first some time to spread out and get about its business)
+        for _ in 0..1600 {
+            self.step(0.25);
+        }
+        let nav = self.nav.clone().unwrap();
+        let mut paces: std::collections::HashMap<u32, Pace> = Default::default();
+        // by place and state: spells watched, to and fro, of those with one goal all along, held up
+        let mut sums: std::collections::BTreeMap<(bool, &'static str), [u32; 4]> = Default::default();
+        for _ in 0..(secs / dt) as u32 {
+            self.step(dt);
+            for c in self.creatures.iter().filter(|c| c.alive) {
+                let p = paces.entry(c.id).or_insert_with(|| Pace { from: (c.x, c.y), last: (c.x, c.y), goal: (c.tx, c.ty), ..Default::default() });
+                p.walked += dist(c.x, c.y, p.last.0, p.last.1);
+                p.goals += (dist(c.tx, c.ty, p.goal.0, p.goal.1) > 40.0) as u32;
+                p.changes += p.state.map_or(false, |s| s != c.state) as u32;
+                (p.last, p.goal, p.state) = ((c.x, c.y), (c.tx, c.ty), Some(c.state));
+                p.t += dt;
+                p.way_t += dt;
+                if p.way_t >= 0.25 && c.speed_now > 3.0 {
+                    let a = c.vy.atan2(c.vx);
+                    p.turns += p.way.map_or(false, |b| (a - b).cos() < -0.2) as u32;
+                    (p.way, p.way_t) = (Some(a), 0.0);
+                }
+                if p.t < SPAN {
+                    continue;
+                }
+                let p = paces.remove(&c.id).unwrap();
+                let town = nav.built_up(c.x, c.y);
+                let net = dist(c.x, c.y, p.from.0, p.from.1);
+                let one = p.changes + p.goals == 0;
+                let fro = p.turns >= 3 && net < p.walked * 0.4;
+                let going = matches!(c.state, State::Wandering | State::Migrating | State::Foraging | State::SeekingWater | State::Hunting | State::Stalking | State::Fleeing | State::SeekingMate | State::TrackingHerd | State::SeekingShelter | State::Sheltering | State::Investigating | State::Answering | State::TrackingBlood);
+                let held = !fro && going && one && net < 5.0 && dist(c.x, c.y, c.tx, c.ty) > c.radius() + 40.0;
+                let e = sums.entry((town, c.state.name())).or_default();
+                for (k, yes) in [true, fro, fro && one, held].into_iter().enumerate() {
+                    e[k] += yes as u32;
+                }
+                if town && (fro || held) && who > 0 {
+                    who -= 1;
+                    println!("{} {:.0}s #{} {} {} at {:.0},{:.0} ({}) for {:.0},{:.0}: walked {:.0}, got {:.0}, turned {}, new goals {}, changes of mind {}, shoulder {:.1}, room {:.1}", if fro { "to and fro" } else { "held up" }, self.time, c.id, SPECIES[c.sp].name, c.state.name(), c.x, c.y, nav.place_name(c.x, c.y).unwrap_or_default(), c.tx, c.ty, p.walked, net, p.turns, p.goals, p.changes, shoulder(c), nav.room_to_stand(c.x, c.y));
+                }
+            }
+        }
+        let line = |place: &str, what: &str, e: [u32; 4]| {
+            let share = |k: usize| 100.0 * e[k] as f32 / e[0].max(1) as f32;
+            println!("dither {:<7} {:<32} spells {:6} to and fro {:5.2}% (one goal {:5.2}%) held up {:5.2}%", place, what, e[0], share(1), share(2), share(3));
+        };
+        for town in [true, false] {
+            let place = if town { "town" } else { "country" };
+            let mut all = [0u32; 4];
+            for (k, e) in sums.iter().filter(|(k, _)| k.0 == town) {
+                line(place, k.1, *e);
+                (0..4).for_each(|i| all[i] += e[i]);
+            }
+            line(place, "ALL", all);
+        }
     }
 }
 

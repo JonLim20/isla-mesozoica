@@ -26,6 +26,10 @@ const PATCH: f32 = 100.0;
 const SLIM: f32 = 3.5;
 /// A plan gives up after looking at this many cells, and heads for the nearest place to its goal found so far.
 const PLAN_MAX: usize = 16_000;
+/// How long an animal getting away from a hunter keeps to the way it chose round the buildings, in seconds.
+const HOLDS_LINE: f32 = 1.5;
+/// A plan's longest stride, in cells: from this near the edge of a built-up area it may not land on the very edge.
+const EDGE: usize = 4;
 /// Paving is noted in squares of this side.
 const PAVE: f32 = 10.0;
 /// How much faster an animal goes on paving.
@@ -136,6 +140,8 @@ struct Door {
 #[derive(Clone)]
 struct Route {
     goal: (f32, f32),
+    /// What it was about when it set out.
+    state: State,
     at: f32,
     k: usize,
     pts: Vec<(f32, f32)>,
@@ -146,6 +152,8 @@ struct Route {
     was_at: f32,
     clear_to: (f32, f32),
     clear_t: f32,
+    /// How often it has been wedged on this way.
+    jams: u32,
 }
 
 /// Ways being followed, and working space for planning them.
@@ -232,7 +240,8 @@ impl Site {
     }
     /// As `reach_at`, for a place that may itself be close up against a wall.
     fn reach_by(&self, x: f32, y: f32) -> f32 {
-        [(0.0, 0.0), (14.0, 0.0), (-14.0, 0.0), (0.0, 14.0), (0.0, -14.0)].iter().map(|k| self.reach_at(x + k.0, y + k.1)).fold(0.0, f32::max)
+        // (from its own side of the wall)
+        [(0.0, 0.0), (14.0, 0.0), (-14.0, 0.0), (0.0, 14.0), (0.0, -14.0)].iter().filter(|k| !self.wall_across(x, y, x + k.0, y + k.1)).map(|k| self.reach_at(x + k.0, y + k.1)).fold(0.0, f32::max)
     }
     /// How broad a body can come in from the edge to each cell: from the roomiest cells down to the tightest.
     /// (With an earlier answer and a building's square, only the ways into that square are looked for again.)
@@ -334,6 +343,15 @@ impl Site {
     }
     fn wall_across(&self, ax: f32, ay: f32, bx: f32, by: f32) -> bool {
         self.walls_across(ax, ay, bx, by, |_| true)
+    }
+    /// Whether a body this wide walking straight from a to b would meet a wall.
+    fn walls_in_way(&self, a: (f32, f32), b: (f32, f32), sh: f32) -> bool {
+        let d = dist(a.0, a.1, b.0, b.1).max(0.01);
+        let (ux, uy) = ((b.0 - a.0) / d, (b.1 - a.1) / d);
+        // (no further than this area goes)
+        let l = d.min((self.w + self.h) as f32 * CELL);
+        let (bx, by) = (a.0 + ux * l, a.1 + uy * l);
+        [-sh, 0.0, sh].iter().any(|k| self.wall_across(a.0 - uy * k, a.1 + ux * k, bx - uy * k, by + ux * k))
     }
     /// How far (a share of its sight) an eye at a sees through wall `i` towards b: 0 where there is no window in the way.
     fn through(&self, i: usize, ax: f32, ay: f32, bx: f32, by: f32, eye: &Looks) -> f32 {
@@ -603,6 +621,11 @@ impl Nav {
         if k == 0 { None } else { Some(&self.sites[k as usize - 1]) }
     }
 
+    /// Whether this is in or close by a settlement.
+    pub fn built_up(&self, x: f32, y: f32) -> bool {
+        self.site(x, y).is_some()
+    }
+
     /// The ground plans boiled down to a number, for the tests.
     pub fn plan_sum(&self) -> u64 {
         self.sites.iter().flat_map(|s| s.clear.iter().chain(&s.reach)).fold(0u64, |a, &b| a.wrapping_mul(1_000_003).wrapping_add(b as u64))
@@ -737,10 +760,21 @@ impl Nav {
         let d = dist(x, y, gx, gy);
         let own = self.room_at(x, y);
         let shut_in = s.reach_by(x, y) < sh;
+        let fits = |px: f32, py: f32| s.clear_at(px, py) >= sh && (shut_in || s.reach_at(px, py) >= sh || own.is_some() && self.room_at(px, py) == own);
+        // (something close up against a wall is come at from its own side of the wall, not from behind it)
+        if !fits(gx, gy) {
+            let ring = (1..=8).flat_map(|k| (0..16).map(move |i| (k as f32 * 6.0, i as f32 * std::f32::consts::TAU / 16.0)));
+            let spots = ring.map(|(r, a)| (r, gx + a.cos() * r, gy + a.sin() * r)).filter(|p| fits(p.1, p.2) && !s.wall_across(p.1, p.2, gx, gy));
+            // (and not in some house, if there is a place outside it)
+            let cost = |p: &(f32, f32, f32)| p.0 * 100.0 + dist(p.1, p.2, x, y) * 0.1 + if self.room_at(p.1, p.2).is_some_and(|r| Some(r) != own) { 10_000.0 } else { 0.0 };
+            if let Some(p) = spots.min_by(|p, q| cost(p).total_cmp(&cost(q))) {
+                return (p.1, p.2);
+            }
+        }
         let mut t = 0.0;
         while t < d {
             let (px, py) = (gx + (x - gx) * t / d, gy + (y - gy) * t / d);
-            if s.clear_at(px, py) >= sh && (shut_in || s.reach_at(px, py) >= sh || own.is_some() && self.room_at(px, py) == own) {
+            if fits(px, py) {
                 return (px, py);
             }
             t += CELL;
@@ -846,8 +880,9 @@ impl Nav {
                 (best, partway) = (i, true);
                 break;
             }
-            // (out of the built-up area, bound for somewhere beyond it)
-            if !inside && s.clear[i] as f32 * 0.25 >= sh && (i % s.w == 0 || i < s.w || i % s.w == s.w - 1 || i / s.w == s.h - 1) {
+            // (out of the built-up area, bound for somewhere beyond it: with the buildings behind it, or it would stand at the
+            // edge for ever, sent back to where it is)
+            if !inside && s.clear[i] as f32 * 0.25 >= sh && (i % s.w < EDGE || i / s.w < EDGE || i % s.w + EDGE >= s.w || i / s.w + EDGE >= s.h) && !s.walls_in_way(s.centre(i), (gx, gy), sh) {
                 (best, partway) = (i, true);
                 break;
             }
@@ -867,7 +902,15 @@ impl Nav {
             let on_grid = ox == 0 && oy == 0;
             let strides = [(k, 0), (-k, 0), (0, k), (0, -k), (k, k), (k, -k), (-k, k), (-k, -k)];
             let to_grid = [(-ox, -oy)];
-            for &(dx, dy) in if on_grid { &strides[..] } else { &to_grid[..] } {
+            // (along the water's edge, where the ground gives out all at once, a stride may be too long: then a step)
+            let steps = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+            let shut = |dx: i32, dy: i32| {
+                let (nx, ny) = (cx + dx, cy + dy);
+                nx < 0 || ny < 0 || nx >= s.w as i32 || ny >= s.h as i32 || (s.clear[ny as usize * s.w + nx as usize] as f32) * 0.25 < sh
+            };
+            let long = if on_grid { &strides[..] } else { &to_grid[..] };
+            let short = k > 1 && long.iter().any(|&(dx, dy)| shut(dx, dy));
+            for &(dx, dy) in long.iter().chain(if short { &steps[..] } else { &[] }) {
                 let (nx, ny) = (cx + dx, cy + dy);
                 if nx < 0 || ny < 0 || nx >= s.w as i32 || ny >= s.h as i32 {
                     continue;
@@ -946,6 +989,12 @@ impl Nav {
             let stuck = dist(c.x, c.y, r.was.0, r.was.1) < 3.0 && now - r.was_at < 2.0;
             (r.was, r.was_at) = ((c.x, c.y), now);
             if stuck {
+                r.jams += 1;
+                // (still wedged though it backed off, and nearly there: the others are in its way, and it waits its turn)
+                if r.jams % 2 == 0 && dist(c.x, c.y, r.goal.0, r.goal.1) < 90.0 && matches!(c.state, State::Sheltering | State::Sentry | State::Migrating | State::CalmGrazing | State::Wandering | State::SeekingShelter) {
+                    (r.clear_to, r.clear_t) = ((c.x, c.y), now + 4.0);
+                    return Some(r.clear_to);
+                }
                 let a0 = (c.id % 8) as f32;
                 r.clear_to = (0..8).map(|k| (a0 + k as f32) * std::f32::consts::FRAC_PI_4).map(|a| (c.x + a.cos() * 12.0, c.y + a.sin() * 12.0)).filter(|p| !s.wall_across(c.x, c.y, p.0, p.1)).max_by(|p, q| s.clear_at(p.0, p.1).total_cmp(&s.clear_at(q.0, q.1)))?;
                 r.clear_t = now + 0.8;
@@ -971,13 +1020,28 @@ impl Nav {
     fn next_step(&self, rt: &mut Routes, c: &Creature, gx: f32, gy: f32, now: f32) -> Option<(f32, f32)> {
         let s = self.site(c.x, c.y)?;
         let sh = self.squeeze(c);
+        // (one keeping out of a hunter's way looks for the best line anew every moment, now a little to this side, now to that.
+        // In the open that evens out, but round a building each line has a way of its own: it holds to one for a while)
+        if matches!(c.state, State::Fleeing | State::Wary) {
+            if let Some(mut r) = rt.held.remove(&c.id) {
+                let next = r.pts.get(r.k).copied().unwrap_or((c.x, c.y));
+                let at_foe = (next.0 - c.x) * (c.fx - c.x) + (next.1 - c.y) * (c.fy - c.y) > 0.5 * dist(next.0, next.1, c.x, c.y) * dist(c.fx, c.fy, c.x, c.y);
+                if r.good && r.state == c.state && (0.0..HOLDS_LINE).contains(&(now - r.at)) && !at_foe && dist(r.goal.0, r.goal.1, gx, gy) < dist(c.x, c.y, gx, gy) * 0.8 {
+                    if let Some(to) = self.follow(rt, s, c, &mut r, sh, now) {
+                        rt.held.insert(c.id, r);
+                        return Some(to);
+                    }
+                } else {
+                    rt.held.insert(c.id, r);
+                }
+            }
+        }
         if s.open(c.x, c.y, gx, gy, sh) {
             return None;
         }
         // (boulders and water in the way are for its ordinary steering: only walls need a way worked out, and piers)
-        let (ux, uy) = { let d = dist(c.x, c.y, gx, gy).max(0.01); ((gx - c.x) / d * sh, (gy - c.y) / d * sh) };
         let pier = self.on_pier(c.x, c.y) != self.on_pier(gx, gy) || self.on_pier(c.x, c.y) && s.holds(gx, gy);
-        if !pier && [-1.0, 0.0, 1.0].iter().all(|k| !s.wall_across(c.x - uy * k, c.y + ux * k, gx - uy * k, gy + ux * k)) {
+        if !pier && !s.walls_in_way((c.x, c.y), (gx, gy), sh) {
             return None;
         }
         let far = dist(c.x, c.y, gx, gy);
@@ -997,7 +1061,9 @@ impl Nav {
         // a gap first backs out to where there is room)
         if dist(tx, ty, c.x, c.y) < CELL && dist(gx, gy, c.x, c.y) > 12.0 {
             if s.clear_at(c.x, c.y) >= sh {
-                return None;
+                // (unless nothing presses it: then it stops where it is, or it would go on bumping into the wall)
+                let idle = matches!(c.state, State::Wandering | State::Migrating | State::CalmGrazing | State::Sentry | State::GuardingNest | State::Resting | State::Answering | State::Sheltering);
+                return (idle && s.wall_across(c.x, c.y, gx, gy)).then_some((c.x, c.y));
             }
             let ring = (1..=6).flat_map(|k| (0..12).map(move |i| (k as f32 * 8.0, i as f32 * std::f32::consts::TAU / 12.0)));
             return ring.map(|(d, a)| (c.x + a.cos() * d, c.y + a.sin() * d)).find(|p| s.clear_at(p.0, p.1) >= sh + 1.0 && !s.wall_across(c.x, c.y, p.0, p.1));
@@ -1014,7 +1080,7 @@ impl Nav {
         if rt.held.len() > 3000 {
             rt.held.retain(|_, r| now - r.at < 20.0);
         }
-        rt.held.insert(c.id, Route { goal: (gx, gy), at: now, k: 0, pts, good, was: (c.x, c.y), was_at: now, clear_to: (0.0, 0.0), clear_t: 0.0 });
+        rt.held.insert(c.id, Route { goal: (gx, gy), state: c.state, at: now, k: 0, pts, good, was: (c.x, c.y), was_at: now, clear_to: (0.0, 0.0), clear_t: 0.0, jams: 0 });
         Some(first.unwrap_or((c.x, c.y)))
     }
 
