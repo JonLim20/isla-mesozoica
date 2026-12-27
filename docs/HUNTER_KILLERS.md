@@ -139,10 +139,24 @@ that he crossed it.
 step, and in 19 of 64 now**. With one step in four it was 24. The Tracking Test has a button to switch between few and many prints, and `ISLA_PRINTS=many` does it for any run.
 
 **Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
-A door that is only shut it opens. **One that is made fast, by him or from before he came, it breaks down only on a preponderance of clues that he is about*, whether he is in there or not***. The bar is high*, because it knows how much time it may waste
-(`ENOUGH`, 1.5). Each clue within 900 of the house counts for what it is worth (0.1 for a noise to 0.5 for having seen him; `Sign::worth`), fades over 10 minutes, and counts 2.5 times if it points at the house itself and is under 2 minutes old. Prints, blood and noise together
-come to 0.75 at most, the same thing twice counts once, and a house it has been through takes 0.7 off for those round it. So no clue is enough by itself: it takes four or five about the place (a shot and four or five bodies with bullets or arrows in them*), or two or three that point at the house (his trail to its door, and smoke from it).
+A door that is only shut it opens. **At one that is made fast, by him or from before he came, it weighs up the clues that he is about, whether he is in there or not***. Breaking in takes time, and it knows it: on next to nothing it does so seldom, on a hunch*; where all the evidence leads up to the house it very likely does*
+(Jon, 27 Dec 2026). It makes up its mind once each time it comes to a house (`is_worth_it`): 5% likely where the clues come to 0.6 or less, 90% from 1.5 on (`ENOUGH`), and in between the likelier the more there is (`breaks_in_on`). Each clue within 900 of the house counts for what it is worth (0.1 for a noise to 0.5 for having seen him; `Sign::worth`), fades over 10 minutes, and counts 2.5 times if it points at the house itself and is under 2 minutes old. Prints, blood and noise together
+come to 0.75 at most, the same thing twice counts once, and a house it has been through takes 0.7 off for those round it. So no clue is enough by itself: it takes four or five about the place (a shot and four or five bodies with bullets or arrows in them*), or two or three that point at the house (his trail to its door, and smoke from it). A house it only tried the door of takes nothing off: it knows no more than before.
 If it has seen him go in, or he is in its sight, it comes in whatever the door is. Or it throws a grenade through a window.
+
+*What it does at such a door* (`hunt-doors`; 47 houses with nobody in them on islands 1, 3, 5 and 8, all their doors fast; the hunter begins 300 to 500 away and has 3 minutes). Before 27 Dec it broke in where the clues came to 1.5 and never otherwise, and as they fade on the way, a trail to the door with a shot and a body near by was never quite enough:
+
+| What it had come upon | Clues come to | Came to the door | Broke in, before | now |
+|---|---|---|---|---|
+| A rumour that he was in the settlement | 0.1 | 0 | 0 | 0 |
+| A noise there | 0.4 | 47 | 0 | 0 |
+| His trail to its door | 0.9 | 47 | 0 | 15 |
+| His trail to its door, and a body near by | 1.2 | 47 | 0 | 29 |
+| His trail to its door, a shot and a body | 1.5 | 46 | 0 | 42 |
+| His trail to its door, and smoke from it | 1.8 | 47 | 47 | 42 |
+| A shot and five bodies about it | 2.4 | 35 | 24 | 30 |
+
+*In the recording* (`door` lines): "shut fast, left alone" or "shut fast, means to break in", with what the clues came to and how likely that made it, or "on a hunch"; then "begins to break it down", "breaks it down" or "gives up on it after n blows". `tools/read_track.py` counts them.
 
 *Found asleep* (`hunt-nights`; 4 islands, 110 nights each way; a hunter that believes he is somewhere in the settlement starts 300 to 500 from his house; found within 2 minutes):
 
@@ -283,7 +297,7 @@ Jon asked for a chance that they don't do the good or rational thing*, above all
 
 | Whim | What it does |
 |---|---|
-| A house at random* | Goes to any house within 900 and looks inside, with next to nothing to say he is there. One that is made fast it batters down only if it is more than half vexed, and then in 3 cases of 10 |
+| A house at random* | Goes to any house within 900 and looks inside, with next to nothing to say he is there. For one in four of these it picks a house with a street door that is made fast, if there is one so near, and tries that door first (`SHUT_FAST`): nearly every house has another way in, so before 27 Dec 2026 none ever came to such a door on a whim in 4 hours of searching. It batters it down 10% of the time when calm, 40% when furious (`BATTERS`): seldom*, about once in 6 hours of a furious one's searching |
 | Doubles back | Goes back to where it has been |
 | Another settlement* | Leaves that part of the island and tries another settlement, 1,200 to 6,000 off |
 | Lies in wait* | Stops searching and waits by a road, or where it is, for 40 to 90 s |
@@ -334,6 +348,7 @@ ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-deco
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
 ISLA_SEED=3 ISLA_PRINTS=many ./target/release/isla_mesozoica --spy-test hunt-trail      # does it catch up along his tracks? (without ISLA_PRINTS: few)
 ISLA_SEED=3 ISLA_TRIES=110 ./target/release/isla_mesozoica --spy-test hunt-nights       # is he found asleep? doors shut, made fast, open, with a fire (ISLA_FURIOUS=1: by a furious one)
+ISLA_SEED=3 ISLA_TRIES=12 ./target/release/isla_mesozoica --spy-test hunt-doors         # what makes them break down a door that is made fast? (ISLA_HUNCH=1: only on a hunch; ISLA_SHOW=1: the diary)
 ISLA_SEED=3 ISLA_TRIES=20 ./target/release/isla_mesozoica --spy-test hunt-pier          # do they go up the pier, and find him there?
 ISLA_SEED=3 ISLA_NEAR=90 ISLA_FROM=210 ./target/release/isla_mesozoica --spy-test hunt-duel  # does it look after itself against a good shot? (how far off and how healthy it begins)
 ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunt-still                       # no hunters: how often do other animals find him keeping still? (10 minutes)
@@ -349,6 +364,24 @@ python3 tools/read_track.py recording.json                               # a rea
 The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
+
+## Missions with hunters that look after themselves (later on 27 Dec 2026)
+
+The same 16 missions as in the next section (islands 1 to 4, careful and ordinary, other animals leaving him alone), before and with: fresh word of him before a meal, breaking off for good, the thunderblast and its ten seconds, and real roars at every shard:
+
+| | One hunter, before | now | Two hunters, before | now |
+|---|---|---|---|---|
+| Got away | 7 of 8 | 7 of 8 | 7 of 8 | 6 of 8 |
+| Died | 0 | 0 | 1 | 1 (a Deinonychus) |
+| Ran out of time or got stuck | 1 | 1 | 0 | 1 |
+| First met after | 20 to 48 min; twice never | 19 to 34 min; twice never | 14 to 30 min | 15 to 36 min; once never |
+| Meetings a mission | 2.3 | 1.3 | 3.0 | 3.4 |
+| Health they took off him a mission | 23 | 31 | 72 | 43 |
+| Hunters he shot dead | | 1 of 8 | | 1 of 16 |
+
+- **About as hard as before**, as far as 16 missions can tell. No hunter killed him.
+- They were played before the new rule for doors that are made fast. What that does to a man asleep was measured by itself (`hunt-nights`, 440 nights each): behind fast doors he is found in 6% of nights with a hunter that already searches the settlement (6% before), and by a furious one in 6% (7% before).
+- **Not tested**: played by a person, listened to, or on a phone.
 
 ## Missions with hunters that see nearly as far as he does (27 Dec 2026)
 
