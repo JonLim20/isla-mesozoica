@@ -761,25 +761,30 @@ impl Nav {
         let own = self.room_at(x, y);
         let shut_in = s.reach_by(x, y) < sh;
         let fits = |px: f32, py: f32| s.clear_at(px, py) >= sh && (shut_in || s.reach_at(px, py) >= sh || own.is_some() && self.room_at(px, py) == own);
-        // (something close up against a wall is come at from its own side of the wall, not from behind it)
-        if !fits(gx, gy) {
-            let ring = (1..=8).flat_map(|k| (0..16).map(move |i| (k as f32 * 6.0, i as f32 * std::f32::consts::TAU / 16.0)));
-            let spots = ring.map(|(r, a)| (r, gx + a.cos() * r, gy + a.sin() * r)).filter(|p| fits(p.1, p.2) && !s.wall_across(p.1, p.2, gx, gy));
-            // (and not in some house, if there is a place outside it)
-            let cost = |p: &(f32, f32, f32)| p.0 * 100.0 + dist(p.1, p.2, x, y) * 0.1 + if self.room_at(p.1, p.2).is_some_and(|r| Some(r) != own) { 10_000.0 } else { 0.0 };
-            if let Some(p) = spots.min_by(|p, q| cost(p).total_cmp(&cost(q))) {
-                return (p.1, p.2);
-            }
-        }
         let mut t = 0.0;
+        let mut straight = (x, y);
         while t < d {
             let (px, py) = (gx + (x - gx) * t / d, gy + (y - gy) * t / d);
             if fits(px, py) {
-                return (px, py);
+                straight = (px, py);
+                break;
             }
             t += CELL;
         }
-        (x, y)
+        // (up to the last unit of the way: a door it means to break down lies in the wall itself)
+        let walled = |px: f32, py: f32| {
+            let l = dist(px, py, gx, gy).max(1.0);
+            s.wall_across(px, py, gx + (px - gx) / l, gy + (py - gy) / l)
+        };
+        if t < 30.0 && !walled(straight.0, straight.1) {
+            return straight;
+        }
+        // (something close up against a wall is come at from its own side of the wall, not from behind it; and on this side of
+        // the door, if it can: not in some house, or outside one it is shut in)
+        let ring = (1..=8).flat_map(|k| (0..16).map(move |i| (k as f32 * 6.0, i as f32 * std::f32::consts::TAU / 16.0)));
+        let cost = |p: &(f32, f32, f32)| p.0 * 100.0 + dist(p.1, p.2, x, y) * 0.1 + if self.room_at(p.1, p.2) != own { 10_000.0 } else { 0.0 };
+        let spots = ring.map(|(r, a)| (r, gx + a.cos() * r, gy + a.sin() * r)).filter(|p| fits(p.1, p.2) && !walled(p.1, p.2));
+        spots.min_by(|p, q| cost(p).total_cmp(&cost(q))).map_or(straight, |p| (p.1, p.2))
     }
 
     /// The way from (x, y) to (gx, gy), out by the best door of the building it is in and in by the best door of the one
@@ -827,6 +832,11 @@ impl Nav {
             if !whole && len > 380.0 {
                 break;
             }
+        }
+        // (by a door it can't get on from after all, the first part of the way may lead round and back to where it stands, and
+        // from there it would set out again and again: then whatever way there is)
+        if from != to && dist(at.0, at.1, x, y) < 80.0 && dist(at.0, at.1, gx, gy) > (dist(x, y, gx, gy) - 10.0).max(12.0) {
+            return self.plan(rt, s, x, y, gx, gy, sh, whole);
         }
         (pts, len, true)
     }
@@ -1062,7 +1072,7 @@ impl Nav {
         if dist(tx, ty, c.x, c.y) < CELL && dist(gx, gy, c.x, c.y) > 12.0 {
             if s.clear_at(c.x, c.y) >= sh {
                 // (unless nothing presses it: then it stops where it is, or it would go on bumping into the wall)
-                let idle = matches!(c.state, State::Wandering | State::Migrating | State::CalmGrazing | State::Sentry | State::GuardingNest | State::Resting | State::Answering | State::Sheltering);
+                let idle = matches!(c.state, State::Wandering | State::Migrating | State::CalmGrazing | State::Sentry | State::GuardingNest | State::Resting | State::Answering | State::Sheltering | State::Irate);
                 return (idle && s.wall_across(c.x, c.y, gx, gy)).then_some((c.x, c.y));
             }
             let ring = (1..=6).flat_map(|k| (0..12).map(move |i| (k as f32 * 8.0, i as f32 * std::f32::consts::TAU / 12.0)));

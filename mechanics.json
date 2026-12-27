@@ -348,6 +348,7 @@
 {"name": "raptor pack bite", "group": "combat", "value": "Deinonychus, Utahraptor: x(1 + 0.5 per pack-mate at the same quarry, up to 3), only on quarry heavier than itself", "estimated": true},
 {"name": "roads", "group": "movement", "value": "x1.1 speed on paving, every animal", "estimated": true},
 {"name": "doors", "group": "movement", "value": "an animal fits if half the gap less 2 is at least 0.75 of its body radius; about half the doors are open", "estimated": true},
+{"name": "steady at corners", "group": "movement", "value": "bears a hunter in mind 3 s after a wall hides it; keeps to a detour among buildings up to 6 s; holds a way round a building 1.5 s when getting away; wedged near its goal it waits 4 s", "estimated": true},
 {"name": "windows", "group": "senses", "value": "sight through one: x0.7 looking out, x0.4 looking in, x0.5 room to room; two at most; small animals lying down (radius under 14) are hidden below the sill", "estimated": true},
 {"name": "walls and temper", "group": "behaviour", "value": "an animal behind a wall or a window makes no other irate; one that would fight ignores a hunter hidden by a wall", "estimated": true},
 {"name": "roof over a bed", "group": "behaviour", "value": "+0.6, up to +0.8 more the fewer kinds of hunter fit in, +0.8 in rain (thick undergrowth: 1.4)", "estimated": true},
