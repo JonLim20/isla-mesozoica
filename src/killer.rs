@@ -376,6 +376,11 @@ pub struct Tally {
     pub thunder: u32,
     #[serde(skip)]
     pub thunder_him: u32,
+    /// Green pulses fired at him, and those that hit.
+    #[serde(skip)]
+    pub greens: u32,
+    #[serde(skip)]
+    pub green_hits: u32,
     /// Those that died: when, and of what.
     pub died: Vec<(f32, String)>,
     /// T. rexes and Carnotauruses that took one on because they saw it fight.

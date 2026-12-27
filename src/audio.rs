@@ -987,7 +987,7 @@ impl Audio {
 
 /// Most of the hunter killers' sounds aren't recorded yet: each of these is played by one there is. A file with the name on the left (as
 /// `killer_laser_1.mp3`) in assets/sounds takes its place by itself. See docs/HUNTER_KILLERS.md for what each should be.
-pub const STAND_INS: [(&str, &str); 18] = [
+pub const STAND_INS: [(&str, &str); 21] = [
     ("killer_wonder", "deinonychus_alarm"),
     ("killer_lost", "deinonychus_shutout"),
     ("killer_contact", "utahraptor_threat"),
@@ -997,6 +997,9 @@ pub const STAND_INS: [(&str, &str); 18] = [
     ("killer_charge", "scan_room"),
     ("killer_pulse", "gun_echo_open"),
     ("killer_hit", "bone_break"),
+    ("killer_green_charge", "scan_room"),
+    ("killer_green", "locator_ping"),
+    ("killer_green_hit", "bullet_hit_wall"),
     ("killer_flare", "smoke_burst"),
     ("killer_rush", "utahraptor_pack"),
     ("killer_trap", "battery_swap"),

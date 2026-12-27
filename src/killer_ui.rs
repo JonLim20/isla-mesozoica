@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::sim::spy::decoy::Decoy;
+use crate::sim::spy::killer::fight::green::*;
 use crate::sim::spy::killer::fight::*;
 use crate::sim::spy::killer::sense::*;
 use crate::sim::spy::killer::*;
@@ -278,6 +279,52 @@ fn sparks(s: Vec2, r: f32, seed: f32, col: Color) {
     }
 }
 
+/// The green pulses, from their sheet (tools/green_pulse_art.py): homing, set on their way, the splash, and gathering at the muzzle.
+fn draw_greens(world: &World, h: &Hunt, cam: &Cam, t: f32) {
+    thread_local!(static SHEET: std::cell::OnceCell<Texture2D> = const { std::cell::OnceCell::new() });
+    const CELL: f32 = 96.0;
+    // (the ball is 23 of the 96 pixels across, and lies 12 ahead of the middle)
+    const WIDE: f32 = GREEN_R * 2.3 * CELL / 23.0;
+    if h.show.greens.is_empty() && h.show.splashes.is_empty() && h.killers.iter().all(|k| k.gathering(world.time).is_none()) {
+        return;
+    }
+    let tex = SHEET.with(|s| {
+        s.get_or_init(|| {
+            let t = Texture2D::from_file_with_format(include_bytes!("../assets/sprites/green_pulse.png"), Some(ImageFormat::Png));
+            t.set_filter(FilterMode::Linear);
+            t
+        })
+        .weak_clone()
+    });
+    let put = |row: usize, frame: usize, x: f32, y: f32, a: f32, size: f32| {
+        let s = cam.to_screen(x, y);
+        let w = size * cam.zoom;
+        draw_texture_ex(&tex, s.x - w * 0.5, s.y - w * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, w)), source: Some(Rect::new((frame % 8) as f32 * CELL, row as f32 * CELL, CELL, CELL)), rotation: a, ..Default::default() });
+    };
+    // their light on the ground
+    let pool = |x: f32, y: f32, r: f32, a: f32| {
+        let s = cam.to_screen(x, y);
+        for k in 0..7 {
+            draw_circle(s.x, s.y, r * cam.zoom * (1.0 - k as f32 * 0.13), with(LAMP, 0.022 * a));
+        }
+    };
+    for (n, p) in h.show.greens.iter().enumerate() {
+        pool(p.x, p.y, if p.set { 62.0 } else { 48.0 }, if p.set { 1.5 } else { 1.0 });
+        let back = 12.0 / CELL * WIDE;
+        put(p.set as usize, (t * if p.set { 22.0 } else { 13.0 }) as usize + n * 3, p.x - p.a.cos() * back, p.y - p.a.sin() * back, p.a, WIDE);
+    }
+    for &(x, y, age) in &h.show.splashes {
+        pool(x, y, 75.0, 2.0 * (1.0 - age / SPLASH));
+        put(2, ((age / SPLASH * 8.0) as usize).min(7), x, y, x + y, WIDE * 1.25);
+    }
+    for k in &h.killers {
+        let (Some(c), Some(g)) = (world.get(k.id), k.gathering(world.time)) else { continue };
+        let (x, y) = (c.x + c.heading.cos() * 6.0, c.y + c.heading.sin() * 6.0);
+        pool(x, y, 55.0, g);
+        put(3, ((g * 8.0) as usize).min(7), x, y, c.heading, WIDE * 1.1);
+    }
+}
+
 /// What shines, and is seen in the dark and from afar: the aim, pulses, the blue laser, grenades, flares, yells. (Over the shade.)
 pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
     let Some(h) = &world.hunt else { return };
@@ -324,6 +371,7 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
         draw_line(p.x, p.y, q.x, q.y, 4.0 * a * z.max(0.4), Color::new(1.0, 0.85, 0.85, a));
         draw_circle(q.x, q.y, 20.0 * z * (1.0 - a * 0.5), with(PULSE, 0.5 * a));
     }
+    draw_greens(world, h, cam, t);
     for &(a, b, age) in &h.show.lasers {
         let (Some(p), Some(q)) = (world.get(a), world.get(b)) else { continue };
         let (p, q) = (at(p.x, p.y), at(q.x, q.y));

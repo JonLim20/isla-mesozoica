@@ -5,6 +5,9 @@
 // in with its teeth when his hands are full or he is badly hurt; and once it has been hurt enough it leaves, eats, heals, and comes back.
 
 use super::*;
+#[path = "killer_green.rs"]
+pub mod green;
+use green::*;
 
 /// The pulse rifle: seconds of charging*, when the aim is set, damage to anything*, how long animals stand stunned*, how far it
 /// reaches, and from how far off it is heard by the hunters that come to see.
@@ -204,6 +207,11 @@ pub struct Arms {
     /// He has taken a shard, and it is to roar.* (Not saved.)
     #[serde(skip)]
     pub answers: bool,
+    /// Until it may fire its green pulses again, and since when they have been gathering. (killer_green.rs; not saved.)
+    #[serde(skip)]
+    pub green_t: f32,
+    #[serde(skip)]
+    pub gathers: Option<f32>,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -245,7 +253,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -298,6 +306,11 @@ pub struct Show {
     /// Thunderblasts, the same.
     #[serde(skip)]
     pub thunder: Vec<(f32, f32, f32)>,
+    /// Green pulses on their way, and the splashes of those that struck something. (killer_green.rs; not saved.)
+    #[serde(skip)]
+    pub greens: Vec<Green>,
+    #[serde(skip)]
+    pub splashes: Vec<(f32, f32, f32)>,
     pub lasers: Vec<(u32, u32, f32)>,
     pub(super) blows: Vec<(usize, usize, u32)>,
 }
@@ -424,7 +437,7 @@ impl World {
             self.drip(c.x, c.y, 2.0);
         }
         let a = &mut k.arms;
-        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce] {
+        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce, &mut a.green_t] {
             *t = (*t - dt).max(0.0);
         }
         a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
@@ -475,6 +488,7 @@ impl World {
             // (an animal's bite doesn't: it stands and fires)
             if std::mem::take(&mut a.flinch) {
                 a.beam = None;
+                a.gathers = None;
                 a.rush = 0.0;
                 a.shoot_t = a.shoot_t.max(0.8);
             }
@@ -551,6 +565,7 @@ impl World {
             h.tally.thunder_him += 1;
             // (nothing is to hit him while he stands there: no grenade near him goes off, and the other one doesn't fire or come at him)
             h.show.nades.retain(|n| dist(n.x, n.y, p.0, p.1) > BLAST * 2.0);
+            h.show.greens.clear();
             for q in &mut h.killers {
                 q.arms.beam = q.arms.beam.filter(|b| b.at.is_some());
                 q.arms.rush = 0.0;
@@ -1314,9 +1329,11 @@ impl World {
             }
             return false;
         }
+        // three green pulses to keep him moving, while the rifle recovers
+        self.fires_green(h, k, c, &g);
         // the rifle, from where it stands
         // (never both at once: two pulses kill him, so the second waits until the first has fired)
-        let other = h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
+        let other = !h.show.greens.is_empty() || k.arms.gathers.is_some() || h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
         if k.sees && !other && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             let feint = !k.arms.feinted && k.wits.habits.rolls > FEINTS_AT && h.rng.chance(k.wits.habits.rolls * 0.6);
@@ -1526,6 +1543,7 @@ impl World {
             b.4 += dt;
         }
         show.bolts.retain(|b| b.4 < 0.35);
+        self.greens_fly(h, &mut show, dt);
         for b in show.blasts.iter_mut().chain(&mut show.yells).chain(&mut show.thunder) {
             b.2 += dt;
         }

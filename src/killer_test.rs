@@ -42,6 +42,8 @@ struct Pilot {
     near: f32,
     hp: f32,
     told: f32,
+    /// Whether he minds the green pulses in the air, and from when.
+    green: Option<(bool, f32)>,
     /// The health of each hunter, to tell when something harms it.
     hunters: std::collections::HashMap<u32, f32>,
 }
@@ -49,7 +51,7 @@ struct Pilot {
 thread_local!(static PILOT: RefCell<Option<Pilot>> = RefCell::new(None));
 
 fn pilot(style: Style, seed: u32, until: f32) {
-    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9, hp: 100.0, told: 0.0, hunters: Default::default() }));
+    PILOT.with(|p| *p.borrow_mut() = Some(Pilot { style, rng: Rng::new(seed as u64 * 77 + 5), roll_at: -1.0, heard: -1e9, seen_at: -1e9, blow_at: -1.0, side: 1.0, side_t: 0.0, hide: None, until, fights: 0, shots0: 0, near: 1e9, hp: 100.0, told: 0.0, green: None, hunters: Default::default() }));
 }
 
 pub(super) fn overdue(w: &World) -> bool {
@@ -150,6 +152,28 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
             }
             o.dodge = true;
             return true;
+        }
+        // green pulses: he steps out of the way of those that fly straight, once he has seen that they do
+        let greens = w.hunt.as_ref().map_or(Vec::new(), |h| h.show.greens.clone());
+        if greens.is_empty() {
+            p.green = None;
+        }
+        if greens.iter().any(|g| g.set) {
+            let (does, late) = match p.style { Style::Careful => (0.85, 0.12), Style::Ordinary => (0.6, 0.2), _ => (0.85, 0.12) };
+            let (does, from) = *p.green.get_or_insert_with(|| (p.rng.chance(does), now + p.rng.range(late, late + 0.2)));
+            if does && now >= from {
+                if let Some((a, off)) = greens.iter().filter(|g| g.set).filter_map(|g| {
+                    let (dx, dy) = (x - g.x, y - g.y);
+                    let (on, off) = (dx * g.a.cos() + dy * g.a.sin(), dy * g.a.cos() - dx * g.a.sin());
+                    (on > 0.0 && on < 130.0 && off.abs() < 24.0).then_some((g.a, off, on))
+                }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|v| (v.0, v.1)) {
+                    let side = a + std::f32::consts::FRAC_PI_2 * if off >= 0.0 { 1.0 } else { -1.0 };
+                    o.go = (side.cos(), side.sin());
+                    o.sprint = true;
+                    o.dodge = off.abs() < 12.0;
+                    return true;
+                }
+            }
         }
         if teeth && p.blow_at < 0.0 {
             p.blow_at = now + normal(&mut p.rng, 0.27, 0.07).max(0.12);
@@ -343,7 +367,7 @@ impl World {
         let time: Vec<i32> = t.time.iter().map(|v| *v as i32).collect();
         let clues: Vec<String> = t.clues.iter().map(|c| format!("\"{:?}\": {}", c.0, c.1)).collect();
         println!(
-            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"food\": {}, \"both\": {:.0}, \"apart\": {:.0}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"grudges\": {}, \"caught_up\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
+            "JSON {{\"seed\": {seed}, \"style\": \"{style}\", \"killers\": {}, \"end\": \"{:?}\", \"fate\": \"{}\", \"left\": \"{left}\", \"min\": {:.1}, \"shards\": {}, \"at\": {at:?}, \"hp\": {:.0}, \"shots\": {}, \"ammo\": {}, \"first\": {}, \"met\": {}, \"watched\": {:.0}, \"pulses\": {}, \"hits\": {}, \"greens\": {}, \"green_hits\": {}, \"bites\": {}, \"harm\": {:.0}, \"broke\": {}, \"fed\": {:.0}, \"prey\": {}, \"yells\": {}, \"grenades\": {}, \"flares\": {}, \"cams\": {}, \"traps\": {}, \"zapped\": {}, \"told\": {}, \"lost\": {}, \"doors\": {}, \"stuck\": {}, \"food\": {}, \"both\": {:.0}, \"apart\": {:.0}, \"died\": {:?}, \"led\": \"{}\", \"rivals\": {}, \"grudges\": {}, \"caught_up\": {}, \"scenes\": {:?}, \"near\": {near:.0}, \"time\": {time:?}, \"clues\": {{{}}}, \"secs\": {secs:.0}}}",
             std::env::var("ISLA_KILLERS").map_or(2, |v| v.parse().unwrap_or(0)),
             s.end,
             s.fate,
@@ -353,7 +377,7 @@ impl World {
             s.shots,
             s.ammo_for(0) + s.ammo_for(1),
             t.first.map_or("null".into(), |f| format!("{:.1}", (f - t0) / 60.0)),
-            t.met, t.watched, t.pulses, t.pulse_hits, t.bites, t.harm, t.broke_off, t.fed, t.kills, t.yells, t.grenades, t.flares, t.cams, t.traps, t.zapped, t.told, t.lost, t.doors, t.stuck, t.for_food, t.both, t.apart,
+            t.met, t.watched, t.pulses, t.pulse_hits, t.greens, t.green_hits, t.bites, t.harm, t.broke_off, t.fed, t.kills, t.yells, t.grenades, t.flares, t.cams, t.traps, t.zapped, t.told, t.lost, t.doors, t.stuck, t.for_food, t.both, t.apart,
             t.died.iter().map(|d| format!("{:.0} min: {}", (d.0 - t0) / 60.0, d.1)).collect::<Vec<_>>(),
             t.led,
             t.rivals,
@@ -2230,6 +2254,142 @@ impl World {
                 pulses = 0;
             }
             check(feints > 0 && late == 0 && short == 0, format!("{feints} feints, {late} of them after the line had set; pulses fired early {short}"));
+        }
+        if on(17) {
+            // the green pulses (killer_green.rs)
+            use super::killer::fight::green::*;
+            let quiet = |w: &mut World, id: u32| {
+                // (nothing but them)
+                let k = w.hunter(id);
+                (k.arms.shoot_t, k.arms.bite_t, k.arms.drop_t, k.arms.grenades, k.since) = (9.0, 9.0, 9.0, 0, k.since.min(10.0));
+            };
+            for (how, name) in [(0, "stands still"), (1, "walks straight on"), (2, "runs straight on"), (3, "steps aside at a walk as they turn bright"), (7, "steps aside at a run as they turn bright"), (4, "rolls as they turn bright"), (5, "steps aside too soon, as they are fired"), (6, "turns back as they turn bright")] {
+                let (mut hits, mut shots, mut salvos, mut struck, mut straight, mut early, mut share) = (0, 0, 0, 0, true, 0, (1.0f32, 0.0f32));
+                for k in 0..24u32 {
+                    let mut w = World::arena(seed);
+                    let a = k as f32 * 0.9;
+                    let d = 180.0 + 8.0 * (k % 24) as f32;
+                    let id = w.one_hunter(a, d);
+                    w.hunt.as_mut().unwrap().reroll(k as u64);
+                    let (p, now) = (w.spy.as_ref().map(|s| (s.x, s.y)).unwrap(), w.time);
+                    let q = w.hunter(id);
+                    q.seen = Some(Glimpse { x: p.0, y: p.1, vx: 0.0, vy: 0.0, aim: a, at: now, open: false, weak: false });
+                    (q.notice, q.plan, q.since) = (1.0, Plan::Fight, 3.0);
+                    let u = a + 1.57;
+                    let mut was: Vec<Green> = Vec::new();
+                    let (mut over, mut aside) = (false, 0.0);
+                    for _ in 0..(11.0 / STEP) as usize {
+                        quiet(&mut w, id);
+                        let now = w.hunt.as_ref().unwrap().show.greens.clone();
+                        for g in &now {
+                            if let Some(o) = was.iter().find(|o| o.n == g.n && o.t < g.t) {
+                                straight &= !o.set || o.a == g.a;
+                                if g.set && !o.set {
+                                    early += (o.went < o.far * 0.5) as i32;
+                                    share = (share.0.min(g.went / g.far), share.1.max(g.went / g.far));
+                                }
+                            }
+                        }
+                        let (fired, set) = (!now.is_empty(), now.iter().any(|g| g.set));
+                        aside += if set { STEP } else { 0.0 };
+                        let along = (u.cos(), u.sin());
+                        let mut o = Orders::default();
+                        match how {
+                            1 => o.go = along,
+                            2 => (o.go, o.sprint) = (along, true),
+                            // (a fifth of a second to see it)
+                            3 if aside > 0.2 => o.go = along,
+                            7 if aside > 0.2 => (o.go, o.sprint) = (along, true),
+                            4 if aside > 0.2 => (o.go, o.dodge) = (along, true),
+                            5 if fired && !set => o.go = along,
+                            6 => o.go = if aside > 0.2 { (-along.0, -along.1) } else { along },
+                            _ => {}
+                        }
+                        w.tick(o);
+                        if over && now.is_empty() {
+                            break;
+                        }
+                        over |= fired;
+                        was = now;
+                    }
+                    let t = &w.hunt.as_ref().unwrap().tally;
+                    (shots, hits) = (shots + t.greens, hits + t.green_hits);
+                    salvos += (t.greens > 0) as u32;
+                    struck += (t.green_hits > 0) as u32;
+                }
+                let part = hits as f32 / shots.max(1) as f32;
+                let right = match how { 0 | 1 => part > 0.6, 3 => part < 0.45, 7 => part < 0.15, 4 => part < 0.12, 6 => part < 0.35, _ => true };
+                check(salvos > 18 && straight && early == 0 && right, format!("green pulses on one who {name}: {hits} of {shots} hit, {struck} of {salvos} salvos did; straight once set {straight}, set after {:.2} to {:.2} of the way", share.0, share.1));
+            }
+            // never at one indoors, nor from indoors; and a house between stops them
+            let mut w = World::alone(seed);
+            let nav = w.nav.clone().unwrap();
+            let rooms: Vec<(f32, f32)> = nav.ruins.buildings.iter().filter(|b| !b.rooms.is_empty()).map(|b| { let m = b.rooms[0].mid(); b.to_world(m.0, m.1) }).filter(|p| w.indoors(p.0, p.1)).step_by(5).take(24).collect();
+            let (mut at_him, mut tried) = (0, 0);
+            for (n, p) in rooms.iter().enumerate() {
+                let mut v = w.clone();
+                v.set_down(p.0, p.1);
+                let id = v.one_hunter(n as f32, 230.0);
+                for _ in 0..(8.0 / STEP) as usize {
+                    quiet(&mut v, id);
+                    let now = v.time;
+                    let q = v.hunter(id);
+                    q.seen = Some(Glimpse { x: p.0, y: p.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                    (q.notice, q.plan) = (1.0, Plan::Fight);
+                    v.tick(Orders::default());
+                }
+                tried += 1;
+                at_him += v.hunt.as_ref().unwrap().tally.greens;
+            }
+            check(tried > 10 && at_him == 0, format!("at one in a room: {at_him} fired in {tried} rooms"));
+            // (three fired at him by hand, from the other side of a house)
+            let (mut through, mut stopped, mut n) = (0, 0, 0);
+            for b in nav.ruins.buildings.iter().step_by(3) {
+                for a in [0.4f32, 2.0, 3.6, 5.2] {
+                    let (p, q) = ((b.x + a.cos() * 150.0, b.y + a.sin() * 150.0), (b.x - a.cos() * 150.0, b.y - a.sin() * 150.0));
+                    if n >= 24 || w.indoors(p.0, p.1) || w.indoors(q.0, q.1) || w.view_share(p.0, p.1, q.0, q.1) > 0.0 || !w.terrain.is_land(p.0, p.1) {
+                        continue;
+                    }
+                    n += 1;
+                    w.set_down(p.0, p.1);
+                    w.land_killers();
+                    let mut h = w.hunt.take().unwrap();
+                    (h.tally.greens, h.tally.green_hits) = (0, 0);
+                    h.show.greens = vec![Green::at(q, (p.1 - q.1).atan2(p.0 - q.0), 300.0)];
+                    for _ in 0..(5.0 / STEP) as usize {
+                        let mut show = std::mem::take(&mut h.show);
+                        let had = show.greens.len();
+                        w.greens_for_test(&mut h, &mut show, STEP);
+                        stopped += (had > show.greens.len() && h.tally.green_hits == 0) as i32;
+                        h.show = show;
+                    }
+                    through += h.tally.green_hits;
+                    w.hunt = Some(h);
+                }
+            }
+            check(n > 10 && through == 0 && stopped == n, format!("a house between him and them stops {stopped} of {n}, {through} got through"));
+            // none is left in the air, and none fired, once it lets its thunderblast go; and never while a rifle is aimed at him
+            let (mut late, mut both, mut fired) = (0, 0, 0);
+            for k in 0..10u64 {
+                let mut w = World::arena(seed);
+                let id = w.one_hunter(k as f32, 230.0);
+                w.hunt.as_mut().unwrap().reroll(k);
+                let mut had = 0;
+                for _ in 0..(30.0 / STEP) as usize {
+                    w.tick(Orders::default());
+                    let Some(h) = w.hunt.as_ref().filter(|h| !h.killers.is_empty()) else { break };
+                    let k = &h.killers[0];
+                    late += (k.arms.truce > 0.0 && h.tally.greens > had) as i32;
+                    both += (k.arms.beam.is_some() && !h.show.greens.is_empty()) as i32;
+                    had = h.tally.greens;
+                    if let Some(i) = w.index.get(&w.spy.as_ref().unwrap().id) {
+                        w.creatures[*i].health = 100.0;
+                    }
+                }
+                fired += had;
+                let _ = id;
+            }
+            check(fired >= 9 && late == 0 && both == 0, format!("in 10 fights of 30 s: {fired} fired, {late} in its truce, {both} steps with one in the air while the rifle charged"));
         }
         if on(6) {
             // sleep: four hours in the day
