@@ -2913,15 +2913,23 @@ Every new island has one ruined stone arch, with rubble, steps and a dead consol
 
 ### Deinosuchus hidden in the water (Jon, 25 Dec 2026)
 While a Deinosuchus is in a river, a lake or a filled pond:
-- **To the player** it is drawn very faint: 25% solid*, 15% where the water is deep enough to swim*, fading over the first bit of depth at the bank. This holds
-  while it attacks too, and in The Spy's Tale. The ring round a selected animal and the injury drops stay solid. (`SUNK_OPACITY` in `src/render.rs`.)
+- **To the player** it is drawn very faint: 12% solid, 7% where the water is deep enough to swim (Jon picked it from pictures, 27 Dec 2026; 25% and 15% before), fading over the first bit of depth at the bank. This holds
+  while it attacks too, and in The Spy's Tale. The ring round a selected animal stays solid. (`SUNK_OPACITY` in `src/render.rs`.)
+- **No marks on it** (Jon, 27 Dec 2026): under the water it shows no coloured dot for what it is doing, no z's, panic or lookout marks, injury drops, wounds,
+  spots of a young one, ripple ring or shadow, even when picked out. Clicking it still gives its page.
 - **To every other kind of animal** all the distances at which it is noticed are 10% of what they were (`SUNK_NOTICE` in `src/sim.rs`): sight, scent and hearing,
   by day and by night, for prey looking out for danger, hunters sizing it up or hunting it, animals with a phobia of it, neighbours whose space it is in, and sleepers it would have woken.
   It multiplies what lying in wait already did (x0.4). An animal it touches, or has just bitten, knows it is there*, and one that sees it strike still remembers the place.
 - Its own kind notices it as before, so grown ones still keep apart and find mates. The spy's own senses and the sounds it makes are unchanged.
 - On land nothing has changed.
+- **The lunge** (Jon, 27 Dec 2026; values estimated): from the water it breaks into its charge up to 60 beyond its bite (`WATER_LUNGE`; it had to creep to within about 10), at
+  full speed at once and at x1.9 of the pursuit burst (`WATER_LUNGE_BURST`, about 125 a second; other hunters x1.2-1.35, building up speed). It lunges once at whatever comes that near, noticed or not,
+  then chases as before. Leaving the water it slows to an ordinary charge. Bites are no stronger. With a drinking Parasaurolophus 45 beyond its bite in 41 places, it was bitten within 3 s
+  in 41 (36 before), on average after 0.4 s (2.1 s before).
+  4 islands (seeds 1-4) for 5 days, before -> with the lunge: Deinosuchus at the end 23, 51, 45, 34 -> 31, 38, 47, 39; no species died out in any of the eight runs. Stegosaurus ended lower
+  on three of the four (48, 41, 27, 58 -> 7, 18, 50, 32), which four islands can't tell from chance.
 
-Only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
+Before the lunge, only a quick look was taken at the balance: 4 islands for 5 days without newcomers, with and without the change (seeds 1-4). At the end there were 37, 46, 32 and 50
 Deinosuchus against 46, 26, 35 and 32, which is within chance. Animals killed by Deinosuchus rose on every island, from 210 to 369 in all. Troodon died out on one of the four with the change and none without. A proper test takes about 24 islands.
 
 ### Protoceratops, Troodon and Deinonychus hold on (Jon, 25 Dec 2026; values estimated)
