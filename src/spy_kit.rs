@@ -395,6 +395,9 @@ pub struct Kit {
     /// How far off a middling hunter could make him out now, for the screen.
     #[serde(skip)]
     pub shown: f32,
+    /// For how long he has kept still.
+    #[serde(skip)]
+    pub still: f32,
 }
 
 impl Kit {
@@ -449,6 +452,7 @@ impl Kit {
             crank_t: 0.0,
             din: (0.0, 0.0),
             shown: 0.0,
+            still: 0.0,
         }
     }
 

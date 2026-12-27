@@ -112,6 +112,9 @@ const DEINO_KNOWS: f32 = DAY_SECONDS * 0.25;
 /// It grows hungry as any Deinonychus does.* Under this it goes for food when it has no fresh news of him; under the second, at once.
 const HUNGRY: f32 = 45.0;
 const STARVED: f32 = 12.0;
+/// For this long after its last word of him, hunger alone doesn't take it off his track*. (25 until 27 Dec 2026, when one that had just been
+/// told of him opened his door, grew hungry and left.)
+const OVER_FOOD: f32 = 120.0;
 /// News this old no longer hurries it.
 const FRESH: f32 = 90.0;
 /// They keep this far apart while they look for him*. When one comes upon him the other closes in*, for as long as that is no older than
@@ -368,6 +371,11 @@ pub struct Tally {
     pub stuck: u32,
     pub traps: u32,
     pub zapped: u32,
+    /// Thunderblasts as one fled, and those that caught him.
+    #[serde(skip)]
+    pub thunder: u32,
+    #[serde(skip)]
+    pub thunder_him: u32,
     /// Those that died: when, and of what.
     pub died: Vec<(f32, String)>,
     /// T. rexes and Carnotauruses that took one on because they saw it fight.
@@ -440,6 +448,9 @@ pub struct Hunt {
     pub first: Option<f32>,
     #[serde(skip)]
     warning: Option<usize>,
+    /// He has taken a shard and they scream over his radio, until the screen has told him.
+    #[serde(skip)]
+    scream: bool,
     /// One has died, and how many are left, until the screen has told him.
     #[serde(skip)]
     fell: Option<usize>,
@@ -607,7 +618,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -774,7 +785,8 @@ impl World {
 
     /// He has taken a shard: they all know where.* With the first one they come*, and Mission Control has word of it.
     pub(in crate::sim) fn hunt_shard(&mut self, x: f32, y: f32) {
-        if self.hunt.as_ref().map_or(false, |h| h.first.is_none()) {
+        let first = self.hunt.as_ref().map_or(false, |h| h.first.is_none());
+        if first {
             self.killers_come((x, y));
             let n = self.killer_ids.len();
             if let Some(h) = self.hunt.as_mut() {
@@ -782,6 +794,18 @@ impl World {
             }
         }
         self.hunt_hears(x, y, f32::MAX, Sign::Shard);
+        // they scream over his radio*, but for the first, which has Mission Control's word of them and their music*; and each really roars
+        // where it is*
+        let about = self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive));
+        if let Some(h) = self.hunt.as_mut().filter(|_| about) {
+            h.scream = !first;
+            h.killers.iter_mut().for_each(|k| k.arms.answers = true);
+        }
+    }
+
+    /// Whether they have just screamed over his radio, once for every shard but the first.
+    pub fn killers_scream(&mut self) -> bool {
+        self.hunt.as_mut().map_or(false, |h| std::mem::take(&mut h.scream))
     }
 
     /// How many of them have come, once, as he takes his first shard.
@@ -1340,13 +1364,15 @@ impl World {
         let fit = c.health / VIGOUR;
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
+            // (right into its cover, when it runs for its life)
+            let there = if k.arms.grim > 0.0 { 30.0 } else { 90.0 };
             // (big animals on its heels: nothing else until it has shaken them off)
             if now - k.arms.hunted < 2.5 && k.since < 45.0 {
                 return;
             }
-            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED) {
+            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
                 // (far enough off, it waits)
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
                     k.goal = self.way_off(h, k, c);
                 }
                 return;
@@ -1354,14 +1380,14 @@ impl World {
             if k.lull > now - 2.0 {
                 set(k, Plan::Search);
             } else if k.since < 9.0 || (since < 5.0 && k.since < 30.0) {
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there {
                     k.goal = self.way_off(h, k, c);
                 }
                 return;
             }
             set(k, Plan::Search);
         }
-        if since < 5.0 && (fit > 0.5 || since < 1.5) && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED)) {
+        if since < 5.0 && (fit > 0.5 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
             set(k, Plan::Fight);
             return;
         }
@@ -1373,7 +1399,7 @@ impl World {
         let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
         let mend = !wants && self.eats_to_mend(k, c, news);
-        if (wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED)) || mend {
+        if (wants && (news > OVER_FOOD || fit < 0.62 || k.hunger < STARVED)) || mend {
             if let Some(m) = self.meat_for(c, k, mend) {
                 k.goal = m;
                 k.pace = if fit < 0.62 { HASTE } else { CRUISE };
@@ -1446,8 +1472,12 @@ impl World {
             }
             k.combed.retain(|q| q.0 != b);
             k.combed.push((b, now));
-            if let Some(p) = self.nav.as_ref().map(|n| (n.ruins.buildings[b].x, n.ruins.buildings[b].y)) {
-                h.wasnt_there(k.id, p);
+            // (of a house it only tried the door of it knows no more than before)
+            let inside = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y)).map(|r| r.0) == Some(b);
+            if inside || k.wits.door.map_or(true, |d| d.house != b || d.breaks) {
+                if let Some(p) = self.nav.as_ref().map(|n| (n.ruins.buildings[b].x, n.ruins.buildings[b].y)) {
+                    h.wasnt_there(k.id, p);
+                }
             }
             set(k, Plan::Search);
         }
@@ -1459,6 +1489,7 @@ impl World {
         if let Some(b) = self.likely_house(h, k, c) {
             set(k, Plan::House(b));
             k.rooms.clear();
+            k.wits.door = None;
             k.pause = 4.0; // (it stands and listens first)
             k.goal = self.before_door(c, b);
             return;
@@ -1663,6 +1694,16 @@ impl World {
         if own.map(|r| r.0) != Some(b) && k.pause > 0.0 {
             return true;
         }
+        // a door that is shut fast, that it has taken it into its head to try
+        if let Some(i) = k.wits.whim.filter(|w| w.what.house() == Some(b)).and_then(|w| w.door).filter(|&i| own.map(|r| r.0) != Some(b) && !p.openings[i].open && !p.openings[i].breach) {
+            k.pace = HASTE;
+            if self.tries_door(h, k, c, b, i, false) {
+                return true;
+            }
+            if let Some(w) = k.wits.whim.as_mut() {
+                w.door = None;
+            }
+        }
         let mut held = vec![0usize; p.rooms.len()];
         for g in &k.guesses {
             if let Some((_, r)) = nav.room_at(g.x, g.y).filter(|r| r.0 == b) {
@@ -1686,7 +1727,8 @@ impl World {
             far(x).total_cmp(&far(y))
         });
         let Some(r) = todo else { return false };
-        let (set_on, breaks) = k.set_on(b);
+        // (it sees it through if it is there on a whim, or has begun on a door)
+        let set_on = k.set_on(b).0 || k.wits.door.map_or(false, |d| d.house == b && d.breaks);
         if held.iter().sum::<usize>() < 3 && news > 60.0 && k.since > 15.0 && !set_on {
             return false;
         }
@@ -1700,14 +1742,14 @@ impl World {
         }
         if self.can_get_to(c, m.0, m.1) {
             k.goal = m;
-        } else if !self.breaks_in(h, k, c, b, r, breaks) {
+        } else if !self.breaks_in(h, k, c, b, r, false) {
             k.rooms.push(r);
         }
         true
     }
 
     /// To the shut door between it and room `r`, and through it. False if there is none it could get through.
-    /// Nor does it break down one that is shut fast without clues enough that he is about*, unless it saw him go in there (`sure`).
+    /// One that is shut fast it may well leave alone, unless it saw him go in there (`sure`).
     fn breaks_in(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, r: usize, sure: bool) -> bool {
         let nav = self.nav.clone().unwrap();
         let p = &nav.ruins.buildings[b];
@@ -1715,24 +1757,56 @@ impl World {
         let wide = indoors::shoulder(c) * 2.0;
         let door = p.openings.iter().enumerate().filter(|(_, o)| !o.open && !o.breach && o.width > wide && match own { Some(w) => o.a == w || o.b == Some(w), None => o.b.is_none() }).map(|(i, o)| {
             let at = p.to_world(o.x, o.y);
-            (i, at, dist(at.0, at.1, c.x, c.y) + if o.a == r || o.b == Some(r) { 0.0 } else { 120.0 })
-        }).min_by(|x, y| x.2.total_cmp(&y.2));
-        let Some((i, at, _)) = door else { return false };
+            (i, dist(at.0, at.1, c.x, c.y) + if o.a == r || o.b == Some(r) { 0.0 } else { 120.0 })
+        }).min_by(|x, y| x.1.total_cmp(&y.1));
+        door.map_or(false, |(i, _)| self.tries_door(h, k, c, b, i, sure))
+    }
+
+    /// To that door, and through it. False if it leaves it alone.
+    fn tries_door(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, i: usize, sure: bool) -> bool {
+        let nav = self.nav.clone().unwrap();
+        let p = &nav.ruins.buildings[b];
+        let own = nav.room_at(c.x, c.y).filter(|q| q.0 == b);
+        let at = p.to_world(p.openings[i].x, p.openings[i].y);
         // (on its own side of it)
         let l = dist(at.0, at.1, c.x, c.y).max(1.0);
         k.goal = if l > 60.0 && own.is_none() { let o = self.before_that(b, i); o } else { at };
         if l < c.radius() + 30.0 && k.arms.door_cd <= 0.0 {
-            if !sure && h.is_fast(b, i) && !self.sure_of(h, c.id, b) {
-                // (it tries the door, and leaves it be)
-                let sum = h.clues_about(c.id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time);
-                h.jot(self.time, c, "door", format!("shut fast, left alone: clues {sum:.2}"), at);
-                h.tell(self.time, c.id, "Tried a door that was shut fast, and went on.".into());
+            let fast = !sure && h.is_fast(b, i);
+            if fast && !self.is_worth_it(h, k, c, b, i, at) {
                 return false;
+            }
+            if k.arms.truce > 0.0 {
+                return false; // (it strikes nothing so soon after its thunderblast)
+            }
+            if let Some(d) = k.wits.door.as_mut().filter(|_| fast) {
+                (d.which, d.blows) = (i, if d.which == i { d.blows + 1 } else { 1 });
             }
             k.arms.door_cd = 1.1;
             h.show.blows.push((b, i, c.id));
         }
         true
+    }
+
+    /// Before a door that is shut fast: does it break in? It makes up its mind once for each time it comes to a house, by the clues it has
+    /// come upon round it, or it is there on a hunch and set on getting in (killer_mood.rs). What it does goes into the recording.
+    fn is_worth_it(&self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, i: usize, at: (f32, f32)) -> bool {
+        if let Some(d) = k.wits.door.filter(|d| d.house == b) {
+            return d.breaks;
+        }
+        let p = &self.nav.as_ref().unwrap().ruins.buildings[b];
+        let sum = h.clues_about(c.id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time);
+        let (hunch, likely) = (k.set_on(b).1, file::breaks_in_on(sum));
+        let breaks = hunch || h.rng.chance(likely);
+        k.wits.door = Some(Fast { house: b, which: i, breaks, blows: 0 });
+        let why = if hunch { "on a hunch".into() } else { format!("clues {sum:.2}, {:.0}% likely to break in", likely * 100.0) };
+        h.jot(self.time, c, "door", format!("shut fast, {}: {why}", if breaks { "means to break in" } else { "left alone" }), at);
+        h.tell(self.time, c.id, match (breaks, hunch || sum < file::FEW) {
+            (false, _) => "Tried a door that was shut fast, and went on.",
+            (true, true) => "Set about a door that was shut fast, on nothing but a hunch.",
+            (true, false) => "Set about a door that was shut fast: too much pointed to that house.",
+        }.into());
+        breaks
     }
 
     pub(in crate::sim) fn before_that(&self, b: usize, i: usize) -> (f32, f32) {
@@ -1879,7 +1953,7 @@ impl World {
     }
 
     /// One of them and all it carries, set out before him for a picture: `hunter` (charging its rifle), `hunter-night` (a flare),
-    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-sneak`, `hunter-found`
+    /// `hunter-peace` (the blue laser), `hunter-gear` (a trail cam, a trap, a grenade, his footprints), `hunter-door` (coming in at a narrow one), `hunter-thunder` (its thunderblast), `hunter-sneak`, `hunter-found`
     /// and `hunter-far` (the sign over it and what it sees).
     /// One of them roars out of his sight, for a picture.
     pub fn stage_roar(&mut self) {
@@ -1897,6 +1971,15 @@ impl World {
     pub fn stage_fall(&mut self) {
         if let Some(h) = self.hunt.as_mut() {
             (h.warning, h.fell) = (None, Some(h.killers.len().saturating_sub(1)));
+        }
+    }
+
+    /// He has taken a second shard and one screams over his radio, for a picture.
+    pub fn stage_scream(&mut self) {
+        if let (Some(h), Some(s)) = (self.hunt.as_mut(), self.spy.as_mut()) {
+            h.scream = true;
+            let room = s.secured[0];
+            s.secured.push(room);
         }
     }
 
@@ -1949,6 +2032,13 @@ impl World {
             friend = d.id;
             self.creatures.push(d);
         }
+        if what == "hunter-thunder" {
+            let mut d = self.new_creature(CARN, at.0 + 60.0, at.1 + 130.0, 1.0, true, false);
+            d.age = d.def().growth_s() * 1.3;
+            d.heading = -0.8;
+            friend = d.id;
+            self.creatures.push(d);
+        }
         self.rebuild_index();
         let now = self.time;
         let Some(h) = self.hunt.as_mut() else { return };
@@ -1980,6 +2070,18 @@ impl World {
                 }
             }
             "hunter-peace" => h.show.lasers.push((ids[1], friend, 0.2)),
+            // (its thunderblast as it flees, ISLA_SECS seconds into it)
+            "hunter-thunder" => {
+                let age = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.2);
+                k.plan = Plan::Break;
+                (k.lull, k.arms.truce, k.arms.traps) = (now + 9.0, 9.0, 0);
+                k.goal = (at.0 + 700.0, at.1 - 160.0);
+                h.show.thunder.push((at.0 + 150.0, at.1 - 35.0, age));
+                if let Some(s) = self.spy.as_mut() {
+                    s.stunned = fight::THUNDER_STUNS;
+                }
+                self.stunned.push((friend, fight::THUNDER_STUNS));
+            }
             _ => {
                 h.show.nades.push(Nade::at((at.0 + 150.0, at.1 - 35.0), (at.0 + 90.0, at.1 + 95.0), 1.2));
                 h.show.traps.push(Trap { x: at.0 + 65.0, y: at.1 - 90.0, t: 3.0 });

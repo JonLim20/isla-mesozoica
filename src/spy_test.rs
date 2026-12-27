@@ -1302,12 +1302,15 @@ impl World {
             w.weather = Weather::Mild;
             (w.me().stance, w.me().kit.lamp, w.me().kit.lamp_on) = (stance, 1.0, lamp);
             w.ticks(0.5, none);
+            // (as he has only just stopped)
+            w.me().kit.still = 0.0;
+            w.meter_sight();
             w.me().kit.shown
         };
         let (noon, low, flat) = (shown(12.0, Stance::Standing, false), shown(12.0, Stance::Crouched, false), shown(12.0, Stance::Prone, false));
         let (dark, lit) = (shown(1.0, Stance::Standing, false), shown(1.0, Stance::Standing, true));
         // (a real one at 0.8 and 1.3 of that distance, all round)
-        let far = shown(12.0, Stance::Standing, false);
+        let far = { shown(12.0, Stance::Standing, false); w.ticks(2.0, none); w.me().kit.shown };
         let sees = |w: &World, d: f32| {
             let me = *w.get(w.spy.as_ref().unwrap().id).unwrap();
             (0..24).filter(|a| { let a = *a as f32 * 0.2618; let mut q = me; (q.id, q.sp, q.x, q.y) = (u32::MAX, CARN, me.x + a.cos() * d, me.y + a.sin() * d); w.can_see(&q, &me, w.plain_to_see()) }).count()
@@ -1334,11 +1337,47 @@ impl World {
             w.me().kit.clouds.clear();
             w.me().stance = Stance::Standing;
             w.ticks(0.3, none);
-            let plain = w.plain_to_see() * w.me().seen();
+            let plain = w.plain_to_see() * w.me().seen_still();
             n += 1;
             less += (w.me().kit.shown < plain - 1.0) as i32;
         }
         check("less to see of him indoors", n > 0 && less == n, format!("{less} of {n} rooms"));
+        // keeping still*: less far, the more the lower he is, after a second and a half; gone at once when he stirs, and nothing to one after him
+        let mut w = World::alone(seed);
+        w.at_the_hour(12.0);
+        w.weather = Weather::Mild;
+        let mut kept = [(0.0f32, 0.0f32, 0.0f32); 3];
+        for (k, stance) in [Stance::Standing, Stance::Crouched, Stance::Prone].into_iter().enumerate() {
+            w.me().stance = stance;
+            w.ticks(0.5, Orders { go: (1.0, 0.0), ..none });
+            let at_first = w.me().kit.shown;
+            w.ticks(0.7, none);
+            let soon = w.me().kit.shown;
+            w.ticks(1.5, none);
+            kept[k] = (at_first, soon, w.me().kit.shown);
+        }
+        let as_said = kept.iter().zip([0.85, 0.75, 0.6]).all(|(q, want)| (q.2 / q.0 - want).abs() < 0.02 && q.1 < q.0 && q.1 > q.2 && q.2 >= super::spy::CLOSE);
+        let mut ends = Vec::new();
+        for (what, o) in [("a step", Orders { go: (1.0, 0.0), ..none }), ("a shot", Orders { fire: true, ..none }), ("a swap", Orders { tool: Some(Tool::Rifle), ..none }), ("getting up", Orders { crouch: true, ..none })] {
+            w.me().stance = Stance::Standing;
+            w.me().tool = Tool::Revolver;
+            w.me().loaded[0] = 5;
+            w.ticks(3.0, none);
+            let before = w.me().kit.still;
+            let looked = { let l = w.me().aim + 1.5; let (x, y) = (w.me().x, w.me().y); w.tick(Orders { look: Some((x + l.cos() * 90.0, y + l.sin() * 90.0)), ..none }); w.me().kit.still > before };
+            w.tick(o);
+            if before < super::spy::SETTLES || !looked || w.me().kit.still > 0.0 {
+                ends.push(what);
+            }
+        }
+        // (a hunter just past where it makes out one keeping still, and the same one once it is after him)
+        w.me().stance = Stance::Crouched;
+        w.ticks(3.0, none);
+        let (id, reach) = (w.me().id, w.plain_to_see() * w.me().seen_still() * 1.15);
+        let me = *w.get(id).unwrap();
+        let spots = |w: &World, target: Option<u32>| (0..48).filter(|a| { let a = *a as f32 * 0.1309; let mut q = me; (q.id, q.sp, q.x, q.y, q.target_id) = (u32::MAX, CARN, me.x + a.cos() * reach, me.y + a.sin() * reach, target); w.can_see(&q, &me, w.plain_to_see()) }).count();
+        let (passing, hunting) = (spots(&w, None), spots(&w, Some(id)));
+        check("keeping still", as_said && ends.is_empty() && passing * 4 < hunting && hunting > 0, format!("seen from (moving, after 0.7 s, after 2.2 s) {kept:.0?}; not ended by {ends:?}; at 1.15 of the distance, crouched, it sees him from {passing} of 48 sides, and from {hunting} when it is after him"));
         // smoke stuns for two seconds, giants too, and hides him from all but a nose downwind
         let mut w = World::alone(seed);
         w.wind_now = (1.0, 0.0);

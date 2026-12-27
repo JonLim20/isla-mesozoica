@@ -2708,7 +2708,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             let live = !game.paused && game.ff_left == 0;
             // (the Tracking Test: what the hunter killers do is heard from where the camera is)
             let theirs = game.world.spy.as_mut().map_or(Vec::new(), |s| std::mem::take(&mut s.cues));
-            for c in theirs.iter().filter(|c| live) {
+            for c in theirs.iter().filter(|_| live) {
                 match c.at {
                     Some((x, y, reach)) if c.name.starts_with("killer_") => au.cue_at(c.name, &game.world, x, y, reach, c.volume),
                     None if c.name.starts_with("radio_") => au.cue(c.name, c.volume),

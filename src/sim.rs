@@ -3264,7 +3264,7 @@ impl World {
         if share <= 0.0 || (close && share >= 1.0) {
             return share > 0.0;
         }
-        let vision = vision * share * self.spy.as_ref().filter(|s| s.id == o.id).map_or(1.0, |s| s.seen());
+        let vision = vision * share * self.spy.as_ref().filter(|s| s.id == o.id).map_or(1.0, |s| if self.after_spy(c) || self.is_killer(c.id) { s.seen() } else { s.seen_still() });
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };

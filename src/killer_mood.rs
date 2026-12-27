@@ -1,7 +1,7 @@
 // The temper of a hunter killer (Jon, 26 Dec 2026). It doesn't always do what is wise. Now and then, and the more often the longer it
 // has gone without a sight of him, it acts on a whim: it tries a house there is next to nothing to say he is in, turns back to where
-// it has been, goes off to another settlement on a hunch, or drops the search and lies in wait. A furious one may even batter down a
-// door that is shut fast. And it roars, so that he can hear how it is with it.
+// it has been, goes off to another settlement on a hunch, or drops the search and lies in wait. It may even batter down a door that is
+// shut fast, seldom, and the likelier the more vexed it is. And it roars, so that he can hear how it is with it.
 //
 // A whim is thrown with the hunters' own dice and goes by what it knows. If it finds him that way it is luck, and rare luck.
 use super::*;
@@ -16,10 +16,13 @@ const EVERY: f32 = 45.0;
 const WHIMS: (f32, f32) = (0.04, 0.30);
 /// Not while it has news this fresh to go on.
 const NEWS: f32 = 60.0;
-/// How far off a house may be that it tries at random, and how likely it is to break into one that is shut fast: only if it is so vexed.
+/// How far off a house may be that it tries at random, and how likely it is to break into one that is shut fast: calm, and furious.
+/// (Few houses are, so it is seldom* all the same: it takes time*.)
 const A_HOUSE: f32 = 900.0;
-const BATTERS: f32 = 0.3;
-const BATTERS_AT: f32 = 0.5;
+const BATTERS: (f32, f32) = (0.1, 0.4);
+/// So many of the houses are picked for a door that is shut fast, if there is one so near, whoever made it so: it tries that door first,
+/// though there may be another way in. (Nearly every house has one, so it would never come to such a door otherwise.)
+const SHUT_FAST: f32 = 0.25;
 /// How long it lies in wait; and how long it holds to any other whim at the most.
 const LIES: (f32, f32) = (40.0, 90.0);
 const HOLDS_TO: f32 = 110.0;
@@ -58,6 +61,10 @@ impl What {
         }
     }
 
+    pub(super) fn house(self) -> Option<usize> {
+        match self { What::Door(b, _) => Some(b), _ => None }
+    }
+
     pub fn nth(self) -> usize {
         match self { What::Door(..) => 0, What::Back => 1, What::Away => 2, What::Lurk => 3 }
     }
@@ -69,6 +76,8 @@ pub struct Whim {
     pub at: (f32, f32),
     /// Where it looks from there.
     from: (f32, f32),
+    /// The door that is shut fast that it wants to try first.
+    pub(super) door: Option<usize>,
     began: f32,
     until: f32,
 }
@@ -88,6 +97,13 @@ impl Killer {
             v if v < 0.85 => "frustrated",
             _ => "furious",
         }
+    }
+
+    /// (For the tests: it has taken it into its head to try that door.)
+    pub(in crate::sim) fn takes_up(&mut self, b: usize, i: usize, breaks: bool, now: f32) {
+        self.wits.whim = Some(Whim { what: What::Door(b, breaks), at: self.goal, from: self.goal, door: Some(i), began: now, until: now + HOLDS_TO });
+        (self.plan, self.since, self.wits.door) = (Plan::House(b), 0.0, None);
+        self.rooms.clear();
     }
 
     /// Whether it means to go through house `b` whatever the odds; and whether it would break in.
@@ -131,8 +147,9 @@ impl World {
             return false;
         }
         let Some((what, at, from)) = self.takes_a_whim(h, k, c, other, vexed) else { return false };
+        let (what, at, door) = match what { What::Door(b, breaks) => self.or_a_fast_door(h, k, c, b, breaks, at), _ => (what, at, None) };
         let until = now + match what { What::Lurk => h.rng.range(LIES.0, LIES.1), What::Away => GOES_FAR, _ => HOLDS_TO };
-        k.wits.whim = Some(Whim { what, at, from, began: now, until });
+        k.wits.whim = Some(Whim { what, at, from, door, began: now, until });
         k.wits.waits = false;
         (k.goal, k.since) = (at, 0.0);
         h.tally.whims[what.nth()] += 1;
@@ -145,8 +162,9 @@ impl World {
             What::Door(b, _) => {
                 k.plan = Plan::House(b);
                 k.rooms.clear();
+                k.wits.door = None;
                 k.pause = h.rng.range(1.0, 3.0);
-                k.goal = self.before_door(c, b);
+                k.goal = door.map_or_else(|| self.before_door(c, b), |i| self.before_that(b, i));
             }
             What::Away => {
                 // (and it means it: a good part of its guesses go there too)
@@ -159,6 +177,25 @@ impl World {
             _ => {}
         }
         true
+    }
+
+    /// The house it has picked, or now and then one near by with a street door that is shut fast, and which door that is.
+    fn or_a_fast_door(&self, h: &mut Hunt, k: &Killer, c: &Creature, b: usize, breaks: bool, at: (f32, f32)) -> (What, (f32, f32), Option<usize>) {
+        let nav = self.nav.as_ref().unwrap();
+        let wide = indoors::shoulder(c) * 2.0;
+        // (one door of each house, so that one with three such doors is no likelier than one with one)
+        let mut fast: Vec<(usize, usize)> = h.fast.iter().copied().filter(|&(b, i)| {
+            let (p, o) = (&nav.ruins.buildings[b], &nav.ruins.buildings[b].openings[i]);
+            o.b.is_none() && !o.open && !o.breach && o.width > wide && dist(p.x, p.y, c.x, c.y) < A_HOUSE && k.combed.iter().all(|w| w.0 != b)
+        }).collect();
+        fast.sort_unstable();
+        fast.dedup_by_key(|d| d.0);
+        if fast.is_empty() || !h.rng.chance(SHUT_FAST) {
+            return (What::Door(b, breaks), at, None);
+        }
+        let (b, i) = fast[h.rng.below(fast.len())];
+        let p = &nav.ruins.buildings[b];
+        (What::Door(b, breaks), (p.x, p.y), Some(i))
     }
 
     fn takes_a_whim(&self, h: &mut Hunt, k: &Killer, c: &Creature, other: Option<Other>, vexed: f32) -> Option<(What, (f32, f32), (f32, f32))> {
@@ -175,7 +212,7 @@ impl World {
                     }).collect();
                     if !near.is_empty() {
                         let b = near[h.rng.below(near.len())];
-                        let breaks = vexed > BATTERS_AT && h.rng.chance(BATTERS);
+                        let breaks = h.rng.chance(BATTERS.0 + (BATTERS.1 - BATTERS.0) * vexed);
                         let p = &nav.ruins.buildings[b];
                         return Some((What::Door(b, breaks), (p.x, p.y), (p.x, p.y)));
                     }

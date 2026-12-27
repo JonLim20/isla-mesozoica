@@ -6,8 +6,15 @@
 //                             with him in five minutes, and how near does it get? ISLA_PRINTS=many for a print at every step.
 //   --spy-test hunt-nights    he sleeps in a house, and a hunter that thinks he is somewhere in that settlement comes within 300 to 500 of
 //                             it: how often does it find him in two minutes, with his doors shut, reinforced or open, or with a fire lit?
+//                             (ISLA_FURIOUS=1: one that has lost its temper; ISLA_HOW=<shut, reinforced, open or fire>)
 //   --spy-test hunt-pier      he lies on the pier, or isn't there, while a hunter searches the port for seven minutes: does it go up it?
 //                             And does it when it has heard him there?
+//   --spy-test hunt-doors     a house shut fast, with nobody in it, and clues round it, few or many: does a hunter in that settlement come to
+//                             it, and does it break in? And how often does it try such a door on a hunch? (ISLA_TRIES=<houses>)
+//   --spy-test hunt-still     no hunter killers: he keeps still for 90 seconds, standing, crouched and lying, 250 to 520 from a hungry
+//                             hunter (ISLA_TRIES=<places>): how often does an animal come for him?
+//   --spy-test hunt-duel      fights at close quarters: does it look after its own skin? ISLA_NEAR=<how far off it begins>,
+//                             ISLA_FROM=<its health at the start>, ISLA_TRIES=<fights>
 //
 // The man with his wits about him knows no more of a hunter than the game shows a player: where it is while it is in his sight (and for
 // a few seconds after), which way it looks, and the sign over it that says how nearly it has noticed him.
@@ -136,7 +143,7 @@ impl World {
         self.view_share(ax, ay, bx, by) <= 0.0 || !self.line_of_sight(ax, ay, bx, by) || self.view_blocked(ax, ay, bx, by, 5.0)
     }
 
-    pub(super) fn at_the_hour(&mut self, h: f32) {
+    pub(in crate::sim) fn at_the_hour(&mut self, h: f32) {
         self.time = DAY_SECONDS * (1.0 + (h - 6.0).rem_euclid(24.0) / 24.0);
     }
 
@@ -421,7 +428,8 @@ impl World {
             let street = p.openings.iter().filter(|o| o.b.is_none());
             base.town_at(p.x, p.y).is_some() && p.rooms.len() >= 2 && (1..=3).contains(&street.clone().count()) && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
         }).collect();
-        for how in ["shut", "reinforced", "open", "fire"] {
+        let only = std::env::var("ISLA_HOW").unwrap_or_default();
+        for how in ["shut", "reinforced", "open", "fire"].into_iter().filter(|h| only.is_empty() || only == *h) {
             let (mut n, mut found) = (0, 0);
             let mut by: Vec<(String, u32)> = Vec::new();
             for t in 0..tries {
@@ -469,6 +477,237 @@ impl World {
             }
             println!("NIGHT {seed} {}doors {how}: found {found} of {n}, led by {by:?}", if furious { "(furious) " } else { "" });
         }
+    }
+
+    /// Doors that are shut fast: what it takes for a hunter to try one, and to break it down. He is far away all the while.
+    pub(super) fn fast_doors(seed: u32) {
+        let tries: usize = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        let nav = base.nav.clone().unwrap();
+        let homes: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+            let p = &nav.ruins.buildings[b];
+            let street = p.openings.iter().filter(|o| o.b.is_none());
+            base.town_at(p.x, p.y).is_some() && p.rooms.len() >= 2 && (1..=3).contains(&street.clone().count()) && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+        }).collect();
+        // (each clue: what, how far from the middle of the house, how long ago)
+        let sets: [(&str, &[(Sign, f32, f32)]); 7] = [
+            ("nothing but a rumour of him in the settlement", &[]),
+            ("a noise there", &[(Sign::Noise, 0.0, 2.0)]),
+            ("his trail to its door", &[(Sign::Print, 300.0, 40.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, and a body near by", &[(Sign::Body, 350.0, 90.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, a shot and a body", &[(Sign::Shot, 300.0, 90.0), (Sign::Body, 350.0, 80.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, and smoke from it", &[(Sign::Print, 0.0, 20.0), (Sign::Smoke, 0.0, 2.0)]),
+            ("a shot and five bodies about it", &[(Sign::Body, 350.0, 90.0), (Sign::Body, 400.0, 80.0), (Sign::Body, 450.0, 70.0), (Sign::Body, 300.0, 60.0), (Sign::Body, 500.0, 50.0), (Sign::Shot, 150.0, 40.0)]),
+        ];
+        for (what, clues) in sets.into_iter().filter(|_| std::env::var("ISLA_HUNCH").is_err()) {
+            let (mut n, mut tried, mut left, mut began, mut broke, mut sums) = (0, 0, 0, 0, 0, 0.0);
+            for t in 0..tries {
+                let mut r = Rng::new(t as u64 * 91 + 5);
+                let b = homes[r.below(homes.len())];
+                let p = &nav.ruins.buildings[b];
+                let town = &nav.ruins.settlements[base.town_at(p.x, p.y).unwrap()];
+                let from = (0..200).map(|_| { let (a, d) = (r.range(0.0, 6.283), r.range(300.0, 500.0)); (p.x + a.cos() * d, p.y + a.sin() * d) }).find(|q| base.terrain.is_land(q.0, q.1) && base.terrain.depth_at(q.0, q.1) < 0.05 && nav.room_at(q.0, q.1).is_none());
+                let far = homes.iter().map(|&q| &nav.ruins.buildings[q]).find(|q| dist(q.x, q.y, p.x, p.y) > 2500.0);
+                let (Some(from), Some(far)) = (from, far) else { continue };
+                let mut w = base.clone();
+                let bed = far.to_world(far.rooms[0].mid().0, far.rooms[0].mid().1);
+                w.set_down(bed.0, bed.1);
+                let id = w.one_hunter(0.0, 0.0);
+                w.put_killer(id, from);
+                let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                w.set_doors(&doors, false, false);
+                w.me().kit.doors = doors.iter().map(|d| doors::Door { b, k: d.1, hits: 0, strong: true, barricade: false }).collect();
+                w.somewhere_in(town.x, town.y, town.hw.max(town.hh) * 0.6, t as u64 * 17 + 3, Sign::Deino, 200.0);
+                (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                let (t0, mut h) = (w.time, w.hunt.take().unwrap());
+                let a = r.range(0.0, 6.283);
+                for &(what, off, ago) in clues {
+                    w.learn(&mut h, 0, Clue { what, x: p.x + a.cos() * off, y: p.y + a.sin() * off, err: 40.0, at: t0 - ago, head: None });
+                }
+                sums += h.clues_about(id, (p.x, p.y), p.w.max(p.h) * 0.5, t0);
+                let from = h.diary.count();
+                w.hunt = Some(h);
+                while w.time - t0 < 180.0 {
+                    w.keeps_well(id);
+                    w.tick(Orders::default());
+                }
+                n += 1;
+                let mine = |e: &&file::Entry| e.what == "door" && dist(e.at.0, e.at.1, p.x, p.y) < p.w.max(p.h);
+                let said: Vec<&str> = w.hunt.as_ref().unwrap().diary.since(from).iter().filter(mine).map(|e| e.say.as_str()).collect();
+                left += said.iter().any(|s| s.contains("left")) as u32;
+                began += said.iter().any(|s| s.contains("begins")) as u32;
+                broke += said.iter().any(|s| s.contains("breaks it")) as u32;
+                tried += !said.is_empty() as u32;
+            }
+            println!("DOORS {seed} {what}: clues {:.2}, of {n} houses tried the door of {tried}, left it at that {left}, began to break in {began}, broke in {broke}", sums / n.max(1) as f32);
+        }
+        let show = std::env::var("ISLA_SHOW").is_ok();
+        // on a hunch: hunters that have looked for him in vain, for half an hour each
+        let (mut hours, mut whims, mut tried, mut left, mut broke) = (0.0, 0, 0, 0, 0);
+        for t in 0..(tries / 6).max(2) {
+            let mut w = base.clone();
+            let mut r = Rng::new(t as u64 * 31 + 9);
+            let town = &nav.ruins.settlements[r.below(nav.ruins.settlements.len())];
+            let far = homes.iter().map(|&q| &nav.ruins.buildings[q]).max_by(|p, q| dist(p.x, p.y, town.x, town.y).total_cmp(&dist(q.x, q.y, town.x, town.y))).unwrap();
+            let bed = far.to_world(far.rooms[0].mid().0, far.rooms[0].mid().1);
+            w.set_down(bed.0, bed.1);
+            let id = w.one_hunter(0.0, 0.0);
+            w.put_killer(id, (town.x, town.y));
+            (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+            w.hunt.as_mut().unwrap().first = Some(w.time - 1500.0);
+            let (t0, mut at) = (w.time, w.hunt.as_ref().unwrap().diary.count());
+            while w.time - t0 < 1800.0 {
+                w.keeps_well(id);
+                (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                w.tick(Orders::default());
+                let h = w.hunt.as_ref().unwrap();
+                for e in h.diary.since(at) {
+                    whims += (e.what == "whim" && e.say.contains("house")) as u32;
+                    left += (e.what == "door" && e.say.contains("left")) as u32;
+                    broke += (e.what == "door" && e.say.contains("breaks it")) as u32;
+                    tried += (e.what == "door" && !e.say.contains("breaks it")) as u32;
+                }
+                if show {
+                    for e in h.diary.since(at) {
+                        println!("  {:.0} {} {} at {:.0},{:.0}", e.t - t0, e.what, e.say, e.at.0, e.at.1);
+                    }
+                }
+                at = h.diary.count();
+            }
+            hours += (w.time - t0) / 3600.0;
+        }
+        println!("DOORS {seed} on a hunch, furious, {hours:.1} hours: houses picked {whims}, doors tried {tried}, shut fast and left {left}, shut fast and broken {broke}");
+    }
+
+    /// He keeps still for a minute and a half in many places near a hungry animal: how often does one come for him?
+    pub(super) fn lies(seed: u32) {
+        let tries: usize = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+        let mut base = World::new(seed);
+        base.land_spy();
+        base.killers_wanted = 0;
+        base.at_the_hour(9.0);
+        for _ in 0..(60.0 / STEP) as usize {
+            base.weather = Weather::Mild;
+            base.tick(Orders::default());
+            base.spare_him();
+        }
+        let mut rng = Rng::new(seed as u64 * 13 + 5);
+        let (mut n, mut found) = (0, [0; 3]);
+        while n < tries {
+            // (a grown hunter that is awake, and a spot it could walk to in half a minute)
+            let j = rng.below(base.creatures.len());
+            let c = base.creatures[j];
+            if !c.alive || !c.is_carn() || c.sp == DSUC || c.growth() < 0.8 || c.state == State::Sleeping || c.sp == DEINO && rng.chance(0.5) {
+                continue;
+            }
+            let (a, d) = (rng.range(0.0, 6.28), rng.range(250.0, 520.0));
+            let (x, y) = (c.x + a.cos() * d, c.y + a.sin() * d);
+            if !base.terrain.is_land(x, y) || base.terrain.depth_at(x, y) > 0.0 || base.indoors(x, y) || !base.footing(x, y) {
+                continue;
+            }
+            n += 1;
+            for (k, stance) in [Stance::Standing, Stance::Crouched, Stance::Prone].into_iter().enumerate() {
+                let mut w = base.clone();
+                w.set_down(x, y);
+                w.creatures[j].hunger = w.creatures[j].hunger.min(45.0);
+                w.creatures[j].target_id = None;
+                w.me().stance = stance;
+                let id = w.me().id;
+                let t0 = w.time;
+                let mut hit = false;
+                while w.time - t0 < 90.0 && !hit {
+                    w.weather = Weather::Mild;
+                    w.tick(Orders::default());
+                    hit = w.spy.as_ref().unwrap().health < 99.0;
+                    w.spare_him();
+                    let mut near = Vec::new();
+                    w.creature_grid.query(x, y, 700.0, &mut near);
+                    hit |= near.iter().map(|&q| &w.creatures[q as usize]).any(|q| {
+                        q.id != id && q.alive && q.is_carn() && q.sp != DSUC && q.target_id == Some(id) && matches!(q.state, State::Hunting | State::Stalking | State::Sneaking)
+                    });
+                }
+                found[k] += hit as u32;
+            }
+        }
+        println!("STILL seed {seed}: of {n} places one came for him in {} standing, {} crouched, {} lying down", found[0], found[1], found[2]);
+    }
+
+    /// Fights at close quarters, to see whether a hunter looks after its own skin: it has just come upon him `ISLA_NEAR` units off in a
+    /// settlement, he is unhurt, knows how to shoot and has both guns loaded. With ISLA_FROM=<health> it begins hurt.
+    pub(super) fn duels(seed: u32) {
+        let set = |name: &str, or: f32| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+        let (tries, near, from) = (set("ISLA_TRIES", 40.0) as u64, set("ISLA_NEAR", 90.0), set("ISLA_FROM", VIGOUR));
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        let nav = base.nav.clone().unwrap();
+        let (mut n, mut dead, mut slain, mut back, mut open_s, mut harm, mut lost, mut offs, mut pulses, mut bites, mut trades) = (0, 0, 0, 0, 0.0f32, 0.0f32, 0.0f32, 0, 0, 0, 0);
+        for t in 0..tries {
+            let mut r = Rng::new(t * 131 + 7);
+            let mut w = base.clone();
+            // (by a house, out of doors, both on dry land and in each other's sight)
+            let spot = (0..4000).find_map(|_| {
+                let b = &nav.ruins.buildings[r.below(nav.ruins.buildings.len())];
+                let (a, d) = (r.range(0.0, 6.28), r.range(60.0, 260.0));
+                let p = (b.x + a.cos() * d, b.y + a.sin() * d);
+                let a = r.range(0.0, 6.28);
+                let q = (p.0 + a.cos() * near, p.1 + a.sin() * near);
+                let fine = |q: (f32, f32)| base.terrain.is_land(q.0, q.1) && base.terrain.depth_at(q.0, q.1) <= 0.0 && nav.room_at(q.0, q.1).is_none() && !base.wall_between(q.0 - 14.0, q.1, q.0 + 14.0, q.1) && !base.wall_between(q.0, q.1 - 14.0, q.0, q.1 + 14.0);
+                (fine(p) && fine(q) && base.view_share(p.0, p.1, q.0, q.1) >= 1.0 && base.line_of_sight(p.0, p.1, q.0, q.1)).then_some((p, q, a))
+            });
+            let Some((p, q, a)) = spot else { continue };
+            w.set_down(p.0, p.1);
+            let id = w.one_hunter(0.0, 0.0);
+            w.put_killer(id, q);
+            w.hunt.as_mut().unwrap().reroll(t * 7 + 1);
+            w.rng = Rng::new(t * 977 + 3);
+            let i = w.index[&id];
+            w.creatures[i].health = from;
+            let now = w.time;
+            let k = w.hunter(id);
+            k.arms.last = from;
+            k.seen = Some(Glimpse { x: p.0, y: p.1, vx: 0.0, vy: 0.0, aim: a, at: now, open: false, weak: false });
+            (k.notice, k.plan) = (1.0, Plan::Fight);
+            w.me().aim = a;
+            super::pilot(super::Style::Fighter, t as u32, f32::MAX);
+            let (t0, mut apart, mut was, mut broke) = (w.time, 0.0, Plan::Fight, None::<f32>);
+            // (over when one of them is dead, or they have been out of each other's sight for 20 seconds)
+            while w.time - t0 < 90.0 && apart < 20.0 && w.spy.as_ref().unwrap().end.is_none() && w.get(id).map_or(false, |c| c.alive) {
+                let mut o = Orders::default();
+                super::minds_killers(&mut w, &mut o);
+                w.tick(o);
+                let now = w.time;
+                let Some((plan, sees)) = w.hunt.as_ref().unwrap().killers.iter().find(|k| k.id == id).map(|k| (k.plan, k.sees)) else { break };
+                if plan == Plan::Break {
+                    if was != Plan::Break {
+                        broke = Some(now);
+                        offs += 1;
+                    }
+                    open_s += if sees { STEP } else { 0.0 };
+                } else if plan == Plan::Fight && was == Plan::Break {
+                    back += broke.map_or(false, |b| now - b < 6.0) as u32;
+                }
+                if std::env::var("ISLA_SHOW").is_ok() && ((now - t0) / STEP) as u32 % 6 == 0 {
+                    let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().unwrap());
+                    let goal = w.hunt.as_ref().unwrap().killers[0].goal;
+                    let clear = |x: f32, y: f32| w.view_share(s.x, s.y, x, y) > 0.0 && w.line_of_sight(s.x, s.y, x, y) && !w.view_blocked(s.x, s.y, x, y, c.radius());
+                    println!("  {:.1} {plan:?} sees {sees} health {:.0}, {:.0} off, going {:.0} dazed {} pause {:.1} aside {:?} pace {:.0}, in his view {}, goal {:.0} on and in his view {}, he fired {} with {:?}", now - t0, c.health, dist(c.x, c.y, s.x, s.y), c.speed_now, w.is_dazed(id), w.hunt.as_ref().unwrap().killers[0].pause, w.hunt.as_ref().unwrap().killers[0].aside, w.hunt.as_ref().unwrap().killers[0].pace, clear(c.x, c.y), dist(c.x, c.y, goal.0, goal.1), clear(goal.0, goal.1), s.shots, s.tool);
+                }
+                was = plan;
+                apart = if sees { 0.0 } else { apart + STEP };
+            }
+            n += 1;
+            let left = w.get(id).filter(|c| c.alive).map_or(0.0, |c| c.health);
+            dead += (left <= 0.0) as u32;
+            slain += w.spy.as_ref().unwrap().end.is_some() as u32;
+            lost += from - left;
+            let y = &w.hunt.as_ref().unwrap().tally;
+            harm += y.harm;
+            (pulses, bites) = (pulses + y.pulses, bites + y.bites);
+            trades += (y.harm > 0.0) as u32;
+        }
+        let m = n.max(1) as f32;
+        println!("DUEL seed {seed} near {near:.0} from {from:.0}: {n} fights, hunter killed {dead}, he killed {slain}, it lost {:.0} and he {:.0} a fight (hurt in {trades}), it broke off {:.2} times and turned back within 6 s {:.2} times, {:.1} s a fight running in his sight, {:.1} pulses, {:.1} bites", lost / m, harm / m, offs as f32 / m, back as f32 / m, open_s / m, pulses as f32 / m, bites as f32 / m);
     }
 
     pub(super) fn piers(seed: u32) {
@@ -546,4 +785,3 @@ struct Wary {
     plan_t: f32,
     still: f32,
 }
-

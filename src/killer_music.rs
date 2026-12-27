@@ -1,18 +1,21 @@
 // The hunter killers' music (Jon, 26 Dec 2026), and when each piece of it plays:
-//   music_hunter_start       as he takes his first shard (0:00 to 0:29 of the song)
+//   music_hunter_theme       as he takes his first shard: the whole song, once (Jon, 27 Dec 2026; only its first 0:29 before)
 //   music_hunter_seen_loop   from when he sees one of them until none has been in his sight for 30 seconds
 //   music_hunter_fight_loop  instead of it, once one is in a fight with him (0:29 to 2:10, round and round): from when it has seen him
-//                            until it goes back to looking for him, and while it breaks in on him or bombs him (World::killer_on_him)
+//                            until it goes back to looking for him, and while it breaks in on him or bombs him (World::killer_on_him).
+//                            (If the whole song is at that stretch already it plays on, and the loop takes over from it at 2:10.)
 //   music_hunter_end         when that fight is over: it is dead, or has gone off, or has lost him (from 2:10)
 // `Score` says which it is now; `Audio::hunt_sounds` plays it, and the roars. Nothing here touches the island.
 // tools/cut_hunter_music.py cuts the pieces from his recordings.
 
 use crate::sim::World;
 
-/// Seconds of the start and the end, and a bar of the song: the end comes in on the first beat of one.
-const START: f32 = 31.2;
+/// Seconds of the whole song and of its end, and a bar of it: the end comes in on the first beat of one.
+const THEME: f32 = 147.0;
 const END: f32 = 17.0;
 const BAR: f32 = 4.0 * 0.7059;
+/// Where in the song the stretch for a fight begins and ends.
+const FIGHT_PART: (f32, f32) = (28.405, 28.405 + 36.0 * BAR);
 /// How long the music for having seen one goes on without one in sight (Jon's). It takes `FADES` to die away then.
 const UNSEEN: f32 = 30.0;
 /// A fight is over once there has been none for this long (one that only slips behind a tree isn't), and it runs on to the next bar.
@@ -21,9 +24,8 @@ const CALM: f32 = 4.0;
 /// The music of a fight is so much louder: it has shots, blows and roars to stand up to. (Jon didn't hear it at 1.)
 pub const FIGHT_GAIN: f32 = 1.25;
 
-/// And the start, as they come to the island: a much quieter piece than the others, brought up to a little over the fight (Jon, 27 Dec
-/// 2026). Mission Control speaks over it, and stays some 13 dB above it.
-pub const START_GAIN: f32 = 2.5;
+// (The whole song plays as loud as the fight. Its first half minute, as they come to the island, is much quieter than the rest, and is
+// brought up to that in the file, as Jon asked on 27 Dec 2026. Mission Control speaks over it, and stays some 13 dB above it.)
 
 /// A piece to play: by name, whether it goes round and round, how many seconds it takes to come up and to die away, and how loud it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,7 +37,7 @@ pub struct Piece {
     pub gain: f32,
 }
 
-const THE_START: Piece = Piece { name: "music_hunter_start", looped: false, rise: 0.0, fall: 0.6, gain: START_GAIN };
+const THE_THEME: Piece = Piece { name: "music_hunter_theme", looped: false, rise: 0.0, fall: 0.6, gain: FIGHT_GAIN };
 const THE_SEEN: Piece = Piece { name: "music_hunter_seen_loop", looped: true, rise: 2.0, fall: 5.0, gain: 1.0 };
 const THE_FIGHT: Piece = Piece { name: "music_hunter_fight_loop", looped: true, rise: 0.0, fall: 0.9, gain: FIGHT_GAIN };
 const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.0, fall: 1.5, gain: FIGHT_GAIN };
@@ -43,7 +45,7 @@ const THE_END: Piece = Piece { name: "music_hunter_end", looped: false, rise: 0.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Now {
     Quiet,
-    Start,
+    Theme,
     Seen,
     Fight,
     End,
@@ -51,8 +53,9 @@ enum Now {
 
 pub struct Score {
     now: Now,
-    /// How long that has been so.
+    /// How long that has been so; and how far the song has got, which plays on while the game is paused.
     t: f32,
+    song: f32,
     unseen: f32,
     calm: f32,
     /// When he took his first shard, as last seen.
@@ -61,11 +64,12 @@ pub struct Score {
 
 impl Score {
     pub fn new() -> Score {
-        Score { now: Now::Quiet, t: 0.0, unseen: 1e9, calm: 1e9, first: None }
+        Score { now: Now::Quiet, t: 0.0, song: 0.0, unseen: 1e9, calm: 1e9, first: None }
     }
 
-    /// What should be playing, `dt` later.
-    pub fn follow(&mut self, w: &World, dt: f32) -> Option<Piece> {
+    /// What should be playing, `dt` later (0 while the game is paused), or `real` seconds. `over`: what it asked for last is a piece that
+    /// has played to its end.
+    pub fn follow(&mut self, w: &World, dt: f32, real: f32, over: bool) -> Option<Piece> {
         if w.spy.as_ref().map_or(true, |s| s.end.is_some()) {
             *self = Score::new();
             return None;
@@ -74,6 +78,7 @@ impl Score {
         // (just now, and not in a run taken up again)
         let shard = first != self.first && first.map_or(false, |t| (0.0..3.0).contains(&(w.time - t)));
         self.first = first;
+        self.song = if over { f32::MAX } else { self.song + real };
         self.step(shard, w.killer_seen().is_some(), w.killer_on_him(), dt)
     }
 
@@ -87,19 +92,21 @@ impl Score {
             // (on the beat)
             Now::Fight if self.calm > CALM && (self.t / BAR).floor() > (was / BAR).floor() => Now::End,
             Now::Fight => Now::Fight,
+            // (it is at that stretch of itself anyway: it goes on)
+            Now::Theme if fight && (FIGHT_PART.0..FIGHT_PART.1).contains(&self.song) => Now::Theme,
             _ if fight => Now::Fight,
-            _ if shard => Now::Start,
-            Now::Start if self.t < START => Now::Start,
+            _ if shard => Now::Theme,
+            Now::Theme if self.song < THEME => Now::Theme,
             Now::End if self.t < END => Now::End,
             _ if self.unseen < UNSEEN => Now::Seen,
             _ => Now::Quiet,
         };
         if next != self.now {
-            (self.now, self.t) = (next, 0.0);
+            (self.now, self.t, self.song) = (next, 0.0, 0.0);
         }
         match self.now {
             Now::Quiet => None,
-            Now::Start => Some(THE_START),
+            Now::Theme => Some(THE_THEME),
             Now::Seen => Some(THE_SEEN),
             Now::Fight => Some(THE_FIGHT),
             Now::End => Some(THE_END),
@@ -115,6 +122,7 @@ mod tests {
     fn play(s: &mut Score, secs: f32, shard: bool, seen: bool, fight: bool) -> Vec<(&'static str, f32)> {
         let mut out: Vec<(&'static str, f32)> = Vec::new();
         for i in 0..(secs * 60.0) as usize {
+            s.song += 1.0 / 60.0;
             let name = s.step(shard && i == 0, seen, fight, 1.0 / 60.0).map_or("", |p| p.name);
             match out.last_mut() {
                 Some(l) if l.0 == name => l.1 += 1.0 / 60.0,
@@ -155,15 +163,26 @@ mod tests {
     }
 
     #[test]
-    fn the_first_shard_has_its_start_unless_he_is_in_a_fight() {
+    fn the_first_shard_has_the_whole_song_unless_he_is_in_a_fight() {
         let mut s = Score::new();
-        let v = play(&mut s, 50.0, true, false, false);
-        assert_eq!(names(&v), ["music_hunter_start", ""]);
-        assert!((v[0].1 - START).abs() < 0.1);
+        let v = play(&mut s, 200.0, true, false, false);
+        assert_eq!(names(&v), ["music_hunter_theme", ""]);
+        assert!((v[0].1 - THEME).abs() < 0.1);
         let mut s = Score::new();
         assert_eq!(names(&play(&mut s, 9.0, true, true, true)), ["music_hunter_fight_loop"]);
         let mut s = Score::new();
         play(&mut s, 9.0, true, true, false);
         assert_eq!(names(&play(&mut s, 9.0, false, true, true)), ["music_hunter_fight_loop"]);
+        // (a fight at the stretch that is for one: the song goes on, and at the end of that the loop takes over from it)
+        let mut s = Score::new();
+        play(&mut s, 60.0, true, false, false);
+        let v = play(&mut s, 100.0, false, true, true);
+        assert_eq!(names(&v), ["music_hunter_theme", "music_hunter_fight_loop"]);
+        assert!((v[0].1 - (FIGHT_PART.1 - 60.0)).abs() < 0.1, "{v:?}");
+        // (and one that is over before then leaves it be)
+        let mut s = Score::new();
+        play(&mut s, 60.0, true, false, false);
+        assert_eq!(names(&play(&mut s, 20.0, false, true, true)), ["music_hunter_theme"]);
+        assert_eq!(names(&play(&mut s, 60.0, false, false, false)), ["music_hunter_theme"]);
     }
 }

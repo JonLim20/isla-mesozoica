@@ -30,10 +30,12 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/killer_music.rs` | Which piece of their music plays when (`src/audio.rs`, `hunt_sounds`, plays it, and the roars) |
 | `tools/cut_hunter_music.py` | Cuts the music and the voices from Jon's recordings |
+| `tools/radio_scream.py` | Makes the scream over his radio from Jon's two roars |
+| `tools/thunderblast.py` | Cuts the sound of the thunderblast from Jon's recordings of thunder |
 | `assets/hunter_warning.json` | What Mission Control says of them, and what is said of the first shard |
 | `src/decoy.rs` | The Tracking Test: the decoy who walks the island |
 | `src/killer_test.rs` | The checks and the stand-in players |
-| `src/killer_sneak.rs` | Can he get past one, and does it catch up with him along his tracks? |
+| `src/killer_sneak.rs` | Can he get past one, does it catch up with him along his tracks, and does it look after itself in a fight? |
 | `tools/hunt_sims.py` | Plays many missions at once and sums them up |
 
 `src/killer.rs` and `src/decoy.rs` are child modules of `src/spy.rs`; `killer_fight.rs`, `killer_sense.rs`, `killer_guess.rs` and `spite.rs` are children of `killer.rs`. Every number is a named constant
@@ -51,7 +53,7 @@ Each step runs in this order (`World::hunt_step`): the spy leaves prints; the hu
 - **There are none on the island until he picks up his first shard***. With it both come at the far side of the island from him* and close in: 11,400 to 19,600 away on 8 islands tried, further than 94% or more of the land. They are put down apart as far as that allows (2,400 to 16,000),
   and the nearer one makes for him at once, because the shard told them where he was. (`World::begin_hunt` at landing, `hunt_shard` and `killers_come` at the shard.)
 - **Before that**, the first shard has a line of its own once it is found and he is next to it or points at it*: "The first shard. It looks fairly harmless, but somehow you know touching it will have consequences." Not in a mission without hunters.
-- **Mission Control** then has word of them*: the message runs across the top of the screen while one of Jon's two voices says it, picked at random*, over the first 29 seconds of the song. The words pass at the pace of the voice (`Wire` in `killer_ui.rs`), but by its length only: they were not matched word by word.
+- **Mission Control** then has word of them*: the message runs across the top of the screen while one of Jon's two voices says it, picked at random*, over the start of the song. It begins as he picks the shard up. The words pass at the pace of the voice (`Wire` in `killer_ui.rs`), but by its length only: they were not matched word by word.
   With one hunter chosen the words are changed as little as possible to fit one, and there is no voice. With none there is no message.
 - **When one dies** Mission Control says so in the same way*. Those words are placeholders for Jon to write (`one_dead` and `last_dead` in the JSON file).
 - His footprints are kept from the start, for spiteful animals and for hunters that come on them later.
@@ -63,16 +65,23 @@ All of it is Jon's own. `tools/cut_hunter_music.py <folder of his .opus files> a
 
 - **Roar***: `killer_yell_1` and `_2`, picked by chance. It roars to clear its way (see "The yell"), when it comes upon him, every 20 to 34 s in a fight with him*, and every 2.5 to 5 minutes while it looks for him, unless it is hungry or half notices something*. Measured: one every 3 minutes or so while it searches.
   It is heard over a ninth of the island* (4,171), still clear at the edge of that (`roar_heard`). It breaks off at once when it draws off or dies*.
-- **What a roar does***: every animal of Utahraptor size or smaller within 320 stands rooted for 1.2 s, then runs. The clearing yell sends them running all over its reach, the others within 500 (in a fight) or 900. The player is never stunned.
+- **What a roar does***: every animal of Utahraptor size or smaller within 320 stands rooted for 1.2 s, then runs. The clearing yell sends them running all over its reach, the others within 500 (in a fight) or 900. A roar never stuns the player (the thunderblast does: see "How one fights him").
 - **Which way a roar came from***: left and right are in the speakers. Because those can't tell north from south, the same two faint curves as for any other animal ("Sound marks" in MECHANICS.md) show at the top or bottom edge, tinted red*, for as long as the roar lasts. (Until later on 26 Dec 2026 it was a red sign with words.)
 - **Retreat*** as it draws off, and one of two **deaths***.
-- **Music***. First shard: the song from 0:00 to 0:29. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other.
+- **A scream over his radio*** at every shard he picks up but the first, as long as one of them is alive (Jon, 27 Dec 2026: "Play a hunter scream with heavy radio static on shard pickup"): `radio_scream_1` to `_4`, 2.6 s, made of his two roars by `tools/radio_scream.py`: squeezed into a radio's narrow band, overdriven, with drop-outs, under
+  static some 8 dB below it. Only he hears it: nothing on the island does, and it doesn't say where they are. With no hunters in the mission, or none left, there is none.
+  With it a band across the top of the screen, headed YOUR RADIO, says for 6 s in Jon's words: "*A garbled, primal scream of rage blares from your radio*" (`scream` in the JSON file). He asked for a message that makes clear the scream is from the radio and not necessarily near. It takes the place of the shard's
+  own recording as long as that is only a placeholder (`recording_rows` in `src/spy_ui.rs`); a recording he has written shows as well. The first shard has neither scream nor band*, because it has Mission Control's message and the theme already.
+- **And they really roar***, each where it stands, as he picks up any shard: "all available hunters do actually roar when its picked up, causing an indicator if nearby". One that sleeps wakes up for it*. Only one that is stunned or fleeing at that moment doesn't. It is an ordinary roar: heard within 4,171, with the sound marks, and it scares
+  the small animals round it. At the first shard they have only just come and are too far off to be heard. (`answers` in `Arms`.)
+- **Music***. First shard: the whole song, once, 2 minutes 27 (`music_hunter_theme`; Jon, 27 Dec 2026; only its first 29 s before). Seeing one meanwhile doesn't change it. A fight in its first 28 s, or after 2:10, brings the fight music at once; in between it is at that stretch of itself anyway and goes on, and the fight music takes over
+  from it at 2:10 if the fight isn't over. He has seen a hunter: `music_hunter_seen_loop`, round and round until none has been in sight for 30 s*, then it fades over 5 s. One is in a fight with him: the song from 0:29 to 2:10*, round and round, instead of the other.
   A fight begins with the first blow on the door of the building he is in, or a grenade at him, though it hasn't seen him; and one that draws off to come again is still in it for up to 20 s (`DRAWS_OFF`). It is over when the hunter has died or is back to looking for him*: 4 s later (`CALM`), on the next bar, comes the rest
   of the song, from 2:10*, so it runs on for 4 to 7 s in all, and after that the music for having seen one again if it was in the last 30 s. (Before, only the seconds of actual attack counted, with 2 s after them. In Jon's run of 26 Dec that was about 8 s of music for a fight of 40.) The recording logs which piece plays (`music`). With the game paused the closing piece used to begin again each time it ended; since 27 Dec 2026 a piece that has played out stays silent until another one is wanted (`played` in `src/audio.rs`).
 - **The cuts are on the beat**: a bar is 2.82 s, and his 0:29 and 2:10 were moved to the nearest bar lines, 0:28.4 and 2:10.1, exactly 36 bars apart. So the loop runs into itself without a seam.
 - **Loudness**: the music is held well under the island (`HUNT_MUSIC`; the fight music is 1.25 times as loud as the one for having seen one, `FIGHT_GAIN`), sinks further while a rifle charges near him or a grenade lies there, and a little under a roar near him. `--sound-music` prints how far other sounds stand above it. Over the fight music: a raptor running 300 away 3 dB,
   a Deinonychus calling at 1,000 3 dB, a T. rex at 1,000 5 dB, the rifle charging at 700 9 dB, his own steps 14 dB, a roar at the edge of its reach 9 dB (each 2 to 3 dB less than before the fight music was made louder). A Deinonychus 2,000 away is about lost in it. This was measured, not listened to.
-- **The start, as they come to the island***: Jon asked on 27 Dec 2026 for it to be louder. It is a much quieter piece than the others (-26 LUFS against -22), so it is played 2.5 times as loud as before (`START_GAIN`, 8 dB), about 1 dB over the fight music. In the pitches of speech
+- **The start, as they come to the island***: Jon asked on 27 Dec 2026 for it to be louder. It is much quieter than the rest of the song (-26 LUFS against -22), so it plays 2.5 times as loud as before (8 dB), about 1 dB over the fight music. Since it is part of the whole song that is done in the file (`INTRO` in `tools/cut_hunter_music.py`): it comes back to its own level in the bar before 0:28.4. In the pitches of speech
   Mission Control stays some 13 dB above it (21 before), at least 6 dB for nine tenths of the time, and the two together don't clip (highest peak 0.84). Also measured, not listened to.
 - **In the browser** the music isn't in the game file: `web/music/*.mp3` (made by `build_web.sh`) is fetched when a mission begins. Whoever serves the game has to serve that folder too. Without it the game runs, but without this music.
 - **The Tracking Test** has all of this too, heard from where the camera is.
@@ -130,10 +139,24 @@ that he crossed it.
 step, and in 19 of 64 now**. With one step in four it was 24. The Tracking Test has a button to switch between few and many prints, and `ISLA_PRINTS=many` does it for any run.
 
 **Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
-A door that is only shut it opens. **One that is made fast, by him or from before he came, it breaks down only on a preponderance of clues that he is about*, whether he is in there or not***. The bar is high*, because it knows how much time it may waste
-(`ENOUGH`, 1.5). Each clue within 900 of the house counts for what it is worth (0.1 for a noise to 0.5 for having seen him; `Sign::worth`), fades over 10 minutes, and counts 2.5 times if it points at the house itself and is under 2 minutes old. Prints, blood and noise together
-come to 0.75 at most, the same thing twice counts once, and a house it has been through takes 0.7 off for those round it. So no clue is enough by itself: it takes four or five about the place (a shot and four or five bodies with bullets or arrows in them*), or two or three that point at the house (his trail to its door, and smoke from it).
+A door that is only shut it opens. **At one that is made fast, by him or from before he came, it weighs up the clues that he is about, whether he is in there or not***. Breaking in takes time, and it knows it: on next to nothing it does so seldom, on a hunch*; where all the evidence leads up to the house it very likely does*
+(Jon, 27 Dec 2026). It makes up its mind once each time it comes to a house (`is_worth_it`): 5% likely where the clues come to 0.6 or less, 90% from 1.5 on (`ENOUGH`), and in between the likelier the more there is (`breaks_in_on`). Each clue within 900 of the house counts for what it is worth (0.1 for a noise to 0.5 for having seen him; `Sign::worth`), fades over 10 minutes, and counts 2.5 times if it points at the house itself and is under 2 minutes old. Prints, blood and noise together
+come to 0.75 at most, the same thing twice counts once, and a house it has been through takes 0.7 off for those round it. So no clue is enough by itself: it takes four or five about the place (a shot and four or five bodies with bullets or arrows in them*), or two or three that point at the house (his trail to its door, and smoke from it). A house it only tried the door of takes nothing off: it knows no more than before.
 If it has seen him go in, or he is in its sight, it comes in whatever the door is. Or it throws a grenade through a window.
+
+*What it does at such a door* (`hunt-doors`; 47 houses with nobody in them on islands 1, 3, 5 and 8, all their doors fast; the hunter begins 300 to 500 away and has 3 minutes). Before 27 Dec it broke in where the clues came to 1.5 and never otherwise, and as they fade on the way, a trail to the door with a shot and a body near by was never quite enough:
+
+| What it had come upon | Clues come to | Came to the door | Broke in, before | now |
+|---|---|---|---|---|
+| A rumour that he was in the settlement | 0.1 | 0 | 0 | 0 |
+| A noise there | 0.4 | 47 | 0 | 0 |
+| His trail to its door | 0.9 | 47 | 0 | 15 |
+| His trail to its door, and a body near by | 1.2 | 47 | 0 | 29 |
+| His trail to its door, a shot and a body | 1.5 | 46 | 0 | 42 |
+| His trail to its door, and smoke from it | 1.8 | 47 | 47 | 42 |
+| A shot and five bodies about it | 2.4 | 35 | 24 | 30 |
+
+*In the recording* (`door` lines): "shut fast, left alone" or "shut fast, means to break in", with what the clues came to and how likely that made it, or "on a hunch"; then "begins to break it down", "breaks it down" or "gives up on it after n blows". `tools/read_track.py` counts them.
 
 *Found asleep* (`hunt-nights`; 4 islands, 110 nights each way; a hunter that believes he is somewhere in the settlement starts 300 to 500 from his house; found within 2 minutes):
 
@@ -159,7 +182,7 @@ Jon, 26 Dec 2026: "make them utterly fair, it is still possible to sneak by them
    goes, and further when it stands; it is drawn turned that way.
 3. **It takes a while to be sure, and he is warned first.** How sure it is grows by 0.4 a second at the edge of its sight to 1.9 close by. At about a third it stops, turns, and makes a questioning sound. He had at least 0.7 s between
    the sign and being found in 16 tries at 110 and 260 away. If it doesn't make him out it comes to look where it saw something.
-4. **What hides him:** crouching (0.6 of the distance), lying flat (0.3), undergrowth (0.5), keeping still while low (0.8, and slower), the dark, walls, hills, smoke, and its being tired.
+4. **What hides him:** crouching (0.6 of the distance), lying flat (0.3), undergrowth (0.5), keeping still while low (0.8, and slower; other dinosaurs have a rule of their own since 27 Dec 2026, 15 to 40% less far, see MECHANICS.md), the dark, walls, hills, smoke, and its being tired.
 5. **It can be led astray**: a noise to one side, such as an arrow landing, turns its head. But it learns (see doubt, above).
 6. **It never strikes in the moment it finds him**: 1.5 s before its teeth, 2.5 s before the rifle.
 7. **Every pulse has its full 1.5 s.** Its feints always break off before the line sets.
@@ -202,10 +225,24 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
   (Until 27 Dec 2026 a stun by the spy himself held it still but left its plates shut: he is lifted out of the world while he shoots, and `killer_shot`
   looked for his stuns in the world. Now a rifle shot at a stunned one does 45, not 18, and `hunters` part 2 checks it.)
 - At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
+- **Its own skin comes first*** (Jon, 27 Dec 2026: "it should also choose self preservation especially in a bad situation like that, knowing that I was still at full health and locked into him with a fully loaded weapon"). It goes by what it sees of him: that he doesn't look
+  hurt, isn't busy with his hands, and has a gun pointing its way (`outgunned`), not by his health or his rounds.
+  - *It leaves sooner*: 42 damage in a few seconds makes it draw off; under 80% health and outgunned, 25 does (`ODDS`).
+  - *It keeps going*: driven off, it runs for up to 14 s (`GRIM`) and no longer turns on him because he is near. It used to, within 90, which got the one in Jon's second run killed. It still turns if it can't get away, or if it sees that his hands are busy and has half its health.
+  - *It runs for cover*: of 36 places 110 to 800 off, never back past him, it takes the one that gets it out of his sight soonest (`to_cover`): a wall or a rock rather than leaves, which hide it but stop no bullet, and then on from one to the next.
+  - *Measured* (`hunt-duel`; 120 fights each way by the houses of 3 islands against a man who hardly misses, with both guns loaded; how many it died in, before and now): coming upon him 2 m off unhurt 73% and 43%; at 3 m 61% and 47%, and with 210 health, as in that run, **94% and 62%**; at 8 m 90% and 68%, hurt 94% and 73%.
+    It turned back within 6 s 0.9 times a fight at 3 m, and now hardly ever. With the thunderblast (next) it is 43% at 2 m, 39% at 3 m, 48% hurt at 3 m, 68% at 8 m and 76% hurt. So a good shot still kills it about half the time.
+- **Thunderblast*** (Jon, 27 Dec 2026: "Give it a 1 second area stun if it decides flee with the thunderblast effect radiating out from it. Decide the area for me. It will not attack anything 10 seconds after that stun for sure"). Whenever it is driven to flee, by him or by an animal, a ring of lightning runs out from it with a clap of thunder
+  (`thunders`). It hurts nothing. Everything within **270, about 9 metres** (`THUNDER`; my choice: as far as his own fanned burst stuns, so whoever shoots from further off is safe from it) with no wall between is stunned for 1 s*: animals of any size, Deinonychus and the other hunter too, and him. He can't move, shoot, roll or do anything.
+  - *For the next 10 s it attacks nothing at all** (`TRUCE`): no teeth, rifle, grenades, traps or blows on doors, even if it is cornered or he is helpless. It lays no trap as it goes either; it still does when it draws off without having been forced to.
+  - *Nothing else gets him while he is stunned*: animals near enough to strike are stunned as well, a blow already on its way to him misses, grenades near him go out, and the other hunter's shot at him is called off and can't begin again until he can move.
+  - It is as loud as a grenade: it scares animals, and may draw curious ones.
+  - It doesn't flee from an animal that it has its teeth in and is about to beat (`sees_it_through`), or it would lose to a Carnotaurus after all.
+  - *The look and the sound*: the game had no effect called a thunderblast. The ring is drawn in code (`thunderblast` in `killer_ui.rs`), and the clap is cut from Jon's own `thunder_1` to `_3`, which had no use yet (`killer_thunder_1` to `_3`, by `tools/thunderblast.py`).
 
 ## The rest of its life
 
-- **Hunger**: that of any Deinonychus*. It eats and hunts when it has no fresh news of him, never in the middle of a fight with him*.
+- **Hunger**: that of any Deinonychus*. It eats and hunts when it has no fresh news of him, never in the middle of a fight with him*. News is fresh for 2 minutes* (`OVER_FOOD`; 25 s until 27 Dec 2026, when one opened Jon's door while he was cooking behind it, grew hungry and left). Starving (under 12 of 100) or badly hurt it goes at once.
 - **Healing***: from a body, 13 health a second until it is whole. **Each meal, which is one body, has an even chance of healing one wound***, the worst first (`MENDS`, `heals_one`): broken leg, deep wound, bad limb, eye, cut. (Until 26 Dec 2026 all its wounds closed as it ate.)
 - **It stops to eat on purpose to be rid of a wound*** when it isn't in a hurry: no news of him for 60 s, and by its own guesses he is hardly likely to be within 1,300 (`eats_to_mend`). It goes to a body, or hunts one, though its belly is full.
 - **Sleep**: 4 hours a day*, in fits*: naps of 25 to 75 s (0.4 to 1 hour of the island's time) whenever it owes half an hour or more and has had no news of him for 150 s, and up again for a while between them. It never lies down in a fight.
@@ -260,7 +297,7 @@ Jon asked for a chance that they don't do the good or rational thing*, above all
 
 | Whim | What it does |
 |---|---|
-| A house at random* | Goes to any house within 900 and looks inside, with next to nothing to say he is there. One that is made fast it batters down only if it is more than half vexed, and then in 3 cases of 10 |
+| A house at random* | Goes to any house within 900 and looks inside, with next to nothing to say he is there. For one in four of these it picks a house with a street door that is made fast, if there is one so near, and tries that door first (`SHUT_FAST`): nearly every house has another way in, so before 27 Dec 2026 none ever came to such a door on a whim in 4 hours of searching. It batters it down 10% of the time when calm, 40% when furious (`BATTERS`): seldom*, about once in 6 hours of a furious one's searching |
 | Doubles back | Goes back to where it has been |
 | Another settlement* | Leaves that part of the island and tries another settlement, 1,200 to 6,000 off |
 | Lies in wait* | Stops searching and waits by a road, or where it is, for 40 to 90 s |
@@ -298,7 +335,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its lines of text say what it is about, how tired it is and what temper it is in.
   "Would have killed him" counts how often he would have died; he is then moved far away and it begins again. The usual speeds and time skips work. An
   island with a decoy on it can't be saved.
-- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|hunter-far|spiteful|tip-sneak|first-shard|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
+- `ISLA_KILLERS=off|1|2` sets how many for any run. `ISLA_SPY=hunter|hunter-night|hunter-peace|hunter-gear|hunter-door|hunter-sneak|hunter-found|hunter-far|hunter-thunder|spiteful|tip-sneak|first-shard|scream|warning|hunter-dead|roar|hunter-kills` with `--screenshot` shows them
   (`ISLA_SECS` seconds into a message, `ISLA_WAY=<degrees from east>` for the roar, `ISLA_FRAME=15` catches the rifle charging, `ISLA_HOUR=1` makes it night);
   `ISLA_TRACK=<minutes>` with `--screenshot` shows the Tracking Test. `ISLA_LINEUP=<zoom>` shows all four hunters in a row beside the raptors (`ISLA_HOUR`, `ISLA_SPOT=<n>` for another place).
 
@@ -311,7 +348,10 @@ ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-deco
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
 ISLA_SEED=3 ISLA_PRINTS=many ./target/release/isla_mesozoica --spy-test hunt-trail      # does it catch up along his tracks? (without ISLA_PRINTS: few)
 ISLA_SEED=3 ISLA_TRIES=110 ./target/release/isla_mesozoica --spy-test hunt-nights       # is he found asleep? doors shut, made fast, open, with a fire (ISLA_FURIOUS=1: by a furious one)
+ISLA_SEED=3 ISLA_TRIES=12 ./target/release/isla_mesozoica --spy-test hunt-doors         # what makes them break down a door that is made fast? (ISLA_HUNCH=1: only on a hunch; ISLA_SHOW=1: the diary)
 ISLA_SEED=3 ISLA_TRIES=20 ./target/release/isla_mesozoica --spy-test hunt-pier          # do they go up the pier, and find him there?
+ISLA_SEED=3 ISLA_NEAR=90 ISLA_FROM=210 ./target/release/isla_mesozoica --spy-test hunt-duel  # does it look after itself against a good shot? (how far off and how healthy it begins)
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunt-still                       # no hunters: how often do other animals find him keeping still? (10 minutes)
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-beasts      # how much have they to do with other animals? (ISLA_SHOW=1: their diaries)
 python3 tools/hunt_sims.py runs --seeds 1-24 --styles careful,ordinary --hunters off,1,2 --out runs.jsonl
 python3 tools/hunt_sims.py paths recording.json --tries 3 --hunters 1,2  # a player's own recorded routes
@@ -324,6 +364,24 @@ python3 tools/read_track.py recording.json                               # a rea
 The stand-in players (`Style` in `killer_test.rs`) react only to what a player could see or hear. *Careful* keeps to roads, hides and shoots only
 when cornered; *ordinary* shoots back and dodges some pulses; *fighter* goes for them; *oblivious* does nothing about them.
 A recording made with the play tracker is private to whoever played it: keep it out of the repository.
+
+## Missions with hunters that look after themselves (later on 27 Dec 2026)
+
+The same 16 missions as in the next section (islands 1 to 4, careful and ordinary, other animals leaving him alone), before and with: fresh word of him before a meal, breaking off for good, the thunderblast and its ten seconds, and real roars at every shard:
+
+| | One hunter, before | now | Two hunters, before | now |
+|---|---|---|---|---|
+| Got away | 7 of 8 | 7 of 8 | 7 of 8 | 6 of 8 |
+| Died | 0 | 0 | 1 | 1 (a Deinonychus) |
+| Ran out of time or got stuck | 1 | 1 | 0 | 1 |
+| First met after | 20 to 48 min; twice never | 19 to 34 min; twice never | 14 to 30 min | 15 to 36 min; once never |
+| Meetings a mission | 2.3 | 1.3 | 3.0 | 3.4 |
+| Health they took off him a mission | 23 | 31 | 72 | 43 |
+| Hunters he shot dead | | 1 of 8 | | 1 of 16 |
+
+- **About as hard as before**, as far as 16 missions can tell. No hunter killed him.
+- They were played before the new rule for doors that are made fast. What that does to a man asleep was measured by itself (`hunt-nights`, 440 nights each): behind fast doors he is found in 6% of nights with a hunter that already searches the settlement (6% before), and by a furious one in 6% (7% before).
+- **Not tested**: played by a person, listened to, or on a phone.
 
 ## Missions with hunters that see nearly as far as he does (27 Dec 2026)
 

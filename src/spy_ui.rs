@@ -348,6 +348,8 @@ pub struct Front {
     /// The words on the shards; which of them he heard last (from 1), and how long ago.
     recordings: Vec<String>,
     played: (usize, f32),
+    /// The shard that came with a scream over his radio, the last time.
+    screamed: usize,
     /// A run waiting to be carried on, and when this one was last written.
     waiting: bool,
     kept: f32,
@@ -391,7 +393,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -1026,6 +1028,9 @@ impl Front {
         }
         // (his first shard: they come, and Mission Control has word of it; or one is dead)
         if let Some(wire) = crate::killer_ui::Wire::comes(&mut game.world) {
+            if wire.is_scream() {
+                self.screamed = game.world.spy.as_ref().map_or(0, |s| s.secured.len());
+            }
             game.wire = Some(wire);
         }
         self.gave_up.1 += dt;
@@ -1719,7 +1724,8 @@ impl Front {
     /// The words of that, in rows, while they show.
     fn recording_rows(&self) -> Option<Vec<String>> {
         let (n, t) = self.played;
-        let words = self.recordings.get(n.wrapping_sub(1)).filter(|_| t < RECORDING_SHOWS)?;
+        // (one that is still to be written gives way to the word of the scream over his radio*)
+        let words = self.recordings.get(n.wrapping_sub(1)).filter(|q| t < RECORDING_SHOWS && !(self.screamed == n && q.starts_with("[Placeholder")))?;
         Some(wrap_px(words, RECORDING_WIDE.min(screen_width() - 40.0) - 36.0, 19))
     }
 
@@ -2164,7 +2170,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2193,14 +2199,21 @@ impl Front {
         }
         if what == "first-shard" {
             game.world.stage_spy("scan");
-        } else if what == "warning" || what == "hunter-dead" {
+        } else if what == "warning" || what == "hunter-dead" || what == "scream" {
             // (he has just taken it: ISLA_SECS seconds into the message)
             game.world.stage_spy("scan");
             game.world.spy_frame(&Orders { interact: true, ..Default::default() }, 1.0 / 60.0, || false);
             if what == "hunter-dead" {
                 game.world.stage_fall();
             }
-            game.wire = crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(9.0)));
+            let secs = std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok());
+            if what == "scream" {
+                // (it comes with the second)
+                crate::killer_ui::Wire::comes(&mut game.world);
+                game.world.stage_scream();
+                f.screamed = 2;
+            }
+            game.wire = crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(secs.unwrap_or(if what == "scream" { 1.5 } else { 9.0 })));
         } else if what == "roar" {
             game.world.stage_roar();
         } else if what.starts_with("hunter") {
