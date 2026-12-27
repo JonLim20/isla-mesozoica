@@ -785,7 +785,8 @@ impl World {
 
     /// He has taken a shard: they all know where.* With the first one they come*, and Mission Control has word of it.
     pub(in crate::sim) fn hunt_shard(&mut self, x: f32, y: f32) {
-        if self.hunt.as_ref().map_or(false, |h| h.first.is_none()) {
+        let first = self.hunt.as_ref().map_or(false, |h| h.first.is_none());
+        if first {
             self.killers_come((x, y));
             let n = self.killer_ids.len();
             if let Some(h) = self.hunt.as_mut() {
@@ -793,15 +794,16 @@ impl World {
             }
         }
         self.hunt_hears(x, y, f32::MAX, Sign::Shard);
-        // they scream over his radio*, and each really roars where it is*
+        // they scream over his radio*, but for the first, which has Mission Control's word of them and their music*; and each really roars
+        // where it is*
         let about = self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive));
         if let Some(h) = self.hunt.as_mut().filter(|_| about) {
-            h.scream = true;
+            h.scream = !first;
             h.killers.iter_mut().for_each(|k| k.arms.answers = true);
         }
     }
 
-    /// Whether they have just screamed over his radio, once for every shard.
+    /// Whether they have just screamed over his radio, once for every shard but the first.
     pub fn killers_scream(&mut self) -> bool {
         self.hunt.as_mut().map_or(false, |h| std::mem::take(&mut h.scream))
     }
@@ -1470,8 +1472,12 @@ impl World {
             }
             k.combed.retain(|q| q.0 != b);
             k.combed.push((b, now));
-            if let Some(p) = self.nav.as_ref().map(|n| (n.ruins.buildings[b].x, n.ruins.buildings[b].y)) {
-                h.wasnt_there(k.id, p);
+            // (of a house it only tried the door of it knows no more than before)
+            let inside = self.nav.as_ref().and_then(|n| n.room_at(c.x, c.y)).map(|r| r.0) == Some(b);
+            if inside || k.wits.door.map_or(true, |d| d.house != b || d.breaks) {
+                if let Some(p) = self.nav.as_ref().map(|n| (n.ruins.buildings[b].x, n.ruins.buildings[b].y)) {
+                    h.wasnt_there(k.id, p);
+                }
             }
             set(k, Plan::Search);
         }
@@ -1483,6 +1489,7 @@ impl World {
         if let Some(b) = self.likely_house(h, k, c) {
             set(k, Plan::House(b));
             k.rooms.clear();
+            k.wits.door = None;
             k.pause = 4.0; // (it stands and listens first)
             k.goal = self.before_door(c, b);
             return;
@@ -1687,6 +1694,16 @@ impl World {
         if own.map(|r| r.0) != Some(b) && k.pause > 0.0 {
             return true;
         }
+        // a door that is shut fast, that it has taken it into its head to try
+        if let Some(i) = k.wits.whim.filter(|w| w.what.house() == Some(b)).and_then(|w| w.door).filter(|&i| own.map(|r| r.0) != Some(b) && !p.openings[i].open && !p.openings[i].breach) {
+            k.pace = HASTE;
+            if self.tries_door(h, k, c, b, i, false) {
+                return true;
+            }
+            if let Some(w) = k.wits.whim.as_mut() {
+                w.door = None;
+            }
+        }
         let mut held = vec![0usize; p.rooms.len()];
         for g in &k.guesses {
             if let Some((_, r)) = nav.room_at(g.x, g.y).filter(|r| r.0 == b) {
@@ -1710,7 +1727,8 @@ impl World {
             far(x).total_cmp(&far(y))
         });
         let Some(r) = todo else { return false };
-        let (set_on, breaks) = k.set_on(b);
+        // (it sees it through if it is there on a whim, or has begun on a door)
+        let set_on = k.set_on(b).0 || k.wits.door.map_or(false, |d| d.house == b && d.breaks);
         if held.iter().sum::<usize>() < 3 && news > 60.0 && k.since > 15.0 && !set_on {
             return false;
         }
@@ -1724,14 +1742,14 @@ impl World {
         }
         if self.can_get_to(c, m.0, m.1) {
             k.goal = m;
-        } else if !self.breaks_in(h, k, c, b, r, breaks) {
+        } else if !self.breaks_in(h, k, c, b, r, false) {
             k.rooms.push(r);
         }
         true
     }
 
     /// To the shut door between it and room `r`, and through it. False if there is none it could get through.
-    /// Nor does it break down one that is shut fast without clues enough that he is about*, unless it saw him go in there (`sure`).
+    /// One that is shut fast it may well leave alone, unless it saw him go in there (`sure`).
     fn breaks_in(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, r: usize, sure: bool) -> bool {
         let nav = self.nav.clone().unwrap();
         let p = &nav.ruins.buildings[b];
@@ -1739,27 +1757,56 @@ impl World {
         let wide = indoors::shoulder(c) * 2.0;
         let door = p.openings.iter().enumerate().filter(|(_, o)| !o.open && !o.breach && o.width > wide && match own { Some(w) => o.a == w || o.b == Some(w), None => o.b.is_none() }).map(|(i, o)| {
             let at = p.to_world(o.x, o.y);
-            (i, at, dist(at.0, at.1, c.x, c.y) + if o.a == r || o.b == Some(r) { 0.0 } else { 120.0 })
-        }).min_by(|x, y| x.2.total_cmp(&y.2));
-        let Some((i, at, _)) = door else { return false };
+            (i, dist(at.0, at.1, c.x, c.y) + if o.a == r || o.b == Some(r) { 0.0 } else { 120.0 })
+        }).min_by(|x, y| x.1.total_cmp(&y.1));
+        door.map_or(false, |(i, _)| self.tries_door(h, k, c, b, i, sure))
+    }
+
+    /// To that door, and through it. False if it leaves it alone.
+    fn tries_door(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, i: usize, sure: bool) -> bool {
+        let nav = self.nav.clone().unwrap();
+        let p = &nav.ruins.buildings[b];
+        let own = nav.room_at(c.x, c.y).filter(|q| q.0 == b);
+        let at = p.to_world(p.openings[i].x, p.openings[i].y);
         // (on its own side of it)
         let l = dist(at.0, at.1, c.x, c.y).max(1.0);
         k.goal = if l > 60.0 && own.is_none() { let o = self.before_that(b, i); o } else { at };
         if l < c.radius() + 30.0 && k.arms.door_cd <= 0.0 {
-            if !sure && h.is_fast(b, i) && !self.sure_of(h, c.id, b) {
-                // (it tries the door, and leaves it be)
-                let sum = h.clues_about(c.id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time);
-                h.jot(self.time, c, "door", format!("shut fast, left alone: clues {sum:.2}"), at);
-                h.tell(self.time, c.id, "Tried a door that was shut fast, and went on.".into());
+            let fast = !sure && h.is_fast(b, i);
+            if fast && !self.is_worth_it(h, k, c, b, i, at) {
                 return false;
             }
             if k.arms.truce > 0.0 {
                 return false; // (it strikes nothing so soon after its thunderblast)
             }
+            if let Some(d) = k.wits.door.as_mut().filter(|_| fast) {
+                (d.which, d.blows) = (i, if d.which == i { d.blows + 1 } else { 1 });
+            }
             k.arms.door_cd = 1.1;
             h.show.blows.push((b, i, c.id));
         }
         true
+    }
+
+    /// Before a door that is shut fast: does it break in? It makes up its mind once for each time it comes to a house, by the clues it has
+    /// come upon round it, or it is there on a hunch and set on getting in (killer_mood.rs). What it does goes into the recording.
+    fn is_worth_it(&self, h: &mut Hunt, k: &mut Killer, c: &Creature, b: usize, i: usize, at: (f32, f32)) -> bool {
+        if let Some(d) = k.wits.door.filter(|d| d.house == b) {
+            return d.breaks;
+        }
+        let p = &self.nav.as_ref().unwrap().ruins.buildings[b];
+        let sum = h.clues_about(c.id, (p.x, p.y), p.w.max(p.h) * 0.5, self.time);
+        let (hunch, likely) = (k.set_on(b).1, file::breaks_in_on(sum));
+        let breaks = hunch || h.rng.chance(likely);
+        k.wits.door = Some(Fast { house: b, which: i, breaks, blows: 0 });
+        let why = if hunch { "on a hunch".into() } else { format!("clues {sum:.2}, {:.0}% likely to break in", likely * 100.0) };
+        h.jot(self.time, c, "door", format!("shut fast, {}: {why}", if breaks { "means to break in" } else { "left alone" }), at);
+        h.tell(self.time, c.id, match (breaks, hunch || sum < file::FEW) {
+            (false, _) => "Tried a door that was shut fast, and went on.",
+            (true, true) => "Set about a door that was shut fast, on nothing but a hunch.",
+            (true, false) => "Set about a door that was shut fast: too much pointed to that house.",
+        }.into());
+        breaks
     }
 
     pub(in crate::sim) fn before_that(&self, b: usize, i: usize) -> (f32, f32) {
@@ -1924,6 +1971,15 @@ impl World {
     pub fn stage_fall(&mut self) {
         if let Some(h) = self.hunt.as_mut() {
             (h.warning, h.fell) = (None, Some(h.killers.len().saturating_sub(1)));
+        }
+    }
+
+    /// He has taken a second shard and one screams over his radio, for a picture.
+    pub fn stage_scream(&mut self) {
+        if let (Some(h), Some(s)) = (self.hunt.as_mut(), self.spy.as_mut()) {
+            h.scream = true;
+            let room = s.secured[0];
+            s.secured.push(room);
         }
     }
 

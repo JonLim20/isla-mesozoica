@@ -161,6 +161,12 @@ def report(run, k, timeline):
             for l in of['hk']:
                 if l['id'] == i:
                     print(f'    {clock(l["r"] - r0)}  {l["what"]}: {l["say"] or "-"}  ({l["d"]:.0f} from him)')
+        # (since 27 Dec 2026: what they did about doors that were shut fast, his own among them)
+        fast = [l for l in of['hk'] if l['what'] == 'door' and l['say'].startswith('shut fast')]
+        if fast:
+            into = sum('means to' in l['say'] for l in fast)
+            print(f'  Doors shut fast: tried {len(fast)}, left alone {len(fast) - into}, set about {into} ({sum("hunch" in l["say"] for l in fast)} on a hunch); '
+                  f'broken down {sum(l["say"] == "breaks it down" for l in of["hk"])}, given up {sum(l["say"].startswith("gives up") for l in of["hk"])}')
         for l in of['hk_file']:
             print(f'  {l["name"]}: ' + ('alive at the end' if l['alive'] else 'dead') + ''.join(f'\n     {s}' for s in ([l['say']] if isinstance(l['say'], str) else l['say'])))
     if of['music']:

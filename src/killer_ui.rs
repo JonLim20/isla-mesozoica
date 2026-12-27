@@ -653,10 +653,8 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
 /// How long after the call sign the voice begins, and how long each message takes to say: Jon's two voices for the first (25.3 and 25.8 s),
 /// and a guess for those that have none yet. The words go by as fast as that, so that they are read about as they are spoken.
 const SPEAKS: f32 = 1.4;
-/// A shard: how long the word of the scream over his radio stands there, and how soon after it Mission Control speaks at the first one.
-/// (The recording, radio_scream, lasts 2.6 s.)
+/// How long the word of the scream over his radio stands there, as he takes a shard. (The recording, radio_scream, lasts 2.6 s.)
 const SCREAM_SHOWS: f32 = 6.0;
-const SCREAMS: f32 = 4.0;
 const SAYS_TWO: f32 = 25.5;
 const SAYS_ONE: f32 = 21.0;
 const SAYS_DEAD: f32 = 7.0;
@@ -664,8 +662,8 @@ pub const WIRE_HIGH: f32 = 34.0;
 /// Where the Tracking Test's panel is, and the message above it.
 pub const PANEL_TOP: f32 = 134.0;
 
-/// Jon's words (assets/hunter_warning.json): the message as they come, for two of them and for one, and what is said of the first shard.
-/// Those for when one dies are placeholders, and so are those for the scream over his radio.
+/// Jon's words (assets/hunter_warning.json): the message as they come, for two of them and for one, what is said of the first shard, and
+/// of the scream over his radio at the others. Those for when one dies are placeholders.
 fn words(which: &str) -> String {
     let all: std::collections::HashMap<String, String> = serde_json::from_str(include_str!("../assets/hunter_warning.json")).expect("the warning");
     all[which].clone()
@@ -692,16 +690,12 @@ impl Wire {
     /// If there is news of them, the message. (Its voice is one of the takes there are of it, by chance; those not recorded yet, as
     /// radio_hunters_one, radio_hunter_dead and radio_hunters_dead, are silent until there is a file of that name in assets/sounds.)
     pub fn comes(world: &mut World) -> Option<Wire> {
-        // (at every shard they scream over his radio*, with word that it is from there and needn't be near*. Only he hears it.)
+        // (at every shard but the first they scream over his radio*, with word that it is from there*. Only he hears it.)
         if world.killers_scream() {
             if let Some(s) = world.spy.as_mut() {
                 s.cue("radio_scream", 0.75);
             }
             return Some(Wire { head: "YOUR RADIO", stands: true, words: words("scream"), voice: None, says: SCREAM_SHOWS, t: 0.0, gone: false });
-        }
-        // (Mission Control waits for it)
-        if world.first_shard().map_or(false, |t| (0.0..SCREAMS).contains(&(world.time - t))) {
-            return None;
         }
         let (which, voice, says) = if let Some(n) = world.killers_warning() {
             if n > 1 { ("two", "radio_hunters_two", SAYS_TWO) } else { ("one", "radio_hunters_one", SAYS_ONE) }
@@ -721,6 +715,11 @@ impl Wire {
 
     pub fn over(&self) -> bool {
         self.gone
+    }
+
+    /// Whether it is the word of a scream over his radio.
+    pub fn is_scream(&self) -> bool {
+        self.stands
     }
 
     /// From right to left along a band with its top at `y`. `dt`: 0 while the game stands still.

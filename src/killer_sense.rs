@@ -103,8 +103,20 @@ pub struct Wits {
     /// What it is about against all reason, and when it may next have such a whim. (killer_mood.rs)
     #[serde(skip)]
     pub whim: Option<mood::Whim>,
+    /// The door that is shut fast at the house it is trying, and what it means to do about it.
+    #[serde(skip)]
+    pub(in crate::sim) door: Option<Fast>,
     #[serde(skip)]
     pub(in crate::sim) whim_t: f32,
+}
+
+/// A door that is shut fast, whether it has made up its mind to break it down, and the blows it has struck.
+#[derive(Clone, Copy, Debug)]
+pub struct Fast {
+    pub house: usize,
+    pub which: usize,
+    pub breaks: bool,
+    pub blows: u32,
 }
 
 impl Wits {

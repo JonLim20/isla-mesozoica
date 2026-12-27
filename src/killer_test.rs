@@ -1334,7 +1334,7 @@ impl World {
                 }
             }
             let sum = |n: usize| p[n].iter().sum::<u32>();
-            check(sum(0) > 40 && sum(0) < 130 && sum(1) > 560 && sum(1) < 800 && p[1].iter().all(|q| *q > 60) && breaks[0] == 0 && breaks[1] > 20, format!("asked 2000 times, it acts on a whim {} times while it is calm and {} when furious (a house, back, away, in wait: {:?}); it would batter a door down {} and {} times", sum(0), sum(1), p[1], breaks[0], breaks[1]));
+            check(sum(0) > 40 && sum(0) < 130 && sum(1) > 560 && sum(1) < 800 && p[1].iter().all(|q| *q > 60) && breaks[0] < 8 && breaks[1] > 20, format!("asked 2000 times, it acts on a whim {} times while it is calm and {} when furious (a house, back, away, in wait: {:?}); it would batter a door down {} and {} times", sum(0), sum(1), p[1], breaks[0], breaks[1]));
             check(sum(2) == 0, format!("with fresh news of him it keeps to that: {} whims", sum(2)));
 
             // furious, it still knows nothing of him that it hasn't been told
@@ -1571,7 +1571,17 @@ impl World {
             let ran = w.get(small).map_or(0.0, |q| dist(q.x, q.y, p0.0, p0.1));
             check(froze && !stood && still < 12.0 && ran > 100.0 && went > 30.0, format!("a roar roots a Dryosaurus {still:.0} from where it stood for a second, then it runs ({ran:.0}); a T. rex isn't rooted ({stood}), and he walks on ({went:.0})"));
 
-            // a shard: they scream over his radio, once, and each really roars where it is, out of its sleep too; not one that is fleeing
+            // a shard: they scream over his radio, once, and each really roars where it is, out of its sleep too; not one that is fleeing.
+            // The first brings them, and there is no scream at that one
+            let mut w = World::arena(seed);
+            w.killers_wanted = 2;
+            w.begin_hunt();
+            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            w.hunt_shard(s.0, s.1);
+            let first = (w.killer_ids.len(), w.killers_scream(), w.killers_warning());
+            w.hunt_shard(s.0, s.1);
+            let first = (first, w.killers_scream());
+            check(first == ((2, false, Some(2)), true), format!("his first shard brings them, with Mission Control's word and no scream; the second has the scream: {first:?}"));
             let mut w = World::arena(seed);
             w.killers_wanted = 2;
             w.land_killers();
@@ -1868,7 +1878,35 @@ impl World {
                 broke.push((*what, down, tried));
             }
             println!("     {broke:?}");
-            check(broke[..3].iter().all(|q| q.1 == 0) && broke[3..].iter().all(|q| q.1 * 2 >= q.2), "a door shut fast it leaves alone for a clue or two, and breaks down when there are many, though he is far away".into());
+            let on = [0.0, 0.4, 0.92, 1.2, 1.5, 2.4].map(killer::file::breaks_in_on);
+            check(on[1] < 0.1 && (0.25..0.45).contains(&on[2]) && on.windows(2).all(|q| q[0] <= q[1]) && on[4] > 0.85 && on[5] < 1.0, format!("how likely it is to break in where the clues come to 0, 0.4, 0.92, 1.2, 1.5 and 2.4: {on:.2?}"));
+            check(broke[0].1 <= 1 && broke[3..].iter().map(|q| q.1).sum::<i32>() >= 9, "a door shut fast it leaves alone on next to nothing, and very likely breaks down when much points there, though he is far away".into());
+
+            // on a hunch: one that has lost its temper goes now and then for a door that is shut fast, and the recording says so
+            {
+                let mut w = World::alone(seed);
+                let far = homely.iter().map(|&q| &nav.ruins.buildings[q]).max_by(|p, q| (p.x + p.y).total_cmp(&(q.x + q.y))).unwrap();
+                let id = w.one_hunter(0.0, 0.0);
+                let bed = far.to_world(far.rooms[0].mid().0, far.rooms[0].mid().1);
+                w.set_down(bed.0, bed.1);
+                let (b, i) = { let fast: Vec<(usize, usize)> = w.me().kit.doors.iter().map(|d| (d.b, d.k)).collect(); fast.into_iter().find(|&(b, i)| { let p = &nav.ruins.buildings[b]; let o = w.before_that(b, i); p.openings[i].width > 26.0 && dist(p.x, p.y, bed.0, bed.1) > 2000.0 && nav.room_at(o.0, o.1).is_none() && w.footing(o.0, o.1) }).unwrap() };
+                let mut said = Vec::new();
+                for breaks in [false, true] {
+                    let mut w = w.clone();
+                    let out = w.before_that(b, i);
+                    w.put_killer(id, out);
+                    let (now, from) = (w.time, w.hunt.as_ref().unwrap().diary.count());
+                    let mut h = w.hunt.take().unwrap();
+                    h.killers[0].takes_up(b, i, breaks, now);
+                    w.hunt = Some(h);
+                    while w.time - now < 40.0 {
+                        w.tick(Orders::default());
+                    }
+                    said.push(w.hunt.as_ref().unwrap().diary.since(from).iter().filter(|e| e.what == "door").map(|e| e.say.clone()).collect::<Vec<_>>());
+                }
+                println!("     {said:?}");
+                check(said[0].iter().any(|s| s.contains("left alone") || s.contains("means to")) && said[1].iter().any(|s| s.contains("means to break in: on a hunch")) && said[1].iter().any(|s| s.contains("breaks it down")), "on a hunch it tries a door that is shut fast, and breaks it down or leaves it, and the recording says which".into());
+            }
             check(slept >= 3 && woken == 0, format!("a door broken in a house far away woke him {woken} times of {slept}"));
 
             // smoke from a window: who comes to look
@@ -2236,6 +2274,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-sneak" => World::sneaks(seed),
         "hunt-nights" => World::nights(seed),
         "hunt-pier" => World::piers(seed),
+        "hunt-doors" => World::fast_doors(seed),
         "hunt-duel" => World::duels(seed),
         "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),
@@ -2288,6 +2327,6 @@ pub(super) fn main(seed: u32, what: &str) {
                 println!("SITE {} {}", s.x, s.y);
             }
         }
-        _ => println!("hunters, hunt-sneak, hunt-trail, hunt-nights, hunt-pier, hunt-beasts, hunt-sim, hunt-decoy or hunt-replay"),
+        _ => println!("hunters, hunt-sneak, hunt-trail, hunt-nights, hunt-pier, hunt-doors, hunt-beasts, hunt-sim, hunt-decoy or hunt-replay"),
     }
 }

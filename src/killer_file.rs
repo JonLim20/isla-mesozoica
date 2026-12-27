@@ -4,10 +4,13 @@
 
 use super::*;
 
-/// A door that is shut fast, by him or from before he came, it breaks down only where the clues that he is about come to this*,
-/// whether he is in there or not*. That is a high bar*, for it knows how much time it may waste on a door: no clue is enough by
-/// itself, it takes four or five of them about the place, or two or three that point at the house. (One that is only shut it opens.)
+/// At a door that is shut fast, by him or from before he came, it weighs up the clues that he is about, whether he is in there or
+/// not*. That takes time, and it knows it*: on next to nothing it breaks in seldom, on a hunch*; where all the evidence leads up to the
+/// house it very likely does*. No clue comes to ENOUGH by itself: it takes four or five of them about the place, or two or three that
+/// point at the house. Up to FEW it is a mere hunch, and in between the likelier the more there is. (One that is only shut it opens.)
 pub(super) const ENOUGH: f32 = 1.5;
+pub(super) const FEW: f32 = 0.6;
+const BREAKS_IN: (f32, f32) = (0.05, 0.9);
 /// How near a clue must be to count for a house, and how long it takes to fade.
 const ABOUT: f32 = 900.0;
 const FADES: f32 = 600.0;
@@ -28,6 +31,11 @@ const LED: f32 = 180.0;
 /// Lines of its story, and things in the diary, that are kept.
 const LINES: usize = 120;
 const DIARY: usize = 400;
+
+/// How likely it is to break in where the clues come to so much.
+pub(in crate::sim) fn breaks_in_on(clues: f32) -> f32 {
+    BREAKS_IN.0 + (BREAKS_IN.1 - BREAKS_IN.0) * ((clues - FEW) / (ENOUGH - FEW)).clamp(0.0, 1.0)
+}
 
 impl Sign {
     /// What one is worth to it as a sign that he is about.
@@ -196,7 +204,7 @@ impl Hunt {
     }
 
     /// What the clues near a house come to for it.
-    pub(super) fn clues_about(&self, id: u32, (x, y): (f32, f32), wide: f32, now: f32) -> f32 {
+    pub(in crate::sim) fn clues_about(&self, id: u32, (x, y): (f32, f32), wide: f32, now: f32) -> f32 {
         let Some(f) = self.files.iter().find(|f| f.id == id) else { return 0.0 };
         let (mut trail, mut sum) = (0.0f32, 0.0);
         for q in &f.traces {
@@ -313,6 +321,12 @@ impl World {
         };
         if h.file(c.id).plan == plan {
             return;
+        }
+        if let Some(d) = k.wits.door.filter(|d| d.blows > 0 && k.plan != Plan::House(d.house) && k.plan != Plan::Fight) {
+            if let Some(o) = self.nav.as_ref().map(|n| &n.ruins.buildings[d.house].openings[d.which]).filter(|o| !o.breach && !o.open) {
+                let p = &self.nav.as_ref().unwrap().ruins.buildings[d.house];
+                h.jot(self.time, c, "door", format!("gives up on it after {} blows", d.blows), p.to_world(o.x, o.y));
+            }
         }
         let why = k.lead.map_or("nothing to go on".into(), |l| format!("{} {:.0} s ago", l.what.words(), self.time - l.at));
         h.jot(self.time, c, "plan", format!("{plan}; {why}; health {:.0}, hunger {:.0}, sleep owed {:.0} s", c.health, k.hunger, k.owed), k.goal);

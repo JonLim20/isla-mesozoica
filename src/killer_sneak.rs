@@ -6,8 +6,11 @@
 //                             with him in five minutes, and how near does it get? ISLA_PRINTS=many for a print at every step.
 //   --spy-test hunt-nights    he sleeps in a house, and a hunter that thinks he is somewhere in that settlement comes within 300 to 500 of
 //                             it: how often does it find him in two minutes, with his doors shut, reinforced or open, or with a fire lit?
+//                             (ISLA_FURIOUS=1: one that has lost its temper; ISLA_HOW=<shut, reinforced, open or fire>)
 //   --spy-test hunt-pier      he lies on the pier, or isn't there, while a hunter searches the port for seven minutes: does it go up it?
 //                             And does it when it has heard him there?
+//   --spy-test hunt-doors     a house shut fast, with nobody in it, and clues round it, few or many: does a hunter in that settlement come to
+//                             it, and does it break in? And how often does it try such a door on a hunch? (ISLA_TRIES=<houses>)
 //   --spy-test hunt-still     no hunter killers: he keeps still for 90 seconds, standing, crouched and lying, 250 to 520 from a hungry
 //                             hunter (ISLA_TRIES=<places>): how often does an animal come for him?
 //   --spy-test hunt-duel      fights at close quarters: does it look after its own skin? ISLA_NEAR=<how far off it begins>,
@@ -425,7 +428,8 @@ impl World {
             let street = p.openings.iter().filter(|o| o.b.is_none());
             base.town_at(p.x, p.y).is_some() && p.rooms.len() >= 2 && (1..=3).contains(&street.clone().count()) && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
         }).collect();
-        for how in ["shut", "reinforced", "open", "fire"] {
+        let only = std::env::var("ISLA_HOW").unwrap_or_default();
+        for how in ["shut", "reinforced", "open", "fire"].into_iter().filter(|h| only.is_empty() || only == *h) {
             let (mut n, mut found) = (0, 0);
             let mut by: Vec<(String, u32)> = Vec::new();
             for t in 0..tries {
@@ -473,6 +477,107 @@ impl World {
             }
             println!("NIGHT {seed} {}doors {how}: found {found} of {n}, led by {by:?}", if furious { "(furious) " } else { "" });
         }
+    }
+
+    /// Doors that are shut fast: what it takes for a hunter to try one, and to break it down. He is far away all the while.
+    pub(super) fn fast_doors(seed: u32) {
+        let tries: usize = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
+        let mut base = World::alone(seed);
+        base.killers_wanted = 2;
+        let nav = base.nav.clone().unwrap();
+        let homes: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| {
+            let p = &nav.ruins.buildings[b];
+            let street = p.openings.iter().filter(|o| o.b.is_none());
+            base.town_at(p.x, p.y).is_some() && p.rooms.len() >= 2 && (1..=3).contains(&street.clone().count()) && street.clone().all(|o| !o.breach && o.width < 40.0) && nav.fits[b].iter().any(|f| *f >= SQUEEZES)
+        }).collect();
+        // (each clue: what, how far from the middle of the house, how long ago)
+        let sets: [(&str, &[(Sign, f32, f32)]); 7] = [
+            ("nothing but a rumour of him in the settlement", &[]),
+            ("a noise there", &[(Sign::Noise, 0.0, 2.0)]),
+            ("his trail to its door", &[(Sign::Print, 300.0, 40.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, and a body near by", &[(Sign::Body, 350.0, 90.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, a shot and a body", &[(Sign::Shot, 300.0, 90.0), (Sign::Body, 350.0, 80.0), (Sign::Print, 0.0, 5.0)]),
+            ("his trail to its door, and smoke from it", &[(Sign::Print, 0.0, 20.0), (Sign::Smoke, 0.0, 2.0)]),
+            ("a shot and five bodies about it", &[(Sign::Body, 350.0, 90.0), (Sign::Body, 400.0, 80.0), (Sign::Body, 450.0, 70.0), (Sign::Body, 300.0, 60.0), (Sign::Body, 500.0, 50.0), (Sign::Shot, 150.0, 40.0)]),
+        ];
+        for (what, clues) in sets.into_iter().filter(|_| std::env::var("ISLA_HUNCH").is_err()) {
+            let (mut n, mut tried, mut left, mut began, mut broke, mut sums) = (0, 0, 0, 0, 0, 0.0);
+            for t in 0..tries {
+                let mut r = Rng::new(t as u64 * 91 + 5);
+                let b = homes[r.below(homes.len())];
+                let p = &nav.ruins.buildings[b];
+                let town = &nav.ruins.settlements[base.town_at(p.x, p.y).unwrap()];
+                let from = (0..200).map(|_| { let (a, d) = (r.range(0.0, 6.283), r.range(300.0, 500.0)); (p.x + a.cos() * d, p.y + a.sin() * d) }).find(|q| base.terrain.is_land(q.0, q.1) && base.terrain.depth_at(q.0, q.1) < 0.05 && nav.room_at(q.0, q.1).is_none());
+                let far = homes.iter().map(|&q| &nav.ruins.buildings[q]).find(|q| dist(q.x, q.y, p.x, p.y) > 2500.0);
+                let (Some(from), Some(far)) = (from, far) else { continue };
+                let mut w = base.clone();
+                let bed = far.to_world(far.rooms[0].mid().0, far.rooms[0].mid().1);
+                w.set_down(bed.0, bed.1);
+                let id = w.one_hunter(0.0, 0.0);
+                w.put_killer(id, from);
+                let doors: Vec<(usize, usize)> = (0..p.openings.len()).filter(|&k| p.openings[k].b.is_none()).map(|k| (b, k)).collect();
+                w.set_doors(&doors, false, false);
+                w.me().kit.doors = doors.iter().map(|d| doors::Door { b, k: d.1, hits: 0, strong: true, barricade: false }).collect();
+                w.somewhere_in(town.x, town.y, town.hw.max(town.hh) * 0.6, t as u64 * 17 + 3, Sign::Deino, 200.0);
+                (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                let (t0, mut h) = (w.time, w.hunt.take().unwrap());
+                let a = r.range(0.0, 6.283);
+                for &(what, off, ago) in clues {
+                    w.learn(&mut h, 0, Clue { what, x: p.x + a.cos() * off, y: p.y + a.sin() * off, err: 40.0, at: t0 - ago, head: None });
+                }
+                sums += h.clues_about(id, (p.x, p.y), p.w.max(p.h) * 0.5, t0);
+                let from = h.diary.count();
+                w.hunt = Some(h);
+                while w.time - t0 < 180.0 {
+                    w.keeps_well(id);
+                    w.tick(Orders::default());
+                }
+                n += 1;
+                let mine = |e: &&file::Entry| e.what == "door" && dist(e.at.0, e.at.1, p.x, p.y) < p.w.max(p.h);
+                let said: Vec<&str> = w.hunt.as_ref().unwrap().diary.since(from).iter().filter(mine).map(|e| e.say.as_str()).collect();
+                left += said.iter().any(|s| s.contains("left")) as u32;
+                began += said.iter().any(|s| s.contains("begins")) as u32;
+                broke += said.iter().any(|s| s.contains("breaks it")) as u32;
+                tried += !said.is_empty() as u32;
+            }
+            println!("DOORS {seed} {what}: clues {:.2}, of {n} houses tried the door of {tried}, left it at that {left}, began to break in {began}, broke in {broke}", sums / n.max(1) as f32);
+        }
+        let show = std::env::var("ISLA_SHOW").is_ok();
+        // on a hunch: hunters that have looked for him in vain, for half an hour each
+        let (mut hours, mut whims, mut tried, mut left, mut broke) = (0.0, 0, 0, 0, 0);
+        for t in 0..(tries / 6).max(2) {
+            let mut w = base.clone();
+            let mut r = Rng::new(t as u64 * 31 + 9);
+            let town = &nav.ruins.settlements[r.below(nav.ruins.settlements.len())];
+            let far = homes.iter().map(|&q| &nav.ruins.buildings[q]).max_by(|p, q| dist(p.x, p.y, town.x, town.y).total_cmp(&dist(q.x, q.y, town.x, town.y))).unwrap();
+            let bed = far.to_world(far.rooms[0].mid().0, far.rooms[0].mid().1);
+            w.set_down(bed.0, bed.1);
+            let id = w.one_hunter(0.0, 0.0);
+            w.put_killer(id, (town.x, town.y));
+            (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+            w.hunt.as_mut().unwrap().first = Some(w.time - 1500.0);
+            let (t0, mut at) = (w.time, w.hunt.as_ref().unwrap().diary.count());
+            while w.time - t0 < 1800.0 {
+                w.keeps_well(id);
+                (w.me().kit.owed, w.me().kit.asleep) = (6.8, true);
+                w.tick(Orders::default());
+                let h = w.hunt.as_ref().unwrap();
+                for e in h.diary.since(at) {
+                    whims += (e.what == "whim" && e.say.contains("house")) as u32;
+                    left += (e.what == "door" && e.say.contains("left")) as u32;
+                    broke += (e.what == "door" && e.say.contains("breaks it")) as u32;
+                    tried += (e.what == "door" && !e.say.contains("breaks it")) as u32;
+                }
+                if show {
+                    for e in h.diary.since(at) {
+                        println!("  {:.0} {} {} at {:.0},{:.0}", e.t - t0, e.what, e.say, e.at.0, e.at.1);
+                    }
+                }
+                at = h.diary.count();
+            }
+            hours += (w.time - t0) / 3600.0;
+        }
+        println!("DOORS {seed} on a hunch, furious, {hours:.1} hours: houses picked {whims}, doors tried {tried}, shut fast and left {left}, shut fast and broken {broke}");
     }
 
     /// He keeps still for a minute and a half in many places near a hungry animal: how often does one come for him?
