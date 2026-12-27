@@ -970,6 +970,9 @@ impl World {
                 w.ticks(1.0, go);
                 let q = w.spy.as_ref().unwrap();
                 free = free.min(dist(q.x, q.y, p.0, p.1));
+                // (the giant has shown what it was there for; since it got faster on 27 Dec 2026 it would kill the hunter in what follows)
+                w.creatures.retain(|c| c.id != beasts[1]);
+                w.rebuild_index();
                 // (put beside him again and again, with his hands full, and with a small animal at its feet that it would eat)
                 let t0 = w.hunt.as_ref().unwrap().tally.clone();
                 let hp = w.spy.as_ref().unwrap().health;
