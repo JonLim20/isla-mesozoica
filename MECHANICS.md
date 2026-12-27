@@ -2824,7 +2824,7 @@ from 90, 48% of 300 shots hit and 33% of the hits were critical.
 
 ### Hunter killers (Jon, 25 Dec 2026; numbers marked * are Jon's, the rest estimated)
 Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 300 health*; a pulse rifle with a
-1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 4 hours of sleep* in short naps*, and worse at everything without it*.
+1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each, which he can switch off in 2 s* or shoot* (any bullet, or two arrows*); a yell heard over a ninth of the map*; 4 hours of sleep* in short naps*, and worse at everything without it*.
 They see nearly as far as he does* (570 by day, 237 at night), only the way they look, warn him before they are sure, and can be got past*. On grass he leaves only odd prints that point the way, on mud and sand one at every step*.
 They keep 3,500 apart while they look for him*; when one meets him the other closes in*, and when it loses him so does the other*.
 They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
