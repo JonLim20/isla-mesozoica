@@ -18,6 +18,8 @@ const ON_IT: f32 = 0.2;
 const DUCKS_AT: f32 = 40.0;
 const DUCK_AGAIN: f32 = 6.0;
 const DUCK_SECS: f32 = 3.5;
+/// How fast it dives for it, its plates folded over its back as when it runs.
+pub(super) const DIVES: f32 = 165.0;
 const LIES_LOW: (f32, f32) = (0.7, 1.5);
 const COMES_ROUND: f32 = 4.5;
 const ROUND_AT: (f32, f32) = (170.0, 260.0);
@@ -47,8 +49,8 @@ impl World {
         let a = &mut k.arms;
         a.leap_t -= dt;
         a.leap = a.leap.map(|l| (l.0 - dt, l.1)).filter(|l| l.0 > 0.0);
-        let runs = k.plan == Plan::Break && a.grim > 0.0;
-        if nerve_off() || a.leap.is_some() || a.beam.is_some() || !(k.plan == Plan::Fight || runs) || self.indoors(c.x, c.y) {
+        let runs = k.plan == Plan::Break && a.grim > 0.0 || a.stalk.map_or(false, |s| s.way == stalk::Way::Away);
+        if nerve_off() || a.bold > 0.0 || a.leap.is_some() || a.beam.is_some() || !(k.plan == Plan::Fight || runs) || self.indoors(c.x, c.y) {
             return;
         }
         let Some(g) = k.seen else { return };
@@ -84,7 +86,7 @@ impl World {
         }
         let now = self.time;
         let (d, away) = (dist(c.x, c.y, g.x, g.y), (c.y - g.y).atan2(c.x - g.x));
-        if k.arms.duck.is_none() && k.arms.smart > DUCKS_AT && k.arms.gathers.is_none() && now >= k.arms.duck_at && d > 60.0 {
+        if k.arms.duck.is_none() && k.arms.bold <= 0.0 && k.arms.smart > DUCKS_AT && k.arms.gathers.is_none() && now >= k.arms.duck_at && d > 60.0 {
             k.arms.duck_at = now + DUCK_AGAIN;
             if let Some(p) = self.to_cover(h, c, (g.x, g.y), away).filter(|p| dist(p.0, p.1, c.x, c.y) < 340.0) {
                 k.arms.duck = Some(Duck::To(p, now + DUCK_SECS));
@@ -96,7 +98,7 @@ impl World {
         let low = |h: &mut Hunt| Duck::Low(now + h.rng.range(LIES_LOW.0, LIES_LOW.1));
         match k.arms.duck? {
             Duck::To(p, until) => {
-                (k.goal, k.pace) = (p, CHARGE * 1.1);
+                (k.goal, k.pace) = (p, DIVES);
                 if now > until || dist(c.x, c.y, p.0, p.1) < 20.0 {
                     k.arms.duck = if k.sees { None } else { Some(low(h)) };
                 }

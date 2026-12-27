@@ -1935,7 +1935,7 @@ impl World {
         for &j in &near {
             let q = &self.creatures[j as usize];
             if q.alive && q.id != s.id && dist(q.x, q.y, x, y) - q.radius() <= GUNS[0].range && !self.wall_between(x, y, q.x, q.y) {
-                s.dazed.push((q.id, DAZED));
+                s.dazed.push((q.id, if self.is_killer(q.id) { killer::fight::SHAKES_OFF } else { DAZED }));
             }
         }
         s.strikes.clear();

@@ -54,6 +54,8 @@ const RECORDING_SHOWS: f32 = 10.0;
 const RECORDING_WIDE: f32 = 460.0;
 /// Holds something once the marks for sounds are switched off.
 const HEARD_SLOT: u32 = 6;
+// What he has in the testing room.
+const PACK_SLOT: u32 = 9;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 /// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
@@ -381,6 +383,9 @@ pub struct Front {
     used_n: [(u32, f32); 7],
     /// In the testing room (src/test_room.rs), where nothing is saved: the piece of music being tried, and whether it is night.
     room: Option<Room>,
+    /// What he takes into the testing room, and whether he is choosing it now.
+    pack: [u32; 4],
+    packing: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -406,7 +411,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), packing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -764,7 +769,7 @@ impl Front {
             return Next::Stay;
         }
         let (sw, sh) = (screen_width(), screen_height());
-        let free = self.ask.is_none();
+        let free = self.ask.is_none() && !self.packing;
         // the island lies waiting behind the choice
         draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.05, 0.07, 0.72));
@@ -867,7 +872,8 @@ impl Front {
                 self.button(mid, "Testing room", GOLD);
                 if free && self.t > 0.25 && ((over(mid) && self.click()) || self.key(KeyCode::Key5)) {
                     game.cues.push("ui_click");
-                    return Next::Room;
+                    self.packing = true;
+                    return Next::Stay;
                 }
             }
             self.button(left, "Tracking Test", GOLD);
@@ -904,6 +910,9 @@ impl Front {
                 None => {}
             }
             return Next::Stay;
+        }
+        if self.packing {
+            return self.packs(game);
         }
         // (the click that wakes the page's sound shouldn't also choose)
         match pick.filter(|_| self.t > 0.25) {
@@ -1033,6 +1042,66 @@ impl Front {
     fn start(&mut self, game: &mut Game) -> Next {
         game.cues.push("ui_click");
         self.land(game);
+        Next::Stay
+    }
+
+    /// What he is to have in the testing room, before it opens*: "let me define my ammo numbers ... so i can test encountering one when i'm
+    /// depleted vs when I'm fully stocked" (Jon, 27 Dec 2026).
+    fn packs(&mut self, game: &mut Game) -> Next {
+        use crate::sim::spy::test_room::{stock, PACK, PACK_MOST};
+        let (sw, sh) = (screen_width(), screen_height());
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.88));
+        let (w, x) = (560.0f32.min(sw - 24.0), (sw - 560.0f32.min(sw - 24.0)) * 0.5);
+        let mut y = (sh * 0.5 - 235.0).max(8.0);
+        mid_text("Testing room: what do you carry?", sw * 0.5, y + 28.0, 30.0, GOLD);
+        y += 50.0;
+        // (as after a hard fight, as the room had it at first, and all he can carry)
+        let sets = [("[1] Depleted", [3, 6, 2, 1]), ("[2] Usual", PACK), ("[3] Fully stocked", PACK_MOST)];
+        let each = (w - 20.0) / 3.0;
+        for (k, (name, pack)) in sets.iter().enumerate() {
+            let r = Rect::new(x + k as f32 * (each + 10.0), y, each, 40.0);
+            self.button(r, name, GOLD);
+            if (over(r) && self.click()) || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3][k]) {
+                self.pack = *pack;
+                game.cues.push("ui_click");
+            }
+        }
+        y += 60.0;
+        for (k, name) in ["Revolver rounds", "Rifle rounds", "Arrows", "Bandages"].iter().enumerate() {
+            let most = PACK_MOST[k];
+            let n = self.pack[k];
+            text(name, x, y + 17.0, 20.0, CREAM);
+            let said = if k < 2 { format!("{n}   ({} loaded, {} spare)", n.min(GUNS[k].holds), n - n.min(GUNS[k].holds)) } else { n.to_string() };
+            text(&said, x + 190.0, y + 17.0, 20.0, GOLD);
+            let (less, more) = (Rect::new(x, y + 27.0, 36.0, 30.0), Rect::new(x + w - 36.0, y + 27.0, 36.0, 30.0));
+            self.button(less, "-", GOLD);
+            self.button(more, "+", GOLD);
+            let bar = Rect::new(x + 50.0, y + 27.0, w - 100.0, 30.0);
+            draw_rectangle(bar.x, bar.y + 9.0, bar.w, 12.0, Color::new(0.09, 0.13, 0.12, 1.0));
+            draw_rectangle(bar.x, bar.y + 9.0, bar.w * n as f32 / most as f32, 12.0, GOLD);
+            draw_rectangle(bar.x + bar.w * n as f32 / most as f32 - 4.0, bar.y + 3.0, 8.0, 24.0, CREAM);
+            if self.click() && over(less) {
+                self.pack[k] = n.saturating_sub(1);
+            } else if self.click() && over(more) {
+                self.pack[k] = (n + 1).min(most);
+            } else if self.live && is_mouse_button_down(MouseButton::Left) && over(bar) {
+                self.pack[k] = ((mouse_position().0 - bar.x) / bar.w * most as f32).round().clamp(0.0, most as f32) as u32;
+            }
+            y += 70.0;
+        }
+        let (back, go) = (Rect::new(x, y + 6.0, 160.0, 44.0), Rect::new(x + w - 300.0, y + 6.0, 300.0, 44.0));
+        self.button(back, "[Esc] Back", CREAM);
+        self.button(go, "[Enter] Open the room", GOLD);
+        if (over(back) && self.click()) || self.key(KeyCode::Escape) {
+            self.packing = false;
+            game.cues.push("ui_click");
+        } else if (over(go) && self.click()) || self.key(KeyCode::Enter) {
+            self.packing = false;
+            game.cues.push("ui_click");
+            write_slot(PACK_SLOT, serde_json::to_string(&self.pack).unwrap_or_default().as_bytes());
+            stock(self.pack);
+            return Next::Room;
+        }
         Next::Stay
     }
 
@@ -2340,6 +2409,10 @@ impl Front {
         let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
+            "test-pack" => {
+                f.packing = true;
+                return f;
+            }
             "test-room" => {
                 f.open_room(game);
                 return f;
@@ -3256,6 +3329,12 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
 
 /// Said of a run that can't be read.
 const OTHER_VERSION: &str = "That mission was saved by another version of the game and can't be opened.";
+
+fn load_pack() -> [u32; 4] {
+    use crate::sim::spy::test_room::{PACK, PACK_MOST};
+    let pack: Option<[u32; 4]> = read_slot(PACK_SLOT).and_then(|b| serde_json::from_slice(&b).ok());
+    pack.filter(|p| p.iter().zip(PACK_MOST).all(|(n, most)| *n <= most)).unwrap_or(PACK)
+}
 
 fn load_bar() -> [Slot; 8] {
     // (whatever else is in there, each thing must be on it once)

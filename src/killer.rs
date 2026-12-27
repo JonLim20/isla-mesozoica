@@ -82,6 +82,9 @@ const JUST_NOW: f32 = 6.0;
 const VAGUE: f32 = 220.0;
 const SHY: f32 = 380.0;
 const SHY_FOR: f32 = 60.0;
+/// Badly hurt, it eats nothing so near to where it last knew him, nor in sight of there: it gets away first. (In Jon's fights of 27 Dec 2026
+/// it stopped to eat 300 from him, and was shot at its meal.)
+const EATS_AWAY: f32 = 900.0;
 /// And it doesn't lie low nearer than this to where it last knew him, if that was within `SHY_FOR`: it goes on until it is so far off.
 const WELL_AWAY: f32 = 1200.0;
 pub(in crate::sim) const PRESSES: f32 = 5.0;
@@ -146,7 +149,7 @@ fn him_at(k: &Killer) -> (f32, f32) {
 /// Where it last knew him to be, and when: where it saw him or was shot from, or where it has heard him since, or was told he is.
 /// (Getting away it went only by the first of these until 27 Dec 2026: it stood in its cover and let him walk up to it, though it heard
 /// him come all the way.)
-fn word_of(k: &Killer) -> Option<(f32, f32, f32)> {
+pub(super) fn word_of(k: &Killer) -> Option<(f32, f32, f32)> {
     let saw = k.seen.map(|g| (g.x, g.y, g.at));
     let heard = k.lead.filter(|l| l.err < VAGUE && matches!(l.what, Sign::Seen | Sign::Shot | Sign::Noise | Sign::Cam | Sign::Called | Sign::Shard)).map(|l| (l.x, l.y, l.at));
     [saw, heard].into_iter().flatten().max_by(|a, b| a.2.total_cmp(&b.2))
@@ -402,6 +405,13 @@ pub struct Tally {
     pub leaps: u32,
     #[serde(skip)]
     pub ducks: u32,
+    /// How often it vanished, struck out of a stalk or at his burst, and made its last charge. (killer_stalk.rs)
+    #[serde(default)]
+    pub vanished: u32,
+    #[serde(default)]
+    pub strikes: u32,
+    #[serde(default)]
+    pub frenzies: u32,
     #[serde(skip)]
     pub greens: u32,
     #[serde(skip)]
@@ -1291,7 +1301,7 @@ impl World {
     fn calls_out(&mut self, h: &mut Hunt, k: usize, c: &Creature, new: bool) {
         let now = self.time;
         let gap = now - h.killers[k].called;
-        if !(gap > 3.2 || (new && gap > 2.0)) {
+        if !(gap > 3.2 || (new && gap > 2.0)) || h.killers[k].arms.stalk.is_some() {
             return;
         }
         h.killers[k].called = now;
@@ -1406,6 +1416,10 @@ impl World {
             }
         };
         let fit = c.health / VIGOUR;
+        // (it is stalking him, or at its last charge: killer_stalk.rs)
+        if fight::stalk::intent(k) {
+            return;
+        }
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
             // (right into its cover, when it runs for its life)
@@ -1449,6 +1463,17 @@ impl World {
             set(k, Plan::Break);
             k.goal = self.way_off(h, k, c);
             k.pace = CHARGE;
+            return;
+        }
+        // (hurt by him, it first gets well away and out of his sight)
+        let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < 0.62 && k.hunger >= STARVED);
+        let flees = matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_)) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
+        if flees {
+            if k.plan != Plan::Break || dist(c.x, c.y, k.goal.0, k.goal.1) < 60.0 || k.stuck > 1.0 {
+                k.goal = self.way_off(h, k, c);
+            }
+            set(k, Plan::Break);
+            (k.pace, k.pause) = (CHARGE, 0.0);
             return;
         }
         let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
@@ -1618,7 +1643,8 @@ impl World {
         word_of(k).filter(|w| self.time - w.2 < SHY_FOR).map_or(false, |w| {
             let (dx, dy) = (p.0 - c.x, p.1 - c.y);
             let t = (((w.0 - c.x) * dx + (w.1 - c.y) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
-            dist(w.0, w.1, p.0, p.1) < SHY || dist(w.0, w.1, c.x + dx * t, c.y + dy * t) < SHY.min(0.95 * dist(w.0, w.1, c.x, c.y))
+            let hurt = c.health < VIGOUR * 0.62 && k.hunger >= STARVED;
+            hurt && (dist(w.0, w.1, p.0, p.1) < EATS_AWAY || dist(w.0, w.1, p.0, p.1) < 1500.0 && self.line_of_sight(w.0, w.1, p.0, p.1) && self.view_share(w.0, w.1, p.0, p.1) > 0.0) || dist(w.0, w.1, p.0, p.1) < SHY || dist(w.0, w.1, c.x + dx * t, c.y + dy * t) < SHY.min(0.95 * dist(w.0, w.1, c.x, c.y))
         })
     }
 
@@ -2000,6 +2026,9 @@ impl World {
         } else if c.speed_now > 4.0 && k.arms.beam.is_none() {
             let off = turn_between(c.vy.atan2(c.vx), c.heading);
             c.heading += off.clamp(-7.0 * dt, 7.0 * dt);
+        } else if let Some(w) = word_of(k).filter(|w| fight::stalk::on() && k.plan == Plan::Fight && !k.sees && k.arms.beam.is_none() && self.time - w.2 < 6.0) {
+            // (in a fight it turns to where it last heard or saw him: it stood with its back to him, 20 from him, while he shot it)
+            c.heading += turn_between((w.1 - c.y).atan2(w.0 - c.x), c.heading).clamp(-7.0 * dt, 7.0 * dt);
         } else if k.pause > 0.0 && k.arms.beam.is_none() {
             // (standing, it turns to what it wonders at, or to where he should come from; else it looks about)
             let to = k.wits.odd.map(|o| (o.0, o.1)).or(k.wits.waits.then_some(k.wits.from));

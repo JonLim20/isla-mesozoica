@@ -6,8 +6,20 @@
 use super::killer::{Glimpse, Plan, VIGOUR};
 use super::*;
 
-/// Rounds for the revolver and the rifle besides those in them: 5 and 5*, 30 and none* (Jon, 27 Dec 2026).
-const SPARE: [u32; GUNS.len()] = [5, 0];
+/// What he has in it: rounds for the revolver and for the rifle, those in them included, arrows and bandages. He sets them before it opens*
+/// ("let me define my ammo numbers", Jon, 27 Dec 2026); at first 5/5 and 30/0*.
+pub const PACK: [u32; 4] = [10, 30, kit::MOST_ARROWS, MOST_BANDAGES];
+/// The most of each he can carry on a mission.
+pub const PACK_MOST: [u32; 4] = [GUNS[0].most, GUNS[1].most, kit::MOST_ARROWS, MOST_BANDAGES];
+
+thread_local! {
+    static CHOSEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new(PACK) };
+}
+
+/// What he is to have from now on.
+pub fn stock(pack: [u32; 4]) {
+    CHOSEN.set(std::array::from_fn(|k| pack[k].min(PACK_MOST[k])));
+}
 /// How far off the hunter begins, and between where its food is.
 const BEGINS: f32 = 250.0;
 const LARDER: (f32, f32) = (900.0, 1900.0);
@@ -161,6 +173,7 @@ impl World {
 
     /// He is whole again, and his pack is full.
     pub fn room_refill(&mut self) {
+        let pack = CHOSEN.get();
         let Some(id) = self.spy.as_ref().map(|s| s.id) else { return };
         if let Some(&i) = self.index.get(&id) {
             self.creatures[i].health = HEALTH;
@@ -168,12 +181,12 @@ impl World {
         let Some(s) = self.spy.as_mut() else { return };
         (s.health, s.bleeding, s.stamina) = (HEALTH, 0.0, STAMINA);
         for g in 0..GUNS.len() {
-            s.loaded[g] = GUNS[g].holds;
-            s.spare[g] = SPARE[g];
+            s.loaded[g] = pack[g].min(GUNS[g].holds);
+            s.spare[g] = pack[g] - s.loaded[g];
         }
-        s.bandages = MOST_BANDAGES;
+        s.bandages = pack[3];
         let k = &mut s.kit;
-        (k.bow, k.arrows, k.rations, k.food, k.wet, k.owed, k.ill, k.lamp) = (true, kit::MOST_ARROWS, kit::MOST_FOOD, 1.0, 1.0, 0.0, 0.0, 1.0);
+        (k.bow, k.arrows, k.rations, k.food, k.wet, k.owed, k.ill, k.lamp) = (true, pack[2], kit::MOST_FOOD, 1.0, 1.0, 0.0, 0.0, 1.0);
         k.smoke_t = 0.0;
     }
 

@@ -289,7 +289,9 @@ impl World {
         let t = self.time + k.id as f32 * 1.7;
         let to = |x: f32, y: f32| (y - c.y).atan2(x - c.x);
         let beam = k.arms.beam.map(|b| b.a);
+        let word = word_of(k).filter(|_| fight::stalk::on() && k.plan == Plan::Fight);
         let had = k.seen.filter(|g| self.time - g.at < 3.0).map(|g| to(g.x, g.y));
+        let had = word.filter(|w| self.time - w.2 < 6.0).map(|w| to(w.0, w.1)).or(had);
         let odd = k.wits.odd.map(|o| to(o.0, o.1));
         let want = if k.plan == Plan::Sleep { Some(c.heading) } else { beam.or(had.filter(|_| k.plan != Plan::Break || k.sees)).or(odd) };
         let want = want.unwrap_or_else(|| c.heading + match k.plan {

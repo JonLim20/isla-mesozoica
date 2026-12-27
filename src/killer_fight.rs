@@ -7,6 +7,8 @@
 use super::*;
 #[path = "killer_nerve.rs"]
 pub mod nerve;
+#[path = "killer_stalk.rs"]
+pub mod stalk;
 #[path = "killer_green.rs"]
 pub mod green;
 use green::*;
@@ -95,6 +97,9 @@ const GRIM: f32 = 14.0;
 /// holds its fire until he can move again, and as long more as he has to get clear of any shot.
 pub const THUNDER: f32 = 270.0;
 pub const THUNDER_STUNS: f32 = 1.0;
+/// How long the bang of his burst holds it (other animals 0.8 s): his opening burst and the rifle after it took over half its health
+/// before it had done anything (Jon's fights of 27 Dec 2026). Then it dives for cover at once: `ducks`.
+pub const SHAKES_OFF: f32 = 0.3;
 pub const TRUCE: f32 = 10.0;
 pub const THUNDER_SHOWS: f32 = 0.9;
 /// How it picks its cover: this many places looked at, how far off they may be, and how much of the way there it looks at. What each
@@ -273,6 +278,20 @@ pub struct Arms {
     pub duck: Option<nerve::Duck>,
     #[serde(skip)]
     pub duck_at: f32,
+    /// Stalking him, its last charge (seconds left of it, and whether it has had it), so long nothing turns its rush, and when it may next
+    /// answer a burst and cover its vanishing with a blast. (killer_stalk.rs)
+    #[serde(skip)]
+    pub stalk: Option<stalk::Stalk>,
+    #[serde(skip)]
+    pub frenzy: f32,
+    #[serde(skip)]
+    pub spent: bool,
+    #[serde(skip)]
+    pub bold: f32,
+    #[serde(skip)]
+    pub answer_at: f32,
+    #[serde(skip)]
+    pub blast_at: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -283,10 +302,10 @@ pub struct Arms {
     flinch: bool,
     /// Whether the last harm it came to was his doing.
     #[serde(skip)]
-    his: bool,
+    pub his: bool,
     /// It stood stunned a moment ago. (For its diary.)
     #[serde(skip)]
-    reels: bool,
+    pub reels: bool,
     /// The body it is eating from, and how much of a meal that has been; those it has had its meal from; and when it will next go and
     /// eat for a wound's sake.
     #[serde(skip)]
@@ -322,7 +341,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { stalk: None, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, blast_at: 0.0, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -404,6 +423,11 @@ impl World {
             if reels && !k.arms.reels {
                 let by = self.spy.as_ref().and_then(|s| s.dazed.iter().find(|d| d.0 == c.id)).map_or("", |d| if d.1 > 1.0 { "by your smoke" } else { "by the bang of your burst" });
                 h.jot(self.time, &c, "stunned", by, (c.x, c.y));
+                // (a dive begun before it goes on afresh after it)
+                (k.arms.duck, k.arms.duck_at) = (None, 0.0);
+            }
+            if k.arms.reels && !reels {
+                self.answers_burst(h, &mut k, &c);
             }
             k.arms.reels = reels;
             if std::mem::take(&mut k.arms.answers) && !reels && k.plan != Plan::Break {
@@ -418,7 +442,9 @@ impl World {
                 k.arms.beam = None;
             } else {
                 let his = self.spy.as_ref().and_then(|s| self.get(s.id)).map_or(0.0, |q| q.health);
-                if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && c.health > VIGOUR * if his > PRESSES { ENOUGH } else { 0.5 } {
+                if stalk::intent(&k) {
+                    k.noted = h.struck;
+                } else if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && c.health > VIGOUR * if his > PRESSES { ENOUGH } else { 0.5 } {
                     // (it presses on, but gives him a moment: a short one after a scratch)
                     k.noted = h.struck;
                     let wait = if his > PRESSES { 4.0 } else { BREATH };
@@ -458,6 +484,12 @@ impl World {
                         }
                         _ => false,
                     };
+                }
+                if stalk::on() && k.plan == Plan::Break && hides(&k, &c) {
+                    k.pace = k.pace.max(stalk::FLEES);
+                }
+                if k.plan != Plan::Fight {
+                    k.arms.stalk = None;
                 }
                 let pace = k.pace;
                 if flames {
@@ -524,7 +556,7 @@ impl World {
             self.drip(c.x, c.y, 2.0);
         }
         let a = &mut k.arms;
-        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce, &mut a.green_t] {
+        for t in [&mut a.bold, &mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce, &mut a.green_t] {
             *t = (*t - dt).max(0.0);
         }
         a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
@@ -576,7 +608,7 @@ impl World {
             if std::mem::take(&mut a.flinch) {
                 a.beam = None;
                 a.gathers = None;
-                a.rush = 0.0;
+                a.rush = if a.bold > 0.0 { a.rush } else { 0.0 };
                 a.shoot_t = a.shoot_t.max(0.8);
             }
             if a.voice_t <= 0.0 {
@@ -588,7 +620,9 @@ impl World {
             }
             if c.health < VIGOUR * ENOUGH && k.plan != Plan::Break && !self.sees_it_through(k, c) {
                 let his = k.seen.map_or(false, |g| self.time - g.at <= FROM_HIM);
-                self.breaks_off(h, k, c, Some(his));
+                if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c) || self.saves_it(h, k, c))) {
+                    self.breaks_off(h, k, c, Some(his));
+                }
             }
         }
     }
@@ -608,7 +642,7 @@ impl World {
         }
         k.arms.beam = None;
         k.arms.rush = 0.0;
-        k.arms.duck = None;
+        (k.arms.duck, k.arms.stalk, k.arms.frenzy, k.arms.bold) = (None, None, 0.0, 0.0);
         k.arms.grim = if driven == Some(true) { GRIM } else { 0.0 };
         k.plan = Plan::Break;
         k.set_out();
@@ -1111,7 +1145,7 @@ impl World {
         if k.plan == Plan::Fight {
             k.arms.fought = self.time;
         }
-        if k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
+        if k.arms.stalk.is_some() || k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
             return;
         }
         let (gap, fright) = match k.plan {
@@ -1364,15 +1398,29 @@ impl World {
     /// One moment of the fight with him. True if it stands still for it.
     fn fights(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) -> bool {
         k.arms.joined = self.time;
-        let Some(g) = k.seen else { return false };
+        let Some(mut g) = k.seen else { return false };
+        // (what it hears of him since counts as well)
+        if let Some(w) = word_of(k).filter(|w| stalk::on() && !k.sees && w.2 > g.at + 0.3) {
+            g = Glimpse { x: w.0, y: w.1, vx: 0.0, vy: 0.0, at: w.2, ..g };
+        }
         let ago = self.time - g.at;
         let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
         let fit = c.health / VIGOUR;
         let night = sleep::night_depth(self.time_of_day());
+        // (its last charge, or a stalk: killer_stalk.rs)
+        let raves = self.raves(h, k, c, &g, dt);
+        if k.plan != Plan::Fight {
+            return false;
+        }
+        if !raves {
+            if let Some(still) = self.stalks(h, k, c, &g) {
+                return still;
+            }
+        }
         // had enough for the moment: off to one side, and a trap behind it
         // (sooner when it is hurt already and the odds are plainly bad*: he looks unhurt, his hands are ready, and the gun in them points its way)
         let had = SMARTS * if fit < 0.8 && self.outgunned(k, c) { ODDS } else { 1.0 };
-        if k.arms.smart > had || k.since > BOUT {
+        if !raves && (k.arms.smart > had || k.since > BOUT) {
             let driven = (k.arms.smart > had).then_some(true);
             k.arms.smart = 0.0;
             k.lull = self.time + h.rng.range(LULL.0, LULL.1);
@@ -1411,7 +1459,11 @@ impl World {
                     self.breaks_in(h, k, c, b, r, true);
                 }
             }
-            k.pace = CHARGE;
+            k.pace = if k.arms.rush > 0.0 { k.rushes() } else { CHARGE };
+            if k.arms.frenzy <= 0.0 && dist(c.x, c.y, k.goal.0, k.goal.1) < 25.0 {
+                k.arms.bold = 0.0;
+                self.slips_round(h, k, c, &g);
+            }
             return false;
         }
         // teeth, when his hands are full, he is badly hurt or it is upon him already
@@ -1442,13 +1494,13 @@ impl World {
             }
         }
         // (he fires after all, and it isn't upon him yet: it goes back to leaping about)
-        if k.arms.rush > 0.0 && !quiet && !g.open && !g.weak && d > 140.0 {
+        if k.arms.rush > 0.0 && k.arms.bold <= 0.0 && !quiet && !g.open && !g.weak && d > 140.0 {
             k.arms.rush = 0.0;
         }
         if k.arms.rush > 0.0 {
             let Some(me) = self.spy.as_ref().map(|s| (s.id, s.kit.up.is_some())) else { return false };
             k.goal = (g.x + g.vx * 0.2, g.y + g.vy * 0.2);
-            k.pace = CHARGE;
+            k.pace = k.rushes();
             let him = self.get(me.0).copied();
             if let Some(q) = him.filter(|q| k.sees && dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 14.0 && !self.wall_between(q.x, q.y, c.x, c.y)) {
                 if !self.winds_up(c.id, q.id) {
@@ -1464,6 +1516,10 @@ impl World {
                     k.arms.bite_t = if quiet { h.rng.range(BITES_ON.0, BITES_ON.1) } else { h.rng.range(6.0, 9.0) };
                     k.arms.shoot_t = k.arms.shoot_t.max(6.0);
                     k.arms.spot_t = 0.0;
+                    // (and out of his sight again, unless he has nothing to shoot with)
+                    if stalk::on() && !raves && !quiet && !self.indoors(c.x, c.y) {
+                        self.vanishes(h, k, c, &g);
+                    }
                 }
                 return dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 4.0;
             }
@@ -1863,9 +1919,9 @@ impl World {
         let front = turn_between((c.y - q.y).atan2(c.x - q.x), q.heading).abs() < FRONT;
         // (`s` is out of the world while he acts, so what he has stunned himself is asked of him: until 27 Dec 2026 neither his burst nor
         // his smoke opened the plates, whatever the notes said)
-        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| matches!(k.plan, Plan::Sleep | Plan::Feed));
+        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Sleep || k.plan == Plan::Feed && q.speed_now < 5.0);
         let charging = !open && self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.id == q.id && k.arms.beam.is_some()));
-        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0);
+        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0 || matches!(k.arms.duck, Some(nerve::Duck::To(..))) || k.arms.stalk.map_or(false, |s| s.way == stalk::Way::Away));
         let turned = (front || runs) && !open && !charging && !crit;
         let dmg = (dmg * if turned && runs { FOLDED } else if turned { PLATES } else if charging && !crit { CHARGED } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
         q.health -= dmg;
