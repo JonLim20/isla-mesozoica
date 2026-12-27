@@ -296,7 +296,7 @@ const LESSONS: &[Lesson] = &[
         steps: &[
             step(|_| "You need about 7 hours of sleep a day. The open is a bad place for it: get inside a building, in a small room if you can.".into(), |v| v.inside, Point::Gauge(2)),
             step(|_| "Close the ways in. [E] shuts a door, or with 3 sticks fills a doorway that has none. Hold [E] at a shut door to make it stronger, for 2 more.".into(), |v| v.did & SHUT != 0, Point::Nothing),
-            step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
+            step(|_| "[B] to get into your sleeping bag. Time flies until you are rested or something comes near. It slows for a noise outside your window: [B] again sleeps on.".into(), |v| v.did & BED != 0, Point::Gauge(2)),
         ],
     },
     Lesson {

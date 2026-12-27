@@ -77,6 +77,7 @@ struct Last {
     job: Option<(String, f32)>,
     screens: Screens,
     asleep: bool,
+    stirs: bool,
 }
 
 /// Writes down one mission after another.
@@ -191,7 +192,7 @@ impl Recorder {
             return;
         }
         let t = w.time;
-        let last = self.last.take().unwrap_or_else(|| Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: Vec::new(), job: None, screens: Screens::default(), asleep: s.kit.asleep });
+        let last = self.last.take().unwrap_or_else(|| Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: Vec::new(), job: None, screens: Screens::default(), asleep: s.kit.asleep, stirs: s.kit.stir.on() });
 
         // the player's hands
         for k in &f.keys {
@@ -325,6 +326,9 @@ impl Recorder {
         if s.kit.asleep != last.asleep {
             self.put(t, if s.kit.asleep { "sleep" } else { "wake" }, json!({ "owed": r1(s.kit.owed) }));
         }
+        if s.kit.stir.on() && !last.stirs {
+            self.put(t, "stirred", json!({}));
+        }
 
         // where he is, and how the game runs
         self.frames += 1;
@@ -395,7 +399,7 @@ impl Recorder {
             }
             self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len() }));
         }
-        self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep });
+        self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep, stirs: s.kit.stir.on() });
     }
 }
 
