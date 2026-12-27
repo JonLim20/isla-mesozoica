@@ -1402,12 +1402,12 @@ impl World {
         w.wind_now = (1.0, 0.0);
         let hid = (w.smoke_hides(&up, &me), w.smoke_hides(&down, &me));
         check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (8.4..9.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
-        // a T. rex's own roar for him: not as it creeps, once as it charges, and again only after it has let him be
+        // a T. rex's own roar for him: not as it creeps, at once as it charges, and again every 6.5 s for as long as it does
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
         let me = w.me().id;
         let mut heard = Vec::new();
-        for (state, secs) in [(State::Sneaking, 5.0), (State::Hunting, 5.0), (State::Sneaking, 30.0), (State::Hunting, 5.0), (State::Resting, 70.0), (State::Hunting, 5.0)] {
+        for (state, secs) in [(State::Sneaking, 5.0), (State::Hunting, 5.0), (State::Sneaking, 30.0), (State::Hunting, 5.0), (State::Resting, 70.0), (State::Hunting, 20.0)] {
             for _ in 0..secs as usize {
                 let j = w.index[&q];
                 (w.creatures[j].state, w.creatures[j].target_id) = (state, Some(me));
@@ -1428,7 +1428,7 @@ impl World {
             w.step(STEP);
             live += w.me().cues.drain(..).filter(|c| c.name == "trex_roar").count();
         }
-        check("the T. rex's roar", heard == [0, 1, 1, 1, 1, 2] && live == 1, format!("heard by then {heard:?}; in a real charge {live}"));
+        check("the T. rex's roar", heard == [0, 1, 1, 2, 2, 5] && live == 1, format!("heard by then {heard:?}; in a real charge {live}"));
         // panic: how many shots turn a T. rex
         for (g, name) in [(0, "revolver"), (1, "rifle")] {
             let mut turned = Vec::new();

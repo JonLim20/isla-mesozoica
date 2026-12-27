@@ -211,8 +211,8 @@ pub const SPECIES: [SpeciesDef; NSP] = [
     SpeciesDef {
         id: "trex", name: "Tyrannosaurus rex", role: "Solitary Apex Territorial", diet: Diet::Carn,
         color: (0x99, 0x3d, 0x37), accent: (0x54, 0x24, 0x21), scent: (220, 68, 60, 0.6),
-        // max_health raised from the original 470 and top speed from 67 (the person asked for stronger T. rex)
-        base_radius: 21.0, max_speed: 71.0, max_health: 640.0, mass: 8000.0, fearsome: 9.0, hunger_burn: 0.075, thirst_burn: 0.095,
+        // max_health raised from the original 470 and top speed from 67, then 71 (the person asked for stronger T. rex, and on 27 Dec 2026 for a slightly faster one)
+        base_radius: 21.0, max_speed: 75.0, max_health: 640.0, mass: 8000.0, fearsome: 9.0, hunger_burn: 0.075, thirst_burn: 0.095,
         move_cost_mult: 0.20, vision: 470.0, initial_count: 12,
         growth_time: 155.0, breed_min_age: 155.0, breed_max_age: 1550.0, lifespan: 1900.0,
         mating_call_range: 14500.0, breed_seasons: &[Bloom, HighWet, EarlyRains], preferred: &[Plains, River, Jungle],

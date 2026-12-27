@@ -33,8 +33,8 @@ pub mod test_room;
 pub mod tree;
 use kit::{Craft, Kit};
 
-/// How long a T. rex must have left him alone before it roars at him again, and how far off that roar is heard.
-const ROARS_AGAIN: f32 = 60.0;
+/// How long after one roar a T. rex that charges at him gives the next*, and how far off it is heard. (The recordings last 3.)
+const ROARS_AGAIN: f32 = 6.5;
 const ROAR_REACH: f32 = 3000.0;
 
 /// Health when unhurt.
@@ -447,7 +447,7 @@ pub struct Spy {
     shunned: Vec<tree::Shun>,
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
-    /// Each T. rex that has roared at him, and when it last charged at him (see `rex_roars`).
+    /// Each T. rex that has just roared at him, and when (see `rex_roars`).
     #[serde(skip)]
     roared: Vec<(u32, f32)>,
     /// He has a hunter that is after him in sight.
@@ -2334,16 +2334,14 @@ impl World {
         }
     }
 
-    /// A grown T. rex roars as it goes for him: when it charges, not while it creeps, and once a hunt. (Only a sound: the island
+    /// A grown T. rex roars as it goes for him: when it charges, not while it creeps, and again and again until it lets him be. (Only a sound: the island
     /// does not hear it.)
     pub(super) fn rex_roars(&mut self) {
         let Some(s) = self.spy.as_mut().filter(|s| s.end.is_none()) else { return };
         let (now, me) = (self.time, s.id);
         s.roared.retain(|r| now - r.1 < ROARS_AGAIN);
         for q in self.creatures.iter().filter(|q| q.sp == TREX && q.alive && q.growth() > 0.8 && q.state == State::Hunting && q.target_id == Some(me)) {
-            if let Some(r) = s.roared.iter_mut().find(|r| r.0 == q.id) {
-                r.1 = now;
-            } else {
+            if !s.roared.iter().any(|r| r.0 == q.id) {
                 s.roared.push((q.id, now));
                 s.cue_at("trex_roar", 1.0, q.x, q.y, ROAR_REACH);
             }
