@@ -2591,9 +2591,10 @@ affects the animals.
   `assets/sounds/unused`. The radio voices, the Protoceratops, the T. rex's charging roar and what used to be stand-ins (25 Dec 2026)
   come from ElevenLabs by `tools/elevenlabs_sounds.py`, which keeps every prompt.
 - **New rifle, Velociraptor and feeding sounds (27 Dec 2026, Jon's picks).** The rifle is a sharp supersonic crack over a heavy thump, louder and with
-  more bass than before (put together by `tools/mix_rifle.py`). The Velociraptor screeches and snarls instead of gobbling like a turkey (its
-  courtship call is still the old one). Meat is wet flesh tearing, and fish is new. As a rip lasts longer than a bite, an animal at a kill is heard every
-  1.1 s (small) or 1.7 s (large)*, was 0.7 s, and one eating fish every 1 s*, was 0.9 s. Only sound: nothing about the animals or the rifle's effect changed.
+  more bass than before (put together by `tools/mix_rifle.py`). The Velociraptor screeches and snarls instead of gobbling like a turkey, and its
+  courtship call is a high thin mewl. Meat is wet flesh tearing, and fish is new. As a rip lasts longer than a bite, an animal at a kill is heard every
+  1.1 s (small) or 1.7 s (large)*, was 0.7 s, and one eating fish every 1 s*, was 0.9 s.
+  Small plant-eaters rustle and pluck leaves or shake a shrub (six takes, at random) every 1 s*, was 0.6 s; large ones break big branches every 1.6 s*, was 0.9 s. Only sound: nothing about the animals or the rifle's effect changed.
 
 ### Judging distance by ear (24 Dec 2026; values estimated)
 Every sound in the world has a place, and all follow the same rules (`src/spatial.rs`), so an animal's distance and side can be told by ear.
