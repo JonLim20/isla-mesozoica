@@ -6,6 +6,8 @@
 use super::killer::{Glimpse, Plan, VIGOUR};
 use super::*;
 
+/// Rounds for the revolver and the rifle besides those in them: 5 and 5*, 30 and none* (Jon, 27 Dec 2026).
+const SPARE: [u32; GUNS.len()] = [5, 0];
 /// How far off the hunter begins, and between where its food is.
 const BEGINS: f32 = 250.0;
 const LARDER: (f32, f32) = (900.0, 1900.0);
@@ -167,7 +169,7 @@ impl World {
         (s.health, s.bleeding, s.stamina) = (HEALTH, 0.0, STAMINA);
         for g in 0..GUNS.len() {
             s.loaded[g] = GUNS[g].holds;
-            s.spare[g] = GUNS[g].most - GUNS[g].holds;
+            s.spare[g] = SPARE[g];
         }
         s.bandages = MOST_BANDAGES;
         let k = &mut s.kit;

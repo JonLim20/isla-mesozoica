@@ -353,7 +353,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 
 - The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
 - **Testing room*** (Jon, 27 Dec 2026; `src/test_room.rs`; key 5, not on phones): the spy with a full pack among the houses of a settlement, and one hunter in full health coming for him from round a corner. The other animals are gone, but for 16 small ones and 4 bodies 900 to 1,900 away,
-  so that it can run off, eat and come back. H brings it back unhurt, O heals and refills him, N changes day and night, J plays each hunter music in turn. Nothing is saved. `ISLA_SPY=test-room` with `--screenshot` shows it.
+  so that it can run off, eat and come back. H brings it back unhurt, O heals him and refills his pack, with 5 rounds in the revolver and 5 to spare* and 30 in the rifle and none to spare*, N changes day and night, J plays each hunter music in turn. Nothing is saved. `ISLA_SPY=test-room` with `--screenshot` shows it.
   *Checked* (`ISLA_PART=18`, 2 islands, 6 tries each): hurt to a third it ran off every time, some 2,600 away, and was at 94 to 100% health within 4 minutes, but hadn't come back by then. Standing still, he is down to half health in 4.5 to 11 s.
 - **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
   animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. There are no hunters until the first press of *He finds a shard*, which also brings Mission Control's message. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
