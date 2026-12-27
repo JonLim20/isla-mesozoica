@@ -46,6 +46,8 @@ const FOOTFALL: f32 = 190.0;
 /// Seconds he can sprint; getting up from the ground; a dodge, and until the next.
 pub const STAMINA: f32 = 10.0;
 const GET_UP: f32 = 1.0;
+/// Bandages in his pack as he lands*. (3 until 27 Dec 2026.)
+const LANDS_BANDAGED: u32 = 2;
 const DODGE: f32 = 0.38;
 const DODGE_GAP: f32 = 1.4;
 const DODGE_SPEED: f32 = 190.0;
@@ -158,7 +160,10 @@ pub const STEADY: f32 = 2.0;
 pub const FAN_READY: f32 = 0.8;
 const FAN_SLIPS: f32 = 2.0;
 const FAN_GAP: f32 = 0.11;
-const FAN_TRUE: f32 = 0.4;
+const FAN_TRUE: f32 = 0.45;
+/// How far to either side the others go, in radians. (*: "slightly reduce the spread of the fan fire, but only very slightly", 27 Dec
+/// 2026. Until then 0.3 to 0.9, and 4 in 10 true.)
+const FAN_WIDE: (f32, f32) = (0.27, 0.8);
 /// Panic from guns: what a hit adds for each share of its health it costs (times its nerves), what the bang of a hit or of a
 /// near miss adds by itself, how near a miss that is, and how much makes a hunter break off.
 const PANIC_HIT: f32 = 2.0;
@@ -878,7 +883,7 @@ impl World {
             shot_cd: 0.0,
             reload_t: 0.0,
             bleeding: 0.0,
-            bandages: 3,
+            bandages: LANDS_BANDAGED,
             bandage_t: 0.0,
             healing: 0.0,
             shard,
@@ -1603,7 +1608,7 @@ impl World {
                     s.loaded[g] -= 1;
                     s.shot_cd = FAN_GAP;
                     s.burst += 1;
-                    let wide = if self.rng.chance(FAN_TRUE) { 0.0 } else { self.rng.range(0.3, 0.9) * if self.rng.chance(0.5) { 1.0 } else { -1.0 } };
+                    let wide = if self.rng.chance(FAN_TRUE) { 0.0 } else { self.rng.range(FAN_WIDE.0, FAN_WIDE.1) * if self.rng.chance(0.5) { 1.0 } else { -1.0 } };
                     self.spy_fires(s, c, g, wide, CRIT_FANNED);
                 }
             } else if g == 0 && o.aim && !o.fire && s.dodge_t <= 0.0 && s.up_t <= 0.0 && !s.swimming && s.loaded[g] > 0 {

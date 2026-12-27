@@ -280,6 +280,8 @@ pub struct Audio {
     /// The hunter killers' music: which piece is wanted, those that play, and how far they are held down for something he should hear.
     score: Score,
     tunes: Vec<Tune>,
+    /// The piece without a loop that has been played to its end and is still the one wanted: it isn't begun again.
+    played: Option<Piece>,
     under: f32,
     roars: Vec<RoarOn>,
     /// Whether the music has been sent for (the browser fetches it once a mission begins).
@@ -347,6 +349,7 @@ impl Audio {
             going_on: HashMap::new(),
             score: Score::new(),
             tunes: Vec::new(),
+            played: None,
             under: 1.0,
             roars: Vec::new(),
             fetched: false,
@@ -496,7 +499,9 @@ impl Audio {
         let near = self.roars.iter().any(|r| r.loud > 0.5 && r.playing.is_some());
         let under = if !live { UNDER[2] } else if world.killer_charging(1300.0) { UNDER[0] } else if near { UNDER[1] } else { 1.0 };
         self.under += (under - self.under) * (dt * if under < self.under { 9.0 } else { 1.3 }).min(1.0);
-        if let Some(p) = want.filter(|p| !self.tunes.iter().any(|t| t.piece == *p)) {
+        // (the score stands still while the game is paused, and went on asking for the closing piece: it came round again and again)
+        self.played = self.played.filter(|p| want == Some(*p));
+        if let Some(p) = want.filter(|p| self.played != Some(*p) && !self.tunes.iter().any(|t| t.piece == *p)) {
             if let Some(s) = self.take(p.name) {
                 let loud = if p.rise > 0.0 { 0.0 } else { 1.0 };
                 let playing = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { HUNT_MUSIC * p.gain * loud * self.under }, p.looped, false);
@@ -512,7 +517,12 @@ impl Audio {
             q.playing.update(&Heard::PLAIN, if muted { 0.0 } else { HUNT_MUSIC * q.piece.gain * q.loud * q.loud * hold });
         }
         let (over, on): (Vec<Tune>, Vec<Tune>) = std::mem::take(&mut self.tunes).into_iter().partition(|q| q.end < t || (q.loud <= 0.0 && want != Some(q.piece)));
-        over.into_iter().for_each(|q| q.playing.stop());
+        for q in over {
+            if want == Some(q.piece) && !q.piece.looped {
+                self.played = want;
+            }
+            q.playing.stop();
+        }
         self.tunes = on;
     }
 

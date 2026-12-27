@@ -852,7 +852,7 @@ impl World {
         let left = w.me().kit.loot.iter().filter(|l| dist(l.x, l.y, x0, y0) < 20.0).count();
         check("gathering as he passes, no key", w.me().kit.twigs == kit::MOST_TWIGS && left == 8, format!("{} twigs of 20", w.me().kit.twigs));
         let s = w.me();
-        check("rounds, bandage and battery too, not what he has no room for", s.ammo.len() == 1 && s.ammo[0].gun == 1 && s.bandages == 4 && s.kit.spare == 1, format!("left {:?}, {} bandages, {} spare battery", s.ammo.iter().map(|a| a.gun).collect::<Vec<_>>(), s.bandages, s.kit.spare));
+        check("rounds, bandage and battery too, not what he has no room for", s.ammo.len() == 1 && s.ammo[0].gun == 1 && s.bandages == 3 && s.kit.spare == 1, format!("left {:?}, {} bandages, {} spare battery", s.ammo.iter().map(|a| a.gun).collect::<Vec<_>>(), s.bandages, s.kit.spare));
         (s.bandages, s.kit.spare, s.spare) = (3, 0, [5, 0]);
         // crafting: not without the makings
         w.me().kit.loot.clear();
@@ -2016,7 +2016,7 @@ impl World {
             w.tick(none);
         }
         let s = w.spy.as_ref().unwrap();
-        check("bleeding and a bandage", (43.0..47.0).contains(&bled) && s.health > bled + 20.0 && s.bandages == 2 && s.bleeding <= 0.0, format!("50, then {bled:.1} after 10 s, then {:.1}, {} bandages left", s.health, s.bandages));
+        check("bleeding and a bandage", (43.0..47.0).contains(&bled) && s.health > bled + 20.0 && s.bandages == 1 && s.bleeding <= 0.0, format!("50, then {bled:.1} after 10 s, then {:.1}, {} bandages left", s.health, s.bandages));
         // nothing done about it, a wound can kill, and it isn't counted among the animals
         let i = w.index[&w.spy.as_ref().unwrap().id];
         w.creatures[i].health = 4.0;
