@@ -13,9 +13,10 @@ use crate::ruins::Kind;
 const TICK: f32 = 0.25;
 /// (Jon, 27 Dec 2026) Each rain has a chance to be a storm. In the hour before a storm and the hour after it lightning may strike dry
 /// ground and set it alight; in the storm itself everything is too wet. The share of rains that are storms, and about how many strikes
-/// the island gets in the hour before, in the hour after, and in each hour of the rain.
+/// the island gets in the hour before, in the hour after, and in each hour of the rain. (Jon, 28 Dec 2026: a fire from lightning about once
+/// in 5 hours of play, which is 10 days; `--fire-test storms` measures it.)
 pub const STORMS: f32 = 0.15;
-pub const STRIKES: f32 = 0.25;
+pub const STRIKES: f32 = 0.53;
 const STRIKES_IN_RAIN: f32 = 4.0;
 /// How wet the ground becomes in rain, mild and dry weather (0 bone dry, 1 soaked), and how many seconds it takes to get most of the way.
 const WETS: [(f32, f32); 3] = [(1.0, 60.0), (0.35, 200.0), (0.0, 130.0)];
@@ -899,6 +900,33 @@ impl World {
             for (k, e) in got {
                 println!("WHEN {k:<28} wetness {:.2}  would burn {:.0}%", e.0 / e.2 as f32, e.3 as f32 / e.2 as f32 * 100.0);
             }
+            return;
+        }
+        if what == "storms" {
+            // how often lightning would start a fire, over ISLA_N days (40) of the island's own weather, without animals. Each fire is put
+            // out and forgotten at once, so that one doesn't stand in the way of the next, and strikes are 20 times as many for a steadier count
+            const MORE: f32 = 20.0;
+            let days: f32 = std::env::var("ISLA_N").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0);
+            let mut w = World::new(seed);
+            w.quiet = true;
+            w.immigration = false;
+            w.creatures.clear();
+            w.nests.clear();
+            w.colonies.clear();
+            w.rebuild_index();
+            w.wild.strikes_an_hour *= MORE;
+            let from = w.time;
+            while w.time - from < days * DAY_SECONDS {
+                w.step(DT);
+                if !w.wild.quiet() {
+                    w.wild.burning.clear();
+                    w.wild.houses.clear();
+                    w.wild.alight.fill(0);
+                    w.wild.scar.fill(-1e9);
+                }
+            }
+            let (struck, lit) = w.wild.strikes;
+            println!("STORMS seed {seed}: {days} days, {} storms, {struck} strikes, {lit} lit: a fire every {:.1} days, or {:.1} hours of play", w.wild.storms, days * MORE / lit.max(1) as f32, days * MORE / lit.max(1) as f32 * DAY_SECONDS / 3600.0);
             return;
         }
         let n: usize = std::env::var("ISLA_N").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
