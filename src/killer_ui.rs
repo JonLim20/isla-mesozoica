@@ -613,6 +613,8 @@ pub fn draw_panel(world: &World, minds: bool, lower: f32, click: Option<Vec2>) -
 /// How long after the call sign the voice begins, and how long each message takes to say: Jon's two voices for the first (25.3 and 25.8 s),
 /// and a guess for those that have none yet. The words go by as fast as that, so that they are read about as they are spoken.
 const SPEAKS: f32 = 1.4;
+/// How long the scream over his radio lasts (killer_static): Mission Control waits for it.
+const SCREAMS: f32 = 2.6;
 const SAYS_TWO: f32 = 25.5;
 const SAYS_ONE: f32 = 21.0;
 const SAYS_DEAD: f32 = 7.0;
@@ -645,6 +647,10 @@ impl Wire {
     /// If there is news of them, the message. (Its voice is one of the takes there are of it, by chance; those not recorded yet, as
     /// radio_hunters_one, radio_hunter_dead and radio_hunters_dead, are silent until there is a file of that name in assets/sounds.)
     pub fn comes(world: &mut World) -> Option<Wire> {
+        // (the scream they have intercepted comes first)
+        if world.first_shard().map_or(false, |t| (0.0..SCREAMS).contains(&(world.time - t))) {
+            return None;
+        }
         let (which, voice, says) = if let Some(n) = world.killers_warning() {
             if n > 1 { ("two", "radio_hunters_two", SAYS_TWO) } else { ("one", "radio_hunters_one", SAYS_ONE) }
         } else {

@@ -114,7 +114,7 @@ pub const REACH: f32 = 34.0;
 const NOTICES: f32 = 0.12;
 const WINDOW_FAR: f32 = 340.0;
 /// From this near a hunter finds him in the open whatever he does (`can_see`).
-const CLOSE: f32 = 68.0;
+pub(super) const CLOSE: f32 = 68.0;
 /// Within this of a shard the scanner pings; further off it shows only a rough direction. (Half the island.)
 pub const PING_RANGE: f32 = WORLD_W * 0.5;
 /// How many there are to bring out.
@@ -158,6 +158,10 @@ const CRIT_DAMAGE: f32 = 3.0;
 const CRIT_HURTS: [f32; 3] = [0.75, 0.15, 0.06];
 /// How long the rifle must be held steady for a shot that is sure to be critical if it hits.
 pub const STEADY: f32 = 2.0;
+/// Keeping still* (Jon, 27 Dec 2026): how much less far off a dinosaur that isn't after him makes him out, standing, crouched and lying
+/// flat, and how long he must not have stirred for all of it. It is gone the moment he moves, fires or swaps what he holds.
+const KEPT_STILL: [f32; 3] = [0.15, 0.25, 0.4];
+pub(super) const SETTLES: f32 = 1.5;
 /// Fanning the revolver: how long before it goes off*, how much faster the winding up is lost when the button slips, the time between shots, and how many go more or less where he points it.
 pub const FAN_READY: f32 = 0.8;
 const FAN_SLIPS: f32 = 2.0;
@@ -512,6 +516,12 @@ impl Spy {
     /// How far off he is seen, against a man walking.
     pub fn seen(&self) -> f32 {
         self.gait().seen * self.kit.shows()
+    }
+
+    /// The same to a dinosaur that isn't after him: from less far while he keeps still*. (Hunter killers have a rule of their own, `STILL`.)
+    pub fn seen_still(&self) -> f32 {
+        let most = if self.kit.asleep { KEPT_STILL[2] } else { KEPT_STILL[self.stance as usize] };
+        self.seen() * (1.0 - most * (self.kit.still / SETTLES).min(1.0))
     }
 
     /// How far shut his eyes are for want of sleep, 0 to 1. (Not with a hunter in sight, nor just hurt.)
@@ -1171,7 +1181,7 @@ impl World {
             return Some((f.x, f.y, dist(f.x, f.y, c.x, c.y)));
         }
         let d = dist(c.x, c.y, s.x, s.y);
-        let far = if small { SHY } else { SHY_BIG + c.radius() } * s.seen() * (1.0 - 0.65 * Self::at_ease_with(s, c));
+        let far = if small { SHY } else { SHY_BIG + c.radius() } * s.seen_still() * (1.0 - 0.65 * Self::at_ease_with(s, c));
         (d < far && self.view_of(c, self.get(s.id)?) > 0.0).then_some((s.x, s.y, d))
     }
 
@@ -1179,7 +1189,7 @@ impl World {
     fn crowded_by_spy(&mut self, dt: f32) {
         let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none() && !s.kit.asleep && s.kit.up.is_none()) else { return };
         let Some(me) = self.get(s.id).copied() else { return };
-        let shows = s.seen();
+        let shows = s.seen_still();
         let mut near = Vec::new();
         self.creature_grid.query(me.x, me.y, GIVES_ROOM + 30.0, &mut near);
         for j in near {
@@ -1321,6 +1331,7 @@ impl World {
             o = self.held_still(&mut s, &mut c, &o, dt);
         }
         let o = &mut o;
+        let was = (c.x, c.y, s.stance, s.tool, s.shots);
         self.spy_body(&mut s, &mut c, o, dt);
         self.spy_hands(&mut s, &mut c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
@@ -1330,6 +1341,9 @@ impl World {
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
         self.spy_air(&mut s, &mut c, dt);
+        // (he keeps still: he goes nowhere, nor up or down, fires nothing, swaps nothing and has no work in hand)
+        let kept = dist(c.x, c.y, was.0, was.1) < 3.0 * dt && !s.moving && s.dodge_t <= 0.0 && s.up_t <= 0.0 && (s.stance, s.tool, s.shots) == (was.2, was.3, was.4);
+        s.kit.still = if kept && s.kit.job.is_none() && s.kit.swung > dt && s.kit.bow_cd <= 0.0 { s.kit.still + dt } else { 0.0 };
 
         s.health = c.health;
         (s.x, s.y) = (c.x, c.y);
@@ -2108,6 +2122,10 @@ impl World {
             s.cue(RECORDINGS[n.min(SHARDS - 1)], 0.8);
             s.secured.push(s.shard.room.0);
             self.hunt_shard(c.x, c.y);
+            // (only he hears it: it is in his radio, not on the island)
+            if self.killers_about() {
+                s.cue("killer_static", 0.75);
+            }
             let next = if n + 1 < SHARDS { self.next_shard(&s.secured, indoors::shoulder(c) + 1.0, Some((c.x, c.y))) } else { None };
             match next {
                 Some(next) => {
@@ -2341,8 +2359,8 @@ impl World {
     pub fn meter_sight(&mut self) {
         let Some(s) = &self.spy else { return };
         let (x, y) = (s.x, s.y);
-        let theirs = if self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive)) { self.killer_sight(sleep::night_depth(self.time_of_day()), false) } else { 0.0 };
-        let far = self.plain_to_see().max(theirs) * s.seen() * if self.in_cover(x, y) { 0.5 } else { 1.0 };
+        let theirs = if self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive)) { self.killer_sight(sleep::night_depth(self.time_of_day()), false) * s.seen() * self.kept_from_killers(s) } else { 0.0 };
+        let far = (self.plain_to_see() * s.seen_still()).max(theirs) * if self.in_cover(x, y) { 0.5 } else { 1.0 };
         // (from close to, out in the open, it finds him anyway)
         let far = far.max(CLOSE);
         let shown = if !self.indoors(x, y) && s.kit.clouds.is_empty() {

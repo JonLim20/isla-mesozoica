@@ -856,7 +856,78 @@ impl World {
             }
             check(ate[0] >= 5 && ate[1] == 0 && ate[2] <= 1, format!("with a broken leg and a full belly it stops to eat {} times of 6 when it thinks him far off, {} on fresh news, {} when he may be near", ate[0], ate[1], ate[2]));
         }
+        if on(3) {
+            // word of him two minutes old or less comes before its supper, but not when it is starving
+            let mut base = World::arena(seed);
+            let id = base.one_hunter(0.0, 1200.0);
+            let mut ate = [0; 3];
+            for (n, (since, hunger)) in [(60.0, 40.0), (150.0, 40.0), (60.0, 8.0)].into_iter().enumerate() {
+                for t in 0..6u64 {
+                    let mut w = base.clone();
+                    w.hunt.as_mut().unwrap().reroll(900 + t);
+                    w.carcasses.clear();
+                    let c = *w.get(id).unwrap();
+                    w.carcasses.push(Carcass { x: c.x + 200.0, y: c.y, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                    let now = w.time;
+                    let mut h = w.hunt.take().unwrap();
+                    w.learn(&mut h, 0, Clue { what: Sign::Shot, x: c.x - 700.0, y: c.y, err: 40.0, at: now - since, head: None });
+                    let k = &mut h.killers[0];
+                    (k.hunger, k.plan) = (hunger, Plan::Search);
+                    w.hunt = Some(h);
+                    let mut fed = false;
+                    for _ in 0..(12.0 / STEP) as usize {
+                        w.tick(Orders::default());
+                        fed |= w.hunter(id).plan == Plan::Feed;
+                    }
+                    ate[n] += fed as i32;
+                }
+            }
+            check(ate[0] == 0 && ate[1] >= 5 && ate[2] >= 5, format!("hungry, it goes to eat {} times of 6 with word of him a minute old, {} when that is two and a half, {} on fresh word but starving", ate[0], ate[1], ate[2]));
+        }
         if on(4) {
+            // driven off by a man who has a gun on it, it keeps going, however near he is
+            let (mut back, mut off) = (0, 0.0f32);
+            for t in 0..8u64 {
+                let mut w = World::arena(seed);
+                let a = t as f32 * 0.785;
+                let id = w.one_hunter(a, 62.0);
+                w.hunt.as_mut().unwrap().reroll(300 + t);
+                let at = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let i = w.index[&id];
+                w.creatures[i].health = 210.0;
+                let now = w.time;
+                let k = w.hunter(id);
+                k.seen = Some(Glimpse { x: at.0, y: at.1, vx: 0.0, vy: 0.0, aim: a, at: now, open: false, weak: false });
+                (k.arms.last, k.notice, k.plan, k.arms.smart, k.arms.traps) = (210.0, 1.0, Plan::Fight, 60.0, 0);
+                let mut turned = false;
+                for _ in 0..(6.0 / STEP) as usize {
+                    let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().unwrap());
+                    let go = (c.x - s.x, c.y - s.y);
+                    w.tick(Orders { tool: Some(Tool::Revolver), look: Some((c.x, c.y)), go, sprint: true, ..Default::default() });
+                    let k = w.hunter(id);
+                    turned |= k.plan == Plan::Fight && k.lull > 0.0;
+                }
+                let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().unwrap());
+                back += turned as i32;
+                off += dist(c.x, c.y, s.x, s.y) / 8.0;
+            }
+            check(back == 0 && off > 90.0, format!("driven off with his gun on it, it turned back {back} times of 8 and was {off:.0} off after 6 s, with him running after it"));
+            // (it would turn on him all the same if it saw that he can't fire, while it is fit, or if it can't get away)
+            let mut w = World::arena(seed);
+            let id = w.one_hunter(0.0, 62.0);
+            let mut turns = |open: bool, stuck: f32, health: f32| {
+                let mut c = *w.get(id).unwrap();
+                c.health = health;
+                let now = w.time;
+                let k = w.hunter(id);
+                (k.arms.grim, k.stuck) = (10.0, stuck);
+                k.seen = Some(Glimpse { x: c.x - 62.0, y: c.y, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open, weak: false });
+                let k = w.hunt.as_ref().unwrap().killers.iter().find(|k| k.id == id).unwrap();
+                w.turns_on_him(k, &c)
+            };
+            let got = [turns(false, 0.0, 250.0), turns(true, 0.0, 250.0), turns(true, 0.0, 100.0), turns(false, 1.0, 100.0)];
+            check(got == [false, true, false, true], format!("near him it turns after all: his gun ready {}, his hands busy {}, the same but badly hurt {}, with no way out {}", got[0], got[1], got[2], got[3]));
+
             // what it takes to kill
             let mut out = Vec::new();
             for (gun, dmg) in [("revolver", 120.0), ("rifle", 45.0), ("arrow", 6.0)] {
@@ -2075,6 +2146,8 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-sneak" => World::sneaks(seed),
         "hunt-nights" => World::nights(seed),
         "hunt-pier" => World::piers(seed),
+        "hunt-duel" => World::duels(seed),
+        "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),
         "hunt-decoy" => {
             let mut w = World::new(seed);

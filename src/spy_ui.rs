@@ -2195,6 +2195,10 @@ impl Front {
             if what == "hunter-dead" {
                 game.world.stage_fall();
             }
+            // (the scream over his radio comes before it)
+            for _ in 0..160 {
+                game.world.spy_frame(&Orders::default(), 1.0 / 60.0, || false);
+            }
             game.wire = crate::killer_ui::Wire::comes(&mut game.world).map(|w| w.at(std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(9.0)));
         } else if what == "roar" {
             game.world.stage_roar();

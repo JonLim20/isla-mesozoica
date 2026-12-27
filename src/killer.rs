@@ -112,6 +112,9 @@ const DEINO_KNOWS: f32 = DAY_SECONDS * 0.25;
 /// It grows hungry as any Deinonychus does.* Under this it goes for food when it has no fresh news of him; under the second, at once.
 const HUNGRY: f32 = 45.0;
 const STARVED: f32 = 12.0;
+/// For this long after its last word of him, hunger alone doesn't take it off his track*. (25 until 27 Dec 2026, when one that had just been
+/// told of him opened his door, grew hungry and left.)
+const OVER_FOOD: f32 = 120.0;
 /// News this old no longer hurries it.
 const FRESH: f32 = 90.0;
 /// They keep this far apart while they look for him*. When one comes upon him the other closes in*, for as long as that is no older than
@@ -784,6 +787,11 @@ impl World {
         self.hunt_hears(x, y, f32::MAX, Sign::Shard);
     }
 
+    /// Whether any of them is alive, to scream over the radio as he takes a shard*.
+    pub(in crate::sim) fn killers_about(&self) -> bool {
+        self.killer_ids.iter().any(|i| self.get(*i).map_or(false, |c| c.alive))
+    }
+
     /// How many of them have come, once, as he takes his first shard.
     pub fn killers_warning(&mut self) -> Option<usize> {
         self.hunt.as_mut()?.warning.take()
@@ -1340,13 +1348,15 @@ impl World {
         let fit = c.health / VIGOUR;
         // getting away comes first, then him, then food, then sleep, then looking for him
         if k.plan == Plan::Break {
+            // (right into its cover, when it runs for its life)
+            let there = if k.arms.grim > 0.0 { 30.0 } else { 90.0 };
             // (big animals on its heels: nothing else until it has shaken them off)
             if now - k.arms.hunted < 2.5 && k.since < 45.0 {
                 return;
             }
-            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED) {
+            if now < k.lull && (k.since < 15.0 || k.sees) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
                 // (far enough off, it waits)
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && dist(c.x, c.y, him_at(k).0, him_at(k).1) < 700.0 {
                     k.goal = self.way_off(h, k, c);
                 }
                 return;
@@ -1354,14 +1364,14 @@ impl World {
             if k.lull > now - 2.0 {
                 set(k, Plan::Search);
             } else if k.since < 9.0 || (since < 5.0 && k.since < 30.0) {
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < 90.0 {
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there {
                     k.goal = self.way_off(h, k, c);
                 }
                 return;
             }
             set(k, Plan::Search);
         }
-        if since < 5.0 && (fit > 0.5 || since < 1.5) && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED)) {
+        if since < 5.0 && (fit > 0.5 || since < 1.5) && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
             set(k, Plan::Fight);
             return;
         }
@@ -1373,7 +1383,7 @@ impl World {
         let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
         let mend = !wants && self.eats_to_mend(k, c, news);
-        if (wants && (news > 25.0 || fit < 0.62 || k.hunger < STARVED)) || mend {
+        if (wants && (news > OVER_FOOD || fit < 0.62 || k.hunger < STARVED)) || mend {
             if let Some(m) = self.meat_for(c, k, mend) {
                 k.goal = m;
                 k.pace = if fit < 0.62 { HASTE } else { CRUISE };

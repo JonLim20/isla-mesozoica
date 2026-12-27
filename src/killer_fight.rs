@@ -53,6 +53,19 @@ const FLINCHES: f32 = 44.0;
 /// The share of its health at which it has had enough, and what it takes in a few seconds before it moves off for a moment.
 const ENOUGH: f32 = 0.45;
 const SMARTS: f32 = 42.0;
+/// Its own skin comes first* (Jon, 27 Dec 2026: "it should also choose self preservation especially in a bad situation like that"). Hurt
+/// already, and against a man who looks unhurt and has a gun on it, this share of `SMARTS` is enough. And once he has driven it off it
+/// keeps going for so long, from cover to cover: near him it no longer turns to fight, unless it has nowhere to go or sees that he can't
+/// fire. (It used to turn back whenever he was nearer than `CORNERED`, and was shot for it.)
+const ODDS: f32 = 0.6;
+const GRIM: f32 = 14.0;
+/// How it picks its cover: this many places looked at, how far off they may be, and how much of the way there it looks at. What each
+/// stretch of the way costs it: in his view, behind leaves, which hide it but stop no bullet, and behind a wall; and what an end behind
+/// leaves only costs.
+const COVERS: usize = 36;
+const COVER_FAR: (f32, f32) = (110.0, 800.0);
+const LOOKS_ALONG: f32 = 420.0;
+const BARE: (f32, f32, f32, f32) = (30.0, 12.0, 3.0, 100.0);
 /// How far off its blows on a door wake him (the same as any animal's).
 const WAKES: f32 = 900.0;
 /// How far off it minds big animals that want its life.*
@@ -171,6 +184,9 @@ pub struct Arms {
     pub last: f32,
     /// What it has lost in the last few seconds.
     pub smart: f32,
+    /// For so long yet it runs for its life from him, and doesn't turn on him again but for want of any other way. (Not saved.)
+    #[serde(skip)]
+    pub grim: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -212,7 +228,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { his: false, reels: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { his: false, reels: false, grim: 0.0, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -381,7 +397,7 @@ impl World {
             self.drip(c.x, c.y, 2.0);
         }
         let a = &mut k.arms;
-        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t] {
+        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim] {
             *t = (*t - dt).max(0.0);
         }
         a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
@@ -464,6 +480,7 @@ impl World {
         }
         k.arms.beam = None;
         k.arms.rush = 0.0;
+        k.arms.grim = if driven == Some(true) { GRIM } else { 0.0 };
         k.plan = Plan::Break;
         k.set_out();
         k.pace = CHARGE;
@@ -645,6 +662,56 @@ impl World {
         best.map(|b| b.1)
     }
 
+    /// Whether he plainly has the better of it, as far as it can see: unhurt, his hands ready, and a gun in them that points its way.
+    fn outgunned(&self, k: &Killer, c: &Creature) -> bool {
+        k.seen.map_or(false, |g| {
+            let aimed = turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < 0.5;
+            self.time - g.at < 1.0 && !g.open && !g.weak && aimed && self.spy.as_ref().map_or(false, |s| s.gun().is_some() || s.tool == Tool::Bow)
+        })
+    }
+
+    /// Whether one who has just been driven off would still turn on him this near: he can't fire just now and it is fit enough, or it is
+    /// stuck where it is.
+    pub(in crate::sim) fn turns_on_him(&self, k: &Killer, c: &Creature) -> bool {
+        k.arms.grim <= 0.0 || k.stuck > 0.8 || k.seen.map_or(false, |g| g.open || g.weak) && c.health > VIGOUR * 0.5
+    }
+
+    /// The quickest way out of the sight of one who stands at `from`: the place that is hidden from there, with the least of the way to
+    /// it in his view, and that the less the nearer to him.
+    fn to_cover(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32) -> Option<(f32, f32)> {
+        let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius());
+        let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0;
+        let mut best: Option<(f32, (f32, f32))> = None;
+        for n in 0..COVERS {
+            // (never back past him)
+            let a = away + ((n as f32 + h.rng.range(0.0, 1.0)) / COVERS as f32 - 0.5) * 4.0;
+            let r = h.rng.range(COVER_FAR.0, COVER_FAR.1);
+            let at = |t: f32| (c.x + a.cos() * t, c.y + a.sin() * t);
+            let p = at(r);
+            if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.4 || self.indoors(p.0, p.1) || shows(p.0, p.1) {
+                continue;
+            }
+            let mut cost = if self.wall_between(c.x, c.y, at(40.0).0, at(40.0).1) { 200.0 } else { 0.0 } + if walled(p.0, p.1) { 0.0 } else { BARE.3 };
+            let mut t = 15.0;
+            while t < r.min(LOOKS_ALONG) {
+                let q = at(t);
+                cost += if walled(q.0, q.1) {
+                    BARE.2
+                } else if shows(q.0, q.1) {
+                    BARE.0 * (1.0 + 120.0 / dist(q.0, q.1, from.0, from.1).max(40.0))
+                } else {
+                    BARE.1
+                };
+                cost += if self.terrain.depth_at(q.0, q.1) > 0.3 { 30.0 } else { 0.0 };
+                t += 30.0;
+            }
+            if best.map_or(true, |b| cost < b.0) {
+                best = Some((cost, p));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
     /// Somewhere well away from the animals after it; or else from where it saw him last (or from what hurt it), out of his sight if it can be.
     pub(super) fn way_off(&self, h: &mut Hunt, k: &Killer, c: &Creature) -> (f32, f32) {
         if let Some(p) = self.way_clear(h, k, c) {
@@ -652,6 +719,11 @@ impl World {
         }
         let from = k.seen.filter(|g| self.time - g.at < 30.0).map(|g| (g.x, g.y)).unwrap_or((c.x - c.heading.cos() * 80.0, c.y - c.heading.sin() * 80.0));
         let away = (c.y - from.1).atan2(c.x - from.0);
+        if k.arms.grim > 0.0 {
+            if let Some(p) = self.to_cover(h, c, from, away) {
+                return p;
+            }
+        }
         let mut best = (f32::MIN, (c.x, c.y));
         for _ in 0..16 {
             let (a, r) = (away + h.rng.range(-1.3, 1.3), h.rng.range(500.0, 1000.0));
@@ -1083,8 +1155,10 @@ impl World {
         let fit = c.health / VIGOUR;
         let night = sleep::night_depth(self.time_of_day());
         // had enough for the moment: off to one side, and a trap behind it
-        if k.arms.smart > SMARTS || k.since > BOUT {
-            let driven = (k.arms.smart > SMARTS).then_some(true);
+        // (sooner when it is hurt already and the odds are plainly bad*: he looks unhurt, his hands are ready, and the gun in them points its way)
+        let had = SMARTS * if fit < 0.8 && self.outgunned(k, c) { ODDS } else { 1.0 };
+        if k.arms.smart > had || k.since > BOUT {
+            let driven = (k.arms.smart > had).then_some(true);
             k.arms.smart = 0.0;
             k.lull = self.time + h.rng.range(LULL.0, LULL.1);
             self.breaks_off(h, k, c, driven);

@@ -196,9 +196,13 @@ impl World {
         self.reach_to(k, s, c, sleep::night_depth(self.time_of_day()), lit)
     }
 
+    /// What keeping still, crouched or lying flat, takes off how far they see him.
+    pub(in crate::sim) fn kept_from_killers(&self, s: &Spy) -> f32 {
+        if s.stance != Stance::Standing && self.get(s.id).map_or(false, |c| c.speed_now < 3.0) { STILL } else { 1.0 }
+    }
+
     fn reach_to(&self, k: &Killer, s: &Spy, him: &Creature, dark: f32, lit: bool) -> f32 {
-        let still = him.speed_now < 3.0 && s.stance != Stance::Standing;
-        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * if still { STILL } else { 1.0 } * (1.0 - TIRED_EYES * k.tired())
+        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * self.kept_from_killers(s) * (1.0 - TIRED_EYES * k.tired())
     }
 
     /// How sure it grows of him in a second as it stands now; none if it can't see him.

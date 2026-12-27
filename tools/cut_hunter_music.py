@@ -2,9 +2,10 @@
 
     python3 tools/cut_hunter_music.py <folder with his .opus files> assets/sounds
 
-Hunter_killer.opus (2:30) becomes three pieces, as Jon asked: the start, for the first shard (0:00 to 0:29), a loop for
-when a hunter killer is on him (0:29 to 2:10), and the end (from 2:10). The cuts lie on the beat: the bar that begins at
-0:28.4 and the one at 2:10.05 are 36 bars apart to the hundredth of a second, so the loop runs round without a seam.
+Hunter_killer.opus (2:30) becomes three pieces, as Jon asked: the whole of it, for the first shard (27 Dec 2026; only 0:00 to 0:29
+before), a loop for when a hunter killer is on him (0:29 to 2:10), and the end (from 2:10). The cuts lie on the beat: the bar that
+begins at 0:28.4 and the one at 2:10.05 are 36 bars apart to the hundredth of a second, so the loop runs round without a seam, and the
+loop can take over from the whole song at 2:10. The song's first half minute is much quieter than the rest: it is brought up by INTRO.
 hunterspotted.opus is a loop of its own. The roars, deaths and the retreat go through tools/prepare_sounds.py like any
 other voice. Music is mono (the game plays it so) at 80 kbit/s, constant: build.rs reads its length from its size.
 Needs ffmpeg and numpy.
@@ -21,6 +22,8 @@ RATE = 44100
 BAR = 4 * 0.7059
 LOOP = 28.405
 END = LOOP + 36 * BAR
+LASTS = 147.0
+INTRO = 2.0
 VOICES = {"roar1": "killer_yell_1", "roar2": "killer_yell_2", "death": "killer_death_1", "death2": "killer_death_2", "retreat": "killer_retreat"}
 
 
@@ -66,10 +69,11 @@ def main():
     fight = loop(song, LOOP, END, 0.02)
     # (one gain for all three, so that they follow each other as in the song)
     song *= 0.1 / rms(fight)
-    # (the stroke that opens the loop rings out at the end of the start)
-    save(fades(song[: at(31.2)], 0.0, 2.2), os.path.join(out, "music_hunter_start.mp3"))
+    # (its start as loud as the rest, and back to its own level in the bar before the loop's first stroke)
+    up = np.interp(np.arange(at(LASTS)) / RATE, [0.0, LOOP - BAR, LOOP - 0.1], [INTRO, INTRO, 1.0])
+    save(fades(song[: at(LASTS)] * up, 0.0, 1.5), os.path.join(out, "music_hunter_theme.mp3"))
     save(fight * 0.1 / rms(fight), os.path.join(out, "music_hunter_fight_loop.mp3"))
-    save(fades(song[at(END) : at(147.0)], 0.0, 1.5), os.path.join(out, "music_hunter_end.mp3"))
+    save(fades(song[at(END) : at(LASTS)], 0.0, 1.5), os.path.join(out, "music_hunter_end.mp3"))
     seen = decode(os.path.join(src, "hunterspotted.opus"))[: at(177.0)]
     save(fades(seen * 0.1 / rms(seen), 0.02, 0.5), os.path.join(out, "music_hunter_seen_loop.mp3"))
     with tempfile.TemporaryDirectory() as tmp:
