@@ -2677,7 +2677,7 @@ home" means: that is left open on purpose.
 - **Blows** at him take 0.6 s to land, shown by a red arc (0.42 until 26 Dec 2026: none of the 11 blows that hit Jon in his recordings was dodged. A dodge pressed 0.45 s after a T. rex began its blow now gets him clear
   36 times in 36, before 0 in 36; pressed at once, a Deinonychus can still catch him as he comes out of the roll, 7 in 36). Space rolls him clear (0.38 s, at most every 1.4 s, 1.5 s of sprint). Clear of its reach he is
   unhurt; caught in the roll, a bite that would have killed costs 35 and bleeds*, a lesser one nothing. Every wound bleeds 0.5 a second for up to 60 s until bandaged (3 s; gives
-  back 25). He starts with 3 bandages* and carries 5.
+  back 25). He starts with 2 bandages* (`LANDS_BANDAGED`; 3 until 27 Dec 2026) and carries 5.
 - **Guns**: revolver 5 shots, 120 damage, range 260, 35 rounds at most*; rifle 30, 45 damage, range 620, 60 at most*. He lands with 10 and 30. Steadier crouched and prone,
   worse on the move. Nothing dodges a bullet*. 80% of hits bleed. A shot that leaves a hunter below 45% of its health turns it, unless its Aggression is 8 or more*;
   otherwise it comes for him. Great plant-eaters may come for him too, the rest run.
@@ -2688,7 +2688,7 @@ home" means: that is left open on purpose.
   shot goes off when the button is let go (or on a left click), and is critical if it hits*. Each needs a fresh 2 s; sprinting, rolling or being hurt spoils it*.
   A gold ring round the sights fills over the 2 s, then turns green with a sound and the words AIMED SHOT* (READY until 26 Dec 2026). Changing weapon cancels it without a shot*, as do bandaging and opening the map, the
   things to make or the pause menu; the right button then has to be pressed again, for the new weapon too. Aiming, he moves no
-  faster than a crouch. *Revolver*: after 0.8 s of winding up with the right button held* (a gold ring fills; the left button fires one shot meanwhile), shaking harder and harder*, he empties it at 0.11 s a shot*: about 2 in 5 go where he points*, 30% of hits are critical*. After a burst of
+  faster than a crouch. *Revolver*: after 0.8 s of winding up with the right button held* (a gold ring fills; the left button fires one shot meanwhile), shaking harder and harder*, he empties it at 0.11 s a shot*: about 9 in 20 go where he points and the rest 15 to 46 degrees to either side (`FAN_TRUE`, `FAN_WIDE`; 2 in 5* and 17 to 52 degrees until 27 Dec 2026, when Jon asked for very slightly less spread*), 30% of hits are critical*. After a burst of
   3 shots or more, every animal within 260 with no wall in between, giants included, stands dazed for 0.8 s*.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.

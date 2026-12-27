@@ -182,6 +182,9 @@ pub struct Arms {
     /// Whether the last harm it came to was his doing.
     #[serde(skip)]
     his: bool,
+    /// It stood stunned a moment ago. (For its diary.)
+    #[serde(skip)]
+    reels: bool,
     /// The body it is eating from, and how much of a meal that has been; those it has had its meal from; and when it will next go and
     /// eat for a wound's sake.
     #[serde(skip)]
@@ -209,7 +212,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { his: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
+        Arms { his: false, reels: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0 }
     }
 }
 
@@ -279,7 +282,13 @@ impl World {
             }
             let mut k = h.killers[i].clone_out();
             self.body_goes_on(h, &mut k, &mut c, dt);
-            if self.is_dazed(c.id) {
+            let reels = self.is_dazed(c.id);
+            if reels && !k.arms.reels {
+                let by = self.spy.as_ref().and_then(|s| s.dazed.iter().find(|d| d.0 == c.id)).map_or("", |d| if d.1 > 1.0 { "by your smoke" } else { "by the bang of your burst" });
+                h.jot(self.time, &c, "stunned", by, (c.x, c.y));
+            }
+            k.arms.reels = reels;
+            if reels {
                 (c.vx, c.vy, c.speed_now) = (0.0, 0.0, 0.0);
                 k.arms.beam = None;
             } else {
@@ -405,8 +414,13 @@ impl World {
                 a.foe = Some((q.sp, self.time));
             }
             let by = by.or(near.iter().map(|&j| &self.creatures[j as usize]).filter(|q| q.id != c.id && q.alive).min_by(|p, q| dist(p.x, p.y, c.x, c.y).total_cmp(&dist(q.x, q.y, c.x, c.y))));
-            if by.is_none() { h.jot(self.time, c, "bitten", format!("by nothing near, {lost:.0} lost {:?}", k.plan), (c.x, c.y)); }
-            if let Some(q) = by {
+            // (his own shots and arrows: he goes about as a creature too, and was taken for the nearest animal until 27 Dec 2026)
+            let his = self.spy.as_ref().filter(|_| a.his).and_then(|s| self.get(s.id));
+            if let Some(q) = his {
+                h.jot(self.time, c, "hit", format!("by you, from {:.0} away, while {:?}, {lost:.0} lost, health {:.0}", dist(q.x, q.y, c.x, c.y), k.plan, c.health), (q.x, q.y));
+            } else if by.is_none() {
+                h.jot(self.time, c, "bitten", format!("by nothing near, {lost:.0} lost {:?}", k.plan), (c.x, c.y));
+            } else if let Some(q) = by {
                 h.jot(self.time, c, "bitten", format!("by a {} ({:?}) while {:?}, {lost:.0} lost, health {:.0}", q.def().name, q.state, k.plan, c.health), (q.x, q.y));
             }
         }
@@ -1528,7 +1542,9 @@ impl World {
     pub(in super::super) fn killer_shot(&mut self, s: &mut Spy, c: &Creature, j: usize, dmg: f32, crit: bool, how: Hit) {
         let mut q = self.creatures[j];
         let front = turn_between((c.y - q.y).atan2(c.x - q.x), q.heading).abs() < FRONT;
-        let open = self.is_dazed(q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.arms.beam.is_some() || matches!(k.plan, Plan::Sleep | Plan::Feed));
+        // (`s` is out of the world while he acts, so what he has stunned himself is asked of him: until 27 Dec 2026 neither his burst nor
+        // his smoke opened the plates, whatever the notes said)
+        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.arms.beam.is_some() || matches!(k.plan, Plan::Sleep | Plan::Feed));
         let turned = front && !open && !crit;
         let dmg = (dmg * if turned { PLATES } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
         q.health -= dmg;

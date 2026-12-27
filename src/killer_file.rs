@@ -112,7 +112,7 @@ pub struct Entry {
 #[derive(Clone, Default, Debug)]
 pub struct Diary {
     gone: usize,
-    all: Vec<Entry>,
+    pub(in crate::sim) all: Vec<Entry>,
 }
 
 impl Diary {
