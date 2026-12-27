@@ -659,7 +659,7 @@ sleep count briefly exceeded its size.
   prints clutches laid and young hatched per species.
 
 ### Round 13: stronger T. rex, bolder raptor packs (asked for; all estimated)
-- **T. rex**: health 640 (original 470), top speed 71 (original 67), bite 118 (original 92), and its
+- **T. rex**: health 640 (original 470), top speed 75 (original 67; 71 until 27 Dec 2026, when Jon asked for slightly more), bite 118 (original 92), and its
   wounds land 30% lighter.
 - **Raptor packs take on giants.** In a pack hunt, a Deinonychus pack of 3+ or a Utahraptor band of 2+
   will go for an adult Brachiosaurus. (A sound, grown Ankylosaurus only when close to starving, since 24 Dec 2026.)
@@ -2716,8 +2716,8 @@ home" means: that is left open on purpose.
   for 12 hours later. The scanner counts down to it coming, then going*. The map (M) has a grid and never shows where he is*; clicks mark places. The island doesn't
   wait while the map is open.
 - **The voices on the radio***: two pilots, a man and a woman, annoyed and tense; either may answer, picked at random for every line.
-- **The T. rex's roar***: a grown T. rex that charges at him gives a roar of its own, heard up to 3000 away. Not while it creeps up on him, once a hunt, and again only after
-  it has not charged for 60 s. Only a sound: no animal hears it.
+- **The T. rex's roar***: a grown T. rex that charges at him gives a roar of its own, heard up to 3000 away. Not while it creeps up on him, but at once as it charges and then
+  every 6.5 s* for as long as it does (`ROARS_AGAIN`; that it roars more is Jon's, 27 Dec 2026, the number is not; before, once a hunt). Only a sound: no animal hears it.
 - **Panic from gunfire** (not yet confirmed by Jon): a hit adds twice the share of health lost (in %), times the animal's nerve, plus 10; a miss passing within 45 adds 10. A hunter breaks off at 70. The 45%
   rule stays. About 2 to 3 revolver hits or 3 to 4 rifle hits turn a T. rex. Fights between dinosaurs don't use it.
 - **Bow** (6 sticks and 2 River Reeds*, an arrow 1 stick and 1 flint*): silent, range 300, 30 damage, 1.1 s a shot, but under a third of that on anything bigger than a small dinosaur*. An arrow that lands
