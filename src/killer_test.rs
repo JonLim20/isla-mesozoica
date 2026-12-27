@@ -379,6 +379,7 @@ impl World {
         let (mut off, mut off_hp, mut offs, mut fought, mut died, mut fled, mut unarmed, mut his, mut harm, mut lasted) = (0.0, 0.0, 0, 0.0, 0, 0, 0, 0, 0.0, 0.0);
         let mut used = [0u32; 8];
         let (mut cuts, mut gone, mut played) = (0, 0.0f32, 0.0f32);
+        let mut roars = 0;
         for n in 0..tries {
             let mut w = base.clone();
             w.rng = Rng::new(n as u64 * 977 + 3);
@@ -428,12 +429,13 @@ impl World {
             lasted += if dead { t } else { 0.0 };
             his += w.spy.as_ref().unwrap().end.is_some() as u32;
             harm += y.harm;
+            roars += y.roars;
             for (u, m) in used.iter_mut().zip([y.pulses, y.greens / 3, y.bites, y.grenades, y.traps, y.thunder, y.leaps, y.ducks]) {
                 *u += m;
             }
         }
         let m = tries as f32;
-        println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time", played / m, cuts as f32 / m, gone / cuts.max(1) as f32);
+        println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time; {:.1} roars a run", played / m, cuts as f32 / m, gone / cuts.max(1) as f32, roars as f32 / m);
         println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m);
     }
 
@@ -2034,7 +2036,7 @@ impl World {
                 }
                 n += w.hunt.as_ref().unwrap().tally.roars;
             }
-            check((0.1..0.45).contains(&(n as f32 / mins)), format!("looking for him, one roars every {:.1} minutes ({n} in {mins:.0}); it carries {:.0}, a ninth of the island", mins / n.max(1) as f32, yell_reach()));
+            check((0.3..1.1).contains(&(n as f32 / mins)), format!("looking for him, one roars every {:.1} minutes ({n} in {mins:.0} min); it carries {:.0}, a ninth of the island", mins / n.max(1) as f32, yell_reach()));
         }
         if on(14) {
             // doors made fast before he came

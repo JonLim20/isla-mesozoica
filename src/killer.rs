@@ -731,7 +731,7 @@ impl World {
                 arms: Arms::default(),
                 wits: Wits::default(),
             };
-            k.arms.roar_t = rng.range(40.0, 200.0);
+            k.arms.roar_t = rng.range(20.0, 90.0);
             // (rested, and up and about for the first few minutes)
             k.wits.nap_at = self.time + 120.0 * (n + 1) as f32;
             k.guesses = (0..GUESSES).map(|_| self.anywhere(&mut rng)).collect();

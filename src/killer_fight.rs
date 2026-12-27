@@ -174,8 +174,14 @@ pub(super) const BERTH: (f32, f32) = (290.0, 150.0);
 /// How long its two roars last (Jon's recordings, `killer_yell_1` and `_2`). It roars to clear animals off (above), and of its own
 /// accord*: in a fight, and now and then as it looks for him, so that he may hear from far off where one is. So long from one to the next.
 pub const ROARS: [f32; 2] = [5.3, 4.8];
-const ROARS_AT_HIM: (f32, f32) = (20.0, 34.0);
-const ROARS_AFAR: (f32, f32) = (150.0, 300.0);
+/// Jon, 27 Dec 2026: "it should also be roaring more, in combat and in general, as an intimidation tactic" (these were 20 to 34 and 150 to
+/// 300 s). While it looks for him within so long of a fight with him, he is to know that it is still about. And as it comes at him with its
+/// teeth, if its last roar began so long ago.
+const ROARS_AT_HIM: (f32, f32) = (11.0, 19.0);
+const ROARS_AFAR: (f32, f32) = (60.0, 130.0);
+const ROARS_NEAR: (f32, f32) = (22.0, 45.0);
+const STILL_ABOUT: f32 = 120.0;
+const ROARS_COMING: f32 = 7.0;
 /// It yells as it joins a fight with him, unless it was in one so lately.
 const JOINS_AGAIN: f32 = 15.0;
 /// How far these send the smaller animals running; and near it, any roar roots them to the spot for a moment first.*
@@ -304,6 +310,11 @@ pub struct Arms {
     pub roars: u32,
     /// Until it roars again of its own accord.
     pub roar_t: f32,
+    /// When its last roar began, and when it was last in a fight with him. (Not saved.)
+    #[serde(skip)]
+    roared: f32,
+    #[serde(skip)]
+    fought: f32,
     /// When it was last in a fight with him, or joined one: see `JOINS_AGAIN`. (Not saved.)
     #[serde(skip)]
     pub joined: f32,
@@ -311,7 +322,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -1095,15 +1106,20 @@ impl World {
         k.arms.roar_t = h.rng.range(ROARS_AT_HIM.0, ROARS_AT_HIM.1);
     }
 
-    /// Now and then it roars for no other reason than to be heard.
+    /// Now and then it roars for no other reason than to be heard, and to frighten him.*
     fn roars_by_itself(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        if k.plan == Plan::Fight {
+            k.arms.fought = self.time;
+        }
         if k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
             return;
         }
         let (gap, fright) = match k.plan {
             Plan::Fight => (ROARS_AT_HIM, FRIGHT_AT_HIM),
             // (not while it half notices something, nor hungry, when it would only scare off its food)
-            Plan::Search | Plan::Trail(..) if !k.sees && k.notice < 0.2 && k.hunger >= HUNGRY => (ROARS_AFAR, FRIGHT_AFAR),
+            Plan::Search | Plan::Trail(..) if !k.sees && k.notice < 0.2 && k.hunger >= HUNGRY => {
+                (if k.arms.fought > 0.0 && self.time - k.arms.fought < STILL_ABOUT { ROARS_NEAR } else { ROARS_AFAR }, FRIGHT_AFAR)
+            }
             _ => return,
         };
         self.roars(h, k, c, fright);
@@ -1115,6 +1131,7 @@ impl World {
         let a = &mut k.arms;
         let take = h.rng.below(ROARS.len());
         a.roars += 1;
+        a.roared = self.time;
         a.roar = Some(Roar { n: a.roars, take: take as u8, left: ROARS[take] });
         a.roar_t = a.roar_t.max(ROARS_AT_HIM.0);
         h.tally.roars += 1;
@@ -1419,6 +1436,10 @@ impl World {
         if dares && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
             k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
+            if k.arms.roar.is_none() && self.time - k.arms.roared > ROARS_COMING {
+                self.roars(h, k, c, FRIGHT_AT_HIM);
+                k.arms.roar_t = h.rng.range(ROARS_AT_HIM.0, ROARS_AT_HIM.1);
+            }
         }
         // (he fires after all, and it isn't upon him yet: it goes back to leaping about)
         if k.arms.rush > 0.0 && !quiet && !g.open && !g.weak && d > 140.0 {
