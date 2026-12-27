@@ -32,7 +32,6 @@ struct Crossing {
     nearly: bool,
     secs: f32,
     close: f32,
-    stones: u32,
 }
 
 /// What he knows of a hunter: where, which way it looks, how nearly it has noticed him, and when he last saw it.
@@ -252,22 +251,6 @@ impl World {
                 } else {
                     m.still = 0.0;
                 }
-                // it stands in his way and won't move on: a stone, to one side of it and beyond
-                m.held = if d < 330.0 { m.held + STEP } else { (m.held - STEP).max(0.0) };
-                if m.held > 9.0 && s.kit.stones > 0 && d > 130.0 && self.time - m.threw > 16.0 && k.notice < 0.3 {
-                    let a = (to.1 - y).atan2(to.0 - x) + if ((k.y - y) * (to.0 - x) - (k.x - x) * (to.1 - y)) > 0.0 { 1.35 } else { -1.35 };
-                    o.look = Some((x + a.cos() * 280.0, y + a.sin() * 280.0));
-                    if m.aim_t > 0.35 {
-                        o.rock = true;
-                        o.go = (0.0, 0.0);
-                        m.threw = self.time;
-                        m.stones += 1;
-                        m.held = 0.0;
-                        m.aim_t = 0.0;
-                    } else {
-                        m.aim_t += STEP;
-                    }
-                }
             }
         }
         if s.up_t <= 0.0 && s.stance != want {
@@ -300,7 +283,6 @@ impl World {
             let k = w.hunter(id);
             (k.hunger, k.cam_t) = (100.0, f32::MAX);
         }
-        w.me().kit.stones = 3;
         let g = Ground::survey(&w, a, b, 420.0);
         let straight = g.way(&w, a, b, |_, _| 0.0).unwrap_or_default();
         let mut m = Wary::default();
@@ -344,7 +326,6 @@ impl World {
             }
         }
         out.secs = w.time - t0;
-        out.stones = m.stones;
         out
     }
 
@@ -682,7 +663,7 @@ impl World {
             let got: Vec<Crossing> = places.iter().enumerate().map(|(n, p)| World::crosses(&base, *p, how, n as u64)).collect();
             let n = got.len();
             let c = |f: &dyn Fn(&Crossing) -> bool| got.iter().filter(|q| f(q)).count();
-            println!("SNEAK {seed} {hour} {how:?} {n} {} {} {} {:.0} {}", c(&|q| q.through), c(&|q| q.seen), c(&|q| q.nearly), got.iter().filter(|q| q.through).map(|q| q.secs).sum::<f32>() / c(&|q| q.through).max(1) as f32, got.iter().map(|q| q.stones).sum::<u32>());
+            println!("SNEAK {seed} {hour} {how:?} {n} {} {} {} {:.0}", c(&|q| q.through), c(&|q| q.seen), c(&|q| q.nearly), got.iter().filter(|q| q.through).map(|q| q.secs).sum::<f32>() / c(&|q| q.through).max(1) as f32);
             if std::env::var("ISLA_SHOW").is_ok() {
                 for (q, p) in got.iter().zip(&places) {
                     println!("   {:?} {q:?}", (p.0 .0 as i32, p.0 .1 as i32));
@@ -698,8 +679,4 @@ struct Wary {
     way: Vec<(f32, f32)>,
     plan_t: f32,
     still: f32,
-    held: f32,
-    threw: f32,
-    aim_t: f32,
-    stones: u32,
 }

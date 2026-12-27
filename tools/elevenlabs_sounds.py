@@ -35,7 +35,7 @@ PROTO = "Stocky boar-sized horned-faced dinosaur with a parrot beak, deep gravel
 BABY = "Baby of a stocky horned-faced dinosaur with a parrot beak, small raspy creaking voice like a baby crocodile and a piglet, never a bleat: "
 RAPTOR = "Movie raptor dinosaur with a piercing raspy voice: "
 CREATURE = " Creature sound effect, one animal, close and dry, no background, no music."
-GORE = " Foley sound effect, close and dry, no voice, no background, no music."
+FOLEY = " Foley sound effect, close and dry, no voice, no background, no music."
 ONE = " One animal, close and dry, no background, no music."
 # name: (takes, seconds, prompt)
 EFFECTS = {
@@ -50,9 +50,14 @@ EFFECTS = {
     "velociraptor_distress": (2, 1.5, RAPTOR + "a ragged raspy scream, terrified and in pain." + CREATURE),
     "velociraptor_young_call": (2, 0.8, RAPTOR + "as a tiny hatchling, a small soft raspy squeak, content." + CREATURE),
     "velociraptor_young_lost": (2, 1.3, RAPTOR + "as a tiny hatchling, thin raspy pleading screeches for its mother." + CREATURE),
+    "velociraptor_courtship": (1, 3.0, "Baby raptor dinosaur, high thin raspy voice: a soft long high squeaky purr, tender." + CREATURE),
+    # (takes 4 to 6 were made with: A small animal browsing a leafy shrub: leaves rustling and swishing, a twig shaking, quick soft leaf munch.)
+    "eat_plants_small": (3, 0.9, "A hand rustling through a leafy bush and plucking a bunch of fresh leaves, crisp leafy rustle." + FOLEY),
+    # (then slowed to 0.9 of its pitch)
+    "eat_plants_large": (3, 1.4, "An elephant breaking big branches off a tree: heavy wood cracks and splinters, then thick crunching of wood and leaves." + FOLEY),
     # (the large ones were then slowed to 0.85 of their pitch)
-    "eat_meat_small": (3, 1.1, "Zombie-film gore: a small piece of wet meat torn and ripped, slimy, fleshy, juicy." + GORE),
-    "eat_meat_large": (3, 1.5, "Zombie-film gore: a huge slab of wet meat torn and ripped apart, slimy, fleshy, heavy and juicy." + GORE),
+    "eat_meat_small": (3, 1.1, "Zombie-film gore: a small piece of wet meat torn and ripped, slimy, fleshy, juicy." + FOLEY),
+    "eat_meat_large": (3, 1.5, "Zombie-film gore: a huge slab of wet meat torn and ripped apart, slimy, fleshy, heavy and juicy." + FOLEY),
     "eat_fish": (3, 1.1, "A predator bites into a whole raw fish: slippery wet flesh tearing, thin bones crackling, a quick gulp. Foley, one bite only, close and dry, no voice, no growl, no background, no music."),
     # the rifle, put together by tools/mix_rifle.py
     "rifle_part": (2, 1.8, "One single supersonic high-calibre rifle gunshot, instant ear-splitting crack on top of a heavy bass thump, loud, violent and powerful." + DRY),

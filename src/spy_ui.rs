@@ -1171,7 +1171,6 @@ impl Front {
         } else {
             o.interact = is_key_pressed(KeyCode::E);
         }
-        o.rock = is_key_pressed(KeyCode::G);
         o.scan = is_key_pressed(KeyCode::Q);
         o.take_apart = is_key_pressed(KeyCode::F);
         // (L is let go for the lamp, and held for as long as he winds it)
@@ -1495,7 +1494,7 @@ impl Front {
         scanner(game, s, sw - 14.0, sh - 14.0);
         if self.keys {
             let mut help = vec![
-                "WASD  move        Mouse  look", "Shift  sprint", "Space  dodge, with smoke if ready", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "G  throw flint", "Tab  make things  M  map",
+                "WASD  move        Mouse  look", "Shift  sprint", "Space  dodge, with smoke if ready", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "Tab  make things  M  map",
                 "L  headlamp   hold L  wind it", "B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             if self.mail.any() {
@@ -1592,7 +1591,6 @@ impl Front {
             ("Space", if k.smoke_ready() { "Roll clear, with smoke" } else { "Roll clear" }, near && !s.swimming),
             ("V", "Machete", near || s.swimming),
             ("R", "Reload", short),
-            ("G", "Throw flint", near && !s.swimming),
             ("Tab", "Make things", makes),
             ("M", "Map", false),
             ("T", "Find yourself by the stars", w.stars_out().is_ok()),
