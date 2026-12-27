@@ -43,6 +43,17 @@ const VOICE_LOUDNESS: [f32; NSP] = [
     0.9,  // Carnotaurus
 ];
 
+/// How loud a species' voice of this kind is of itself.
+pub fn voice_volume(sp: usize, kind: usize) -> f32 {
+    VOICE_LOUDNESS[sp] * if matches!(kind, heard::CALL | heard::DEATH | heard::DISTRESS) { 1.0 } else { 0.8 }
+}
+
+/// How loud an animal's footfalls are of themselves, at the pace it is going.
+pub fn tread(c: &Creature) -> f32 {
+    let pace = (c.speed_now / c.def().max_speed).clamp(0.0, 1.2);
+    [0.25, 0.32, 0.42, 0.6][weight_class(c.radius())] * (0.45 + 0.75 * pace)
+}
+
 /// Whether a species is a giant, heard from further off.
 fn far_heard(sp: usize) -> bool {
     sp == TREX || sp == BRACH
@@ -66,7 +77,7 @@ fn voice_reach(sp: usize) -> f32 {
     if far_heard(sp) { 5000.0 } else { 1600.0 + 2400.0 * VOICE_LOUDNESS[sp] }
 }
 /// How far footfalls carry, by body class; eating and drinking; and blows and falls, of small and large animals.
-const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
+pub const STEP_REACH: [f32; 4] = [900.0, 1200.0, 2000.0, 3200.0];
 const EAT_REACH: f32 = 900.0;
 /// A giant creeping up on the player on foot: within this, its tread is this loud at least, and comes before all others.
 const LOOMS: f32 = 450.0;
@@ -769,8 +780,7 @@ impl Audio {
             } else {
                 0
             };
-            let base = [0.25, 0.32, 0.42, 0.6][w];
-            let vol = base * (0.45 + 0.75 * pace);
+            let vol = tread(c);
             let looms = me.is_some() && looming(c, me, dist(c.x, c.y, self.ears.x, self.ears.y));
             let vol = if looms { vol.max(LOOMING) } else { vol };
             if vol * near > 0.03 {

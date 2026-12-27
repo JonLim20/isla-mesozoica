@@ -178,6 +178,7 @@ while he crouches or lies flat, the lit area in which it would make him out just
 
 "With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way (and, until 27 Dec 2026, threw a stone when it stood in his way). Each figure comes from 288 tries over 8 islands and is out by up to 6 points either way.
 Since they see further by day (27 Dec 2026; 288 tries each way again): by day upright 18% (29% just before), creeping 39% (51%), with his wits about him 77% (81%); at night as it was (36%, 59%, 77%). So walking by day without looking out costs him more, and care pays as well as before.
+Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wits about him 75% by day and 76% at night, against 77% and 77% with them; the other two ways are as they were.
 
 ## How one fights him
 

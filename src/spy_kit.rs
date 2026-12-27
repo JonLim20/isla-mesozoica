@@ -376,6 +376,9 @@ pub struct Kit {
     /// Smoke indoors, and open windows. (Saved apart: see `smoke::Air`.)
     #[serde(skip)]
     pub air: smoke::Air,
+    /// Half woken by a noise outside his window.
+    #[serde(skip)]
+    pub stir: stir::Stir,
     #[serde(skip)]
     pub snug: Snug,
     /// Seconds until a dodge lets off smoke again. (Saved apart.)
@@ -439,6 +442,7 @@ impl Kit {
             swung: 100.0,
             bow_cd: 0.0,
             air: smoke::Air::default(),
+            stir: Default::default(),
             snug: Snug::default(),
             smoke_t: 0.0,
             winding: false,

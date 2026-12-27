@@ -16,6 +16,8 @@ pub mod kit;
 #[path = "spy_doors.rs"]
 pub mod doors;
 /// Windows, and smoke in rooms.
+#[path = "spy_stir.rs"]
+pub mod stir;
 #[path = "spy_smoke.rs"]
 pub mod smoke;
 /// The hunter killers.
@@ -735,6 +737,10 @@ impl World {
             "aim" => s.aiming = true,
             "prone" => s.stance = Stance::Prone,
             "asleep" => (s.kit.asleep, s.kit.owed) = (true, 7.0),
+            "stirred" => {
+                (s.kit.asleep, s.kit.owed) = (true, 4.2);
+                s.kit.stir.hears(&[TREX], self.time, 0.0);
+            }
             "both" => s.tool = Tool::Both,
             "worn" => (s.kit.food, s.kit.wet, s.kit.owed, self.time) = (-0.1, -0.1, 7.5, (self.time / 45.0).floor() * 45.0 + 45.2),
             "dodge" => {
@@ -1218,17 +1224,21 @@ impl World {
         self.spy.as_ref().map_or(true, |s| !s.aware)
     }
 
-    /// One frame of the game with him in it: a step, and while he sleeps as many more as there is `time` for.
+    /// One frame of the game with him in it: a step, and while he sleeps as many more as there is `time` for, unless a noise
+    /// outside has half woken him.
     pub fn spy_frame(&mut self, o: &Orders, dt: f32, time: impl Fn() -> bool) {
         let still = Orders::default();
+        let o = &self.sleeps_on(o, dt);
         for k in 0..kit::SLEEP_SPEED {
-            if k > 0 && !(self.spy.as_ref().map_or(false, |s| s.kit.asleep) && time()) {
+            if k > 0 && !(self.spy.as_ref().map_or(false, |s| s.kit.asleep && !s.kit.stir.on()) && time()) {
                 break;
             }
             // (a key counts once a frame: the B that puts him to sleep must not wake him in the next step)
+            let sounds = self.sound_events.len();
             self.move_spy(if k == 0 { o } else { &still }, dt);
             self.step(dt);
             self.after_spy_step();
+            self.stirs(sounds, dt);
         }
     }
 
