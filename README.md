@@ -93,7 +93,7 @@ plains flocks living on plants, seeds and small game) and Deinosuchus (a giant c
 rivers for animals that come to drink, very faint to the player and hard for other animals to notice while in the water). They are drawn from Jon's sheet (`assets/sprites/source/`), cut into
 `assets/sprites/dino_parts_new.png` by `tools/cut_new_parts.py`. Jon's rule: aggressive herd plant-eaters
 (Aggression 7+) tend to break away from their herds with a few followers; soak reports print a FISSION line.
-`ISLA_SPECIES=<0-15>` (0-18 since wave 3) with `ISLA_PICK=<n>` picks the n-th adult of a species for a screenshot; `ISLA_CARCASS=1`
+`ISLA_CROC=<n>` (with `ISLA_ZOOM`) looks at the n-th grown Deinosuchus lying in deep water. `ISLA_SPECIES=<0-15>` (0-18 since wave 3) with `ISLA_PICK=<n>` picks the n-th adult of a species for a screenshot; `ISLA_CARCASS=1`
 lays out a grid of carcasses (drawn from the dead animal's own parts) for a screenshot. Saves from
 before wave 2 no longer load.
 **Wave 3** adds Stegosaurus (small herds at the jungle edge, browsing cycads and shrubs; a grown one swings its

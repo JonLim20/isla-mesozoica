@@ -45,7 +45,7 @@ impl Drop for FadeGuard {
 /// How solid a creature is drawn: a sneaking hunter is a little see-through.
 pub const SNEAK_OPACITY: f32 = 0.5;
 /// And a Deinosuchus sunk in a river or lake is very faint (where it swims, parts of it are fainter still).
-const SUNK_OPACITY: f32 = 0.25;
+const SUNK_OPACITY: f32 = 0.12;
 fn draw_line(x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Color) {
     macroquad::shapes::draw_line(x1, y1, x2, y2, thickness, faded(color))
 }
@@ -1971,6 +1971,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
     let solid = if c.state == State::Sneaking { SNEAK_OPACITY } else { 1.0 };
     let solid = solid + (SUNK_OPACITY - solid) * sunk;
     let fade = (solid < 1.0).then(|| FadeGuard::new(solid));
+    let marked = marked && sunk <= 0.5;
     let def = c.def();
     let z = cam.zoom;
     let look = c.look;
@@ -2051,8 +2052,12 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
     let moving = c.speed_now > 3.0;
     let step = if moving { (c.walk_phase * 2.0).sin() } else { 0.0 };
     let swimming = c.depth > 0.45;
+    // (Jon, 27 Dec 2026) nothing that says what it is doing or how it fares is shown over one hidden in the water
+    let hidden = sunk > 0.5;
 
-    if swimming {
+    if hidden {
+        // (nor a ring of ripples or a shadow)
+    } else if swimming {
         draw_circle_lines(s.x, s.y, r * (1.6 + 0.2 * (t * 3.0).sin()), 1.5, Color::new(0.85, 0.95, 1.0, 0.5));
     } else {
         draw_ellipse(s.x + r * 0.25, s.y + r * 0.35, r * 1.5, r * 0.8, deg, Color::new(0.0, 0.0, 0.0, 0.25));
@@ -2468,7 +2473,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
     }
     (head_pos, hs, center, asleep)
     };
-    if asleep && z > 0.5 {
+    if asleep && z > 0.5 && !hidden {
         // drifting z's
         for k in 0..2 {
             let ph = (t * 0.6 + k as f32 * 0.5 + c.x * 0.01).fract();
@@ -2477,7 +2482,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
             draw_text("z", zx, zy, 14.0 + 6.0 * k as f32, Color::new(0.85, 0.9, 1.0, 0.85 * (1.0 - ph)));
         }
     }
-    if c.panic > 55.0 && z > 0.45 {
+    if c.panic > 55.0 && z > 0.45 && !hidden {
         // panic: trembling marks over the head, more of them the worse it gets
         let n = 1 + ((c.panic - 55.0) / 15.0) as i32;
         for k in 0..n.min(4) {
@@ -2487,19 +2492,21 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
             draw_line(p0.x, p0.y, p1.x, p1.y, 1.5, Color::new(1.0, 0.95, 0.55, 0.9));
         }
     }
-    if c.state == State::Sentry && z > 0.5 {
+    if c.state == State::Sentry && z > 0.5 && !hidden {
         // head up, watching: a faint ring of attention
         draw_circle_lines(head_pos.x, head_pos.y, hs * 2.2, 1.2, Color::new(1.0, 0.9, 0.4, 0.55));
     }
-    if c.growth() < 1.0 && r > 4.0 {
+    if c.growth() < 1.0 && r > 4.0 && !hidden {
         for k in 0..3 {
             let q = p(-0.3 + k as f32 * 0.3, 0.2 * if k % 2 == 0 { 1.0 } else { -1.0 });
             draw_circle(q.x, q.y, r * 0.1, Color::new(1.0, 1.0, 0.9, 0.5));
         }
     }
     // wounds (src/hurt.rs)
-    hurt::draw_wounds(c, s, h, bl * r, bw * r, t);
-    if drawn.is_some() && c.eyes_lost > 0 {
+    if !hidden {
+        hurt::draw_wounds(c, s, h, bl * r, bw * r, t);
+    }
+    if drawn.is_some() && c.eyes_lost > 0 && !hidden {
         hurt::draw_lost_eyes(c, head_pos, h + turn, hs);
     }
     // hurt flash
@@ -2507,7 +2514,7 @@ fn draw_creature(c: &Creature, cam: &Cam, t: f32, selected: bool, marked: bool, 
         draw_ellipse(center.x, center.y, bl * r * 1.1, bw * r * 1.1, deg, Color::new(1.0, 0.1, 0.05, 0.45 * c.hurt_t / 0.45));
     }
 
-    if z > 0.9 {
+    if z > 0.9 && !hidden {
         let badge = match c.state {
             State::Hunting | State::Stalking | State::Sneaking | State::LyingInWait | State::TrackingBlood | State::Searching | State::Besieging | State::Investigating => Some(Color::new(0.9, 0.25, 0.2, 0.9)),
             State::Fleeing | State::Wary => Some(Color::new(1.0, 0.85, 0.2, 0.9)),
