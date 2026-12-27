@@ -20,6 +20,8 @@ use std::collections::BinaryHeap;
 pub mod file;
 #[path = "killer_fight.rs"]
 pub mod fight;
+#[path = "killer_fire.rs"]
+pub mod fire;
 #[path = "killer_sense.rs"]
 pub mod sense;
 #[path = "killer_guess.rs"]
@@ -2098,7 +2100,7 @@ impl World {
                 (k.seen, k.notice) = (None, 0.0);
                 h.lit.extend([(at.0 + 150.0, at.1 + 70.0), (at.0 + 60.0, at.1 + 150.0)]);
                 for (x, y, sp) in [(150.0, 70.0, DRYO), (-40.0, 120.0, DRYO), (60.0, 150.0, CARN)] {
-                    self.carcasses.push(Carcass { x: at.0 + x, y: at.1 + y, meat: 60.0, max: 60.0, sp, age: 5.0, heading: 0.6, scale: 1.0 });
+                    self.carcasses.push(Carcass { x: at.0 + x, y: at.1 + y, meat: 60.0, max: 60.0, sp, age: 5.0, heading: 0.6, scale: 1.0, charred: false });
                 }
             }
             "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false }),

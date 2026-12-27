@@ -735,7 +735,7 @@ impl World {
                 let id = w.one_hunter(0.0, 0.0);
                 w.put_killer(id, q);
                 w.hunt.as_mut().unwrap().reroll(t * 3 + 1);
-                w.carcasses.push(Carcass { x: food.0, y: food.1, meat: 300.0, max: 300.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 });
+                w.carcasses.push(Carcass { x: food.0, y: food.1, meat: 300.0, max: 300.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
                 let i = w.index[&id];
                 w.creatures[i].health = 95.0;
                 let now = w.time;

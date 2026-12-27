@@ -5,6 +5,7 @@ mod parts;
 mod render;
 mod ruins;
 mod ruins_art;
+mod wildfire_art;
 mod history;
 mod sim;
 mod smallgame;
@@ -423,6 +424,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.nav.as_ref().map_or(Vec::new(), |n| n.ruins.planes.clone())))?;
     // and the broken portal after those
     put(&mut out, bincode::serialize(&world.nav.as_ref().and_then(|n| n.ruins.portal)))?;
+    // and its fires after that
+    put(&mut out, bincode::serialize(&world.fires_out()))?;
     Ok(out)
 }
 
@@ -444,6 +447,7 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     let rest = &bytes[8 + body.position() as usize..];
     let mut tail = std::io::Cursor::new(rest);
     let mut tempers = (Vec::new(), Vec::new());
+    let mut fires = None;
     if let Ok(h) = bincode::deserialize_from::<_, history::History>(&mut tail) {
         world.history = h;
         // then the rain ponds (saves from before them have none)
@@ -462,13 +466,14 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                         if let Ok(s) = bincode::deserialize_from(&mut tail) {
                             world.stories = s;
                         }
+                        // (and the piers: none on an island from before those; the aeroplanes likewise; and the broken portal)
+                        let piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        let planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        let portal = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                        // (and its fires: none on an island from before 28 Dec 2026)
+                        fires = bincode::deserialize_from(&mut tail).ok();
                         if let Some(mut r) = ruins {
-                            // (and the piers: none on an island from before those)
-                            r.piers = bincode::deserialize_from(&mut tail).unwrap_or_default();
-                            // (and the aeroplanes likewise)
-                            r.planes = bincode::deserialize_from(&mut tail).unwrap_or_default();
-                            // (and the broken portal)
-                            r.portal = bincode::deserialize_from(&mut tail).unwrap_or_default();
+                            (r.piers, r.planes, r.portal) = (piers, planes, portal);
                             world.build(r);
                             world.dens_in(dens);
                         }
@@ -479,6 +484,9 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     }
     // (animals from saves before temperament get one of their own)
     world.tempers_in(tempers.0, tempers.1);
+    if let Some(f) = fires {
+        world.fires_in(f);
+    }
     Ok((meta, world))
 }
 
@@ -1900,6 +1908,8 @@ fn soak_inner(days: f32) {
     if std::env::var("ISLA_STORIES").is_ok() {
         w.stories_report();
     }
+    let l = &w.wild;
+    println!("WILDFIRES {} storms; lightning struck {} times before and after them and lit {}; {} fires burnt {} cells and killed {} animals in the flames", l.storms, l.strikes.0, l.strikes.1, l.fires.0, l.fires.1, l.fires.2);
 }
 
 fn main() {
@@ -1970,6 +1980,11 @@ fn main() {
             "--indoor-test" if i + 1 < args.len() => {
                 // how animals manage in buildings: move, herd, chase, night, rain or den (see indoors_test.rs)
                 World::indoor_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
+                return;
+            }
+            "--fire-test" if i + 1 < args.len() => {
+                // how far fires spread and what they kill (see wildfire.rs)
+                World::fire_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2154,14 +2169,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.target_zoom = 2.2;
             }
         }
-        // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat on open ground and
+        // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat (every other one charred) on open ground and
         // looks at them (for checking the carcass art)
         if std::env::var("ISLA_CARCASS").is_ok() {
             let (sx, sy) = (game.world.stage_x, game.world.stage_y);
             for (i, sp) in [TRIC, STEG, CARN, PACH].iter().enumerate() {
                 let meat_full = SPECIES[*sp].max_health * 0.8;
                 for (j, f) in [1.0f32, 0.6, 0.25, 0.05].iter().enumerate() {
-                    game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0 });
+                    game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0, charred: j % 2 == 1 });
                 }
             }
             game.cam.x = sx;
@@ -2482,6 +2497,22 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
     }
 
+    // ISLA_FIRE=<seconds>,<zoom>[,night] with --screenshot: a wildfire that has burnt so long in a dry spell, seen from above
+    if mode == Mode::Screenshot {
+        if let Ok(v) = std::env::var("ISLA_FIRE") {
+            let w: Vec<&str> = v.split(',').collect();
+            let num = |k: usize, or: f32| w.get(k).and_then(|v| v.parse().ok()).unwrap_or(or);
+            (game.view.selected, game.view.follow) = (None, false);
+            game.world.stage_fire(num(0, 60.0), w.contains(&"night"), w.contains(&"house"));
+            if let Some((x, y)) = game.world.fire_front(w.contains(&"house")) {
+                (game.cam.x, game.cam.y, game.cam.zoom, game.cam.target_zoom) = (x, y, num(1, 0.6), num(1, 0.6));
+            }
+            game.paused = true;
+            game.view.ui_all_hidden = true;
+            game.view.ui_hint_at = -100.0;
+        }
+    }
+
     // set when the new-island warning is confirmed; the island is replaced at the top of the loop
     let mut new_island = false;
     let mut splash_up = true;
@@ -2505,6 +2536,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 }
                 break;
             }
+        }
+        // (0, for trying fires out: a dry, windy spell, and the brush alight at the pointer)
+        if mode == Mode::Play && is_key_pressed(KeyCode::Key0) {
+            let (mx, my) = mouse_position();
+            let at = game.cam.to_world(mx, my);
+            game.world.trial_fire(at.x, at.y);
         }
         if let Some(f) = front.as_mut() {
             match f.frame(&mut game, &mut sound, dt) {
