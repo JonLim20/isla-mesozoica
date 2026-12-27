@@ -1560,6 +1560,9 @@ pub struct Carcass {
     pub age: f32,
     pub heading: f32,
     pub scale: f32,
+    /// Fire has been at it: black outside, and its meat is cooked (wildfire.rs; not saved yet).
+    #[serde(skip)]
+    pub charred: bool,
 }
 
 /// What can be heard in `World::sound_events`. The first eleven are voices.
@@ -3424,7 +3427,10 @@ impl World {
         if self.weather_timer <= 0.0 {
             let season = self.season();
             let r = self.rng.f();
-            let new_w = if season == Season::DrySpell {
+            let gathered = matches!(self.wild.storm, wildfire::Storm::Gathers(_));
+            let mut new_w = if gathered {
+                Weather::Monsoon
+            } else if season == Season::DrySpell {
                 if r < 0.62 { Weather::Dry } else { Weather::Mild }
             } else if r < season.rain_bias() {
                 Weather::Monsoon
@@ -3434,6 +3440,10 @@ impl World {
                 Weather::Mild
             };
             self.weather_timer = 32.0 + self.rng.f() * 44.0;
+            // (a storm gathers for an hour before its rain: wildfire.rs)
+            if new_w == Weather::Monsoon && self.weather != Weather::Monsoon && !gathered && self.storm_gathers() {
+                (new_w, self.weather_timer) = (self.weather, sleep::HOUR);
+            }
             if new_w != self.weather {
                 self.weather = new_w;
                 self.push_log(format!("Weather: {}", new_w.name()), (170, 200, 230));
@@ -4965,7 +4975,9 @@ impl World {
         let fleeing = c.state == State::Fleeing || (c.state == State::Wary && c.flee_t > 0.0);
         if fleeing {
             let foe = self.foe_fear(&c, 350.0);
-            c.panic = (c.panic + 4.5 * timid * (0.4 + 0.12 * foe) * dt).min(100.0);
+            // (and from flames close by)
+            let heat = if self.wild.quiet() { 0.0 } else { self.wild.nearest(c.x, c.y, 200.0).map_or(0.0, |n| wildfire::FIRE_DREAD * (1.0 - n.2 / 200.0)) };
+            c.panic = (c.panic + 4.5 * timid * (0.4 + 0.12 * foe + heat) * dt).min(100.0);
         } else if lost <= 0.0 {
             c.panic = (c.panic - (6.0 + 0.6 * c.stat(AGG)) * dt).max(0.0);
         }
@@ -9528,7 +9540,7 @@ impl World {
         let day = self.day();
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
-            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale() });
+            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale(), charred: c.burn > 0.3 || c.cause == "fire" });
             if let Some(h) = self.hunt.as_mut().filter(|_| c.cause == "a hunter killer") {
                 h.lit.retain(|p| self.carcasses.iter().any(|k| (k.x, k.y) == *p));
                 h.lit.push((c.x, c.y));

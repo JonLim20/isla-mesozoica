@@ -374,7 +374,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.s.kit.rations == 0 && v.s.kit.raw == 0 && v.s.kit.food < 0.6,
         holds: |v| v.s.kit.rations == 0,
         knows: CUT,
-        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire. A dinosaur's nest gives food too: [F] takes it apart, if its mother lets you.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
+        steps: &[step(|_| "Meat comes from a carcass, whether you killed it or not. Stand still beside one and press [Middle click] or [V] to cut some. Then cook it at a fire, unless a wildfire has charred it. A dinosaur's nest gives food too: [F] takes it apart, if its mother lets you.".into(), |v| v.did & CUT != 0, Point::Bar(Slot::Food))],
     },
     Lesson {
         id: "bandages",

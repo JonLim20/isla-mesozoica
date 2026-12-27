@@ -1282,10 +1282,17 @@ impl World {
             Work::Butcher => {
                 if let Some(k) = self.meat_at(c.x, c.y) {
                     self.carcasses[k].meat -= 12.0;
-                    s.kit.raw += 1;
-                    s.kit.reek = s.kit.reek.max(60.0);
                     s.cue("machete_butcher", 0.7);
-                    s.note("Raw meat. Cook it at a fire; hunters can smell it.");
+                    // (Jon, 27 Dec 2026: what a wildfire has charred needs no cooking)
+                    if self.carcasses[k].charred {
+                        s.kit.rations += 1;
+                        s.kit.reek = s.kit.reek.max(30.0);
+                        s.note("The fire has cooked it already. Ready to eat.");
+                    } else {
+                        s.kit.raw += 1;
+                        s.kit.reek = s.kit.reek.max(60.0);
+                        s.note("Raw meat. Cook it at a fire; hunters can smell it.");
+                    }
                 }
             }
             Work::Den(k) => {
@@ -1659,7 +1666,7 @@ impl World {
             Undo::Den(_) => "[F] Take the lair apart (sticks)",
             Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",
         });
-        let meat = (self.meat_at(s.x, s.y).is_some()).then_some("[Middle click] Cut meat");
+        let meat = self.meat_at(s.x, s.y).map(|k| if self.carcasses[k].charred { "[Middle click] Cut cooked meat" } else { "[Middle click] Cut meat" });
         let all: Vec<String> = e.into_iter().chain(f.map(String::from)).chain(meat.map(String::from)).collect();
         (!all.is_empty()).then(|| all.join("    "))
     }

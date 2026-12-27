@@ -3,16 +3,20 @@
 // grows there and how far it is grazed down, and what lies in the way (rivers, roads, bare and burnt ground).
 //
 // The numbers at the top are starting values, there to be changed. Fire has dice of its own, so an island where nothing burns runs exactly
-// as it would without this file. ISLA_FIRES=off leaves it out; ISLA_LIGHTNING=<days> sets how rare lightning is.
+// as it would without this file. ISLA_FIRES=off leaves it out, with the storms;
+// ISLA_STORMS=<share> sets how many rains are storms, and ISLA_LIGHTNING=<n> how many strikes there are in the hour before and after one.
 
 use super::*;
 use crate::ruins::Kind;
 
 /// Seconds between one look at the flames and the next.
 const TICK: f32 = 0.25;
-/// Lightning strikes the island about once in so many days. Only about one strike in 9 falls where anything is dry enough to burn, so that
-/// is a fire every 35 days or so.
-pub const LIGHTNING_DAYS: f32 = 4.0;
+/// (Jon, 27 Dec 2026) Each rain has a chance to be a storm. In the hour before a storm and the hour after it lightning may strike dry
+/// ground and set it alight; in the storm itself everything is too wet. The share of rains that are storms, and about how many strikes
+/// the island gets in the hour before, in the hour after, and in each hour of the rain.
+pub const STORMS: f32 = 0.15;
+pub const STRIKES: f32 = 0.25;
+const STRIKES_IN_RAIN: f32 = 4.0;
 /// How wet the ground becomes in rain, mild and dry weather (0 bone dry, 1 soaked), and how many seconds it takes to get most of the way.
 const WETS: [(f32, f32); 3] = [(1.0, 60.0), (0.35, 200.0), (0.0, 130.0)];
 /// What the night's damp adds.
@@ -31,9 +35,12 @@ pub const BURN_PARCHES: f32 = 1.0;
 /// A burn worse than this wastes the animal, and until it is better than that no health comes back.
 pub const BURN_FESTERS: f32 = 0.35;
 const BURN_WASTES: f32 = 0.0035;
-/// How near flames may come before an animal leaves, and how much further off it smells them from downwind.
-const KEEPS_OFF: f32 = 130.0;
-const SMELLS: f32 = 330.0;
+/// How near flames may come before an animal leaves, how much further off it smells them from downwind, how much further it runs than it
+/// need have, and how fast flames close by make it panic. (Jon, 27 Dec 2026: "a bit more afraid"; they were 130, 330, 1.25 and 0.)
+const KEEPS_OFF: f32 = 200.0;
+const SMELLS: f32 = 420.0;
+const RUNS_ON: f32 = 1.5;
+pub const FIRE_DREAD: f32 = 0.8;
 /// A wooden building burns so long.
 const HOUSE_SECS: f32 = 150.0;
 /// What the inside of a burning building costs a second, as a share of health.
@@ -62,6 +69,15 @@ fn fuel_of(b: Biome) -> Option<Fuel> {
         Biome::Coast => Fuel { pace: 7.0, lasts: 7.0, damp: 0.45, share: 0.45 },
         Biome::River | Biome::Ocean => return None,
     })
+}
+
+/// A storm: an hour of dry thunder first, then the rain, then an hour of its last lightning. (Seconds left.)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Storm {
+    None,
+    Gathers(f32),
+    Rains,
+    Passes(f32),
 }
 
 #[derive(Clone, Copy)]
@@ -104,8 +120,13 @@ pub struct Wildfire {
     t: f32,
     /// The last flash of lightning: where, and when.
     pub flash: Option<(f32, f32, f32)>,
-    pub lightning_days: f32,
-    /// Lightning strikes so far, those that lit something, fires so far, and all that they burnt and killed.
+    pub storm: Storm,
+    /// The share of rains that are storms, and the strikes in the hour before and after one.
+    pub stormy: f32,
+    pub strikes_an_hour: f32,
+    /// Storms so far.
+    pub storms: u32,
+    /// Lightning strikes before and after storms so far, those that lit something, fires so far, and all that they burnt and killed.
     pub strikes: (u32, u32),
     pub fires: (u32, u32, u32),
     pub now: Tally,
@@ -129,7 +150,10 @@ impl Wildfire {
             rng: Rng::new(seed as u64 * 77 + 13),
             t: 0.0,
             flash: None,
-            lightning_days: set("ISLA_LIGHTNING").and_then(|v| v.parse().ok()).unwrap_or(LIGHTNING_DAYS),
+            storm: Storm::None,
+            stormy: set("ISLA_STORMS").and_then(|v| v.parse().ok()).unwrap_or(STORMS),
+            strikes_an_hour: set("ISLA_LIGHTNING").and_then(|v| v.parse().ok()).unwrap_or(STRIKES),
+            storms: 0,
             strikes: (0, 0),
             fires: (0, 0, 0),
             now: Tally::default(),
@@ -302,7 +326,7 @@ impl World {
             }
         }
         for k in self.carcasses.iter_mut().filter(|k| here(k.x, k.y)) {
-            k.meat *= 0.4;
+            k.meat *= 0.8;
         }
         for k in self.colonies.iter_mut().filter(|k| k.home != crate::smallgame::H_BURROW && here(k.x, k.y)) {
             k.count *= 0.2;
@@ -366,26 +390,64 @@ impl World {
         self.wild.bounds = b;
     }
 
+    /// Whether the rain now due is a storm. If so it holds off for an hour while the storm gathers.
+    pub(super) fn storm_gathers(&mut self) -> bool {
+        let w = &mut self.wild;
+        if w.off || !w.rng.chance(w.stormy) {
+            return false;
+        }
+        w.storm = Storm::Gathers(sleep::HOUR);
+        w.storms += 1;
+        self.push_log("A storm is gathering".to_string(), (170, 180, 210));
+        true
+    }
+
+    /// The storm comes on and passes, and its lightning strikes.
+    fn storm_step(&mut self, dt: f32) {
+        let rain = self.weather == Weather::Monsoon;
+        let next = match self.wild.storm {
+            Storm::None => return,
+            // (the rain comes with the next change of the weather, which is when the hour is up)
+            Storm::Gathers(_) if rain => Storm::Rains,
+            // (and if the weather was changed some other way, the storm never came)
+            Storm::Gathers(t) if t < -1.0 => Storm::None,
+            Storm::Gathers(t) => Storm::Gathers(t - dt),
+            Storm::Rains if rain => Storm::Rains,
+            Storm::Rains => Storm::Passes(sleep::HOUR),
+            Storm::Passes(t) if rain || t <= 0.0 => Storm::None,
+            Storm::Passes(t) => Storm::Passes(t - dt),
+        };
+        self.wild.storm = next;
+        let an_hour = match next {
+            Storm::None => return,
+            Storm::Rains => STRIKES_IN_RAIN,
+            _ => self.wild.strikes_an_hour,
+        };
+        if !self.wild.rng.chance(dt / sleep::HOUR * an_hour) {
+            return;
+        }
+        for _ in 0..40 {
+            let (x, y) = (self.wild.rng.f() * WORLD_W, self.wild.rng.f() * WORLD_H);
+            if self.terrain.is_land(x, y) {
+                self.wild.flash = Some((x, y, self.time));
+                if next != Storm::Rains {
+                    let caught = self.start_fire(x, y, 40.0);
+                    self.wild.strikes.0 += 1;
+                    self.wild.strikes.1 += caught as u32;
+                    self.push_log(if caught { "Lightning has set the brush alight" } else { "Lightning strikes, and nothing catches" }.to_string(), (240, 220, 140));
+                }
+                break;
+            }
+        }
+    }
+
     pub(super) fn wildfire_step(&mut self, dt: f32) {
         if self.wild.off {
             return;
         }
         let (to, secs) = WETS[match self.weather { Weather::Monsoon => 0, Weather::Mild => 1, Weather::Dry => 2 }];
         self.wild.wet += (to - self.wild.wet) * (dt / secs).min(1.0);
-        // lightning
-        if self.wild.rng.chance(dt / (self.wild.lightning_days.max(1e-3) * DAY_SECONDS)) {
-            for _ in 0..40 {
-                let (x, y) = (self.wild.rng.f() * WORLD_W, self.wild.rng.f() * WORLD_H);
-                if self.terrain.is_land(x, y) {
-                    self.wild.flash = Some((x, y, self.time));
-                    let caught = self.start_fire(x, y, 40.0);
-                    self.wild.strikes.0 += 1;
-                    self.wild.strikes.1 += caught as u32;
-                    self.push_log(if caught { "Lightning has set the brush alight" } else { "Lightning strikes, and nothing catches" }.to_string(), (240, 220, 140));
-                    break;
-                }
-            }
-        }
+        self.storm_step(dt);
         if self.wild.quiet() {
             return;
         }
@@ -481,6 +543,9 @@ impl World {
             }
         }
         self.burn_tracks();
+        for k in self.carcasses.iter_mut().filter(|k| !k.charred) {
+            k.charred = self.wild.flames_at(k.x, k.y);
+        }
         // buildings
         let Some(nav) = self.nav.clone().filter(|_| !self.wild.houses.is_empty()) else {
             self.measure_fire();
@@ -603,7 +668,7 @@ impl World {
         let Some((fx, fy, d)) = self.wild.nearest(c.x, c.y, KEEPS_OFF + SMELLS) else { return false };
         let down = ((c.x - fx) * wind.0 + (c.y - fy) * wind.1) / d.max(1.0);
         let running = c.state == State::Fleeing && dist(c.fx, c.fy, fx, fy) < 200.0;
-        let keep = (KEEPS_OFF + SMELLS * down.max(0.0) * (0.3 + 0.7 * gust)) * if running { 1.25 } else { 1.0 } * if c.state == State::Sleeping { 0.6 } else { 1.0 };
+        let keep = (KEEPS_OFF + SMELLS * down.max(0.0) * (0.3 + 0.7 * gust)) * if running { RUNS_ON } else { 1.0 } * if c.state == State::Sleeping { 0.75 } else { 1.0 };
         if d > keep {
             return false;
         }
@@ -675,6 +740,7 @@ pub fn wooden(k: Kind) -> bool {
 impl World {
     /// For trying it out: a dry spell of a few minutes, and a fire here if anything will burn.
     pub fn trial_fire(&mut self, x: f32, y: f32) {
+        self.wild.storm = Storm::None;
         (self.weather, self.weather_timer) = (Weather::Dry, 240.0);
         self.wild.wet = self.wild.wet.min(0.1);
         if !self.start_fire(x, y, 160.0) {
@@ -685,7 +751,7 @@ impl World {
     /// For pictures: a dry, windy day, and a fire among a herd (or at a wooden building) that has burnt for `secs`.
     pub fn stage_fire(&mut self, secs: f32, night: bool, house: bool) {
         self.quiet = true;
-        self.wild.lightning_days = 1e12;
+        self.wild.stormy = 0.0;
         self.time = DAY_SECONDS * if night { 0.95 } else { 0.4 };
         for _ in 0..80 {
             self.step(DT);
@@ -737,7 +803,7 @@ impl World {
             // how often a place chosen by chance would take fire, by season and by what grows there
             let mut w = World::new(seed);
             w.quiet = true;
-            w.wild.lightning_days = 1e12;
+            w.wild.stormy = 0.0;
             w.immigration = false;
             w.creatures.clear();
             w.nests.clear();
@@ -766,7 +832,7 @@ impl World {
         let n: usize = std::env::var("ISLA_N").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
         let mut base = World::new(seed);
         base.quiet = true;
-        base.wild.lightning_days = 1e12;
+        base.wild.stormy = 0.0;
         // (let them settle in)
         for _ in 0..400 {
             base.step(DT);

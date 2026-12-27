@@ -793,7 +793,7 @@ impl World {
             w.set_down(s.0 - 3000.0, s.1);
             let c = *w.get(id).unwrap();
             let max = SPECIES[CARN].max_health * 0.8;
-            w.carcasses.push(Carcass { x: c.x + 60.0, y: c.y, meat: max, max, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+            w.carcasses.push(Carcass { x: c.x + 60.0, y: c.y, meat: max, max, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
             let i = w.index[&id];
             w.creatures[i].health = 60.0;
             w.creatures[i].wound_serious = 200.0;
@@ -820,7 +820,7 @@ impl World {
                 let c = &mut w.creatures[i];
                 (c.health, c.wound_serious, c.wound_minor, c.broken_leg, c.eyes_lost) = (VIGOUR * 0.9, 290.0, 0.0, 800.0, 1);
                 let at = (c.x + 20.0, c.y);
-                w.carcasses.push(Carcass { x: at.0, y: at.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                w.carcasses.push(Carcass { x: at.0, y: at.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
                 let k = w.hunter(id);
                 (k.arms.last, k.hunger, k.plan, k.goal) = (VIGOUR * 0.9, 20.0, Plan::Feed, at);
                 w.ticks(14.0, Orders::default());
@@ -841,7 +841,7 @@ impl World {
                     let c = &mut w.creatures[i];
                     (c.health, c.broken_leg) = (VIGOUR, 800.0);
                     let here = (c.x, c.y);
-                    w.carcasses.push(Carcass { x: here.0 + 200.0, y: here.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                    w.carcasses.push(Carcass { x: here.0 + 200.0, y: here.1, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
                     let now = w.time;
                     let mut h = w.hunt.take().unwrap();
                     if how == "news" {
@@ -875,7 +875,7 @@ impl World {
                     w.hunt.as_mut().unwrap().reroll(900 + t);
                     w.carcasses.clear();
                     let c = *w.get(id).unwrap();
-                    w.carcasses.push(Carcass { x: c.x + 200.0, y: c.y, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0 });
+                    w.carcasses.push(Carcass { x: c.x + 200.0, y: c.y, meat: 90.0, max: 90.0, sp: CARN, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
                     let now = w.time;
                     let mut h = w.hunt.take().unwrap();
                     w.learn(&mut h, 0, Clue { what: Sign::Shot, x: c.x - 700.0, y: c.y, err: 40.0, at: now - since, head: None });
@@ -1281,7 +1281,7 @@ impl World {
                     // (it warns it off first, as they do)
                     (w.creatures[q].irate, w.creatures[q].irate_at, w.creatures[q].state) = (10.0, Some(id), State::Irate);
                     if how.starts_with("eats") {
-                        let mut b = w.carcasses.first().cloned().unwrap_or(Carcass { x: 0.0, y: 0.0, meat: 0.0, max: 0.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 });
+                        let mut b = w.carcasses.first().cloned().unwrap_or(Carcass { x: 0.0, y: 0.0, meat: 0.0, max: 0.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
                         (b.x, b.y, b.meat, b.max, b.sp) = (at.0, at.1, 110.0, 110.0, PARA);
                         w.carcasses = vec![b];
                     }
@@ -1320,7 +1320,7 @@ impl World {
                     let id = w.one_hunter(0.0, 10.0);
                     w.set_down(s.0 - 3000.0, s.1);
                     let at = w.get(id).map(|c| (c.x, c.y)).unwrap();
-                    let body = |x: f32| Carcass { x: at.0 + x, y: at.1, meat: 110.0, max: 110.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0 };
+                    let body = |x: f32| Carcass { x: at.0 + x, y: at.1, meat: 110.0, max: 110.0, sp: PARA, age: 0.0, heading: 0.0, scale: 1.0, charred: false };
                     w.carcasses = vec![body(330.0), body(-390.0)];
                     w.beast(TREX, (at.0 + 345.0, at.1 + 20.0));
                     w.hunter(id).hunger = hunger;

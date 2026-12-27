@@ -1789,7 +1789,7 @@ impl World {
         }
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
-            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale() });
+            self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale(), charred: false });
             self.killer_ids.retain(|i| *i != c.id);
             self.says("killer_death", 1.0, c.x, c.y, 2500.0);
             let left = self.killer_ids.len();

@@ -1902,7 +1902,7 @@ fn soak_inner(days: f32) {
         w.stories_report();
     }
     let l = &w.wild;
-    println!("WILDFIRES lightning struck {} times and lit {}; {} fires burnt {} cells and killed {} animals in the flames", l.strikes.0, l.strikes.1, l.fires.0, l.fires.1, l.fires.2);
+    println!("WILDFIRES {} storms; lightning struck {} times before and after them and lit {}; {} fires burnt {} cells and killed {} animals in the flames", l.storms, l.strikes.0, l.strikes.1, l.fires.0, l.fires.1, l.fires.2);
 }
 
 fn main() {
@@ -2162,14 +2162,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 game.cam.target_zoom = 2.2;
             }
         }
-        // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat on open ground and
+        // ISLA_CARCASS=1 lays out carcasses of four species at full, 60%, 25% and 5% meat (every other one charred) on open ground and
         // looks at them (for checking the carcass art)
         if std::env::var("ISLA_CARCASS").is_ok() {
             let (sx, sy) = (game.world.stage_x, game.world.stage_y);
             for (i, sp) in [TRIC, STEG, CARN, PACH].iter().enumerate() {
                 let meat_full = SPECIES[*sp].max_health * 0.8;
                 for (j, f) in [1.0f32, 0.6, 0.25, 0.05].iter().enumerate() {
-                    game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0 });
+                    game.world.carcasses.push(Carcass { x: sx - 210.0 + j as f32 * 140.0, y: sy - 150.0 + i as f32 * 100.0, meat: meat_full * f, max: meat_full, sp: *sp, age: 40.0 * j as f32, heading: 0.3 * i as f32, scale: 1.0, charred: j % 2 == 1 });
                 }
             }
             game.cam.x = sx;

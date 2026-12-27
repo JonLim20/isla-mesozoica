@@ -976,7 +976,7 @@ impl World {
         let held = Orders { torch: true, ..none };
         // a campfire where the brush will carry fire, in a dry spell
         let mut base = World::alone(seed);
-        base.wild.lightning_days = 1e12;
+        base.wild.stormy = 0.0;
         (base.weather, base.weather_timer, base.wild.wet) = (Weather::Dry, 1e9, 0.1);
         let spot = (0..4000).map(|k| (WORLD_W * (0.1 + 0.8 * ((k * 37) % 101) as f32 / 101.0), WORLD_H * (0.1 + 0.8 * ((k * 53) % 97) as f32 / 97.0)))
             .find(|p| base.terrain.biome_at(p.0, p.1) == Biome::Plains && !base.indoors(p.0, p.1) && base.clone().start_fire(p.0, p.1, 60.0)).unwrap();
@@ -1019,6 +1019,64 @@ impl World {
         let left: Vec<(f32, f32)> = w5.hunt.as_ref().unwrap().prints.iter().filter(|p| p.life == 1e6).map(|p| (p.x, p.y)).collect();
         let gone = (0..961).filter(|&k| burnt(lay(k).0, lay(k).1)).count();
         check("fire wipes out footprints", gone > 0 && left.len() == 961 - gone && left.iter().all(|p| !burnt(p.0, p.1)), format!("961 laid, {gone} on ground that burnt, {} left, all of them off it", left.len()));
+        // a body the flames reach is charred, and its meat is ready to eat; one beyond them is as it was
+        let mut w6 = base.clone();
+        let body = |x: f32, y: f32| Carcass { x, y, meat: 90.0, max: 90.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0, charred: false };
+        w6.carcasses = vec![body(spot.0, spot.1), body(spot.0 + 6000.0, spot.1)];
+        w6.start_fire(spot.0, spot.1, 60.0);
+        w6.set_down(spot.0 + 3000.0, spot.1);
+        for _ in 0..(400.0 / STEP) as usize {
+            if w6.wild.scar_at(spot.0, spot.1, w6.time) > 0.0 && !w6.wild.flames_at(spot.0, spot.1) {
+                break;
+            }
+            w6.tick(none);
+        }
+        let black: Vec<bool> = w6.carcasses.iter().map(|k| k.charred).collect();
+        w6.wild.burning.clear();
+        w6.weather = Weather::Mild;
+        let food = |w: &mut World| (w.me().kit.raw, w.me().kit.rations);
+        let mut cuts = Vec::new();
+        for x in [spot.0, spot.0 + 6000.0] {
+            let mut w = w6.clone();
+            w.carcasses.iter_mut().for_each(|k| if k.x == x { (k.x, k.y) = spot } else { k.x = -9e5 });
+            w.set_down(spot.0 - 20.0, spot.1);
+            w.me().kit.rations = 0;
+            w.me().kit.raw = 0;
+            w.ticks(1.0, none);
+            w.tick(Orders { machete: true, ..none });
+            w.ticks(3.3, none);
+            cuts.push(food(&mut w));
+        }
+        check("fire chars a body and cooks its meat", black == [true, false] && cuts == [(0, 1), (1, 0)], format!("charred {black:?}, (raw, cooked) cut {cuts:?}"));
+        // storms: an hour of dry thunder, the rain, an hour after it, and no lightning at any other time
+        let mut w7 = base.clone();
+        (w7.weather_timer, w7.wild.stormy, w7.wild.strikes_an_hour) = (1.0, 1.0, 10.0);
+        w7.time = 0.0;
+        let (mut stray, mut wetfire, mut before, mut after, mut waits, mut seen) = (0, 0, 0, 0, Vec::new(), (w7.wild.flash.map(|f| f.2), w7.wild.strikes.1));
+        let mut since = 0.0;
+        for _ in 0..(3000.0 / 0.05) as usize {
+            let was = w7.wild.storm;
+            w7.step(0.05);
+            let is = w7.wild.storm;
+            use wildfire::Storm::*;
+            match (was, is) {
+                (None | Passes(_), Gathers(_)) => since = w7.time,
+                (Gathers(_), Rains) => waits.push(w7.time - since),
+                _ => {}
+            }
+            let now = (w7.wild.flash.map(|f| f.2), w7.wild.strikes.1);
+            if now.0 != seen.0 {
+                match is {
+                    Gathers(_) => before += 1,
+                    Passes(_) => after += 1,
+                    Rains => wetfire += (now.1 != seen.1) as i32,
+                    None => stray += 1,
+                }
+            }
+            seen = now;
+        }
+        let (least, most) = waits.iter().fold((f32::MAX, 0.0f32), |m, t| (m.0.min(*t), m.1.max(*t)));
+        check("storms", w7.wild.storms > 2 && stray == 0 && wetfire == 0 && before > 0 && after > 0 && least > 73.0 && most < 77.0, format!("{} storms, rain {least:.0} to {most:.0} s after the first sign; {before} strikes before, {after} after, {stray} at other times; fires lit in the rain {wetfire}", w7.wild.storms));
         // he stands in it
         let mut took = 0.0;
         for t in 0..(60.0 / STEP) as usize {
@@ -1342,7 +1400,7 @@ impl World {
         let cut = w.get(q).map_or(true, |c| c.health < c.max_health() - 30.0);
         w.creatures.retain(|c| c.id != q);
         w.rebuild_index();
-        w.carcasses.push(Carcass { x: x0 + 20.0, y: y0, meat: 60.0, max: 60.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0 });
+        w.carcasses.push(Carcass { x: x0 + 20.0, y: y0, meat: 60.0, max: 60.0, sp: PSIT, age: 0.0, heading: 0.0, scale: 1.0, charred: false });
         w.ticks(1.0, none);
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);
