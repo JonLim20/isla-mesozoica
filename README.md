@@ -140,7 +140,7 @@ Rules and numbers: see MECHANICS.md.
 
 The same game runs in a web page (it is also hosted as a Claude artifact). Build it with `./build_web.sh`,
 which writes `web/isla.wasm` beside `web/index.html` and `web/mq_js_bundle.js` (macroquad's loader, MIT), and
-the hunter killers' music in `web/music`, which the page fetches when a mission begins (serve that folder too).
+all the music in `web/music`, which the page fetches when it is wanted: the menu's at the start, the rest when a mission begins (serve that folder too).
 The page has to be served over http (e.g. `python3 -m http.server -d web 8000`); opening the file directly
 won't load the game.
 

@@ -367,6 +367,8 @@ pub struct Front {
     report: Option<ending::Report>,
     /// The end screen was opened again from The Living Island.
     from_island: bool,
+    /// The menu's theme has begun since the menu was last come to. (It plays once, and goes on under the last run's end screen.)
+    themed: bool,
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32, bool)>,
     heard_on: bool,
@@ -389,7 +391,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
     }
 
     fn go(&mut self, to: Stage) {
@@ -570,6 +572,11 @@ impl Front {
                 au.muted = !au.muted;
             }
             au.at_end = self.stage == Stage::Over;
+            au.at_menu = self.stage == Stage::Menu || (self.stage == Stage::Last && !self.from_island && next == Next::Stay);
+            if au.at_menu && !self.themed {
+                game.cues.push("music_menu");
+            }
+            self.themed = au.at_menu;
             for name in game.cues.drain(..) {
                 au.cue(name, 0.4);
             }
@@ -1086,7 +1093,7 @@ impl Front {
             self.craft = false;
             self.sextant = None;
             let won = game.world.spy.as_ref().map_or(false, |s| s.end == Some(End::Extracted));
-            game.cues.push(if won { "music_extracted" } else { "music_lost" });
+            game.cues.push(if won { "music_victory" } else { "music_lost" });
             self.report = None;
             self.go(Stage::Over);
         }

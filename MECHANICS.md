@@ -2624,8 +2624,12 @@ It is only what the player hears: the animals' own hearing is untouched.
 - **Wading in the sea** splashes under the spy's feet as rivers and lakes do (it used to sound like grass).
 - **The spy's footsteps** (26 Dec 2026): sand, water, stone, leaves, concrete (indoors) and paving (outdoors, new: it shared concrete's) are cut from
   recorded walks (`tools/cut_steps.py`), 4 to 6 takes each. Grass, mud and planks are as before.
-- **The end screen's themes**: victory 3 minutes, defeat 32 s, both Jon's picks. Another victory theme, its voices nearly alone from 0:40 to 0:50,
-  waits in `assets/sounds/unused/music_triumph_voices.mp3` for a use (another 2.2 MB in the browser file). In the browser the long one is decoded only when it plays. They play at 0.8 (were 0.4) with the island at 35% under them, and fade out in 1.5 s when the screen is left.
+- **The end screen's themes**, all Jon's picks: two for a victory, 3 minutes each (27 Dec 2026), and one for a defeat, 32 s. The first victory has either of the two
+  at random, and it goes round and round until the screen is left. The next victory has the other, also after the game was closed in between
+  (which played last is kept beside the save: `isla_victory_theme.txt`, in the browser `victory-theme`). The defeat plays once.
+- **The menu's theme** (Jon, 27 Dec 2026), 3 minutes, plays once each time the menu is come to and isn't repeated. It goes on under the last run's end screen, opened from there.
+- The themes play at 0.8 with the island at 35% under them, and fade out in 1.5 s when their screen is left. In the browser they are fetched from `web/music` and decoded only when
+  they play. Two earlier victory themes wait in `assets/sounds/unused` for a use: `music_extracted.mp3` and `music_triumph_voices.mp3` (its voices nearly alone from 0:40 to 0:50).
 - `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
   `--spatial-demo out.wav round` a T. rex and a Deinonychus from eight ways round the spy, clockwise from the top.
 

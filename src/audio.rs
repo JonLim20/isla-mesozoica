@@ -233,8 +233,35 @@ const UNDER: [f32; 3] = [0.5, 0.8, 0.45];
 const ROAR_FAR: (f32, f32) = (0.15, 0.3);
 const ROAR_CLEAR: f32 = 900.0;
 const BREAKS_OFF: f32 = 0.25;
-/// How loud the themes of the end screen are.
+/// How loud the themes of the end screen and the menu are.
 const MUSIC: f32 = 0.8;
+/// How much longer than it lasts a theme is waited for: the browser may still have to fetch it when it is asked for.
+const FETCHING: f32 = if cfg!(target_arch = "wasm32") { 20.0 } else { TAIL };
+/// Jon's two themes for a victory, and where it is kept which of them played last ("1" or "2"), so that the next victory has the other.
+const VICTORY: &str = "music_victory";
+const VICTORY_SLOT: u32 = 8;
+
+/// Which of the two plays, from 0: the other than last time, or with nothing kept, whichever `chance` (0-1) falls on.
+fn next_victory(last: Option<&[u8]>, chance: f64) -> usize {
+    match last {
+        Some(b"1") => 1,
+        Some(b"2") => 0,
+        _ => (chance >= 0.5) as usize,
+    }
+}
+
+/// A theme under way, on the end screen or in the menu.
+struct Theme {
+    playing: Playing,
+    menu: bool,
+    /// 0-1: it fades out rather than stops.
+    loud: f32,
+    /// Its screen has been left, or another theme has begun: it is fading out, and doesn't come back.
+    left: bool,
+    /// When it is over.
+    end: f32,
+}
+
 /// One of the hunter killers' roars: whose and which, and how loud it is (0-1: it breaks off when they draw off or die).
 struct RoarOn {
     which: (u32, u32),
@@ -274,10 +301,11 @@ pub struct Audio {
     under_way: Vec<Voice>,
     /// Sounds without a place (controls, news), and when each is over.
     plain: Vec<(Playing, f32)>,
-    /// The theme of the end screen, how loud it is now (0-1, it fades out rather than stops), and when it is over.
-    music: Option<(Playing, f32, f32)>,
-    /// Whether the end screen is up. Once it is left, the theme fades out.
+    /// The theme of the end screen or the menu, and any still fading out before it.
+    themes: Vec<Theme>,
+    /// Whether the end screen is up, or the menu. Once it is left, its theme fades out.
     pub at_end: bool,
+    pub at_menu: bool,
     ears: Listener,
     pub muted: bool,
     /// The player on foot: which animal stands in for him, and where his ears are. None: they hang above the view.
@@ -350,8 +378,9 @@ impl Audio {
             surf_tone: (0.0, Heard::PLAIN.cutoff),
             under_way: Vec::new(),
             plain: Vec::new(),
-            music: None,
+            themes: Vec::new(),
             at_end: false,
+            at_menu: false,
             ears: Listener::above(0.0, 0.0, 1.0),
             muted: false,
             spot: None,
@@ -386,19 +415,34 @@ impl Audio {
     /// Play a sound by its name in the sound list, without the take number (it picks one). It comes from nowhere in
     /// particular: for controls and news. Sounds in the world go through `cue_at`.
     pub fn cue(&mut self, name: &str, volume: f32) {
-        let Some(s) = self.take(name) else { return };
         if name.starts_with("music_") {
-            let p = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { MUSIC }, false, false);
-            let end = self.t + p.lasts;
-            self.music = Some((p, 1.0, end));
+            self.theme(name);
             return;
         }
+        let Some(s) = self.take(name) else { return };
         if self.muted || volume < 0.02 {
             return;
         }
         let p = engine::play(&s, &Heard::PLAIN, volume.min(1.2), false, false);
         let end = self.t + p.lasts + TAIL;
         self.plain.push((p, end));
+    }
+
+    /// Begin a theme; one that was playing fades out. A victory's goes round and round, the others play once.
+    fn theme(&mut self, name: &str) {
+        let victory = name == VICTORY;
+        let clip = if victory {
+            let k = next_victory(crate::read_slot(VICTORY_SLOT).as_deref(), macroquad::miniquad::date::now().fract());
+            crate::write_slot(VICTORY_SLOT, (k + 1).to_string().as_bytes());
+            self.bank.get(name).and_then(|takes| takes.get(k)).cloned()
+        } else {
+            self.take(name)
+        };
+        let Some(s) = clip else { return };
+        self.themes.iter_mut().for_each(|q| q.left = true);
+        let playing = engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { MUSIC }, victory, false);
+        let end = if victory { f32::MAX } else { self.t + playing.lasts + FETCHING };
+        self.themes.push(Theme { playing, menu: name == "music_menu", loud: 1.0, left: false, end });
     }
 
     /// One of a sound's takes.
@@ -486,16 +530,18 @@ impl Audio {
         }
     }
 
-    /// The theme plays to its end, or fades out in about a second and a half once the end screen is left.
+    /// A theme plays to its end (a victory's goes round until then), or fades out in about a second and a half once its screen is left.
     fn music_update(&mut self, dt: f32) {
-        let Some((p, loud, end)) = &mut self.music else { return };
-        if !self.at_end {
-            *loud = (*loud - dt / 1.5).max(0.0);
+        for q in &mut self.themes {
+            q.left |= !if q.menu { self.at_menu } else { self.at_end };
+            if q.left {
+                q.loud = (q.loud - dt / 1.5).max(0.0);
+            }
+            q.playing.update(&Heard::PLAIN, if self.muted { 0.0 } else { MUSIC * q.loud });
         }
-        p.update(&Heard::PLAIN, if self.muted { 0.0 } else { MUSIC * *loud });
-        if *loud <= 0.0 || self.t > *end {
-            self.music = None;
-        }
+        let (over, on): (Vec<Theme>, Vec<Theme>) = std::mem::take(&mut self.themes).into_iter().partition(|q| q.loud <= 0.0 || self.t > q.end);
+        over.into_iter().for_each(|q| q.playing.stop());
+        self.themes = on;
     }
 
     /// The hunter killers' roars and music. After `update`, every frame, in a mission or not: without them there is nothing to play.
@@ -921,8 +967,8 @@ impl Audio {
                 target[AMB_RAIN_ROOF] = 0.5;
             }
         }
-        // (the island steps back for the theme of the end screen)
-        let under = if self.music.is_some() && self.at_end { 0.35 } else { 1.0 };
+        // (the island steps back for the theme of the end screen or the menu)
+        let under = if self.themes.iter().any(|q| !q.left) { 0.35 } else { 1.0 };
         let master = if self.muted { 0.0 } else { 0.55 * (1.0 - 0.75 * self.hush) * under };
         let k = (dt * 1.2).min(1.0);
         self.surf_tone.0 += (up - self.surf_tone.0) * k;
@@ -1000,7 +1046,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "radio_hunters_two killer_death killer_retreat killer_yell music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_start ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_extracted music_lost parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "radio_hunters_two killer_death killer_retreat killer_yell music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_start ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_lost music_menu music_victory parachute_land pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
@@ -1138,6 +1184,17 @@ pub fn music_levels() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first victory has either theme, and each one after it the other.
+    #[test]
+    fn victories_take_turns() {
+        assert_eq!((next_victory(None, 0.2), next_victory(None, 0.7)), (0, 1));
+        for chance in [0.2, 0.7] {
+            assert_eq!((next_victory(Some(b"1"), chance), next_victory(Some(b"2"), chance)), (1, 0));
+        }
+        let takes: Vec<&str> = FILES.iter().map(|f| f.0).filter(|n| without_take(n) == VICTORY).collect();
+        assert_eq!(takes, ["music_victory_1", "music_victory_2"]);
+    }
 
     /// A roar comes from its own side, as loud in both ears from the north and the south (the sign on the screen tells those apart).
     #[test]
