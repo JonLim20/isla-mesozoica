@@ -242,7 +242,7 @@ pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
         // aim: a hand's breadth or more off, the more the less practised
         let miss = normal(&mut p.rng, 0.0, match p.style { Style::Fighter => 0.03, Style::Ordinary => 0.055, _ => 0.05 });
         o.look = Some((x + (toward + miss).cos() * d, y + (toward + miss).sin() * d));
-        let gun = if s.ammo_for(0) > 0 && d < 220.0 { 0 } else if s.ammo_for(1) > 0 { 1 } else { 0 };
+        let gun = if s.ammo_for(0) > 0 && d < 220.0 && std::env::var("ISLA_GUN").as_deref() != Ok("rifle") { 0 } else if s.ammo_for(1) > 0 { 1 } else { 0 };
         o.tool = Some(if gun == 0 { Tool::Revolver } else { Tool::Rifle });
         // (after a few that rang off its plates he keeps the rest for when it is open, or close)
         let open = charging || ((y - c.y).atan2(x - c.x) - c.heading).cos() < 0.36;
@@ -362,6 +362,67 @@ impl World {
         }
         CLIP.with(|c| *c.borrow_mut() = Some(q));
         on
+    }
+
+    /// Many fights in the testing room, begun as the player finds it: when it first makes off and how hurt, what it dies of, what it gets
+    /// to use. ISLA_TRIES, ISLA_PLAYER=ordinary (else one who hardly misses), ISLA_GUN=rifle, ISLA_SECS, ISLA_SHOW.
+    fn rooms(seed: u32) {
+        let mut base = World::new(seed);
+        if !base.open_room() {
+            println!("no room on island {seed}");
+            return;
+        }
+        let (tries, secs) = (env_num("ISLA_TRIES").unwrap_or(40.0) as u32, env_num("ISLA_SECS").unwrap_or(120.0));
+        let style = if std::env::var("ISLA_PLAYER").as_deref() == Ok("ordinary") { Style::Ordinary } else { Style::Fighter };
+        let show = std::env::var("ISLA_SHOW").is_ok();
+        // (sums: first making off and its health then, seconds in its fights, its deaths and those as it fled, his, his harm, and its weapons)
+        let (mut off, mut off_hp, mut offs, mut fought, mut died, mut fled, mut unarmed, mut his, mut harm, mut lasted) = (0.0, 0.0, 0, 0.0, 0, 0, 0, 0, 0.0, 0.0);
+        let mut used = [0u32; 8];
+        for n in 0..tries {
+            let mut w = base.clone();
+            w.rng = Rng::new(n as u64 * 977 + 3);
+            w.hunt.as_mut().unwrap().reroll(n as u64 * 7 + 1);
+            w.me().aim = n as f32 * 1.7;
+            w.room_hunter();
+            pilot(style, n, f32::MAX);
+            let id = w.killer_ids[0];
+            let (mut t, mut first, mut plan) = (0.0, None, Plan::Fight);
+            while t < secs && w.spy.as_ref().unwrap().end.is_none() && w.get(id).map_or(false, |c| c.alive) {
+                let mut o = Orders::default();
+                let (x, y) = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                if !minds_killers(&mut w, &mut o) {
+                    let a = t * 1.3;
+                    o.look = Some((x + a.cos() * 200.0, y + a.sin() * 200.0));
+                }
+                w.weather = Weather::Mild;
+                w.tick(o);
+                t += STEP;
+                let Some(k) = w.hunt.as_ref().unwrap().killers.iter().find(|k| k.id == id) else { break };
+                if show && (t / STEP) as u32 % 15 == 0 {
+                    let (c, s) = (w.get(id).unwrap(), w.spy.as_ref().unwrap());
+                    println!("  {n}: {t:.1} {:?} sees {} health {:.0}, {:.0} off, going {:.0}, smart {:.0}; he has {:.0}, fired {}", k.plan, k.sees, c.health, dist(c.x, c.y, s.x, s.y), c.speed_now, k.arms.smart, s.health, s.shots);
+                }
+                plan = k.plan;
+                fought += if plan == Plan::Fight { STEP } else { 0.0 };
+                if plan == Plan::Break && first.is_none() {
+                    first = Some(t);
+                    (off, off_hp, offs) = (off + t, off_hp + w.get(id).map_or(0.0, |c| c.health), offs + 1);
+                }
+            }
+            let dead = w.get(id).map_or(true, |c| !c.alive);
+            let y = &w.hunt.as_ref().unwrap().tally;
+            died += dead as u32;
+            fled += (dead && plan == Plan::Break) as u32;
+            unarmed += (y.pulses + y.greens + y.bites + y.grenades == 0) as u32;
+            lasted += if dead { t } else { 0.0 };
+            his += w.spy.as_ref().unwrap().end.is_some() as u32;
+            harm += y.harm;
+            for (u, m) in used.iter_mut().zip([y.pulses, y.greens / 3, y.bites, y.grenades, y.traps, y.thunder, y.leaps, y.ducks]) {
+                *u += m;
+            }
+        }
+        let m = tries as f32;
+        println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m);
     }
 
     /// Looks for a fight in which it uses all it has: what it used in each, and when first (ISLA_FROM and ISLA_TO: which rolls).
@@ -919,7 +980,8 @@ impl World {
                     }
                     long += w.time - t0;
                 }
-                let right = if wins { won * 10 >= tries * 9 } else { won * 10 <= tries };
+                // (with 450 health, since 27 Dec 2026, it now and then outlasts a sauropod: 3 of 16)
+                let right = if wins { won * 10 >= tries * 9 } else if sp == BRACH { won * 4 <= tries } else { won * 10 <= tries };
                 check(right, format!("teeth against a {}: won {won} of {tries}, {:.0} health left, {:.0} s each", SPECIES[sp].name, left / won.max(1) as f32, long / tries as f32));
             }
             // what it eats heals it
@@ -1042,7 +1104,8 @@ impl World {
                 let now = w.time;
                 let k = w.hunter(id);
                 k.seen = Some(Glimpse { x: at.0, y: at.1, vx: 0.0, vy: 0.0, aim: a, at: now, open: false, weak: false });
-                (k.arms.last, k.notice, k.plan, k.arms.smart, k.arms.traps) = (210.0, 1.0, Plan::Fight, 60.0, 0);
+                // (as after a burst that is more than its nerve stands)
+                (k.arms.last, k.notice, k.plan, k.arms.smart, k.arms.traps) = (210.0, 1.0, Plan::Fight, 200.0, 0);
                 let mut turned = false;
                 for _ in 0..(6.0 / STEP) as usize {
                     let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().unwrap());
@@ -2658,6 +2721,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-doors" => World::fast_doors(seed),
         "hunt-duel" => World::duels(seed),
         "hunt-film" => World::films(seed),
+        "hunt-room" => World::rooms(seed),
         "hunt-after" => { World::goes_after(seed, std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24)); }
         "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),

@@ -27,6 +27,7 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/spite.rs` | Ordinary dinosaurs that are Spiteful and follow his footprints too |
 | `src/killer_file.rs` | The file kept on each: what clues it has come upon and what they are worth (when it breaks a door down), its diary for the recording, its part in the run for the end screen |
 | `src/killer_green.rs` | The green pulses (a child of `killer_fight.rs`); art from `tools/green_pulse_art.py` |
+| `src/killer_nerve.rs` | Leaping aside, ducking behind things and coming round (a child of `killer_fight.rs`) |
 | `src/test_room.rs` | The testing room |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
@@ -214,27 +215,32 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
 - **Feints**: against one who keeps rolling out of its pulses it sometimes makes as if to fire and breaks off after 0.95 s, never twice running. Waiting for the line to turn bright is the answer to that.
 - It doesn't fire at him while an animal stands in the way.
 - **It strikes and slips off.** Once one has hurt him, both hold back for 2 to 3 minutes: they get out of his sight, eat or lie low, and then have to find
-  him again (unless he comes within 90). One that took 42 damage in a fight, or got nowhere in 30 s, goes for 75 to 130 s. That is what makes a
+  him again (unless he comes within 90). For a scratch it stays, if he has more than 60 health left and it more than half of its own. One that took 190 damage in a few seconds, or got nowhere in 75 s, goes for 75 to 130 s. That is what makes a
   meeting survivable. So he can drive one off with a few good shots, but killing it costs most of what he carries.
 - It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
   asleep or badly hurt.
 - **Green pulses*** (Jon, 27 Dec 2026; `src/killer_green.rs`, `ISLA_GREEN=off`): three* slow* ones in a fan, 14 damage each. They home slightly* (0.75 radians a second, 115 a second) until they are two thirds* of the way to him, then turn
   white-hot and fly straight on*. Only at a man out of doors*, from 140 to 460 away; walls, rocks and animals stop them. It gathers them for 0.7 s, on the move, and again after 9 to 13 s. The rifle waits while they are in the air.
   - *Checked* (`ISLA_PART=17`; 72 pulses each way): standing still 72 hit, walking straight on 56, running straight on 1, stepping aside at a walk as they turn bright 22 (all from close by), at a run 5, rolling 0. None fired at him in 24 rooms.
-  - *In fights*: against a man who opens fire first it makes no difference (40 fights each way at 90 and at 240): 42 damage sends the hunter off before it can use them. Over 16 missions 18 were fired and 3 hit, and the harm done was about the same.
+  - *In fights*: against a man who opens fire first it made no difference while 42 damage sent the hunter off (40 fights each way at 90 and at 240); under fire they now come before the rifle, as it needn't stand still for them. Over 16 missions 18 were fired and 3 hit, and the harm done was about the same.
 - **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. An arrow sets it off (a thrown stone did too, until Jon did away with throwing them on 27 Dec 2026). Two, each back after 3 hours.
 - **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
 - **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
 - It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
-- **It has 300 health*** and plates: a shot from in front does 25%, from elsewhere 40%, and in full while it charges the rifle, eats, sleeps or
-  is stunned, or on a critical. No shot does more than 60. So it takes 10 shots of the revolver in front or 7 from behind, 27 or 17 of the rifle, and
-  at least 5 or 7 in the moments it is open. Smoke stuns it for 2 s, as it does the big hunters, and so does a fanned burst of three shots or more, for 0.8 s.
+- **Nerve and quick feet*** (Jon, 27 Dec 2026: "450 hp but give them more nerve and mobility in a fight"; `src/killer_nerve.rs`, `ISLA_NERVE=off` for the leaps and the ducking). In the testing room four rounds of the rifle had sent it running after 3 to 5 s, its back to him.
+  - It **leaps aside** (75 in 0.28 s, every 0.9 to 1.9 s) once his gun has been on it for 0.18 s, its plated front to him. 40 damage in a few seconds sends it **behind something**, not away: it lies low for 0.7 to 1.5 s and comes out on another side of him.
+  - It doesn't stop to charge the rifle at a man who is hitting it. Running for its life it leaps from side to side, and folds its plates over its back.
+  - *Measured* (`hunt-room`: the testing room, 40 fights on each of 3 islands, stand-ins who hardly miss and ordinary ones; before and now): it first makes off after 3 to 5 s, now 13 to 25 s; it is gone without having used a weapon in about 75%, now 8 to 45%.
+  - *Whole missions* (seeds 1 to 9, an ordinary stand-in, two hunters; before and now): harm by the hunters 28 and 41 a mission, got away by boat 2 and 0, killed by a hunter 0 and 1. In 4 of the 9 he never met one, so it is a small sample.
+- **It has 450 health*** (300* until 27 Dec 2026) and plates: a shot from in front does 25%, from elsewhere 40%, 20% as it runs for its life, 55% while it charges the rifle, and in full while it eats, sleeps or
+  is stunned, or on a critical. No shot does more than 60. So it takes 15 shots of the revolver in front or 10 from behind, 40 or 25 of the rifle, and
+  at least 8 or 10 in the moments it is open. Smoke stuns it for 2 s, as it does the big hunters, and so does a fanned burst of three shots or more, for 0.8 s.
   (Until 27 Dec 2026 a stun by the spy himself held it still but left its plates shut: he is lifted out of the world while he shoots, and `killer_shot`
   looked for his stuns in the world. Now a rifle shot at a stunned one does 45, not 18, and `hunters` part 2 checks it.)
 - At 45% health it breaks off*, runs, finds or kills something to eat, heals, and comes back.
 - **Its own skin comes first*** (Jon, 27 Dec 2026: "it should also choose self preservation especially in a bad situation like that, knowing that I was still at full health and locked into him with a fully loaded weapon"). It goes by what it sees of him: that he doesn't look
   hurt, isn't busy with his hands, and has a gun pointing its way (`outgunned`), not by his health or his rounds.
-  - *It leaves sooner*: 42 damage in a few seconds makes it draw off; under 80% health and outgunned, 25 does (`ODDS`).
+  - *It leaves sooner*: 190 damage in a few seconds makes it draw off; under 80% health and outgunned, 143 does (`ODDS`). (42 and 25 for a few hours, which was too timid*.)
   - *It keeps going*: driven off, it runs for up to 14 s (`GRIM`) and no longer turns on him because he is near. It used to, within 90, which got the one in Jon's second run killed. It still turns if it can't get away, or if it sees that his hands are busy and has half its health.
   - *It runs for cover*: of 36 places 110 to 800 off, never back past him, it takes the one that gets it out of his sight soonest (`to_cover`): a wall or a rock rather than leaves, which hide it but stop no bullet, and then on from one to the next.
   - *Measured* (`hunt-duel`; 120 fights each way by the houses of 3 islands against a man who hardly misses, with both guns loaded; how many it died in, before and now): coming upon him 2 m off unhurt 73% and 43%; at 3 m 61% and 47%, and with 210 health, as in that run, **94% and 62%**; at 8 m 90% and 68%, hurt 94% and 73%.
@@ -361,7 +367,8 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 ## Checking it
 
 ```
-ISLA_SEED=5 ISLA_FROM=0 ISLA_TO=40 ./target/release/isla_mesozoica --spy-test hunt-film   # looks for a fight with every weapon; ISLA_FILM=<file> with --screenshot and ISLA_TRY=<n> films it (raw rgb24, 15 a second, upside down)
+ISLA_SEED=3 ISLA_GUN=rifle ./target/release/isla_mesozoica --spy-test hunt-room         # many fights in the testing room (ISLA_TRIES, ISLA_PLAYER=ordinary, ISLA_SECS, ISLA_SHOW=1)
+ISLA_SEED=5 ISLA_FROM=0 ISLA_TO=40 ./target/release/isla_mesozoica --spy-test hunt-film    # looks for a fight with every weapon; ISLA_FILM=<file> with --screenshot and ISLA_TRY=<n> films it (raw rgb24, 15 a second, upside down)
 ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-18 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window

@@ -5,6 +5,8 @@
 // in with its teeth when his hands are full or he is badly hurt; and once it has been hurt enough it leaves, eats, heals, and comes back.
 
 use super::*;
+#[path = "killer_nerve.rs"]
+pub mod nerve;
 #[path = "killer_green.rs"]
 pub mod green;
 use green::*;
@@ -31,7 +33,9 @@ pub(super) const NOT_AT_ONCE: f32 = 1.5;
 /// his sight and leaves him be for so long (after a hit, or without one); then it has to find him again. Nearer than `CORNERED` it fights.
 const LULL_HIT: (f32, f32) = (120.0, 200.0);
 const LULL: (f32, f32) = (75.0, 130.0);
-const BOUT: f32 = 30.0;
+/// But for a scratch it stays: a man with more health than this left (one pulse of the rifle takes 50, so two never follow each other).
+const PRESSES: f32 = 60.0;
+const BOUT: f32 = 75.0;
 pub(super) const CORNERED: f32 = 90.0;
 /// How near it comes to him to shoot.
 const STANDS_OFF: (f32, f32) = (210.0, 330.0);
@@ -53,16 +57,23 @@ pub const PLATES: f32 = 0.25;
 pub const BACK: f32 = 0.4;
 pub const WORST: f32 = 60.0;
 const FRONT: f32 = 1.15;
+/// And what gets through as it runs for its life, its plates folded over its back.
+pub const FOLDED: f32 = 0.2;
+/// And while it charges the rifle, its plates half open. (All of it until 27 Dec 2026: with the rifle that took 200 off it in one charge.)
+pub const CHARGED: f32 = 0.55;
+/// Nor does it stop to charge the rifle at a man who has hurt it this much in the last few seconds and still has his gun on it.
+const TOO_HOT: f32 = 25.0;
 /// A shot that does this much spoils its aim.
-const FLINCHES: f32 = 44.0;
+const FLINCHES: f32 = 55.0;
 /// The share of its health at which it has had enough, and what it takes in a few seconds before it moves off for a moment.
 const ENOUGH: f32 = 0.45;
-const SMARTS: f32 = 42.0;
+/// (42 until 27 Dec 2026, which was four rounds of the rifle: more nerve*.)
+const SMARTS: f32 = 190.0;
 /// Its own skin comes first* (Jon, 27 Dec 2026: "it should also choose self preservation especially in a bad situation like that"). Hurt
 /// already, and against a man who looks unhurt and has a gun on it, this share of `SMARTS` is enough. And once he has driven it off it
 /// keeps going for so long, from cover to cover: near him it no longer turns to fight, unless it has nowhere to go or sees that he can't
 /// fire. (It used to turn back whenever he was nearer than `CORNERED`, and was shot for it.)
-const ODDS: f32 = 0.6;
+const ODDS: f32 = 0.75;
 const GRIM: f32 = 14.0;
 /// Driven off, it lets a thunderblast go first* (Jon, 27 Dec 2026: "Give it a 1 second area stun if it decides flee with the thunderblast
 /// effect radiating out from it ... It will not attack anything 10 seconds after that stun for sure"). It stuns everything this near with
@@ -117,7 +128,7 @@ const RIVAL_BOLDER: f32 = 0.09;
 const RIVAL_AGAIN: f32 = 25.0;
 /// Eating: meat a second, what each second gives it back.
 const EATS: f32 = 9.0;
-const HEALS: f32 = 13.0;
+const HEALS: f32 = 19.5;
 const FILLS: f32 = 4.5;
 /// It was driven off by him if it had him in sight so lately.
 const FROM_HIM: f32 = 20.0;
@@ -221,6 +232,17 @@ pub struct Arms {
     pub green_t: f32,
     #[serde(skip)]
     pub gathers: Option<f32>,
+    /// Its leaps and its ducking behind things (killer_nerve.rs; not saved).
+    #[serde(skip)]
+    pub leap: Option<(f32, f32)>,
+    #[serde(skip)]
+    pub leap_t: f32,
+    #[serde(skip)]
+    pub aimed_t: f32,
+    #[serde(skip)]
+    pub duck: Option<nerve::Duck>,
+    #[serde(skip)]
+    pub duck_at: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -265,7 +287,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -360,6 +382,14 @@ impl World {
                 (c.vx, c.vy, c.speed_now) = (0.0, 0.0, 0.0);
                 k.arms.beam = None;
             } else {
+                let his = self.spy.as_ref().and_then(|s| self.get(s.id)).map_or(0.0, |q| q.health);
+                if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && his > PRESSES && c.health > VIGOUR * 0.5 {
+                    // (it has only scratched him: it presses on, but gives him a moment)
+                    k.noted = h.struck;
+                    k.arms.shoot_t = k.arms.shoot_t.max(4.0);
+                    k.arms.bite_t = k.arms.bite_t.max(4.0);
+                    k.arms.green_t = k.arms.green_t.max(4.0);
+                }
                 if h.struck > k.noted {
                     // one of them has hurt him: both give him room, and wait for what that did
                     k.noted = h.struck;
@@ -371,6 +401,7 @@ impl World {
                 }
                 self.roars_by_itself(h, &mut k, &c);
                 self.minds_animals(h, &mut k, &mut c, dt);
+                self.leaps(h, &mut k, &c, dt);
                 let mut held = self.charges(h, &mut k, &mut c, dt);
                 let clear = !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
@@ -533,6 +564,7 @@ impl World {
         }
         k.arms.beam = None;
         k.arms.rush = 0.0;
+        k.arms.duck = None;
         k.arms.grim = if driven == Some(true) { GRIM } else { 0.0 };
         k.plan = Plan::Break;
         k.set_out();
@@ -1297,6 +1329,10 @@ impl World {
             self.breaks_off(h, k, c, driven);
             return false;
         }
+        // a burst: out of it, and back from another side
+        if let Some(still) = self.ducks(h, k, c, &g) {
+            return still;
+        }
         // dark, and he is hard to make out: a flare over him
         if night > 0.5 && k.arms.flare_t <= 0.0 && ago > 0.6 && d < 520.0 && h.show.flares.iter().all(|f| !f.lights(g.x, g.y)) && !self.indoors(g.x, g.y) {
             k.arms.flare_t = FLARE_GAP;
@@ -1364,7 +1400,8 @@ impl World {
         // the rifle, from where it stands
         // (never both at once: two pulses kill him, so the second waits until the first has fired)
         let other = !h.show.greens.is_empty() || k.arms.gathers.is_some() || h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
-        if k.sees && !other && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        let hot = nerve::on() && k.arms.smart > TOO_HOT && k.arms.aimed_t > 0.0;
+        if k.sees && !other && !hot && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             let feint = !k.arms.feinted && k.wits.habits.rolls > FEINTS_AT && h.rng.chance(k.wits.habits.rolls * 0.6);
             if let Some(b) = k.arms.beam.as_mut() {
@@ -1752,13 +1789,15 @@ impl World {
         let front = turn_between((c.y - q.y).atan2(c.x - q.x), q.heading).abs() < FRONT;
         // (`s` is out of the world while he acts, so what he has stunned himself is asked of him: until 27 Dec 2026 neither his burst nor
         // his smoke opened the plates, whatever the notes said)
-        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.arms.beam.is_some() || matches!(k.plan, Plan::Sleep | Plan::Feed));
-        let turned = front && !open && !crit;
-        let dmg = (dmg * if turned { PLATES } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
+        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| matches!(k.plan, Plan::Sleep | Plan::Feed));
+        let charging = !open && self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.id == q.id && k.arms.beam.is_some()));
+        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0);
+        let turned = (front || runs) && !open && !charging && !crit;
+        let dmg = (dmg * if turned && runs { FOLDED } else if turned { PLATES } else if charging && !crit { CHARGED } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
         q.health -= dmg;
         q.hurt_t = 0.45;
         if turned {
-            s.note("Its plates turned most of that. Hit it from behind, or while it charges the rifle.");
+            s.note(if runs { "It has folded its plates over its back to run." } else { "Its plates turned most of that. Hit it from behind, or while it charges the rifle." });
         }
         self.fx_as(Fx::BloodSpray, q.x, q.y, q.sp, (q.y - c.y).atan2(q.x - c.x), q.radius(), None);
         if q.health <= 0.0 {

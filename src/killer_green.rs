@@ -70,7 +70,8 @@ impl World {
             && !k.arms.melee_only
             && k.arms.truce <= 0.0
             && k.arms.green_t <= 0.0
-            && k.arms.shoot_t > if k.since < SIZES_UP { 0.0 } else { RIFLE_RESTS }
+            // (under fire they come first: it needn't stand still for them)
+            && (nerve::on() && k.arms.smart > TOO_HOT || k.arms.shoot_t > if k.since < SIZES_UP { 0.0 } else { RIFLE_RESTS })
             && (GREEN_FROM.0..GREEN_FROM.1).contains(&d)
             && h.show.greens.is_empty()
             && h.killers.iter().all(|q| q.arms.beam.map_or(true, |b| b.at.is_some()))

@@ -40,7 +40,7 @@ pub const HOW_MANY: usize = 2;
 pub const SIZE: f32 = 1.35;
 pub const SQUEEZES: f32 = 6.0;
 /// Health.* (What a bullet does to it: see `armour` in killer_fight.rs.)
-pub const VIGOUR: f32 = 300.0;
+pub const VIGOUR: f32 = 450.0;
 /// Paces: crossing the island, with fresh news of him, on a trail (he walks at 45), and in a fight.
 const CRUISE: f32 = 48.0;
 const HASTE: f32 = 68.0;
@@ -395,6 +395,10 @@ pub struct Tally {
     #[serde(skip)]
     pub thunder_him: u32,
     /// Green pulses fired at him, and those that hit.
+    #[serde(skip)]
+    pub leaps: u32,
+    #[serde(skip)]
+    pub ducks: u32,
     #[serde(skip)]
     pub greens: u32,
     #[serde(skip)]
@@ -1934,7 +1938,11 @@ impl World {
         if k.aside.is_none() && l < 30.0 && to == goal {
             want = want.min(l * 4.0);
         }
-        let g = (7.0 * dt).min(1.0);
+        let mut g = (7.0 * dt).min(1.0);
+        let leap = k.leaping();
+        if let Some((a, v)) = leap {
+            ((ux, uy), want, g) = ((a.cos(), a.sin()), v * k.legs() * c.injury_speed().max(WOUNDED), (22.0 * dt).min(1.0));
+        }
         c.vx += (ux * want - c.vx) * g;
         c.vy += (uy * want - c.vy) * g;
         let n = ((c.vx.hypot(c.vy) * dt / 4.0).ceil() as usize).clamp(1, 12);
@@ -1970,7 +1978,9 @@ impl World {
         c.depth = self.terrain.depth_at(c.x, c.y);
         c.travelled += went;
         c.walk_phase += went / (c.radius() * 0.9).max(3.0);
-        if c.speed_now > 4.0 && k.arms.beam.is_none() {
+        if leap.is_some() {
+            // (it keeps its plates to him)
+        } else if c.speed_now > 4.0 && k.arms.beam.is_none() {
             let off = turn_between(c.vy.atan2(c.vx), c.heading);
             c.heading += off.clamp(-7.0 * dt, 7.0 * dt);
         } else if k.pause > 0.0 && k.arms.beam.is_none() {

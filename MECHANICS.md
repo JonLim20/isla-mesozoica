@@ -2814,7 +2814,7 @@ in 10 to 24 minutes, 7 by boat and 5 by helicopter; before panic from gunfire it
 from 90, 48% of 300 shots hit and 33% of the hits were critical.
 
 ### Hunter killers (Jon, 25 Dec 2026; numbers marked * are Jon's, the rest estimated)
-Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 300 health*; a pulse rifle with a
+Two* cybernetic Deinonychus* that hunt the spy in The Spy's Tale by clues alone, except that a shard taken tells both where he is*. 450 health*; in a fight they leap aside and duck behind things*; a pulse rifle with a
 1.5 s* charge, 50 damage* and a 2 s* stun for animals; 3 grenades*; flares*; shock traps*; up to 5 trail cams* each; a yell heard over a ninth of the map*; 4 hours of sleep* in short naps*, and worse at everything without it*.
 Out of doors only* they also fire three* slow* green pulses that home slightly* until two thirds* of the way to him and then fly straight on*: 14 damage each, stopped by walls, rocks and animals.
 They see nearly as far as he does* (570 by day, 237 at night), only the way they look, warn him before they are sure, and can be got past*. On grass he leaves only odd prints that point the way, on mud and sand one at every step*.
