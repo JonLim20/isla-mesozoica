@@ -42,7 +42,8 @@ pub const HOW_MANY: usize = 2;
 pub const SIZE: f32 = 1.35;
 pub const SQUEEZES: f32 = 6.0;
 /// Health.* (What a bullet does to it: see `armour` in killer_fight.rs.)
-pub const VIGOUR: f32 = 450.0;
+/// (300, then 450, then "slightly reduce health": all Jon, 27 Dec 2026.)
+pub const VIGOUR: f32 = 400.0;
 /// Paces: crossing the island, with fresh news of him, on a trail (he walks at 45), and in a fight.
 const CRUISE: f32 = 48.0;
 const HASTE: f32 = 68.0;
@@ -866,6 +867,20 @@ impl World {
         h.killers.iter().any(|k| has_him(k) && self.get(k.id).map_or(false, |c| c.alive)) || h.pressed.map_or(false, |t| (0.0..PRESSES).contains(&(now - t)))
     }
 
+    /// Whether a fight that has begun is still alive: one of them has him in sight, or he has it, or he has just hit it. (Only the music
+    /// asks: see `HOLDS` in killer_music.rs. One that sleeps or eats isn't in it, though he may look on.)
+    pub fn killer_in_touch(&self) -> bool {
+        let (Some(h), Some(s)) = (&self.hunt, &self.spy) else { return false };
+        let now = self.time;
+        h.killers.iter().any(|k| !matches!(k.plan, Plan::Sleep | Plan::Feed | Plan::Prey(_)) && (k.seen.map_or(false, |g| now - g.at < 1.0) || s.recalls(k.id, now)) && self.get(k.id).map_or(false, |c| c.alive))
+    }
+
+    /// How far off the nearest living one is. (For the music.)
+    pub fn killer_gap(&self) -> f32 {
+        let Some(s) = &self.spy else { return f32::MAX };
+        self.killer_ids.iter().filter_map(|i| self.get(*i)).filter(|c| c.alive).map(|c| dist(c.x, c.y, s.x, s.y)).fold(f32::MAX, f32::min)
+    }
+
     /// Notes when one goes for him unseen. (Only the music asks.)
     fn presses_him(&self, h: &mut Hunt) {
         let Some(s) = &self.spy else { return };
@@ -1417,7 +1432,7 @@ impl World {
             }
             set(k, Plan::Search);
         }
-        if since < 5.0 && (fit > 0.5 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
+        if since < 5.0 && (fit > 0.35 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
             if k.plan != Plan::Fight {
                 self.roars_at_him(h, k, c);
             }

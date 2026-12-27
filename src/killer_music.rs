@@ -2,7 +2,8 @@
 //   music_hunter_theme       as he takes his first shard: the whole song, once (Jon, 27 Dec 2026; only its first 0:29 before)
 //   music_hunter_seen_loop   from when he sees one of them until none has been in his sight for 30 seconds
 //   music_hunter_fight_loop  instead of it, once one is in a fight with him (0:29 to 2:10, round and round): from when it has seen him
-//                            until it goes back to looking for him, and while it breaks in on him or bombs him (World::killer_on_him).
+//                            (or breaks in on him or bombs him: World::killer_on_him) until it is dead, or has got clean away, or they
+//                            have had no sight of each other for `HOLDS` seconds. One that only slips off to come again is still in it.
 //                            (If the whole song is at that stretch already it plays on, and the loop takes over from it at 2:10.)
 //   music_hunter_end         when that fight is over: it is dead, or has gone off, or has lost him (from 2:10)
 // `Score` says which it is now; `Audio::hunt_sounds` plays it, and the roars. Nothing here touches the island.
@@ -20,6 +21,11 @@ const FIGHT_PART: (f32, f32) = (28.405, 28.405 + 36.0 * BAR);
 const UNSEEN: f32 = 30.0;
 /// A fight is over once there has been none for this long (one that only slips behind a tree isn't), and it runs on to the next bar.
 const CALM: f32 = 4.0;
+/// But it isn't over while they are at it (Jon, 27 Dec 2026: "keep it constant while the player is actively evading and fighting it"): so
+/// long after they last had sight of each other, if it is still within `GONE`. (Until then it was, as soon as the hunter drew off for a
+/// minute to come again, and the music left off and began again about twice in four minutes.)
+const HOLDS: f32 = 110.0;
+const GONE: f32 = 3500.0;
 
 /// The music of a fight is so much louder: it has shots, blows and roars to stand up to. (Jon didn't hear it at 1.)
 pub const FIGHT_GAIN: f32 = 1.25;
@@ -61,13 +67,20 @@ pub struct Score {
     song: f32,
     unseen: f32,
     calm: f32,
+    /// How long ago they were last in touch.
+    apart: f32,
     /// When he took his first shard, as last seen.
     first: Option<f32>,
 }
 
+/// Whether the music of a fight goes on though none is fighting him at the moment.
+fn holds(now: Now, apart: f32, gap: f32) -> bool {
+    now == Now::Fight && apart < HOLDS && gap < GONE
+}
+
 impl Score {
     pub fn new() -> Score {
-        Score { now: Now::Quiet, t: 0.0, song: 0.0, unseen: 1e9, calm: 1e9, first: None }
+        Score { now: Now::Quiet, t: 0.0, song: 0.0, unseen: 1e9, calm: 1e9, apart: 1e9, first: None }
     }
 
     /// What should be playing, `dt` later (0 while the game is paused), or `real` seconds. `over`: what it asked for last is a piece that
@@ -82,7 +95,11 @@ impl Score {
         let shard = first != self.first && first.map_or(false, |t| (0.0..3.0).contains(&(w.time - t)));
         self.first = first;
         self.song = if over { f32::MAX } else { self.song + real };
-        self.step(shard, w.killer_seen().is_some(), w.killer_on_him(), dt)
+        let on = w.killer_on_him();
+        self.apart = if on || w.killer_in_touch() { 0.0 } else { self.apart + dt };
+        // (the music of a fight never begins by this: it only goes on)
+        let holds = holds(self.now, self.apart, w.killer_gap());
+        self.step(shard, w.killer_seen().is_some(), on || holds, dt)
     }
 
     fn step(&mut self, shard: bool, seen: bool, fight: bool, dt: f32) -> Option<Piece> {
@@ -163,6 +180,16 @@ mod tests {
         // (46.5 s of fight, then this)
         let bars = (46.5 + after[0].1) / BAR;
         assert!((bars - bars.round()).abs() < 0.02, "{bars}");
+    }
+
+    #[test]
+    fn a_fight_goes_on_while_they_are_at_it() {
+        // (they last had sight of each other so long ago, and it is so far off)
+        let lasts = |now: Now, apart: f32, gap: f32| holds(now, apart, gap);
+        assert!(lasts(Now::Fight, 0.0, 300.0) && lasts(Now::Fight, HOLDS - 1.0, 1500.0));
+        assert!(!lasts(Now::Fight, HOLDS + 1.0, 300.0) && !lasts(Now::Fight, 5.0, GONE + 1.0));
+        // (with none left alive it is over at once, and it never begins by this)
+        assert!(!lasts(Now::Fight, 0.0, f32::MAX) && !lasts(Now::Seen, 0.0, 300.0) && !lasts(Now::End, 0.0, 300.0));
     }
 
     #[test]

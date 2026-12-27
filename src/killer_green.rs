@@ -16,7 +16,7 @@ const TURNS: f32 = 0.75;
 /// They turn after him for this share of the way to him, and then fly straight on.*
 pub const COMMITS: f32 = 2.0 / 3.0;
 /// What one does to him (not enough by itself to send the hunters off content, as a hit of the rifle does), how big it is, how long it flies.
-const GREEN_HURTS: f32 = 14.0;
+const GREEN_HURTS: f32 = 18.0;
 pub const GREEN_R: f32 = 6.0;
 const GREEN_SECS: f32 = 5.5;
 /// They gather for so long, and it needn't stand for that: a good shot would have driven it off by then. It fires from so near to so far, and not again for so long.

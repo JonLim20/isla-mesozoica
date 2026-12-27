@@ -461,6 +461,9 @@ pub struct Spy {
     look_t: f32,
     pub landed: f32,
     pub shots: u32,
+    /// How often he has pulled the trigger of an empty gun. (Not saved.)
+    #[serde(skip)]
+    pub clicks: u32,
     /// How much longer a shock trap holds his legs. (Too short to be worth saving.)
     #[serde(skip)]
     pub shocked: f32,
@@ -936,7 +939,7 @@ impl World {
             noise_t: 0.0,
             look_t: 0.0,
             landed: self.time,
-            shots: 0,
+            shots: 0, clicks: 0,
             shocked: 0.0,
             stunned: 0.0,
             kills: 0,
@@ -1666,6 +1669,7 @@ impl World {
             } else if o.fire && s.shot_cd <= 0.0 && s.dodge_t <= 0.0 && s.up_t <= 0.0 && !s.swimming {
                 if s.loaded[g] == 0 {
                     s.cue("gun_empty", 0.5);
+                    s.clicks += 1;
                     s.shot_cd = 0.3;
                 } else {
                     s.loaded[g] -= 1;

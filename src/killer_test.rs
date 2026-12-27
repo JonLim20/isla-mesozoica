@@ -378,6 +378,7 @@ impl World {
         // (sums: first making off and its health then, seconds in its fights, its deaths and those as it fled, his, his harm, and its weapons)
         let (mut off, mut off_hp, mut offs, mut fought, mut died, mut fled, mut unarmed, mut his, mut harm, mut lasted) = (0.0, 0.0, 0, 0.0, 0, 0, 0, 0, 0.0, 0.0);
         let mut used = [0u32; 8];
+        let (mut cuts, mut gone, mut played) = (0, 0.0f32, 0.0f32);
         for n in 0..tries {
             let mut w = base.clone();
             w.rng = Rng::new(n as u64 * 977 + 3);
@@ -387,6 +388,8 @@ impl World {
             pilot(style, n, f32::MAX);
             let id = w.killer_ids[0];
             let (mut t, mut first, mut plan) = (0.0, None, Plan::Fight);
+            // (how often the music of the fight left off and began again, and for how long it was away)
+            let (mut score, mut away) = (crate::killer_music::Score::new(), None::<f32>);
             while t < secs && w.spy.as_ref().unwrap().end.is_none() && w.get(id).map_or(false, |c| c.alive) {
                 let mut o = Orders::default();
                 let (x, y) = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
@@ -397,6 +400,14 @@ impl World {
                 w.weather = Weather::Mild;
                 w.tick(o);
                 t += STEP;
+                let on = score.follow(&w, STEP, STEP, false).map_or(false, |p| p.name == "music_hunter_fight_loop");
+                match (on, away) {
+                    (true, Some(s)) if s > 0.0 => (cuts, gone, away) = (cuts + 1, gone + s, Some(0.0)),
+                    (true, _) => away = Some(0.0),
+                    (false, Some(s)) => away = Some(s + STEP),
+                    _ => {}
+                }
+                played += on as u32 as f32 * STEP;
                 let Some(k) = w.hunt.as_ref().unwrap().killers.iter().find(|k| k.id == id) else { break };
                 if show && (t / STEP) as u32 % 15 == 0 {
                     let (c, s) = (w.get(id).unwrap(), w.spy.as_ref().unwrap());
@@ -422,6 +433,7 @@ impl World {
             }
         }
         let m = tries as f32;
+        println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time", played / m, cuts as f32 / m, gone / cuts.max(1) as f32);
         println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m);
     }
 
@@ -2488,6 +2500,36 @@ impl World {
                 pulses = 0;
             }
             check(feints > 0 && late == 0 && short == 0, format!("{feints} feints, {late} of them after the line had set; pulses fired early {short}"));
+        }
+        if on(19) {
+            // it closes in when it suspects that he is out of rounds and he isn't shooting back, and not otherwise
+            let go = |t: u64, empty: bool, fires: bool| {
+                let mut w = World::arena(seed);
+                let id = w.one_hunter(t as f32 * 0.785, 260.0);
+                w.hunt.as_mut().unwrap().reroll(900 + t);
+                let at = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let now = w.time;
+                let k = w.hunter(id);
+                k.seen = Some(Glimpse { x: at.0, y: at.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                (k.notice, k.plan, k.arms.shoot_t, k.arms.green_t) = (1.0, Plan::Fight, 60.0, 60.0);
+                let (mut t, mut near) = (0.0, None);
+                while t < 9.0 && near.is_none() {
+                    // (he looks at it but misses: it isn't to be driven off)
+                    let c = *w.get(id).unwrap();
+                    let s = w.me();
+                    s.health = HEALTH;
+                    s.loaded[0] = if empty { if t < 0.1 { 0 } else { s.loaded[0] } } else { GUNS[0].holds };
+                    w.tick(Orders { tool: Some(Tool::Revolver), look: Some((2.0 * at.0 - c.x, 2.0 * at.1 - c.y)), fire: if empty { t < 1.0 } else { fires }, ..Default::default() });
+                    t += STEP;
+                    if w.hunter(id).arms.rush > 0.0 {
+                        near = Some(t);
+                    }
+                }
+                near
+            };
+            let n = |empty: bool, fires: bool| (0..8).filter(|t| go(*t, empty, fires).is_some()).count();
+            let (dry, firing, waits) = (n(true, false), n(false, true), n(false, false));
+            check(dry >= 6 && firing <= 1 && waits <= 2, format!("it goes for him with its teeth within 9 s, of 8 tries: {dry} when his gun clicked empty and he stopped, {firing} while he keeps firing, {waits} when he only stands there with a full one"));
         }
         if on(18) {
             // the testing room: how long he lasts if he only stands there, and what the hunter does when it has been driven off

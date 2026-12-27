@@ -228,11 +228,14 @@ struct Voice {
 /// charges its rifle near him, to the second under a roar, and to the third while the game is paused.
 /// (3.5 dB louder since 27 Dec 2026*: "make the first shard music a little bit louder", then of all of it "make it louder". It was 0.5.)
 const HUNT_MUSIC: f32 = 0.75;
-const UNDER: [f32; 3] = [0.5, 0.8, 0.45];
+/// (0.5 and 0.8 until 27 Dec 2026: in a long fight that was a dip every few seconds.)
+const UNDER: [f32; 3] = [0.72, 0.9, 0.45];
 /// A roar carries a ninth of the island: how loud it still is at the edge of that, where any other sound would be long gone, and how
 /// much louder half way. How low the distance dulls it at most, in Hz. How long it takes to break off.
 const ROAR_FAR: (f32, f32) = (0.15, 0.3);
 const ROAR_CLEAR: f32 = 900.0;
+/// And louder by this at every distance* (Jon, 27 Dec 2026: "make its roar slightly louder at all ranges"): 3 dB.
+const ROAR_LOUDER: f32 = 1.41;
 const BREAKS_OFF: f32 = 0.25;
 /// How loud the themes of the end screen and the menu are.
 const MUSIC: f32 = 0.8;
@@ -1064,7 +1067,7 @@ fn roar_heard(ears: &Listener, x: f32, y: f32, reach: f32, walled: bool) -> Opti
     let h = ears.hears(x, y, 1e9, walled)?;
     let least = (ROAR_FAR.0 + ROAR_FAR.1 * (1.0 - d / reach).max(0.0).powi(2)) * if walled { 0.7 } else { 1.0 };
     let up = (least / h.gain.max(1e-6)).max(1.0);
-    Some((Heard { gain: h.gain * up * edge, echo: h.echo * up.sqrt() * edge, cutoff: if walled { h.cutoff } else { h.cutoff.max(ROAR_CLEAR) }, ..h }, 1.0))
+    Some((Heard { gain: h.gain * up * edge, echo: h.echo * up.sqrt() * edge, cutoff: if walled { h.cutoff } else { h.cutoff.max(ROAR_CLEAR) }, ..h }, ROAR_LOUDER))
 }
 
 /// Every name the game plays, for checking that none is missing.
