@@ -191,7 +191,7 @@ const LESSONS: &[Lesson] = &[
         knows: 0,
         steps: &[step(|v| match v.s.stance {
             Stance::Standing => "It sees only the way its head points. The sign over it fills as it makes you out, and turns red when it is sure. Crouch with [C], or lie flat with [Z], and get out of its view.",
-            _ => "It can make you out inside the lit area, just as you are now. Keep still or keep out of it, pass behind it, or throw a stone with [G] to turn its head.",
+            _ => "It can make you out inside the lit area, just as you are now. Keep still or keep out of it, and pass behind it.",
         }.into(), |v| v.w.killer_seen().is_some() && !v.w.killer_wonders(), Point::Nothing)],
     },
     Lesson {

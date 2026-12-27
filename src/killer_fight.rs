@@ -1524,7 +1524,7 @@ impl World {
         self.spy = Some(s);
     }
 
-    /// A stone or an arrow that lands on a shock trap sets it off.
+    /// An arrow that lands on a shock trap sets it off.
     pub(in crate::sim) fn trap_struck(&mut self, x: f32, y: f32) {
         let Some(h) = self.hunt.as_mut() else { return };
         let n = h.show.traps.len();

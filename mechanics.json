@@ -397,7 +397,7 @@
 {"name": "spy bow", "group": "spy", "value": "6 sticks and 2 River Reeds, arrow 1 stick and 1 flint (Jon); range 300, 30 damage, x0.3 on big animals, 1.1 s; held 2 s critical, critical x2 (Jon)", "estimated": true},
 {"name": "spy machete", "group": "spy", "value": "40 damage, 0.7 s (swimming 1 s); cuts meat in 3 s", "estimated": true},
 {"name": "spy well rested", "group": "spy", "value": "3 h at rest within 120 of a fire; lasts 3 h after leaving (Jon); pace x1.1, stamina and its return x1.25", "estimated": true},
-{"name": "spy flint and smoke", "group": "spy", "value": "flint 280, startles 150, heard 420; smoke with a dodge, ready again after 9 h (Jon), radius 80, 14 s, 2 s stun (Jon)", "estimated": true},
+{"name": "spy smoke", "group": "spy", "value": "smoke with a dodge, ready again after 9 h (Jon), radius 80, 14 s, 2 s stun (Jon)", "estimated": true},
 {"name": "spy fire", "group": "spy", "value": "3 sticks and 3 flints (Jon); 6 h, a stick adds 2 h; cook or boil 10 s beside it; keeps small off 190, draws big hunters 350 / 900", "estimated": true},
 {"name": "spy food, water, sleep", "group": "spy", "value": "two meals and four drinks a day on the move, x0.6 standing still, x0.8 crouched; empty: slower, shaky, 3 / 5 health an hour; 7 h sleep (Jon), none left: eyes fall shut every 45 s; river water makes ill 1 in 2; asleep 12x time", "estimated": true},
 {"name": "spy half woken by noises", "group": "spy", "value": "asleep in a room with a window: a noisy animal within 300 of it (loudness 0.35 or more; none for one stealing along) slows time from 12x to 1x until 5 s of quiet, 25 s in all, or [B]; the same kind again only after 150 s of quiet", "source": "Jon, 27 Dec 2026; values estimated"},

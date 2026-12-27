@@ -104,7 +104,7 @@ and never twice running. Settlements where he has taken a shard interest it less
 | Half sees him | It stops, turns and looks; then goes to see |
 | A shard is taken* | His exact place, to both |
 | Gunshot* | Heard up to 7,000 away, the further off the vaguer |
-| Other noise | Footsteps, stones, doors, smashing: 1.5 times as well as an animal hears, a little better standing still, worse when it runs and in the rain. It turns its head to it |
+| Other noise | Footsteps, arrows that land, doors, smashing: 1.5 times as well as an animal hears, a little better standing still, worse when it runs and in the rain. It turns its head to it |
 | Footprints* | Every step on mud and sand, one here and there on grass and leaves*. See below |
 | Blood | Where he bleeds he leaves a mark at every step on any ground that takes prints |
 | Wounded* and dead animals | Bullet wounds say he was somewhere near. It has to see them, and each counts once |
@@ -160,7 +160,7 @@ Jon, 26 Dec 2026: "make them utterly fair, it is still possible to sneak by them
 3. **It takes a while to be sure, and he is warned first.** How sure it is grows by 0.4 a second at the edge of its sight to 1.9 close by. At about a third it stops, turns, and makes a questioning sound. He had at least 0.7 s between
    the sign and being found in 16 tries at 110 and 260 away. If it doesn't make him out it comes to look where it saw something.
 4. **What hides him:** crouching (0.6 of the distance), lying flat (0.3), undergrowth (0.5), keeping still while low (0.8, and slower), the dark, walls, hills, smoke, and its being tired.
-5. **It can be led astray**: a thrown stone turns its head. But it learns (see doubt, above).
+5. **It can be led astray**: a noise to one side, such as an arrow landing, turns its head. But it learns (see doubt, above).
 6. **It never strikes in the moment it finds him**: 1.5 s before its teeth, 2.5 s before the rifle.
 7. **Every pulse has its full 1.5 s.** Its feints always break off before the line sets.
 8. **It gives up**, and doesn't wait in one place for more than 17 s. It isn't told of the boat or the helicopter.
@@ -176,8 +176,9 @@ while he crouches or lies flat, the lit area in which it would make him out just
 | Creeping, straight on | 38% | 48% | 47% | 65% |
 | With his wits about him | 55% | 80% | 43% | 76% |
 
-"With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way, throws a stone when it stands in his way. Each figure comes from 288 tries over 8 islands and is out by up to 6 points either way.
+"With his wits" goes only by what the game shows a player, 0.4 s late: goes round behind it, crouches near it, lies still when it looks his way (and, until 27 Dec 2026, threw a stone when it stood in his way). Each figure comes from 288 tries over 8 islands and is out by up to 6 points either way.
 Since they see further by day (27 Dec 2026; 288 tries each way again): by day upright 18% (29% just before), creeping 39% (51%), with his wits about him 77% (81%); at night as it was (36%, 59%, 77%). So walking by day without looking out costs him more, and care pays as well as before.
+Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wits about him 75% by day and 76% at night, against 77% and 77% with them; the other two ways are as they were.
 
 ## How one fights him
 
@@ -191,7 +192,7 @@ Since they see further by day (27 Dec 2026; 288 tries each way again): by day up
   meeting survivable. So he can drive one off with a few good shots, but killing it costs most of what he carries.
 - It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
   asleep or badly hurt.
-- **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. A thrown stone or an arrow sets it off. Two, each back after 3 hours.
+- **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. An arrow sets it off (a thrown stone did too, until Jon did away with throwing them on 27 Dec 2026). Two, each back after 3 hours.
 - **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
 - **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
 - It is very vocal*: a loud call when it finds him, and more every few seconds of the fight.
@@ -539,7 +540,7 @@ MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them 
 | `killer_flare` | 1 | A flare fired and catching light, 1.5 s | Smoke burst |
 | `killer_trap` | 1 | A shock trap set down and arming: a click and a rising beep, 1.2 s | Battery swap |
 | `trap_zap` | 2 | An electric shock, 0.5 s | Battery |
-| `grenade_throw` | 1 | A pin and a throw, 0.5 s | Stone thrown |
+| `grenade_throw` | 1 | A pin and a throw, 0.5 s | The old sound of a stone thrown |
 | `grenade_beep` | 1 | One short high beep (the game repeats it, faster and faster) | Button click |
 | `grenade_blast` | 2 | An explosion, 2 s | Rifle shot |
 | `cam_alert` | 1 | A trail cam that has seen you: two quick electronic chirps | Shard chirp |
