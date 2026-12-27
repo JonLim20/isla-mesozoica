@@ -341,6 +341,7 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
+            "fire" => World::torch_test(seed),
             "arrow" => println!("{:?}", World::arrow_lands(seed)),
             "smoke" => World::smoke_test(seed),
             "stir" => World::stir_test(seed),
@@ -962,6 +963,59 @@ impl World {
         }
         check("smells get out by an open window only", came[1] * 10 >= n * 8 && came[0] * 5 <= n && came[3] * 10 >= n * 5 && came[2] * 5 <= n, format!("of {n} Carnotaurus: cooking, window shut {}, open {}; only himself, shut {}, open {}, and from 300 off {}", came[0], came[1], came[2], came[3], came[4]));
         println!("{}", if bad == 0 { "all well".into() } else { format!("{bad} FAILED") });
+    }
+
+    /// Setting the brush alight from a campfire, and what fire does to him and to those about.
+    fn torch_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, detail: String| {
+            bad += !ok as i32;
+            println!("{} {what}: {detail}", if ok { "ok  " } else { "FAIL" });
+        };
+        let none = Orders::default();
+        let held = Orders { torch: true, ..none };
+        // a campfire where the brush will carry fire, in a dry spell
+        let mut base = World::alone(seed);
+        base.wild.lightning_days = 1e12;
+        (base.weather, base.weather_timer, base.wild.wet) = (Weather::Dry, 1e9, 0.1);
+        let spot = (0..4000).map(|k| (WORLD_W * (0.1 + 0.8 * ((k * 37) % 101) as f32 / 101.0), WORLD_H * (0.1 + 0.8 * ((k * 53) % 97) as f32 / 97.0)))
+            .find(|p| base.terrain.biome_at(p.0, p.1) == Biome::Plains && !base.indoors(p.0, p.1) && base.clone().start_fire(p.0, p.1, 60.0)).unwrap();
+        base.set_down(spot.0, spot.1);
+        base.me().kit.fires.push(kit::Fire::lit(spot.0 + 20.0, spot.1));
+        let says = base.spy_prompt().unwrap_or_default();
+        check("the prompt offers it", says.contains("Hold [F]"), says);
+        let mut w = base.clone();
+        w.ticks(1.0, held);
+        let early = !w.wild.quiet();
+        w.ticks(1.3, held);
+        check("held for 2 seconds", !early && !w.wild.quiet(), format!("alight after 1.0 s: {early}, after 2.3 s: {}", !w.wild.quiet()));
+        let mut w2 = base.clone();
+        w2.ticks(1.5, held);
+        w2.ticks(0.2, none);
+        w2.ticks(1.5, held);
+        check("letting go begins again", w2.wild.quiet(), String::new());
+        let mut w3 = base.clone();
+        w3.tick(Orders { take_apart: true, ..none });
+        check("a tap only puts the campfire out", w3.wild.quiet() && w3.me().kit.fires[0].left <= 0.0, String::new());
+        let mut w4 = base.clone();
+        w4.weather = Weather::Monsoon;
+        w4.wild.wet = 0.9;
+        w4.ticks(2.5, held);
+        check("not in the rain", w4.wild.quiet(), String::new());
+        // he stands in it
+        let mut took = 0.0;
+        for t in 0..(60.0 / STEP) as usize {
+            let at = w.wild.burning.first().map(|q| wildfire::Wildfire::mid(q.cell));
+            let Some((x, y)) = at.filter(|_| w.me().end.is_none()) else { break };
+            let id = w.me().id;
+            if let Some(&i) = w.index.get(&id) {
+                (w.creatures[i].x, w.creatures[i].y) = (x, y);
+            }
+            w.tick(none);
+            took = t as f32 * STEP;
+        }
+        check("the flames kill him", w.me().end.is_some() && w.me().fate == "Burnt to death" && (2.0..12.0).contains(&took), format!("{:?} after {took:.1} s", w.me().fate));
+        println!("{}", if bad == 0 { "all fire checks passed".to_string() } else { format!("{bad} failed") });
     }
 
     fn kit_test(seed: u32) {

@@ -5,6 +5,7 @@ mod parts;
 mod render;
 mod ruins;
 mod ruins_art;
+mod wildfire_art;
 mod history;
 mod sim;
 mod smallgame;
@@ -1900,6 +1901,8 @@ fn soak_inner(days: f32) {
     if std::env::var("ISLA_STORIES").is_ok() {
         w.stories_report();
     }
+    let l = &w.wild;
+    println!("WILDFIRES lightning struck {} times and lit {}; {} fires burnt {} cells and killed {} animals in the flames", l.strikes.0, l.strikes.1, l.fires.0, l.fires.1, l.fires.2);
 }
 
 fn main() {
@@ -1970,6 +1973,11 @@ fn main() {
             "--indoor-test" if i + 1 < args.len() => {
                 // how animals manage in buildings: move, herd, chase, night, rain or den (see indoors_test.rs)
                 World::indoor_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
+                return;
+            }
+            "--fire-test" if i + 1 < args.len() => {
+                // how far fires spread and what they kill (see wildfire.rs)
+                World::fire_test(std::env::var("ISLA_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3), &args[i + 1]);
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2482,6 +2490,22 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
     }
 
+    // ISLA_FIRE=<seconds>,<zoom>[,night] with --screenshot: a wildfire that has burnt so long in a dry spell, seen from above
+    if mode == Mode::Screenshot {
+        if let Ok(v) = std::env::var("ISLA_FIRE") {
+            let w: Vec<&str> = v.split(',').collect();
+            let num = |k: usize, or: f32| w.get(k).and_then(|v| v.parse().ok()).unwrap_or(or);
+            (game.view.selected, game.view.follow) = (None, false);
+            game.world.stage_fire(num(0, 60.0), w.contains(&"night"), w.contains(&"house"));
+            if let Some((x, y)) = game.world.fire_front(w.contains(&"house")) {
+                (game.cam.x, game.cam.y, game.cam.zoom, game.cam.target_zoom) = (x, y, num(1, 0.6), num(1, 0.6));
+            }
+            game.paused = true;
+            game.view.ui_all_hidden = true;
+            game.view.ui_hint_at = -100.0;
+        }
+    }
+
     // set when the new-island warning is confirmed; the island is replaced at the top of the loop
     let mut new_island = false;
     let mut splash_up = true;
@@ -2505,6 +2529,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 }
                 break;
             }
+        }
+        // (0, for trying fires out: a dry, windy spell, and the brush alight at the pointer)
+        if mode == Mode::Play && is_key_pressed(KeyCode::Key0) {
+            let (mx, my) = mouse_position();
+            let at = game.cam.to_world(mx, my);
+            game.world.trial_fire(at.x, at.y);
         }
         if let Some(f) = front.as_mut() {
             match f.frame(&mut game, &mut sound, dt) {

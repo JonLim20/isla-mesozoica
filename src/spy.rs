@@ -307,6 +307,8 @@ pub struct Orders {
     pub hold: bool,
     /// Taking apart, or putting out.
     pub take_apart: bool,
+    /// F held at a campfire: he sets the brush alight.
+    pub torch: bool,
     pub machete: bool,
     pub eat: bool,
     pub drink: bool,
@@ -2444,6 +2446,18 @@ impl World {
     }
 
     /// Takes the spy off the island if he has just died: he is no animal's death to count.
+    /// The flames cost him this share of his health.
+    pub(super) fn singe_spy(&mut self, _share: f32) {
+        let now = self.time;
+        let Some(s) = self.spy.as_mut() else { return };
+        s.kit.alarm |= s.kit.asleep;
+        if now - s.kit.singed > 1.5 {
+            s.kit.singed = now;
+            s.cue("spy_hurt", 0.8);
+            s.note("You are burning! Get out of the flames.");
+        }
+    }
+
     pub(super) fn bury_spy(&mut self) {
         let Some(s) = self.spy.as_mut().filter(|s| s.end.is_none()) else { return };
         let Some(&i) = self.index.get(&s.id) else { return };
@@ -2453,7 +2467,7 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
+        s.fate = if s.by.is_empty() { if self.time - s.kit.singed < 3.0 { "Burnt to death" } else if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

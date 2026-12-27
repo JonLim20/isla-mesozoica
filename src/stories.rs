@@ -165,7 +165,7 @@ impl End {
 
 /// (the spy's own ways of killing come after "other", so that the places of the older ones hold in old saves)
 const OTHER: usize = 8;
-const ENDS: [&str; 13] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other", "gunshot", "arrow", "machete", "smoke"];
+const ENDS: [&str; 15] = ["predation", "starvation", "thirst", "wounds", "old age", "a rival T. rex", "killed by its prey", "a fight to the death", "other", "gunshot", "arrow", "machete", "smoke", "fire", "burns"];
 
 /// What was last seen of an animal, to notice what has changed.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -944,6 +944,8 @@ impl World {
                     ("arrow", _) => "was killed by the spy with an arrow".into(),
                     ("machete", _) => "was killed by the spy with a machete".into(),
                     ("smoke", _) => "suffocated in the smoke of the spy's fire".into(),
+                    ("fire", _) => "was caught by a wildfire".into(),
+                    ("burns", _) => format!("died of {} burns", his),
                     ("wounds", Some(b)) => format!("died of the wounds {} gave {}", b, him),
                     ("wounds", None) => format!("died of {} wounds", his),
                     ("killed by its prey", Some(b)) => format!("was killed by {} own prey, {}", his, b),

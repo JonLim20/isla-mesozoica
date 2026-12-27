@@ -693,6 +693,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    crate::wildfire_art::draw_scars(world, cam);
     crate::ruins_art::draw_ground(world, cam);
 
     // Scenery, undergrowth and plants are drawn grouped by picture sheet (shadows, then rocks, then the
@@ -705,7 +706,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     // (scenery, undergrowth and plants under a rain pond are hidden while it holds water)
     let flooded = |x: f32, y: f32| world.pools.iter().any(|p| p.wet() && dist(p.x, p.y, x, y) < p.radius() * 0.92);
     let decor: Vec<&Decor> = if rocks_on { art.decor.iter().filter(|d| visible(d.x, d.y) && !flooded(d.x, d.y)).collect() } else { Vec::new() };
-    let cover: Vec<&Cover> = if cover_on { world.cover.iter().filter(|c| visible(c.x, c.y) && !flooded(c.x, c.y)).collect() } else { Vec::new() };
+    let cover: Vec<&Cover> = if cover_on { world.cover.iter().filter(|c| visible(c.x, c.y) && !flooded(c.x, c.y) && world.wild.scar_at(c.x, c.y, world.time) < 0.5).collect() } else { Vec::new() };
     let plants: Vec<&Plant> = if plants_on { world.plants.iter().filter(|p| visible(p.x, p.y) && !flooded(p.x, p.y)).collect() } else { Vec::new() };
     let trees: Vec<&Tree> = {
         let mut v: Vec<&Tree> = world.trees.iter().filter(|tr| visible(tr.x, tr.y)).collect();
@@ -1023,6 +1024,9 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             } else if tr.kind == T_CONIFER {
                 Color::new(0.55 * l, 0.72 * l, 0.68 * l, canopy_alpha)
             } else { Color::new(l, l, l * 0.95, canopy_alpha) };
+            // (charred by a wildfire, until its leaves come back)
+            let ch = world.wild.scar_at(tr.x, tr.y, world.time) * (1.0 - tr.foliage / tr.max);
+            let tint = Color::new(tint.r * (1.0 - 0.76 * ch), tint.g * (1.0 - 0.84 * ch), tint.b * (1.0 - 0.82 * ch), tint.a);
             sp.trees.draw_standing(rc, s.x + sway, foot, height, tint);
         }
     }
@@ -1137,10 +1141,14 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         draw_circle_lines(a.x, a.y, ps, 1.0, Color::new(1.0, 0.6 + 0.4 * (1.0 - sel.irate / 10.0), 0.4, 0.25 + sel.irate * 0.05));
     }
 
+    if !world.wild.quiet() || !world.wild.gutted.is_empty() {
+        crate::wildfire_art::draw_flames(world, cam, t);
+    }
     let dark = 1.0 - view.light_now(world.time_of_day());
     if dark > 0.0 {
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.03, 0.05, 0.16, dark));
     }
+    crate::wildfire_art::draw_glow(world, cam, t);
     match world.weather {
         Weather::Monsoon => {
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.2, 0.25, 0.32, 0.18));

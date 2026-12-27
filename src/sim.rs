@@ -24,6 +24,8 @@ pub mod cries;
 use cries::{Cry, Heed};
 #[path = "stories.rs"]
 pub mod stories;
+#[path = "wildfire.rs"]
+pub mod wildfire;
 #[path = "indoors_test.rs"]
 mod indoors_test;
 #[path = "spy.rs"]
@@ -504,6 +506,9 @@ pub struct Creature {
     pub courted_t: f32,
     /// Bleeding from a Deinonychus bite (original bleedTimer 6.5 s, 2.4 HP/s).
     pub bleed_t: f32,
+    /// How badly it is burnt, 0 to 1 (wildfire.rs).
+    #[serde(skip)]
+    pub burn: f32,
     /// Fractured by an Ankylosaurus tail club (original fractureTimer 14 s, speed x0.62).
     pub fracture_t: f32,
     /// Out beyond its group's leash and making its way back (set on crossing the leash, cleared only once
@@ -948,12 +953,15 @@ impl Creature {
         self.phobia & (1 << sp) != 0
     }
     pub fn is_injured(&self) -> bool {
-        self.wound_minor > 0.0 || self.wound_serious > 0.0 || self.broken_leg > 0.0 || self.lame || self.lost_limb || self.eyes_lost > 0
+        self.wound_minor > 0.0 || self.wound_serious > 0.0 || self.broken_leg > 0.0 || self.lame || self.lost_limb || self.eyes_lost > 0 || self.burn > 0.0
     }
     /// Speed lost to injuries: minor wound x0.75, serious x0.5, broken leg x0.22, limp x0.6,
     /// lost limb x0.4 (on top of the Agility they cost).
     pub fn injury_speed(&self) -> f32 {
         let mut m = 1.0;
+        if self.burn > 0.0 {
+            m *= 1.0 - wildfire::BURN_SLOWS * self.burn;
+        }
         if self.wound_minor > 0.0 {
             m *= 0.75;
         }
@@ -1014,6 +1022,9 @@ impl Creature {
         }
         if self.lost_limb {
             v.push("lost a limb".into());
+        }
+        if self.burn > 0.0 {
+            v.push(format!("{} ({:.0}%)", if self.burn > wildfire::BURN_FESTERS { "bad burns" } else { "burns" }, self.burn * 100.0));
         }
         match self.eyes_lost {
             1 => v.push("lost an eye".into()),
@@ -2005,6 +2016,9 @@ pub struct World {
     /// Where the living of each kind stand in `creatures`, as of this step's start (`rebuild_index`).
     #[serde(skip)]
     pub of_kind: [Vec<u32>; NSP],
+    /// Fires in the brush (see wildfire.rs; not saved yet).
+    #[serde(skip, default = "no_fire")]
+    pub wild: wildfire::Wildfire,
     /// Rain ponds (saved after the history, where older versions of the game ignore them).
     #[serde(skip)]
     pub pools: Vec<Pool>,
@@ -2099,6 +2113,10 @@ pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((ax - bx).powi(2) + (ay - by).powi(2)).sqrt()
 }
 
+fn no_fire() -> wildfire::Wildfire {
+    wildfire::Wildfire::new(1)
+}
+
 struct Rule {
     x: f32,
     y: f32,
@@ -2164,6 +2182,7 @@ impl World {
             probe_on: false,
             herd_lag: IdMap::default(),
             sight: Vec::new(),
+            wild: wildfire::Wildfire::new(seed),
             pools: Vec::new(),
             counts: [0; NSP],
             step_count: 0,
@@ -2683,6 +2702,7 @@ impl World {
             court_t: 0.0,
             courted_t: 0.0,
             bleed_t: 0.0,
+            burn: 0.0,
             fracture_t: 0.0,
             straggling: false,
             with_mate: false,
@@ -3152,6 +3172,9 @@ impl World {
     }
 
     fn in_cover(&self, x: f32, y: f32) -> bool {
+        if self.wild.scar_at(x, y, self.time) > 0.5 {
+            return false;
+        }
         self.cover_grid.any(x, y, 60.0, |i| {
             let cv = &self.cover[i];
             dist(x, y, cv.x, cv.y) < cv.r
@@ -3395,6 +3418,7 @@ impl World {
             self.update_recols(dt);
         }
         self.update_colonies(dt);
+        self.wildfire_step(dt);
         // Weather state machine (original stepSimulation L1421-1435)
         self.weather_timer -= dt;
         if self.weather_timer <= 0.0 {
@@ -3460,6 +3484,7 @@ impl World {
                 p.food = 0.0;
                 continue;
             }
+            let grow = grow * self.wild.flush_at(p.x, p.y, self.time);
             let fullness = p.food / p.max;
             let grow = if !damp.is_empty() && p.kind < FISH && damp.iter().any(|w| dist(w.0, w.1, p.x, p.y) < w.2) { grow * 1.6 } else { grow };
             if p.kind == CRAB {
@@ -4960,8 +4985,13 @@ impl World {
             decided = true;
         }
 
+        // ---------------- fire in the brush: out of its way (wildfire.rs)
+        if !decided && !self.wild.quiet() {
+            decided = self.flee_fire(&mut c, &mut frac);
+        }
+
         // ---------------- being courted: stand still (not mid-fight)
-        if c.courted_t > 0.0 && c.state != State::Vendetta {
+        if !decided && c.courted_t > 0.0 && c.state != State::Vendetta {
             c.state = State::Courting;
             c.tx = c.x;
             c.ty = c.y;
@@ -6179,7 +6209,7 @@ impl World {
             Weather::Monsoon => 0.78,
             Weather::Mild => 1.0,
         };
-        let thirst_rate = if c.state == State::Sleeping { sleep::SLEEP_BURN } else { 1.0 } * def.thirst_burn * thirst_w * (1.0 + def.move_cost_mult * speed_frac * c.effort);
+        let thirst_rate = if c.state == State::Sleeping { sleep::SLEEP_BURN } else { 1.0 } * def.thirst_burn * thirst_w * (1.0 + def.move_cost_mult * speed_frac * c.effort) * (1.0 + wildfire::BURN_PARCHES * c.burn);
         c.hunger = (c.hunger - hunger_rate * dt).max(0.0);
         c.thirst = (c.thirst - thirst_rate * dt).max(0.0);
         // a plant-eater able to see and walk never starves while there is rough forage underfoot
@@ -6248,9 +6278,10 @@ impl World {
             if c.cause.is_empty() {
                 c.cause = "wounds";
             }
-        } else if c.hunger > 40.0 && c.thirst > 40.0 && c.health < max_h {
+        } else if c.hunger > 40.0 && c.thirst > 40.0 && c.health < max_h && c.burn <= wildfire::BURN_FESTERS {
             c.health = (c.health + max_h * 0.004 * dt).min(max_h);
         }
+        self.nurse_burn(&mut c, dt);
         c.fracture_t = (c.fracture_t - dt).max(0.0);
         // Old age (original L1636-1642): past the lifespan, a rising chance each second.
         let life = def.lifespan_s() * (0.9 + 0.025 * c.stats[HARD]);

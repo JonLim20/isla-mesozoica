@@ -69,6 +69,7 @@ pub const FIRE_NEAR: f32 = 55.0;
 /// A fire is at least this far from any wall.
 const FIRE_CLEAR: f32 = 16.0;
 pub const DOUSES: &str = "[F] Put the fire out";
+const DOUSES_OR_LIGHTS: &str = "[F] Put the fire out    Hold [F] Set the brush alight";
 /// Well rested: so long at rest by a fire, as near as this, lifts his pace and his stamina this much for so long after he leaves.
 pub const SNUG_AFTER: f32 = 3.0 * HOUR;
 pub const SNUG_LASTS: f32 = 3.0 * HOUR;
@@ -218,6 +219,10 @@ impl Snug {
     }
 }
 
+fn never() -> f32 {
+    -1e9
+}
+
 impl Fire {
     pub fn lit(x: f32, y: f32) -> Fire {
         Fire { x, y, left: FIRE_LASTS, cook: 0.0, draws_t: 2.0 }
@@ -355,6 +360,11 @@ pub struct Kit {
     pub glasses: bool,
     pub loot: Vec<Loot>,
     pub fires: Vec<Fire>,
+    /// How long he has held a brand to the brush, and when he last was in flames.
+    #[serde(skip)]
+    pub torch_t: f32,
+    #[serde(skip, default = "never")]
+    pub singed: f32,
     pub clouds: Vec<Cloud>,
     pub flights: Vec<Flight>,
     pub doors: Vec<doors::Door>,
@@ -431,6 +441,8 @@ impl Kit {
             glasses: false,
             loot,
             fires: Vec::new(),
+            torch_t: 0.0,
+            singed: never(),
             clouds: Vec::new(),
             flights: Vec::new(),
             doors: Vec::new(),
@@ -750,6 +762,9 @@ impl World {
     pub(super) fn spy_kit(&mut self, s: &mut Spy, c: &mut Creature, o: &mut Orders, dt: f32) {
         self.wear(s, c, o, dt);
         self.burn(s, c, dt);
+        if !o.torch {
+            s.kit.torch_t = 0.0;
+        }
         self.fly(s, c, dt);
         self.smell(s, c, dt);
         self.work(s, c, o, dt);
@@ -799,6 +814,8 @@ impl World {
             if let Some(h) = self.at_hand(s, c.x, c.y) {
                 self.lend_hand(s, c, h);
             }
+        } else if o.torch {
+            self.torch(s, c, dt);
         } else if o.take_apart {
             match self.to_undo(s, c.x, c.y) {
                 Some(Undo::Douse(i)) => {
@@ -1568,6 +1585,27 @@ impl World {
         }
     }
 
+    /// F held at a campfire: he carries fire from it into the brush.
+    fn torch(&mut self, s: &mut Spy, c: &Creature, dt: f32) {
+        let Some(Undo::Douse(i)) = self.to_undo(s, c.x, c.y) else { return };
+        let (was, f) = (s.kit.torch_t, s.kit.fires[i]);
+        s.kit.torch_t += dt;
+        if was > wildfire::TORCH_SECS || s.kit.torch_t < wildfire::TORCH_SECS {
+            return;
+        }
+        s.kit.torch_t = wildfire::TORCH_SECS + 1.0;
+        if self.indoors(f.x, f.y) {
+            s.note("Not in here.");
+        } else if self.weather == Weather::Monsoon {
+            s.note("Nothing will catch in this rain.");
+        } else if self.start_fire(f.x, f.y, wildfire::TORCH_REACH) {
+            s.cue("fire_light", 1.0);
+            s.note("The brush is alight. Run!");
+        } else {
+            s.note("Nothing here will catch: too damp, or too bare.");
+        }
+    }
+
     fn to_undo(&self, s: &Spy, x: f32, y: f32) -> Option<Undo> {
         if let Some(i) = s.kit.fires.iter().position(|f| dist(f.x, f.y, x, y) < FIRE_NEAR && !self.wall_between(f.x, f.y, x, y)) {
             return Some(if s.kit.fires[i].left > 0.0 { Undo::Douse(i) } else { Undo::Stones(i) });
@@ -1615,7 +1653,8 @@ impl World {
             Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
-            Undo::Douse(_) => DOUSES,
+            Undo::Douse(_) if self.wild.off || self.indoors(s.x, s.y) => DOUSES,
+            Undo::Douse(_) => DOUSES_OR_LIGHTS,
             Undo::Stones(_) => "[F] Take the flint back",
             Undo::Den(_) => "[F] Take the lair apart (sticks)",
             Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",
@@ -1682,6 +1721,9 @@ impl World {
             if f.cook > 0.0 {
                 v.push((if s.kit.raw > 0 { "cook_loop" } else { "boil_loop" }, Some((f.x, f.y, 400.0)), 0.6));
             }
+        }
+        if let Some(q) = self.wild.nearest(s.x, s.y, 900.0) {
+            v.push(("fire_loop", Some((q.0, q.1, 1200.0)), 1.0));
         }
         match s.kit.job.map(|j| j.work) {
             Some(Work::Barricade(..)) => v.push(("barricade_build_loop", None, 0.7)),
