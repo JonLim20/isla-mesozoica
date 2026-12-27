@@ -25,7 +25,7 @@ const CALM: f32 = 4.0;
 pub const FIGHT_GAIN: f32 = 1.25;
 
 // (The whole song plays as loud as the fight. Its first half minute, as they come to the island, is much quieter than the rest, and is
-// brought up to that in the file, as Jon asked on 27 Dec 2026. Mission Control speaks over it, and stays some 13 dB above it.)
+// brought up to that in the file, as Jon asked on 27 Dec 2026. Mission Control speaks over it, and stays some 10 dB above it.)
 
 /// A piece to play: by name, whether it goes round and round, how many seconds it takes to come up and to die away, and how loud it is.
 #[derive(Clone, Copy, PartialEq, Debug)]
