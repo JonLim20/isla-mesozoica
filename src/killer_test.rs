@@ -2426,6 +2426,55 @@ impl World {
             }
             check(feints > 0 && late == 0 && short == 0, format!("{feints} feints, {late} of them after the line had set; pulses fired early {short}"));
         }
+        if on(18) {
+            // the testing room: how long he lasts if he only stands there, and what the hunter does when it has been driven off
+            let base = World::new(seed);
+            let (mut early, mut fled, mut back, mut healed, mut far) = (Vec::new(), 0, Vec::new(), Vec::new(), Vec::new());
+            let tries = 6;
+            for n in 0..tries {
+                let mut w = base.clone();
+                if !w.open_room() {
+                    check(false, "no room on this island".into());
+                    break;
+                }
+                w.hunt.as_mut().unwrap().reroll(n * 7 + 1);
+                w.room_hunter();
+                let mut t = 0.0;
+                while t < 20.0 && w.spy.as_ref().map_or(false, |s| s.end.is_none() && s.health > HEALTH * 0.5) {
+                    w.tick(Orders::default());
+                    t += STEP;
+                }
+                early.push(t);
+                // badly hurt, and left alone for four minutes
+                w = base.clone();
+                w.open_room();
+                w.room_hunter();
+                let id = w.killer_ids[0];
+                let i = w.index[&id];
+                w.creatures[i].health = VIGOUR * 0.35;
+                let him = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let (mut t, mut ran, mut most, mut came) = (0.0, false, 0.0f32, None);
+                while t < 240.0 && w.get(id).is_some() {
+                    w.room_refill();
+                    w.tick(Orders::default());
+                    t += STEP;
+                    let Some(c) = w.get(id) else { break };
+                    let d = dist(c.x, c.y, him.0, him.1);
+                    let plan = w.hunt.as_ref().unwrap().killers[0].plan;
+                    ran |= matches!(plan, Plan::Break);
+                    most = most.max(d);
+                    if ran && most > 500.0 && d < 300.0 && came.is_none() {
+                        came = Some(t);
+                    }
+                }
+                fled += ran as u32;
+                far.push(most);
+                healed.push(w.get(id).map_or(0.0, |c| c.health / VIGOUR));
+                back.push(came);
+            }
+            check(early.iter().filter(|t| **t > 3.0).count() * 3 >= early.len() * 2, format!("testing room: standing still he is down to half after {early:.1?} s"));
+            check(fled as u64 == tries as u64, format!("testing room: hurt to a third it runs off {fled} times of {tries}, as far as {far:.0?}; after 4 minutes its health is {healed:.2?}; back at {back:.0?} s"));
+        }
         if on(17) {
             // the green pulses (killer_green.rs)
             use super::killer::fight::green::*;

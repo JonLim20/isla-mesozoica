@@ -2493,6 +2493,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         _ => None,
     };
     // (ISLA_FILM=<file> films a fight in the testing room instead: raw frames, see `Front::film`)
+    #[cfg(not(target_arch = "wasm32"))]
     if let (Mode::Screenshot, Ok(to)) = (mode, std::env::var("ISLA_FILM")) {
         let mut f = spy_ui::Front::new(false);
         let mut out = std::io::BufWriter::new(std::fs::File::create(to).expect("the film"));

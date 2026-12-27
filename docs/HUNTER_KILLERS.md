@@ -26,6 +26,8 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer_mood.rs` | Its temper: how frustrated it is, and the rash things it does then |
 | `src/spite.rs` | Ordinary dinosaurs that are Spiteful and follow his footprints too |
 | `src/killer_file.rs` | The file kept on each: what clues it has come upon and what they are worth (when it breaks a door down), its diary for the recording, its part in the run for the end screen |
+| `src/killer_green.rs` | The green pulses (a child of `killer_fight.rs`); art from `tools/green_pulse_art.py` |
+| `src/test_room.rs` | The testing room |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
 | `src/killer_music.rs` | Which piece of their music plays when (`src/audio.rs`, `hunt_sounds`, plays it, and the roars) |
@@ -216,6 +218,10 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
   meeting survivable. So he can drive one off with a few good shots, but killing it costs most of what he carries.
 - It doesn't run at a gun*: it goes round to where he isn't pointing. It comes in with its teeth (25) only if he is very near, reloading, bandaging,
   asleep or badly hurt.
+- **Green pulses*** (Jon, 27 Dec 2026; `src/killer_green.rs`, `ISLA_GREEN=off`): three* slow* ones in a fan, 14 damage each. They home slightly* (0.75 radians a second, 115 a second) until they are two thirds* of the way to him, then turn
+  white-hot and fly straight on*. Only at a man out of doors*, from 140 to 460 away; walls, rocks and animals stop them. It gathers them for 0.7 s, on the move, and again after 9 to 13 s. The rifle waits while they are in the air.
+  - *Checked* (`ISLA_PART=17`; 72 pulses each way): standing still 72 hit, walking straight on 56, running straight on 1, stepping aside at a walk as they turn bright 22 (all from close by), at a run 5, rolling 0. None fired at him in 24 rooms.
+  - *In fights*: against a man who opens fire first it makes no difference (40 fights each way at 90 and at 240): 42 damage sends the hunter off before it can use them. Over 16 missions 18 were fired and 3 hit, and the harm done was about the same.
 - **Shock trap***: dropped when it skirmishes with him. It blinks, arms in 1.2 s, holds him 1.4 s and does 10. An arrow sets it off (a thrown stone did too, until Jon did away with throwing them on 27 Dec 2026). Two, each back after 3 hours.
 - **Flare***: by night, over where it thinks he is. 350 across each way, 15 s. It shows him, but shows him the hunter too.
 - **Grenades***: three*, one back every 6 hours*, for rooms. They beep for 2.5 s first. 42 at the middle, less further out.
@@ -340,6 +346,9 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 ## Trying it
 
 - The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
+- **Testing room*** (Jon, 27 Dec 2026; `src/test_room.rs`; key 5, not on phones): the spy with a full pack among the houses of a settlement, and one hunter in full health coming for him from round a corner. The other animals are gone, but for 16 small ones and 4 bodies 900 to 1,900 away,
+  so that it can run off, eat and come back. H brings it back unhurt, O heals and refills him, N changes day and night, J plays each hunter music in turn. Nothing is saved. `ISLA_SPY=test-room` with `--screenshot` shows it.
+  *Checked* (`ISLA_PART=18`, 2 islands, 6 tries each): hurt to a third it ran off every time, some 2,600 away, and was at 94 to 100% health within 4 minutes, but hadn't come back by then. Standing still, he is down to half health in 4.5 to 11 s.
 - **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
   animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. There are no hunters until the first press of *He finds a shard*, which also brings Mission Control's message. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
   hours) and *Wake*, *Move him far away*, *1 hunter / 2 hunters*, *Few prints / Many prints*, and *Their minds*, which draws each one's guesses (dots), last clue (ring), goal (line), field of view and sign. Its lines of text say what it is about, how tired it is and what temper it is in.
@@ -352,7 +361,8 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 ## Checking it
 
 ```
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-16 runs one part
+ISLA_SEED=5 ISLA_FROM=0 ISLA_TO=40 ./target/release/isla_mesozoica --spy-test hunt-film   # looks for a fight with every weapon; ISLA_FILM=<file> with --screenshot and ISLA_TRY=<n> films it (raw rgb24, 15 a second, upside down)
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-18 runs one part
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)
@@ -624,6 +634,9 @@ MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them 
 | `killer_charge` | 1 | The rifle charging: a whine that rises for **exactly 1.5 s**, and holds its note for the last 0.3 s, when the aim is set | Room scan |
 | `killer_pulse` | 3 | The shot: a hard electric crack with a long echo | Gun echo |
 | `killer_hit` | 2 | The pulse hitting a body: a sizzle and a thump | Breaking bone |
+| `killer_green_charge` | 1 | The green pulses gathering, 0.7 s | Room scan |
+| `killer_green` | 1 | Three slow pulses let go | Locator ping |
+| `killer_green_hit` | 1 | One bursting on a wall or a body | Bullet hitting a wall |
 | `killer_laser` | 1 | The peaceful blue laser: a soft hum with a warble, 2.5 s | Radio call |
 | `killer_flare` | 1 | A flare fired and catching light, 1.5 s | Smoke burst |
 | `killer_trap` | 1 | A shock trap set down and arming: a click and a rising beep, 1.2 s | Battery swap |

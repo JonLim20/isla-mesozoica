@@ -1600,7 +1600,7 @@ impl Front {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            self.keys_now(w, s, if game.wire.is_some() { top } else { 54.0 }, y - ph - 8.0);
+            self.keys_now(w, s, if game.wire.is_some() { top } else { if self.room.is_some() { 178.0 } else { 54.0 } }, y - ph - 8.0);
         }
         // the sights
         if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -2253,6 +2253,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// One frame of a film of a fight in the testing room, fought by the stand-in player: 15 a second. False once it is over.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn film(&mut self, game: &mut Game) -> bool {
         if self.stage == Stage::Menu {
             self.live = false;
