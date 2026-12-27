@@ -2294,6 +2294,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 }
             }
         }
+        // ISLA_CROC=<n> is the n-th grown Deinosuchus lying in deep water by day (ISLA_ZOOM; for checking how hidden it is)
+        if let Some(n) = std::env::var("ISLA_CROC").ok().and_then(|v| v.parse::<usize>().ok()) {
+            let w = &mut game.world;
+            w.time = (w.time / sim::DAY_SECONDS).floor() * sim::DAY_SECONDS + sim::DAY_SECONDS * 0.25;
+            if let Some(c) = w.creatures.iter_mut().filter(|c| c.alive && c.sp == DSUC && c.growth() >= 1.0 && w.terrain.depth_at(c.x, c.y) > 0.5).nth(n) {
+                (c.state, c.depth, c.vx, c.vy, c.speed_now) = (sim::State::LyingInWait, w.terrain.depth_at(c.x, c.y), 0.0, 0.0, 0.0);
+                (game.cam.x, game.cam.y) = (c.x, c.y);
+            }
+            let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+            (game.cam.zoom, game.cam.target_zoom, game.paused, game.view.selected) = (z, z, true, None);
+        }
         // ISLA_DODGE=1 runs the island on until a Deinonychus springs clear of a blow, then looks at it
         if std::env::var("ISLA_DODGE").as_deref() == Ok("1") {
             for _ in 0..200_000 {

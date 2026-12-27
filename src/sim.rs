@@ -73,6 +73,11 @@ pub fn burst_mult(c: &Creature) -> f32 {
     1.2 + 0.015 * c.stat(AGI)
 }
 
+/// (Jon, 27 Dec 2026) A Deinosuchus in the water lunges: it breaks into its charge from this much further off than it
+/// can bite, is at full speed at once, and swims this many times faster than a hunter's pursuit burst.
+pub const WATER_LUNGE: f32 = 60.0;
+const WATER_LUNGE_BURST: f32 = 1.9;
+
 /// How long that burst lasts: Agility 1 1.4 s, 5 1.8 s, 10 2.3 s.
 pub fn charge_secs(c: &Creature) -> f32 {
     1.3 + 0.1 * c.stat(AGI)
@@ -3219,6 +3224,11 @@ impl World {
                 Water::Seasonal => self.ponds_active(),
                 _ => true,
             }
+    }
+
+    /// The extra speed of `c`'s charge from where it is now.
+    fn charge_burst(&self, c: &Creature) -> f32 {
+        if self.sunk(c) { WATER_LUNGE_BURST } else { burst_mult(c) }
     }
 
     /// How far it has faded from the player's view: 0 on land to 1.
@@ -8033,8 +8043,8 @@ impl World {
         ghost.speed_now = c.def().max_speed; // (judged as it would be creeping, not holding still)
         let notice = self.notice_range(prey, &ghost, d);
         let reach = c.radius() + prey.radius() + 18.0;
-        let charge_d = (notice * (1.0 + c.judge_err) * 1.12 + 12.0).max(reach + 8.0);
-        let v_h = c.def().max_speed * c.speed_mult() * (0.6 + 0.4 * c.growth()) * 1.18 * burst_mult(c);
+        let charge_d = (notice * (1.0 + c.judge_err) * 1.12 + 12.0).max(reach + if self.sunk(c) { WATER_LUNGE } else { 8.0 });
+        let v_h = c.def().max_speed * c.speed_mult() * (0.6 + 0.4 * c.growth()) * 1.18 * self.charge_burst(c);
         let v_p = prey.def().max_speed * prey.speed_mult() * (0.6 + 0.4 * prey.growth()) * self.water_factor(prey);
         let catch_d = (v_h - v_p).max(0.0) * charge_secs(c) + v_p * 0.5 + reach;
         (charge_d, catch_d)
@@ -8723,6 +8733,9 @@ impl World {
                 charge_now = true;
             } else if unaware && was_sneaking && !follower && d <= charge_d {
                 charge_now = true;
+            } else if self.sunk(c) && c.state != State::Hunting && d <= reach + WATER_LUNGE {
+                // (a Deinosuchus lunges once at what comes this near, whether or not it has been noticed)
+                charge_now = true;
             }
         }
         if was_sneaking && !unaware && !charge_now {
@@ -8738,6 +8751,12 @@ impl World {
         if charge_now {
             c.charge_t = charge_secs(c);
             self.stats.ambushes += 1;
+            if self.sunk(c) {
+                // (it bursts forward from lying still)
+                let a = (prey.y - c.y).atan2(prey.x - c.x);
+                let v = c.def().max_speed * c.speed_mult() * (0.6 + 0.4 * c.growth()) * 1.18 * WATER_LUNGE_BURST * self.water_factor(c);
+                (c.heading, c.vx, c.vy) = (a, a.cos() * v, a.sin() * v);
+            }
             if in_pack {
                 if let Some(gi) = group {
                     self.groups[gi].charge_t = 2.5;
@@ -9267,7 +9286,7 @@ impl World {
                 }
                 // the charge out of a sneak: a short burst faster still
                 if c.charge_t > 0.0 {
-                    cond *= burst_mult(c);
+                    cond *= self.charge_burst(c);
                 }
             }
             if c.fracture_t > 0.0 {
@@ -9688,6 +9707,51 @@ mod might_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_deinosuchus_lunges_from_the_water() {
+        // a drinker at the bank, further off than a hunter's bite: one lunge reaches it at speed
+        let mut w = World::new(3);
+        let mut spots = Vec::new();
+        for i in (0..GRID_W * GRID_H).step_by(7) {
+            let (x, y) = (((i % GRID_W) as f32 + 0.5) * CELL_SIZE, ((i / GRID_W) as f32 + 0.5) * CELL_SIZE);
+            if w.terrain.is_land(x, y) && matches!(w.terrain.water_at(x, y), Water::River | Water::Lake) && w.terrain.depth_at(x, y) > 0.5 {
+                spots.push((x, y));
+            }
+        }
+        let step = (spots.len() / 40).max(1);
+        let (mut tried, mut bitten, mut fast) = (0, 0, 0);
+        let mut waits = 0.0;
+        for (x, y) in spots.into_iter().step_by(step) {
+            w.creatures.clear();
+            w.carcasses.clear();
+            w.plants.iter_mut().filter(|p| p.kind == FISH).for_each(|p| p.food = 0.0);
+            let mut croc = avg(&mut w, DSUC);
+            (croc.x, croc.y, croc.hunger, croc.depth) = (x, y, 20.0, w.terrain.depth_at(x, y));
+            let mut prey = avg(&mut w, PARA);
+            let gap = croc.radius() + prey.radius() + 18.0 + 45.0;
+            let Some(a) = (0..16).map(|k| k as f32 * 0.3927).find(|a| w.terrain.is_land(x + a.cos() * gap, y + a.sin() * gap) && !w.wall_between(x, y, x + a.cos() * gap, y + a.sin() * gap)) else { continue };
+            (prey.x, prey.y, prey.thirst, prey.state) = (x + a.cos() * gap, y + a.sin() * gap, 20.0, State::Drinking);
+            let (id, him) = (prey.id, croc.id);
+            let full = prey.health;
+            w.creatures.extend([croc, prey]);
+            w.rebuild_index();
+            tried += 1;
+            let (mut top, mut when) = (0.0f32, None);
+            for k in 0..60 {
+                w.step(0.05);
+                top = top.max(w.creatures.iter().find(|c| c.id == him).map_or(0.0, |c| c.speed_now));
+                if when.is_none() && w.creatures.iter().find(|c| c.id == id).map_or(true, |c| c.health < full - 10.0) {
+                    when = Some(k as f32 * 0.05);
+                }
+            }
+            waits += when.unwrap_or(0.0);
+            bitten += w.creatures.iter().find(|c| c.id == id).map_or(true, |c| c.health < full - 10.0) as u32;
+            fast += (top > 100.0) as u32;
+        }
+        println!("{bitten} of {tried} bitten within 3 s, {fast} lunges over 100 a second, first bite after {:.2} s", waits / bitten.max(1) as f32);
+        assert!(tried >= 20 && fast * 10 >= tried * 8 && bitten * 10 >= tried * 7);
     }
 
     #[test]
