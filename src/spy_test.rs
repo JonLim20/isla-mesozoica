@@ -340,6 +340,7 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
+            "arrow" => World::arrow_lands(seed),
             "smoke" => World::smoke_test(seed),
             "stir" => World::stir_test(seed),
             "tree" => World::tree_test(seed),
@@ -1274,35 +1275,7 @@ impl World {
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);
         check("machete", cut && w.me().kit.raw == 1, format!("wounds {cut}, {} raw meat", w.me().kit.raw));
-        // an arrow landing startles the small and draws the hungry
-        let (mut fled, mut came, mut n) = (0, 0, 0);
-        for k in 0..8 {
-            let mut w = World::alone(seed);
-            w.rng = Rng::new(k as u64 * 31 + 5);
-            let a = k as f32 * 0.78;
-            let (Some(p), Some(h)) = (w.put_near(DRYO, a, 240.0), w.put_near(CARN, a + 0.6, 300.0)) else { continue };
-            // (it comes down a little short of the Dryosaurus)
-            let at = w.get(p).map(|c| (c.x - (c.x - x0) * 0.15, c.y - (c.y - y0) * 0.15)).unwrap();
-            let i = w.index[&h];
-            w.creatures[i].hunger = 40.0;
-            w.creatures[i].heading = a;
-            (w.me().kit.bow, w.me().kit.arrows) = (true, 1);
-            w.tick(Orders { tool: Some(Tool::Bow), look: Some(at), fire: true, ..none });
-            // (a rock or a wall in the way stops it too far off to be heard)
-            if w.me().kit.flights.last().map_or(true, |f| dist(f.to.0, f.to.1, at.0, at.1) > 30.0) {
-                continue;
-            }
-            n += 1;
-            for _ in 0..60 {
-                w.tick(none);
-                if w.get(p).map_or(false, |c| c.state == State::Fleeing) {
-                    fled += 1;
-                    break;
-                }
-            }
-            came += w.get(h).map_or(false, |c| c.heed == Heed::Meal || c.target_id.is_some()) as i32;
-        }
-        check("an arrow landing", n > 2 && fled * 4 >= n * 3 && came * 2 >= n, format!("of {n}: {fled} Dryosaurus bolted, {came} Carnotaurus came to look"));
+        World::arrow_lands(seed);
         // the noise meter: what each gait and the crank come to, and nothing standing still
         let mut w = World::alone(seed);
         // (the way with the most room to walk)
@@ -1859,6 +1832,54 @@ impl World {
         }
         check("boat or helicopter", (1..6).contains(&air), format!("{air} of 6 by air"));
         println!("{}", if bad == 0 { "ALL OF IT HOLDS".to_string() } else { format!("{bad} FAILED") });
+    }
+
+    /// An arrow landing startles the small and draws the hungry. Each try is also run without the shot, and an animal that does the
+    /// same then (it may have noticed the man) doesn't count.
+    fn arrow_lands(seed: u32) {
+        let none = Orders::default();
+        let base = World::alone(seed);
+        let (mut fled, mut small, mut came, mut big) = (0, 0, 0, 0);
+        for k in 0..48 {
+            let mut w = base.clone();
+            w.rng = Rng::new(k as u64 * 31 + 5);
+            let a = k as f32 * 0.131;
+            let (Some(p), Some(h)) = (w.put_near(DRYO, a, 240.0), w.put_near(CARN, a + 0.15, 330.0)) else { continue };
+            // (it comes down a little short of the Dryosaurus)
+            let (x0, y0) = (w.me().x, w.me().y);
+            let at = (x0 + a.cos() * 205.0, y0 + a.sin() * 205.0);
+            let i = w.index[&h];
+            w.creatures[i].hunger = 40.0;
+            w.creatures[i].heading = a;
+            (w.me().tool, w.me().kit.bow, w.me().kit.arrows) = (Tool::Bow, true, 1);
+            // (`other` is taken off the island first: the one would hunt the other)
+            let go = |shoot: bool, other: u32| {
+                let mut w = w.clone();
+                w.creatures.retain(|c| c.id != other);
+                w.rebuild_index();
+                w.tick(Orders { look: Some(at), fire: shoot, ..none });
+                // (a rock, a wall or an animal in the way stops it short)
+                let there = w.me().kit.flights.last().map(|f| dist(f.to.0, f.to.1, at.0, at.1) < 30.0);
+                let (mut bolted, mut heeds) = (false, false);
+                for _ in 0..60 {
+                    w.tick(none);
+                    bolted |= w.get(p).map_or(false, |c| c.state == State::Fleeing);
+                    heeds |= w.get(h).map_or(false, |c| c.heed == Heed::Meal && dist(c.heed_at.0, c.heed_at.1, at.0, at.1) < 120.0);
+                }
+                (there, bolted, heeds)
+            };
+            let (bolts, looks) = (go(true, h), go(true, p));
+            if bolts.0 == Some(true) && !go(false, h).1 {
+                small += 1;
+                fled += bolts.1 as i32;
+            }
+            if looks.0 == Some(true) && !go(false, p).2 {
+                big += 1;
+                came += looks.2 as i32;
+            }
+        }
+        let ok = small > 2 && big > 2 && fled * 4 >= small * 3 && came * 2 >= big;
+        println!("{} an arrow landing: {fled} of {small} Dryosaurus bolted, {came} of {big} Carnotaurus came to look", if ok { "ok  " } else { "FAIL" });
     }
 
     fn put_near(&mut self, sp: usize, a: f32, d: f32) -> Option<u32> {
