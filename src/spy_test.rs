@@ -341,8 +341,9 @@ impl World {
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
             "smoke" => World::smoke_test(seed),
+            "stir" => World::stir_test(seed),
             "tree" => World::tree_test(seed),
-            _ => println!("walk, run, guns, rules, kit, smoke or tree"),
+            _ => println!("walk, run, guns, rules, kit, smoke, stir or tree"),
         }
     }
 
@@ -595,6 +596,142 @@ impl World {
         if lit {
             s.kit.fires.push(kit::Fire::lit(f.0, f.1));
         }
+    }
+
+    /// Half woken by noises outside his window (spy_stir.rs): by what, for how long, and how often in ordinary nights.
+    fn stir_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, detail: String| {
+            bad += !ok as i32;
+            println!("{} {what}: {detail}", if ok { "ok  " } else { "FAIL" });
+        };
+        let none = Orders::default();
+        let bag = Orders { bag: true, ..none };
+        let mut base = World::alone(seed);
+        let rooms: Vec<_> = base.window_rooms().into_iter().filter(|q| base.nav.as_ref().unwrap().windows[q.0][q.2].out != 0).collect();
+        let frame = |w: &mut World, o: &Orders| {
+            w.sound_events.clear();
+            let t0 = w.time;
+            w.spy_frame(o, STEP, || true);
+            ((w.time - t0) / STEP).round() as usize
+        };
+        // out of the window of the room he sleeps in, `d` away and in the open
+        let asleep = |base: &World, q: &(usize, usize, usize)| {
+            let mut w = base.clone();
+            w.by_window(*q, false, false);
+            (w.me().kit.asleep, w.me().kit.owed) = (true, 7.0);
+            w
+        };
+        let outside = |w: &World, q: &(usize, usize, usize), d: f32| {
+            let nav = w.nav.as_ref().unwrap();
+            let (h, o) = (&nav.ruins.buildings[q.0], &nav.windows[q.0][q.2]);
+            let p = |d: f32| if o.vertical { h.to_world(o.x + d * o.out as f32, o.y) } else { h.to_world(o.x, o.y + d * o.out as f32) };
+            let (a, b) = (p(8.0), p(d));
+            (!w.wall_between(a.0, a.1, b.0, b.1) && !w.indoors(b.0, b.1) && w.terrain.is_land(b.0, b.1)).then_some(b)
+        };
+        let rooms: Vec<(usize, usize, usize)> = rooms.iter().map(|q| (q.0, q.1, q.2)).filter(|q| outside(&base, q, 200.0).is_some() && outside(&base, q, 700.0).is_some()).collect();
+        base.sound_events.clear();
+        let q = rooms[rooms.len() / 2];
+        let roar = |w: &mut World, sp: usize, d: f32| {
+            let p = outside(w, &q, d).unwrap();
+            w.sound_events.clear();
+            let n = w.sound_events.len();
+            w.hear(heard::CALL, p.0, p.1, sp);
+            w.stirs(n, STEP);
+        };
+        let mut w = asleep(&base, &q);
+        let fast = frame(&mut w, &none);
+        check("the hours fly", fast == kit::SLEEP_SPEED, format!("{fast} steps a frame"));
+        roar(&mut w, TREX, 700.0);
+        check("a roar far off", !w.me().kit.stir.on(), "he sleeps on".into());
+        roar(&mut w, TREX, 200.0);
+        let (on, n) = (w.me().kit.stir.on(), frame(&mut w, &none));
+        check("a roar by the window", on && n == 1 && w.me().kit.asleep, format!("{n} step a frame, still asleep"));
+        let mut secs = 0.0;
+        while w.me().kit.stir.on() && secs < 60.0 {
+            frame(&mut w, &none);
+            secs += STEP;
+        }
+        check("quiet again", (4.5..6.0).contains(&secs) && frame(&mut w, &none) > 1, format!("the hours fly again after {secs:.1} s"));
+        roar(&mut w, TREX, 200.0);
+        check("the same again", !w.me().kit.stir.on(), "he sleeps on".into());
+        roar(&mut w, TRIC, 200.0);
+        check("another kind", w.me().kit.stir.on(), "he stirs".into());
+        let n = frame(&mut w, &bag);
+        check("B sleeps on", n > 1 && w.me().kit.asleep && !w.me().kit.stir.on(), format!("{n} steps a frame"));
+        frame(&mut w, &bag);
+        check("B twice", w.me().kit.asleep, "still asleep".into());
+        for _ in 0..90 {
+            frame(&mut w, &none);
+        }
+        frame(&mut w, &bag);
+        frame(&mut w, &none);
+        check("B later", !w.me().kit.asleep, "gets him up, as before".into());
+        let mut w = asleep(&base, &q);
+        roar(&mut w, TREX, 200.0);
+        frame(&mut w, &Orders { go: (1.0, 0.0), ..none });
+        frame(&mut w, &none);
+        check("moving", !w.me().kit.asleep && !w.me().kit.stir.on(), "gets him up".into());
+        let mut w = asleep(&base, &q);
+        let mut secs = 0.0;
+        roar(&mut w, TREX, 200.0);
+        while w.me().kit.stir.on() && secs < 60.0 {
+            roar(&mut w, TREX, 200.0);
+            secs += STEP;
+        }
+        check("one that stays", (24.0..26.0).contains(&secs), format!("the hours fly again after {secs:.1} s"));
+        // going by on foot
+        for (sp, pace, d, want) in [(TREX, 0.35, 150.0, true), (TRIC, 0.9, 120.0, true), (DRYO, 0.35, 100.0, false), (TREX, 0.35, 700.0, false)] {
+            let mut w = asleep(&base, &q);
+            let p = outside(&w, &q, d).unwrap();
+            let id = w.spawn(sp, p.0, p.1, 1.0, true, None);
+            let c = w.creatures.last_mut().unwrap();
+            c.age = c.def().growth_s() * 1.5;
+            c.speed_now = c.def().max_speed * pace;
+            c.state = State::Wandering;
+            w.rebuild_index();
+            w.stirs(w.sound_events.len(), STEP);
+            let on = w.me().kit.stir.on();
+            let i = w.index[&id];
+            w.creatures[i].state = State::Sneaking;
+            w.me().kit.stir = Default::default();
+            w.stirs(w.sound_events.len(), STEP);
+            check(&format!("{} at {pace} of its speed, {d} away", SPECIES[sp].name), on == want && !w.me().kit.stir.on(), format!("stirs him: {on}; stealing along: {}", w.me().kit.stir.on()));
+        }
+        // ordinary nights on a full island. It changes nothing but the pace: the same steps, one a frame, give the same island.
+        let (mut nights, mut stirs, mut held, mut most) = (0, 0, 0.0f32, 0);
+        let mut full = World::new(seed);
+        full.land_spy();
+        for k in 0..6 {
+            let q = rooms[(rooms.len() - 1) * k / 5];
+            let mut w = asleep(&full, &q);
+            w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 22.0 / 24.0;
+            let mut twin = w.clone();
+            let (mut n, mut was, mut steps) = (0, false, 0);
+            while w.me().kit.asleep && w.me().end.is_none() && steps < 40000 {
+                steps += frame(&mut w, &none);
+                let on = w.me().kit.stir.on();
+                n += (on && !was) as i32;
+                held += on as i32 as f32 * STEP;
+                was = on;
+            }
+            if k == 0 {
+                for _ in 0..steps {
+                    twin.sound_events.clear();
+                    twin.move_spy(&none, STEP);
+                    twin.step(STEP);
+                    twin.after_spy_step();
+                }
+                let same = w.creatures.len() == twin.creatures.len() && w.creatures.iter().zip(&twin.creatures).all(|(a, b)| a.id == b.id && a.x == b.x && a.y == b.y);
+                check("the island is none the wiser", same, format!("{} animals in the same places after {steps} steps", w.creatures.len()));
+            }
+            nights += 1;
+            stirs += n;
+            most = most.max(n);
+            println!("     night {k}: {:.1} h, stirred {n} times", steps as f32 * STEP / 75.0);
+        }
+        println!("     {stirs} times in {nights} nights (most {most}), {:.0} s held in all", held);
+        println!("{}", if bad == 0 { "ALL OF IT HOLDS".to_string() } else { format!("{bad} FAILED") });
     }
 
     fn smoke_test(seed: u32) {

@@ -1294,9 +1294,14 @@ impl Front {
             let p = g.cam.to_screen(s.x, s.y);
             draw_bed(p.x, p.y, z, self.t);
             let y = screen_height() * 0.24;
-            mid_text("Asleep", screen_width() * 0.5, y, 40.0, CREAM);
+            let stirs = s.kit.stir.on();
+            if stirs {
+                mid_text("As you sleep, you are blearily aware of a noise nearby...", screen_width() * 0.5, y, (screen_width() / 27.0).min(32.0), CREAM);
+            } else {
+                mid_text("Asleep", screen_width() * 0.5, y, 40.0, CREAM);
+            }
             mid_text(&clock_text(g.world.time_of_day()), screen_width() * 0.5, y + 40.0, 36.0, GOLD);
-            mid_text(&format!("{:.1} hours to go. Move to wake.", s.kit.owed), screen_width() * 0.5, y + 68.0, 22.0, CREAM);
+            mid_text(&if stirs { "[B] Sleep on, and let the hours fly.  Move to wake.".into() } else { format!("{:.1} hours to go. Move to wake.", s.kit.owed) }, screen_width() * 0.5, y + 68.0, 22.0, CREAM);
         }
         // (his eyes falling shut)
         let nod = s.nodding(g.world.time);
@@ -2154,7 +2159,7 @@ impl Front {
     // ---------------------------------------------------------------- for pictures
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
