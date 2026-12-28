@@ -1154,6 +1154,9 @@ impl World {
             wk.sear_killer(i, 0.17 * 0.25);
         }
         wk.tick(none);
+        for (what, ok, detail) in World::fire_clue_checks(&base, spot) {
+            check(what, ok, detail);
+        }
         check("and can die of it", wk.get(id).is_none() && wk.killer_ids.is_empty(), String::new());
         // he stands in it
         let mut took = 0.0;

@@ -45,7 +45,7 @@ impl Sign {
             Sign::Smoke => 0.4,
             Sign::Shot | Sign::Body | Sign::Fire => 0.35,
             Sign::Print | Sign::Blood | Sign::CamOff | Sign::Shard => 0.3,
-            Sign::Wound | Sign::Deino => 0.25,
+            Sign::Wound | Sign::Deino | Sign::Wildfire => 0.25,
             Sign::Glimpse => 0.15,
             Sign::Noise => 0.1,
             Sign::Barricade => 0.0,
@@ -264,6 +264,7 @@ impl World {
             Sign::CamOff => "One of its trail cams went dark.".into(),
             Sign::Fire => format!("Saw your fire, {far} away."),
             Sign::Smoke => format!("Saw the smoke of your fire coming out of a house, {far} away."),
+            Sign::Wildfire => format!("Saw a wildfire break out, {far} away, and thought it might be your doing."),
             Sign::Called => "The other one called: it had found you.".into(),
             Sign::Glimpse => format!("Half saw you, {far} away."),
             // (told when it finds him: `finds_him`)

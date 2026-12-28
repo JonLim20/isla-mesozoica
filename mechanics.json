@@ -463,6 +463,7 @@
 {"name": "burn injury", "group": "wildfires", "value": "up to 45% slower and 2x as thirsty; over 0.35 no healing and wasting; worst heals in 1.5 days, 2x as fast at rest", "estimated": true},
 {"name": "spy's burn", "group": "wildfires", "value": "up to 35% slower and 2x as thirsty; a River Reeds bandage cures it (Jon), or a day", "estimated": true},
 {"name": "hunter killers and fire", "group": "wildfires", "value": "(Jon: they fear it and burn) keep 170 from flames, armour lets 60% of the harm through, burns heal 3x as fast", "estimated": true},
+{"name": "hunter killers see wildfires", "group": "wildfires", "value": "(rule: Jon) from anywhere on the island, and think he may have lit it: half their guesses go there; ignored by one sure he is elsewhere (half its guesses within 1,500 of another place, or he can't have got there at 55 a second since it last knew where he was); asleep, when it wakes", "estimated": true},
 {"name": "charred bodies", "group": "wildfires", "value": "(rule: Jon) any body the flames reach; meat cut from it is already cooked", "estimated": true},
 {"name": "fire and trails", "group": "wildfires", "value": "(rule: Jon) footprints and blood are gone where the flames reach", "estimated": true},
 {"name": "wooden buildings", "group": "wildfires", "value": "shack, barn, boat shed, net store burn 150 s and stay standing; the rest keep fire out", "estimated": true},

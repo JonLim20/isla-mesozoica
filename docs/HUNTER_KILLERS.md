@@ -106,7 +106,7 @@ to lie low, or on across country (`Aim` in `killer_guess.rs`). A clue moves a sh
 It goes where most of them will be by the time it can be there, and to the spot there from which it sees the most of them. Where he ought to come by within half a minute it stands and waits, 9 to 17 s
 and never twice running. Settlements where he has taken a shard interest it less.
 **It learns his ways** in a mission: how often he keeps to roads or buildings, and whether he rolls out of its pulses.
-**It learns what misleads it**: when it goes to a noise, a fire, smoke, a switched-off cam or a Deinonychus' report and finds nothing, it believes such clues 30% less, up to 75%, for 5 minutes, or until one proves right.
+**It learns what misleads it**: when it goes to a noise, a fire, a wildfire, smoke, a switched-off cam or a Deinonychus' report and finds nothing, it believes such clues 30% less, up to 75%, for 5 minutes, or until one proves right.
 
 | Clue | What it says |
 |---|---|
@@ -120,7 +120,8 @@ and never twice running. Settlements where he has taken a shard interest it less
 | Wounded* and dead animals | Bullet wounds say he was somewhere near. It has to see them, and each counts once |
 | Deinonychus* | One that has seen him in the last 6 hours tells where and when. The blue laser* that keeps the peace shows for 2.6 s and can give the hunter away |
 | Trail cam | It saw or heard him, or somebody switched it off* or shot it* |
-| Fire | One out in the open, or through an open door |
+| Fire | A campfire of his, out in the open, or through an open door |
+| Wildfire* | **Seen from anywhere on the island, however far off*.** It thinks he may have lit it (lightning lights them too), and stakes half its guesses on the place. **If it is sure that he is elsewhere it ignores it***. See "Wildfires" below |
 | Smoke* | Coming out of a window or door of the house he has a fire in: seen from 900 by day, 450 at night, if nothing stands before it (`SMOKE_SEEN`). It is drawn, so he can see it too |
 | A door made fast | **Nothing***. It was a clue until 26 Dec 2026, which he couldn't know, and it led one to Jon asleep: with a hunter near, he was found behind reinforced doors in 61% of tries and behind shut ones in 2%. Now one street door in ten* is made fast before he lands, so that his own is nothing special |
 | The other's call* | When one meets him it calls every few seconds, and the other knows where he is for as long as the first can see him |
@@ -138,6 +139,11 @@ that he crossed it.
 
 *Compared with before* (`--spy-test hunt-trail`, 64 walks over 8 islands; a hunter comes on his tracks 40 s behind him, he walks on without taking care): it had him in sight within 5 minutes in **49 of 64 with a print at every
 step, and in 19 of 64 now**. With one step in four it was 24. The Tracking Test has a button to switch between few and many prints, and `ISLA_PRINTS=many` does it for any run.
+
+**Wildfires*.** Jon, 28 Dec 2026: "the hunter will see it from anywhere on the map, and entertain the possibility it was caused by you. however, if it feels strongly you are elsewhere, it ignores it". Each hunter makes up its mind once about each fire that is lit (`sees_blazes` and `sure_elsewhere` in `src/killer_fire.rs`), by its own clues alone. It is sure he is elsewhere if
+half its guesses lie within 1,500 of one place and the fire doesn't, or if it saw him, or was told where he was, and he can't have got to the fire since (at 55, a little over a walk, with 600 to spare). One that sleeps sees a fire when it wakes, if it still burns. If it goes there and finds nothing it believes the next one 30% less.
+The two still keep apart, so the nearer one goes and the other covers the country round. The end screen tells of a fire it went by, and of one it ignored. Campfires are seen only from near by, as before.
+*Measured* (`hunt-fires`; 12 fires each way on each of islands 1 to 4, one hunter, he keeps still far from the fire): with nothing to go on it heeded 48 of 48, from up to 20,000 away, and came within 700 of the place in 27 within 7 minutes (most of the rest were still on their way). After a shard far from the fire: 0 of 48 heeded 5 s later, 1 after a minute, 16 after 2 minutes, 24 after 4 and 17 after 8.
 
 **Buildings*.** If its guesses are thick in a building it goes to the door, listens, and searches it room by room.
 A door that is only shut it opens. **At one that is made fast, by him or from before he came, it weighs up the clues that he is about, whether he is in there or not***. Breaking in takes time, and it knows it: on next to nothing it does so seldom, on a hunch*; where all the evidence leads up to the house it very likely does*
@@ -250,7 +256,7 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
   - *Cover no further from him* than it is already counts for less (`NEARER`).
   - *Measured* (`hunt-after`; 24 chases by night on islands 3 and 7, the hunter at 95 health in its cover, he runs to where it is from 650 off for 40 s, with a body to eat beyond him): he got right up to it (140) **24 times before and 2 now**; it stood still with him within 500 for 7 s at a time and now 2.4; it went for the food past him 23 times and now once.
     Creeping he takes longer than that to reach it: it waits for him 4 to 5 s at a time, moves on, and lies low again.
-- **Fire*** (Jon, 28 Dec 2026: they fear it and burn; `src/killer_fire.rs`). They keep 170 from flames, break off a fight for them, go round them or wait; their armour lets 60% of the harm through. Checked by `--spy-test fire`.
+- **Fire*** (Jon, 28 Dec 2026: they fear it and burn; `src/killer_fire.rs`). They keep 170 from flames, break off a fight for them, go round them or wait; their armour lets 60% of the harm through. Checked by `--spy-test fire`. What a wildfire tells them of him is under "How one finds him".
 - **Thunderblast*** (Jon, 27 Dec 2026: "Give it a 1 second area stun if it decides flee with the thunderblast effect radiating out from it. Decide the area for me. It will not attack anything 10 seconds after that stun for sure"). Whenever it is driven to flee, by him or by an animal, a ring of lightning runs out from it with a clap of thunder
   (`thunders`). It hurts nothing. Everything within **270, about 9 metres** (`THUNDER`; my choice: as far as his own fanned burst stuns, so whoever shoots from further off is safe from it) with no wall between is stunned for 1 s*: animals of any size, Deinonychus and the other hunter too, and him. He can't move, shoot, roll or do anything. (Until later on 27 Dec 2026 a fan of the revolver he had begun ran on, and killed the one in his run.) One that is shot at from further off than 270 lets it go all the same, and it does nothing: it is told to* whenever it is driven off.
   - *For the next 10 s it attacks nothing at all** (`TRUCE`): no teeth, rifle, grenades, traps or blows on doors, even if it is cornered or he is helpless. It lays no trap as it goes either; it still does when it draws off without having been forced to.
