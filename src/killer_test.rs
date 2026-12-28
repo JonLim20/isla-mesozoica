@@ -155,6 +155,21 @@ fn opener(w: &World, id: u32, t: f32, n: u32) -> Orders {
     }
 }
 
+/// Jon's trick, by his recordings of 28 Dec 2026: he lets it come near, fans the revolver, has smoke ready for its charge and the rifle for it
+/// as it stands stunned.
+fn combo(w: &World, id: u32, t: f32, n: u32) -> Orders {
+    let (Some(s), Some(c)) = (w.spy.as_ref(), w.get(id)) else { return Orders::default() };
+    let d = dist(c.x, c.y, s.x, s.y);
+    let full = s.loaded[0] == GUNS[0].holds;
+    let mut o = opener(w, id, t, n);
+    if full && s.shots == 0 && t < 20.0 {
+        (o.go, o.aim, o.fire) = ((0.0, 0.0), o.aim && d < 100.0, false);
+    }
+    // (its teeth, or the smoke as it comes at him)
+    o.dodge |= s.shots >= GUNS[0].holds as u32 && s.kit.smoke_ready() && d < 72.0;
+    o
+}
+
 /// What he does about a hunter he knows of. True if it takes up his hands and feet.
 pub(super) fn minds_killers(w: &mut World, o: &mut Orders) -> bool {
     PILOT.with(|p| {
@@ -402,7 +417,8 @@ impl World {
         let style = if std::env::var("ISLA_PLAYER").as_deref() == Ok("ordinary") { Style::Ordinary } else { Style::Fighter };
         let show = std::env::var("ISLA_SHOW").is_ok();
         // (Jon's way, by his recordings of 27 Dec 2026: he opens by fanning the revolver, empties the rifle after it, and goes after it as it runs)
-        let opens = std::env::var("ISLA_PLAYER").as_deref() == Ok("opener");
+        let tricks = std::env::var("ISLA_PLAYER").as_deref() == Ok("combo");
+        let opens = tricks || std::env::var("ISLA_PLAYER").as_deref() == Ok("opener");
         // (its health 5 s after his first shot, fights in which it did nothing to him before it first made off, and what he took off it at its meals)
         let (mut after5, mut opened, mut idle, mut at_meals, mut meals_hit) = (0.0, 0, 0, 0.0, 0);
         // (sums: first making off and its health then, seconds in its fights, its deaths and those as it fled, his, his harm, and its weapons)
@@ -420,9 +436,19 @@ impl World {
             w.me().aim = n as f32 * 1.7;
             // (so many bursts of his it has met already: killer_plays.rs)
             w.hunt.as_mut().unwrap().book.bursts = env_num("ISLA_BURSTS").unwrap_or(0.0) as u32;
+            w.hunt.as_mut().unwrap().book.smokes = env_num("ISLA_SMOKES").unwrap_or(0.0) as u32;
             w.room_hunter();
             pilot(style, n, f32::MAX);
             let id = w.killer_ids[0];
+            if tricks {
+                // (it has come as near as he lets it, in his sight, as in each of those fights)
+                let (x, y) = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let at = (0..40).map(|i| { let a = n as f32 + i as f32 * 0.7; (x + a.cos() * 90.0, y + a.sin() * 90.0) }).find(|p| w.terrain.is_land(p.0, p.1) && !w.indoors(p.0, p.1) && w.view_share(x, y, p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1));
+                if let (Some(p), Some(&j)) = (at, w.index.get(&id)) {
+                    (w.creatures[j].x, w.creatures[j].y) = p;
+                    w.me().aim = (p.1 - y).atan2(p.0 - x);
+                }
+            }
             let (mut t, mut first, mut plan) = (0.0, None, Plan::Fight);
             let mut began = None::<f32>;
             let (mut gave, mut did) = (None::<f32>, 0);
@@ -436,7 +462,7 @@ impl World {
                     o.look = Some((x + a.cos() * 200.0, y + a.sin() * 200.0));
                 }
                 if opens {
-                    o = opener(&w, id, t, n);
+                    o = if tricks { combo(&w, id, t, n) } else { opener(&w, id, t, n) };
                 }
                 w.weather = Weather::Mild;
                 let (was, fed) = (w.get(id).map_or(0.0, |c| c.health), w.hunter(id).plan == Plan::Feed);
@@ -2970,6 +2996,43 @@ impl World {
                 println!("     he {what}: rid of it a minute later {} of {runs} times, in its sight {:.0} s, {:.0} from it at the end", got[i].0, got[i].1 / m, got[i].2 / m);
             }
             check(runs >= 6 && got[0].0 * 4 <= runs && got[3].0 > got[0].0 && got[3].0 * 10 >= runs, format!("walking away is not enough to be rid of it ({} of {runs}), going from cover to cover still is ({})", got[0].0, got[3].0));
+        }
+        if on(27) {
+            // his smoke has caught it before, and it is near him: it doesn't charge him for a burst, and gets out of the smoke's reach; new to
+            // it, or once a cloud has gone up, it isn't wary of it
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let [mut charged, mut clear, mut near] = [[0; 3]; 3];
+            for (n, spent) in [(0usize, false), (1, false), (2, true)] {
+                for t in 0..12u64 {
+                    let mut w = base.clone();
+                    w.hunt.as_mut().unwrap().reroll(900 + t);
+                    w.hunt.as_mut().unwrap().book.smokes = n.min(1) as u32;
+                    w.room_hunter();
+                    let id = w.killer_ids[0];
+                    let (x, y) = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                    let Some(p) = (0..40).map(|i| { let a = t as f32 + i as f32 * 0.7; (x + a.cos() * 90.0, y + a.sin() * 90.0) }).find(|p| w.terrain.is_land(p.0, p.1) && !w.indoors(p.0, p.1) && w.view_share(x, y, p.0, p.1) > 0.0 && w.line_of_sight(x, y, p.0, p.1)) else { continue };
+                    let j = w.index[&id];
+                    (w.creatures[j].x, w.creatures[j].y) = p;
+                    let now = w.time;
+                    w.hunter(id).arms.smoked = spent.then_some(now);
+                    w.me().aim = (p.1 - y).atan2(p.0 - x);
+                    let look = Orders { look: Some(p), tool: Some(Tool::Revolver), ..Default::default() };
+                    w.tick(look);
+                    // (the bang of a burst)
+                    w.me().dazed.push((id, SHAKES_OFF));
+                    let mut far = 0.0f32;
+                    for _ in 0..(3.0 / STEP) as usize {
+                        w.tick(look);
+                        far = far.max(w.get(id).map_or(0.0, |c| dist(c.x, c.y, x, y)));
+                    }
+                    near[n] += 1;
+                    // (it may still strike because he stands in a doorway or looks away)
+                    charged[n] += w.hunt.as_ref().unwrap().diary.all.iter().any(|j| j.what == "strikes" && j.say == "at your burst") as u32;
+                    clear[n] += (far > crate::sim::spy::kit::SMOKE_R + 40.0) as u32;
+                }
+            }
+            check(near[1] >= 8 && charged[0] * 3 >= near[0] && charged[1] == 0 && clear[1] * 10 >= near[1] * 8 && charged[2] * 3 >= near[2], format!("a burst from 90 away, charged for it: {} of {} new to his smoke, {} of {} that have been caught in it ({} got clear of it), {} of {} once it is spent", charged[0], near[0], charged[1], near[1], clear[1], charged[2], near[2]));
         }
         if on(26) {
             // prints that lead nowhere, and he far off: it follows them once, and not over and over (as in Jon's fight of 28 Dec 2026)

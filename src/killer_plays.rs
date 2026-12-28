@@ -67,6 +67,8 @@ pub struct Book {
     pub worth: [f32; ALL.len()],
     /// How often a burst of his has caught one of them.
     pub bursts: u32,
+    /// How often one was caught in his smoke. (killer_learns.rs)
+    pub smokes: u32,
     /// How often each was taken up, and how often one was dropped because it was losing.
     pub tried: [u32; ALL.len()],
     pub dropped: u32,
@@ -125,14 +127,14 @@ impl World {
         // (his opening, which it has learned)
         if h.book.bursts >= KNOWS_BURSTS && self.burst_ready(k) && not != Some(Play::Corners) {
             // (too near to get away from it: at him before he has begun)
-            return if d < TOO_LATE { (Play::Rush, "it knows his opening burst, and is near") } else { (Play::Corners, "it knows his opening burst") };
+            return if d < TOO_LATE && !self.holds_off(h, k, g) { (Play::Rush, "it knows his opening burst, and is near") } else { (Play::Corners, "it knows his opening burst") };
         }
         let still = self.time - k.arms.played.spot_at > SPOT.1;
         let mut best = (f32::MIN, (Play::Skirmish, "")) ;
         for (n, p) in ALL.into_iter().enumerate() {
             let (suits, why) = match p {
                 Play::Skirmish => (0.45, "nothing better"),
-                Play::Rush if fit < 0.4 => continue,
+                Play::Rush if fit < 0.4 || self.holds_off(h, k, g) => continue,
                 Play::Rush => {
                     let low = k.arms.suspects.min(1.0);
                     (0.1 + 0.6 * low + if g.open || g.weak { 0.5 } else { 0.0 } + if d < 180.0 { 0.25 } else { 0.0 }, if g.open { "his hands are full" } else if g.weak { "he is badly hurt" } else if low > 0.6 { "he seems low on rounds" } else { "he is near" })
@@ -226,7 +228,7 @@ impl World {
         let free = k.arms.stalk.is_none() && k.arms.duck.is_none() && k.arms.bold <= 0.0 && k.arms.truce <= 0.0;
         match k.arms.play {
             Play::Rush => {
-                if free && k.sees && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && d < 360.0 {
+                if free && k.sees && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && d < 360.0 && !self.holds_off(h, k, g) {
                     self.strikes(h, k, c, "again");
                 }
             }
@@ -256,7 +258,9 @@ impl World {
                     }
                 } else if free && now - k.arms.played.step_at > FLUSHED && k.arms.bite_t <= 0.0 && d < 360.0 {
                     k.arms.played.step = 0;
-                    self.strikes(h, k, c, "after its grenade or pulses");
+                    if !self.holds_off(h, k, g) {
+                        self.strikes(h, k, c, "after its grenade or pulses");
+                    }
                 }
             }
             Play::Stalk => {

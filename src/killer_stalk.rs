@@ -77,6 +77,12 @@ pub struct Stalk {
     door: Option<(usize, usize)>,
 }
 
+impl Stalk {
+    pub(super) fn began(&self) -> f32 {
+        self.began
+    }
+}
+
 pub fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     nerve::on() && *ON.get_or_init(|| std::env::var("ISLA_STALK").map_or(true, |v| v != "off"))
@@ -120,7 +126,7 @@ impl World {
             return;
         }
         k.arms.answer_at = self.time + ANSWERS_AGAIN;
-        if dist(c.x, c.y, g.x, g.y) < ANSWERS && k.arms.truce <= 0.0 && h.rng.chance(CHARGES) {
+        if dist(c.x, c.y, g.x, g.y) < ANSWERS && k.arms.truce <= 0.0 && !self.holds_off(h, k, &g) && h.rng.chance(CHARGES) {
             k.arms.bite_t = 0.0;
             self.strikes(h, k, c, "at your burst");
         } else {
@@ -130,7 +136,7 @@ impl World {
 
     /// At him with its teeth, and it means it: his fire doesn't turn it.
     pub(super) fn strikes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, why: &'static str) {
-        if c.health < VIGOUR * ENOUGH && self.last_charge(h, k, c) {
+        if c.health < VIGOUR * ENOUGH && self.last_charge(h, k, c, true) {
             return;
         }
         let d = k.seen.map_or(200.0, |g| dist(c.x, c.y, g.x, g.y));
@@ -221,12 +227,15 @@ impl World {
             return self.haunts(h, k, c, s, him, news);
         }
         s.door = None;
+        let last = self.out_at_last(k, c, d);
         let shown = self.shows_at(him, (c.x, c.y), c.radius());
         // its moment
         let fresh = k.sees && now - g.at < 0.5;
         if s.way != Way::Away && fresh && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
             let off = turn_between(bearing, g.aim).abs();
-            let why = if self.wary_of_burst(h, k, d) {
+            let why = if last {
+                "with the last of its strength"
+            } else if self.wary_of_burst(h, k, d) {
                 ""
             } else if g.open { "your hands were full" } else if self.in_doorway(him) { "you stood in a doorway" } else if off > BEHIND { "from behind" } else { "" };
             if !why.is_empty() {
@@ -296,12 +305,12 @@ impl World {
             Way::Near(until) => {
                 k.pace = 0.0;
                 // (he has emptied his gun at nothing: now)
-                if corner && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
+                if corner && !self.holds_off(h, k, g) && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
                     self.strikes(h, k, c, "you had emptied your gun");
                     return None;
                 }
                 let ready = now > until && k.arms.truce <= 0.0 && !waits_out;
-                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < STRIKES && !self.wary_of_burst(h, k, d) && h.rng.chance(if corner { 0.35 } else { OUT_OF_HIDING }) {
+                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < STRIKES && !self.wary_of_burst(h, k, d) && (last || !self.holds_off(h, k, g)) && h.rng.chance(if corner { 0.35 } else { OUT_OF_HIDING }) {
                     self.strikes(h, k, c, "out of hiding");
                     return None;
                 }
@@ -421,10 +430,10 @@ impl World {
         best.map(|b| b.1)
     }
 
-    /// Close to death by his hand: one last charge, if it has one in it. True if it makes it.
-    pub(super) fn last_charge(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) -> bool {
+    /// Close to death by his hand: one last charge, if it has one in it. True if it makes it. `now`: from wherever it is, his gun or no.
+    pub(super) fn last_charge(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, now: bool) -> bool {
         let Some(g) = k.seen.filter(|g| on() && self.time - g.at < if k.arms.stalk.is_some() { NO_WORD } else { 3.0 }) else { return false };
-        if k.arms.spent || k.arms.truce > 0.0 && k.plan != Plan::Fight || dist(c.x, c.y, g.x, g.y) > LAST_FROM || self.spy.as_ref().map_or(true, |s| s.stunned > 0.0) {
+        if k.arms.spent || k.arms.truce > 0.0 && k.plan != Plan::Fight || dist(c.x, c.y, g.x, g.y) > LAST_FROM || self.spy.as_ref().map_or(true, |s| s.stunned > 0.0) || !now && self.waits_with_last(k, c, &g) {
             return false;
         }
         k.arms.spent = true;

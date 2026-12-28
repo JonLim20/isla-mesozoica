@@ -11,6 +11,8 @@ pub mod nerve;
 pub mod stalk;
 #[path = "killer_plays.rs"]
 pub mod plays;
+#[path = "killer_learns.rs"]
+pub mod learns;
 #[path = "killer_green.rs"]
 pub mod green;
 use green::*;
@@ -280,6 +282,13 @@ pub struct Arms {
     pub duck: Option<nerve::Duck>,
     #[serde(skip)]
     pub duck_at: f32,
+    /// Whether it is held by his smoke, when it last saw some, and when it may next give ground for fear of it. (killer_learns.rs)
+    #[serde(skip)]
+    pub in_smoke: bool,
+    #[serde(skip)]
+    pub smoked: Option<f32>,
+    #[serde(skip)]
+    pub clear_at: f32,
     /// Stalking him, its last charge (seconds left of it, and whether it has had it), so long nothing turns its rush, and when it may next
     /// answer a burst and cover its vanishing with a blast. (killer_stalk.rs)
     #[serde(skip)]
@@ -363,7 +372,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { play: Default::default(), played: Default::default(), stalk: None, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -442,6 +451,7 @@ impl World {
             let mut k = h.killers[i].clone_out();
             self.body_goes_on(h, &mut k, &mut c, dt);
             let reels = self.is_dazed(c.id);
+            self.notes_smoke(h, &mut k, &c);
             if reels && !k.arms.reels {
                 h.book.bursts += (nerve::on() && self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == c.id && d.1 <= 1.0))) as u32;
                 let by = self.spy.as_ref().and_then(|s| s.dazed.iter().find(|d| d.0 == c.id)).map_or("", |d| if d.1 > 1.0 { "by your smoke" } else { "by the bang of your burst" });
@@ -650,7 +660,7 @@ impl World {
                     if k.arms.stalk.is_none() {
                         self.leaves(h, k, c);
                     }
-                } else if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c) || self.saves_it(h, k, c))) {
+                } else if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c, false) || self.saves_it(h, k, c))) {
                     self.breaks_off(h, k, c, Some(his));
                 }
             }
@@ -1512,6 +1522,10 @@ impl World {
             self.breaks_off(h, k, c, driven);
             return false;
         }
+        // near enough for his smoke, which it has learned to fear
+        if !raves && self.shuns_smoke(h, k, c, &g, d) {
+            return false;
+        }
         // a burst: out of it, and back from another side
         if let Some(still) = self.ducks(h, k, c, &g) {
             return still;
@@ -1568,7 +1582,7 @@ impl World {
         // teeth, when his hands are full, he is badly hurt or it is upon him already
         let covered = turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < 0.5;
         let dares = k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
-        if dares && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
+        if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
             k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
             if k.arms.roar.is_none() && self.time - k.arms.roared > ROARS_COMING {
