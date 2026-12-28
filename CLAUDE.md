@@ -31,7 +31,7 @@ all three of its waves are built, so don't build them again.
   end). Use several seeds; a day is now 30 minutes, so
   `--soak 12.5` covers the same time as the 500 old days of earlier tests (about 5 minutes a core).
 - The Spy's Tale: `--spy-test rules|kit|arrow|smoke|stir|tree|walk|run|guns`; pictures with `ISLA_SPY=<scene>`. The dialogue is Jon's: never reword it.
-- Hunter killers: `--spy-test hunters` (`ISLA_PART=0-8|10-22`), `hunt-sneak`, `hunt-trail`, `hunt-nights`, `hunt-pier`, `hunt-beasts`, `hunt-sim`, `hunt-decoy`, `hunt-film`, `hunt-room`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. On main since 26 Dec 2026; the Tracking Test, the choice of none/one/two, the recording and the simulated players stay in for now (Jon).
+- Hunter killers: `--spy-test hunters` (`ISLA_PART=0-8|10-23`), `hunt-sneak`, `hunt-trail`, `hunt-nights`, `hunt-pier`, `hunt-beasts`, `hunt-sim`, `hunt-decoy`, `hunt-film`, `hunt-room`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. On main since 26 Dec 2026; the Tracking Test, the choice of none/one/two, the recording and the simulated players stay in for now (Jon).
 - Wildfires: `--spy-test fire`, `--fire-test held|real|when|storms`; `ISLA_FIRES=off` leaves fires and storms out.
 - Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|portal|dither`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`

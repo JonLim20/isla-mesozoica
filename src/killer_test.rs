@@ -2767,6 +2767,117 @@ impl World {
             check(kept == 0 && left * 10 >= fights * 7 && other == left, format!("losing, it drops its pattern (or gets its own back) within 14 s in {left} of {fights}, for another in {other}, and never in its first 3 s ({kept})"));
             check(rounds >= 10 && knows == rounds, format!("having met two bursts it begins round a corner, or at him if he is near, in {knows} of {rounds} while he holds the revolver"));
         }
+        if on(23) {
+            // at its corners it steps out and fires, at one with a revolver whose bursts it knows
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let (mut fights, mut fired, mut first, mut shots) = (0, 0, 0.0, 0);
+            for t in 0..24u64 {
+                let mut w = base.clone();
+                w.hunt.as_mut().unwrap().reroll(700 + t);
+                w.hunt.as_mut().unwrap().book.bursts = 2;
+                w.me().aim = t as f32 * 1.7;
+                w.room_hunter();
+                let id = w.killer_ids[0];
+                let (mut at, mut on, mut n) = (0.0, 0.0f32, 0);
+                for _ in 0..(40.0 / STEP) as usize {
+                    w.me().health = HEALTH;
+                    let i = w.index[&w.spy.as_ref().unwrap().id];
+                    w.creatures[i].health = 100.0;
+                    let look = w.get(id).map(|c| (c.x, c.y)).filter(|_| w.hunter(id).sees);
+                    w.tick(Orders { tool: Some(Tool::Revolver), look, ..Default::default() });
+                    let k = w.hunter(id);
+                    if k.arms.play != plays::Play::Corners || k.plan != Plan::Fight {
+                        continue;
+                    }
+                    on += STEP;
+                    let y = &w.hunt.as_ref().unwrap().tally;
+                    let m = y.pulses + y.greens / 3;
+                    if m > n && at == 0.0 {
+                        at = on;
+                    }
+                    shots += m.saturating_sub(n);
+                    n = m;
+                }
+                if on > 12.0 {
+                    fights += 1;
+                    fired += (at > 0.0) as i32;
+                    first += at;
+                }
+            }
+            check(fights >= 8 && fired * 10 >= fights * 8, format!("fighting from corner to corner it fires in {fired} of {fights} fights, first after {:.0} s, {shots} times in all", first / fired.max(1) as f32));
+
+            // a shot of his that lands sharpens it for a minute, a miss or its own bite doesn't
+            let mut w = World::arena(seed);
+            let id = w.one_hunter(0.0, 300.0);
+            w.spared = true;
+            w.ticks(3.0, Orders::default());
+            let before = w.hunter(id).keen();
+            w.killer_struck(id, 12.0);
+            let mut keen = vec![];
+            for secs in [1.0, 18.0, 21.0, 21.0] {
+                for _ in 0..(secs / STEP) as usize {
+                    w.me().health = HEALTH;
+                    let i = w.index[&w.spy.as_ref().unwrap().id];
+                    w.creatures[i].health = 100.0;
+                    w.tick(Orders::default());
+                }
+                keen.push(w.hunter(id).keen());
+            }
+            check(before == 0.0 && keen[0] == 1.0 && keen[1] > 0.95 && (0.3..0.7).contains(&keen[2]) && keen[3] == 0.0, format!("a hit sharpens it at once and for a minute: {before} before, {keen:.2?} after 1, 19, 40 and 61 s"));
+
+            // he hits it once and makes off, round the houses: how much of the next 40 seconds is it on to him?
+            let mut on_to = [[0.0f32; 2]; 2];
+            let mut runs = 0;
+            for t in 0..24u64 {
+                let mut w0 = base.clone();
+                w0.hunt.as_mut().unwrap().reroll(900 + t);
+                w0.me().aim = t as f32 * 1.7;
+                w0.room_hunter();
+                let id = w0.killer_ids[0];
+                let mut n = 0;
+                while !w0.hunter(id).sees && n < (12.0 / STEP) as usize {
+                    w0.tick(Orders::default());
+                    n += 1;
+                }
+                let at = w0.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let c = *w0.get(id).unwrap();
+                let away = (at.1 - c.y).atan2(at.0 - c.x);
+                let Some(way) = (0..12).find_map(|i| {
+                    let a = away + (i as f32 * 0.5).ceil() * 0.25 * if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let to = (at.0 + a.cos() * 450.0, at.1 + a.sin() * 450.0);
+                    (!w0.indoors(to.0, to.1)).then(|| w0.footpath(at, to, 9.0, 700.0)).flatten()
+                }) else { continue };
+                if !w0.hunter(id).sees {
+                    continue;
+                }
+                runs += 1;
+                for (i, stance) in [Stance::Standing, Stance::Crouched].into_iter().enumerate() {
+                    for hit in 0..2 {
+                        let mut w = w0.clone();
+                        w.killer_struck(id, 12.0);
+                        if hit == 0 {
+                            w.hunter(id).arms.keen_t = 0.0;
+                        }
+                        let mut j = 0;
+                        for _ in 0..(40.0 / STEP) as usize {
+                            w.me().health = HEALTH;
+                            let y = w.index[&w.spy.as_ref().unwrap().id];
+                            w.creatures[y].health = 100.0;
+                            w.me().stance = stance;
+                            let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                            while j + 1 < way.len() && dist(s.0, s.1, way[j].0, way[j].1) < 12.0 {
+                                j += 1;
+                            }
+                            w.tick(Orders { go: (way[j].0 - s.0, way[j].1 - s.1), ..Default::default() });
+                            on_to[i][hit] += if w.hunter(id).sees || w.time - w.last_word(id) < 3.0 { STEP } else { 0.0 };
+                        }
+                    }
+                }
+            }
+            let m = runs.max(1) as f32;
+            check(runs >= 10 && on_to[0][1] > on_to[0][0] && on_to[1][1] < on_to[0][1], format!("he makes off for 40 s, {runs} times: on foot it is on to him for {:.1} s, {:.1} s after a hit; crouched {:.1} and {:.1}", on_to[0][0] / m, on_to[0][1] / m, on_to[1][0] / m, on_to[1][1] / m));
+        }
         if on(22) {
             // he gives it a burst from inside a house: it doesn't make off, but waits by a door out of his sight, and comes in
             let mut base = World::new(seed);

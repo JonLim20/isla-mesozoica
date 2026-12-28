@@ -98,7 +98,7 @@ pub fn intent(k: &Killer) -> bool {
 
 impl World {
     /// Whether he, standing at `from`, could see it at `p`.
-    fn shows_at(&self, from: (f32, f32), p: (f32, f32), r: f32) -> bool {
+    pub(super) fn shows_at(&self, from: (f32, f32), p: (f32, f32), r: f32) -> bool {
         self.view_share(from.0, from.1, p.0, p.1) > 0.0 && self.line_of_sight(from.0, from.1, p.0, p.1) && !self.view_blocked(from.0, from.1, p.0, p.1, r)
     }
 
@@ -228,6 +228,11 @@ impl World {
                 return None;
             }
         }
+        // (at its corners: out to where it has a shot at him)
+        let (corner, waits_out) = self.at_corners(h, k);
+        if corner && s.way != Way::Away && !waits_out && news > LOOKS_AGAIN && news < plays::AFTER_HIM && now - s.began > LOOKS_AGAIN && k.arms.truce <= 0.0 && self.steps_out(h, k, c, him) {
+            return None;
+        }
         if s.way != Way::Away && news > LOOKS_AGAIN && d > 40.0 {
             (k.goal, k.pace) = (him, CREEPS);
             k.arms.stalk = Some(s);
@@ -279,7 +284,6 @@ impl World {
             }
             Way::Near(until) => {
                 k.pace = 0.0;
-                let (corner, waits_out) = self.at_corners(h, k);
                 // (he has emptied his gun at nothing: now)
                 if corner && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
                     self.strikes(h, k, c, "you had emptied your gun");
@@ -290,8 +294,11 @@ impl World {
                     self.strikes(h, k, c, "out of hiding");
                     return None;
                 }
-                if shown && turn_between(bearing, g.aim).abs() < 0.5 && k.sees && now - s.since > 0.6 || ready && (corner && news < 6.0 || now - g.at < 4.0 && h.rng.chance(0.4)) {
+                if shown && turn_between(bearing, g.aim).abs() < 0.5 && k.sees && now - s.since > 0.6 || ready && (corner && news < plays::AFTER_HIM || now - g.at < 4.0 && h.rng.chance(0.4)) {
                     // (he has found it, or it has waited long enough: it steps out and fires)
+                    if corner && self.steps_out(h, k, c, him) {
+                        return None;
+                    }
                     k.arms.stalk = None;
                     k.arms.shoot_t = k.arms.shoot_t.min(0.3);
                     k.arms.green_t = k.arms.green_t.min(0.8);
