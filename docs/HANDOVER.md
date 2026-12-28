@@ -45,6 +45,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - The Spy's Tale (24 Dec 2026): `src/spy.rs` (rules), `src/spy_kit.rs` (pack, crafting, fires, needs, trees, stars), `src/spy_doors.rs` (doors, barricades), `src/spy_ui.rs` (choice of modes, dialogue,
   screens, saving a run), `src/spy_tips.rs` (timely tips), `src/spy_test.rs`; "The Spy's Tale" in MECHANICS.md, with what is still to come (the words and voices of the five recordings). Many numbers are first guesses for Jon to try. Only Jon writes the dialogue
   (`assets/spys_tale_dialogue.json`). Not yet played through by a person.
+- Green pulses and the testing room (27 Dec 2026): the hunters' second gun and a place to fight one, see `docs/HUNTER_KILLERS.md`. The three sounds of the pulses are stand-ins. Not yet played by a person. 450 health, nerve and leaps (`src/killer_nerve.rs`) came the same day, then 400 health, stalking and the last charge (`src/killer_stalk.rs`) and patterns it switches between (`src/killer_plays.rs`). Whole missions have become much deadlier with these: to be settled with Jon. `--spy-test hunters` parts 4 (a panic late in it), 8, 11, 12 and 16 fail on seed 1, as they do on `main` at #120.
 - Hunter killers and the Tracking Test (built 25 and 26 Dec 2026 on a branch, on `main` since the evening of 26 Dec 2026, when Jon said they were ready): `docs/HUNTER_KILLERS.md` has everything. Jon wants the testing features (Tracking Test, choice of none, one or two, recording, simulated players) kept in for now. On 26 Dec 2026 they got
   sharper wits and fairer senses (`src/killer_sense.rs`, `src/killer_guess.rs`), signs on screen of what they have noticed, 4 hours of sleep a day in naps with a price for
   going without, and scattered footprints off soft ground (`ISLA_PRINTS=many` or the button *Few prints* in the Tracking Test brings back a print at every step; Jon is to choose).
@@ -123,6 +124,11 @@ What the end screen shows (path, numbers, lives of the killed) doesn't come from
 - **Desktop:** `isla_spy_track.jsonl` beside the save (it is only ever added to: delete it when it gets large).
 - **How much is kept:** in a browser the last 8 million letters, about 3 hours of play with hunter killers (5 without); the oldest pieces go first. Each piece is stored under its own key.
 - **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
+
+**In the testing room it notes his hands too** (28 Dec 2026, to train a computer-controlled commando on Jon's fights): 20 times a second, a line
+`hands` with, in `all`, `[r in ms, held, his x, his y, mouse x, mouse y, aim, hunter x, hunter y, hunter's heading]`, and with the commando in the room four more: his x, y, aim and health (the hunter's three are 0 if there is none). `foes` in the line `start` says whom he chose to fight. `held` is a sum: 1 up, 2 down, 4 left, 8 right,
+16 sprint, 32 left button, 64 right button. Places are in tenths of a unit, the mouse is in units from him, angles in degrees; the last three are missing when no
+hunter is alive. A note like the last one is left out, so the last one still holds. The `start` line has `"room": true`. Missions are recorded as before.
 
 From The Living Island (where a lost run ends up) the "Save the play recording" button beside the time skips hands over the same file, if this browser holds one.
 

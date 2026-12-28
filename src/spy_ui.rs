@@ -54,6 +54,10 @@ const RECORDING_SHOWS: f32 = 10.0;
 const RECORDING_WIDE: f32 = 460.0;
 /// Holds something once the marks for sounds are switched off.
 const HEARD_SLOT: u32 = 6;
+// What he has in the testing room.
+const PACK_SLOT: u32 = 9;
+/// Whom he fights in the testing room.
+const FOES_SLOT: u32 = 10;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 /// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
@@ -198,6 +202,8 @@ struct Gait {
     sight: (f32, f32, f32, f32),
 }
 
+const STANDS: Gait = Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0, 0.0) };
+
 /// A set of pictures: from the sheet of frames or the sheet of stills, the row, and whether it is mirrored.
 #[derive(Clone, Copy, PartialEq)]
 struct Pose {
@@ -229,7 +235,8 @@ const KICK: f32 = 0.09;
 const FRAMES: usize = 16;
 
 thread_local! {
-    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0, 0.0) }) };
+    static GAIT_OTHER: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
+    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -306,6 +313,8 @@ pub enum Next {
     NewIsland { land: bool },
     /// To the Tracking Test, on the island at hand.
     Track,
+    /// To the testing room, on the island at hand.
+    Room,
 }
 
 /// Something that would lose the mission left off earlier.
@@ -375,6 +384,22 @@ pub struct Front {
     /// Marks at the top and bottom of the screen for animals heard but not seen: which way, and for how long.
     heard: Vec<(f32, f32, bool)>,
     heard_on: bool,
+    /// (For the film: how often the hunter has used each of its weapons, and when last.)
+    used_n: [(u32, f32); 7],
+    /// In the testing room (src/test_room.rs), where nothing is saved: the piece of music being tried, and whether it is night.
+    room: Option<Room>,
+    /// What he takes into the testing room, and whether he is choosing it now.
+    pack: [u32; 4],
+    foes: crate::sim::spy::test_room::Foes,
+    packing: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Room {
+    music: Option<usize>,
+    night: bool,
+    /// For how long the hunter hasn't fought (`World::room_tells`).
+    quiet: Option<f32>,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -394,7 +419,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none() }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), packing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -404,6 +429,9 @@ impl Front {
 
     /// Puts him on the island of `game`.
     pub fn land(&mut self, game: &mut Game) {
+        if self.room.is_some() {
+            return self.open_room(game);
+        }
         if !game.world.land_spy() {
             // (an island without a settlement or a pier)
             self.go(Stage::Menu);
@@ -423,6 +451,65 @@ impl Front {
         self.go(Stage::Play);
         // (kept from the first moment)
         self.keep(game);
+    }
+
+    /// Into the testing room, or into it afresh.
+    pub fn open_room(&mut self, game: &mut Game) {
+        if !game.world.open_room() {
+            self.menu();
+            self.word = ("This island has no place for the testing room. Try another.", game.t);
+            return;
+        }
+        self.room = Some(Room::default());
+        game.wire = None;
+        self.marks.clear();
+        self.journey = Default::default();
+        self.mail.begin(Default::default());
+        self.settle(game);
+        self.keys = false;
+        self.go(Stage::Play);
+    }
+
+    /// Its keys: the hunter back in full health, his own health and pack, the time of day, and the music.
+    fn room_keys(&mut self, game: &mut Game) {
+        let Some(mut r) = self.room.filter(|_| !self.stopped() && !self.map && !self.craft) else { return };
+        if self.key(KeyCode::H) {
+            game.world.room_foes();
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::O) {
+            game.world.room_refill();
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::N) {
+            r.night = !r.night;
+            game.world.room_clock(r.night);
+            game.cues.push("ui_click");
+        }
+        if self.key(KeyCode::J) {
+            r.music = match r.music {
+                None => Some(0),
+                Some(k) if k + 1 < crate::killer_music::TO_TRY.len() => Some(k + 1),
+                _ => None,
+            };
+        }
+        self.room = Some(r);
+    }
+
+    fn draw_room(&self) {
+        use crate::sim::spy::test_room::{self, Foes};
+        let Some(r) = self.room else { return };
+        let music = r.music.map_or("as the fight goes", |k| crate::killer_music::TO_TRY[k].0);
+        let back = match test_room::foes() {
+            Foes::Hunter => "[H]  hunter back, unhurt",
+            Foes::Commando => "[H]  commando back, unhurt",
+            Foes::Both => "[H]  both back, unhurt",
+        };
+        let rows = ["TESTING ROOM".to_string(), back.into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
+        panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
+        for (k, s) in rows.iter().enumerate() {
+            text(s, 28.0, 40.0 + 22.0 * k as f32, 18.0, if k == 0 { GOLD } else { CREAM });
+        }
     }
 
     /// The view and the screens as he begins, or carries on.
@@ -453,7 +540,7 @@ impl Front {
 
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
-        let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live)?;
+        let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live && self.room.is_none())?;
         let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before, s.kit.burn));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
@@ -516,7 +603,7 @@ impl Front {
     }
 
     fn forget(&mut self) {
-        if self.live && self.waiting {
+        if self.live && self.waiting && self.room.is_none() {
             write_slot(SPY_SLOT, &[]);
             self.waiting = false;
         }
@@ -545,6 +632,7 @@ impl Front {
     /// Back to the choice of modes.
     pub fn menu(&mut self) {
         self.go(Stage::Menu);
+        self.room = None;
         self.line = self.script.start.clone();
         self.used.clear();
     }
@@ -566,15 +654,24 @@ impl Front {
             Stage::Over => track::At::Over,
             _ => track::At::Elsewhere,
         };
+        if self.room.is_some() && at != track::At::Menu {
+            crate::sim::spy::test_room::remembers(&game.world);
+        }
+        if let Some(mut r) = self.room.filter(|_| at == track::At::Play && !self.stopped()) {
+            game.world.room_tells(&mut r.quiet, dt);
+            self.room = Some(r);
+        }
         let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
         self.track.music = sound.as_ref().and_then(|a| a.hunt_music());
-        self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, &tips);
+        let mouse = self.room.map(|_| { let m = mouse_position(); game.cam.to_world(m.0, m.1).into() });
+        self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, mouse, &tips);
         if let Some(au) = sound.as_mut() {
             if self.live && is_key_pressed(KeyCode::X) {
                 au.muted = !au.muted;
             }
             au.at_end = self.stage == Stage::Over;
+            au.trying = self.room.filter(|_| self.stage == Stage::Play).and_then(|r| r.music);
             au.at_menu = self.stage == Stage::Menu || (self.stage == Stage::Last && !self.from_island && next == Next::Stay);
             if au.at_menu && !self.themed {
                 game.cues.push("music_menu");
@@ -694,7 +791,7 @@ impl Front {
             return Next::Stay;
         }
         let (sw, sh) = (screen_width(), screen_height());
-        let free = self.ask.is_none();
+        let free = self.ask.is_none() && !self.packing;
         // the island lies waiting behind the choice
         draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.05, 0.07, 0.72));
@@ -786,9 +883,21 @@ impl Front {
         // the Tracking Test, and how many hunters there are, for Jon to compare
         {
             let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
-            let w = ((sw - 44.0) * 0.5).min(300.0);
-            let left = Rect::new(sw * 0.5 - w - 6.0, y, w, 36.0);
-            let right = Rect::new(sw * 0.5 + 6.0, y, w, 36.0);
+            // (the testing room is for a mouse and a keyboard, like the mission)
+            let n = if self.phone { 2.0 } else { 3.0 };
+            let w = ((sw - 32.0 - 12.0 * (n - 1.0)) / n).min(280.0);
+            let x = sw * 0.5 - (w * n + 12.0 * (n - 1.0)) * 0.5;
+            let left = Rect::new(x, y, w, 36.0);
+            let right = Rect::new(x + (w + 12.0) * (n - 1.0), y, w, 36.0);
+            if !self.phone {
+                let mid = Rect::new(x + w + 12.0, y, w, 36.0);
+                self.button(mid, "Testing room", GOLD);
+                if free && self.t > 0.25 && ((over(mid) && self.click()) || self.key(KeyCode::Key5)) {
+                    game.cues.push("ui_click");
+                    self.packing = true;
+                    return Next::Stay;
+                }
+            }
             self.button(left, "Tracking Test", GOLD);
             let n = game.world.killers_wanted;
             self.button(right, &format!("Hunter killers: {}", ["none", "one", "two"][n.min(2)]), GOLD);
@@ -823,6 +932,9 @@ impl Front {
                 None => {}
             }
             return Next::Stay;
+        }
+        if self.packing {
+            return self.packs(game);
         }
         // (the click that wakes the page's sound shouldn't also choose)
         match pick.filter(|_| self.t > 0.25) {
@@ -955,6 +1067,90 @@ impl Front {
         Next::Stay
     }
 
+    /// What he is to have in the testing room, before it opens*: "let me define my ammo numbers ... so i can test encountering one when i'm
+    /// depleted vs when I'm fully stocked" (Jon, 27 Dec 2026).
+    fn packs(&mut self, game: &mut Game) -> Next {
+        use crate::sim::spy::test_room::{against, stock, Foes, PACK, PACK_MOST};
+        let (sw, sh) = (screen_width(), screen_height());
+        draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.88));
+        let (w, x) = (560.0f32.min(sw - 24.0), (sw - 560.0f32.min(sw - 24.0)) * 0.5);
+        let mut y = (sh * 0.5 - 285.0).max(8.0);
+        mid_text("Testing room: whom do you fight?", sw * 0.5, y + 28.0, 30.0, GOLD);
+        y += 44.0;
+        // (Jon, 28 Dec 2026: "give the option in the test to spawn a hunter, or the commando, or both")
+        let third = (w - 20.0) / 3.0;
+        for (k, (name, foes, key)) in [("[H] Hunter", Foes::Hunter, KeyCode::H), ("[C] Commando", Foes::Commando, KeyCode::C), ("[B] Both", Foes::Both, KeyCode::B)].into_iter().enumerate() {
+            let r = Rect::new(x + k as f32 * (third + 10.0), y, third, 40.0);
+            self.button(r, name, GOLD);
+            if self.foes == foes {
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 5.0, GOLD);
+            }
+            if (over(r) && self.click()) || self.key(key) {
+                self.foes = foes;
+                game.cues.push("ui_click");
+            }
+        }
+        y += 48.0;
+        mid_text(match self.foes {
+            Foes::Hunter => "A hunter killer.",
+            Foes::Commando => "A man who fights the way you do, with the pack you choose.",
+            Foes::Both => "The hunter is after you alone. The commando attacks you and the hunter.",
+        }, sw * 0.5, y + 14.0, 18.0, CREAM);
+        y += 30.0;
+        mid_text("What do you carry?", sw * 0.5, y + 14.0, 24.0, GOLD);
+        y += 26.0;
+        // (as after a hard fight, as the room had it at first, and all he can carry)
+        let sets = [("[1] Depleted", [3, 6, 2, 1]), ("[2] Usual", PACK), ("[3] Fully stocked", PACK_MOST)];
+        let each = (w - 20.0) / 3.0;
+        for (k, (name, pack)) in sets.iter().enumerate() {
+            let r = Rect::new(x + k as f32 * (each + 10.0), y, each, 40.0);
+            self.button(r, name, GOLD);
+            if (over(r) && self.click()) || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3][k]) {
+                self.pack = *pack;
+                game.cues.push("ui_click");
+            }
+        }
+        y += 52.0;
+        for (k, name) in ["Revolver rounds", "Rifle rounds", "Arrows", "Bandages"].iter().enumerate() {
+            let most = PACK_MOST[k];
+            let n = self.pack[k];
+            text(name, x, y + 17.0, 20.0, CREAM);
+            let said = if k < 2 { format!("{n}   ({} loaded, {} spare)", n.min(GUNS[k].holds), n - n.min(GUNS[k].holds)) } else { n.to_string() };
+            text(&said, x + 190.0, y + 17.0, 20.0, GOLD);
+            let (less, more) = (Rect::new(x, y + 27.0, 36.0, 30.0), Rect::new(x + w - 36.0, y + 27.0, 36.0, 30.0));
+            self.button(less, "-", GOLD);
+            self.button(more, "+", GOLD);
+            let bar = Rect::new(x + 50.0, y + 27.0, w - 100.0, 30.0);
+            draw_rectangle(bar.x, bar.y + 9.0, bar.w, 12.0, Color::new(0.09, 0.13, 0.12, 1.0));
+            draw_rectangle(bar.x, bar.y + 9.0, bar.w * n as f32 / most as f32, 12.0, GOLD);
+            draw_rectangle(bar.x + bar.w * n as f32 / most as f32 - 4.0, bar.y + 3.0, 8.0, 24.0, CREAM);
+            if self.click() && over(less) {
+                self.pack[k] = n.saturating_sub(1);
+            } else if self.click() && over(more) {
+                self.pack[k] = (n + 1).min(most);
+            } else if self.live && is_mouse_button_down(MouseButton::Left) && over(bar) {
+                self.pack[k] = ((mouse_position().0 - bar.x) / bar.w * most as f32).round().clamp(0.0, most as f32) as u32;
+            }
+            y += 70.0;
+        }
+        let (back, go) = (Rect::new(x, y + 6.0, 160.0, 44.0), Rect::new(x + w - 300.0, y + 6.0, 300.0, 44.0));
+        self.button(back, "[Esc] Back", CREAM);
+        self.button(go, "[Enter] Open the room", GOLD);
+        if (over(back) && self.click()) || self.key(KeyCode::Escape) {
+            self.packing = false;
+            game.cues.push("ui_click");
+        } else if (over(go) && self.click()) || self.key(KeyCode::Enter) {
+            self.packing = false;
+            game.cues.push("ui_click");
+            write_slot(PACK_SLOT, serde_json::to_string(&self.pack).unwrap_or_default().as_bytes());
+            write_slot(FOES_SLOT, serde_json::to_string(&self.foes).unwrap_or_default().as_bytes());
+            stock(self.pack);
+            against(self.foes);
+            return Next::Room;
+        }
+        Next::Stay
+    }
+
     fn button(&self, r: Rect, label: &str, col: Color) {
         let hot = over(r);
         draw_rectangle(r.x, r.y, r.w, r.h, if hot { Color::new(0.18, 0.24, 0.21, 1.0) } else { Color::new(0.09, 0.13, 0.12, 1.0) });
@@ -1016,6 +1212,7 @@ impl Front {
         if self.keys_t > 45.0 {
             self.keys = false;
         }
+        self.room_keys(game);
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
         let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
         self.lower(game, &mut orders);
@@ -1061,6 +1258,7 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            self.draw_room();
             self.draw_heard(game);
             if self.craft && !self.stopped() {
                 self.craft_menu(game);
@@ -1278,13 +1476,14 @@ impl Front {
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
-        for &(x0, y0, x1, y1, age) in &s.tracers {
+        for &(x0, y0, x1, y1, age) in s.tracers.iter().chain(g.world.rival().into_iter().flat_map(|r| &r.tracers)) {
             let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
             draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(1.0, 0.92, 0.6, 0.8 * (1.0 - age / 0.12)));
             if age < 0.05 {
                 draw_circle(a.x, a.y, 7.0 * g.cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
             }
         }
+        self.commando_circles(&g.world, &g.cam);
         self.focus(g);
         self.first_shard(g);
         let at = g.cam.to_screen(s.x, s.y);
@@ -1531,7 +1730,7 @@ impl Front {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            self.keys_now(w, s, if game.wire.is_some() { top } else { 54.0 }, y - ph - 8.0);
+            self.keys_now(w, s, if game.wire.is_some() { top } else { if self.room.is_some() { 178.0 } else { 54.0 } }, y - ph - 8.0);
         }
         // the sights
         if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -1690,6 +1889,19 @@ impl Front {
         draw_rectangle(x, y, 3.0, h, CYAN);
         for (k, row) in rows.iter().enumerate() {
             text(row, x + 16.0, y + 25.0 + k as f32 * 23.0, 19.0, CREAM);
+        }
+    }
+
+    /// On the commando, while the player sees him: a red circle that fills as he takes aim, and a gold one as he winds up the revolver.
+    fn commando_circles(&self, w: &World, cam: &Cam) {
+        let Some(s) = w.rival().filter(|s| w.spy_sees(s.x, s.y, 8.0)) else { return };
+        let (winds, aims) = w.commando_aims();
+        let p = cam.to_screen(s.x, s.y);
+        let r = TALL * cam.zoom * 0.72;
+        for (part, col) in [(winds, GOLD), (aims, Color::new(1.0, 0.36, 0.26, 1.0))] {
+            let Some(k) = part else { continue };
+            draw_circle_lines(p.x, p.y, r, 5.0, Color::new(0.0, 0.0, 0.0, 0.45));
+            draw_arc(p.x, p.y, 48, r - 2.0, -90.0, 4.0, 360.0 * k, col);
         }
     }
 
@@ -2132,8 +2344,8 @@ impl Front {
         self.hear_file(game);
         self.say_word(game, sh * 0.26 + 30.0);
         let files = cfg!(target_arch = "wasm32") || !self.live;
-        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", "Give up the mission", if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
-        let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| k != 2 || files).collect();
+        let (labels, keys) = (["Carry on", "Save and leave", "Save to a file", if self.room.is_some() { "Leave the testing room" } else { "Give up the mission" }, if self.tips.on() { "Tips: on" } else { "Tips: off" }], [KeyCode::Enter, KeyCode::F6, KeyCode::F7, KeyCode::F10, KeyCode::F4]);
+        let shown: Vec<usize> = [0, 4, 1, 2, 3].into_iter().filter(|&k| (k != 2 || files) && (self.room.is_none() || !matches!(k, 1 | 2))).collect();
         // (beside the tips)
         let r = Rect::new(sw * 0.5 + 160.0, sh * 0.32 + 54.0, 200.0, 44.0);
         self.button(r, if self.heard_on { "Sound marks: on" } else { "Sound marks: off" }, GOLD);
@@ -2196,6 +2408,70 @@ impl Front {
 
     // ---------------------------------------------------------------- for pictures
 
+    /// One frame of a film of a fight in the testing room, fought by the stand-in player: 15 a second. False once it is over.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn film(&mut self, game: &mut Game) -> bool {
+        if self.stage == Stage::Menu {
+            self.live = false;
+            self.tips = Tips::new(false);
+            // (an island just made, as the search for the fight had it)
+            game.world = World::new(game.world.terrain.seed as u32);
+            assert!(game.world.film_begins());
+            self.settle(game);
+            self.keys = false;
+            self.stage = Stage::Play;
+            game.cam.zoom = 1.25;
+        }
+        for _ in 0..2 {
+            if !game.world.film_goes_on() {
+                return false;
+            }
+        }
+        let dt = 1.0 / 15.0;
+        self.t += dt;
+        game.t += dt;
+        game.art.update(&game.world, dt);
+        // the view takes in both of them
+        let w = &game.world;
+        let Some(s) = &w.spy else { return false };
+        let foe = w.killer_ids.first().and_then(|i| w.get(*i)).map(|c| (c.x, c.y)).filter(|p| dist(p.0, p.1, s.x, s.y) < 420.0);
+        let to = foe.map_or((s.x, s.y), |p| (s.x * 0.55 + p.0 * 0.45, s.y * 0.55 + p.1 * 0.45));
+        let wide = foe.map_or(0.0, |p| ((p.0 - s.x).abs() / screen_width()).max((p.1 - s.y).abs() / screen_height()));
+        let zoom = if wide > 0.0 { (0.62 / wide).clamp(1.0, 1.7) } else { 1.4 };
+        let k = if self.t < 0.1 { 1.0 } else { 2.2 * dt };
+        game.cam.x += (to.0 - game.cam.x) * k;
+        game.cam.y += (to.1 - game.cam.y) * k;
+        game.cam.zoom += (zoom - game.cam.zoom) * k;
+        self.draw_island(game);
+        // how both are doing, and what it uses
+        let (sw, sh, w) = (screen_width(), screen_height(), &game.world);
+        let him = w.spy.as_ref().map_or(0.0, |s| s.health / HEALTH);
+        let it = w.killer_ids.first().and_then(|i| w.get(*i)).map_or(0.0, |c| c.health / crate::sim::spy::killer::VIGOUR);
+        for (x, name, much, col) in [(16.0, "Spy", him, Color::new(0.45, 0.78, 0.42, 1.0)), (sw - 236.0, "Hunter killer", it, RED)] {
+            panel(x, sh - 58.0, 220.0, 46.0);
+            text(name, x + 10.0, sh - 39.0, 18.0, CREAM);
+            gauge(x + 10.0, sh - 32.0, 200.0, 11.0, much, col);
+        }
+        let mut now = Vec::new();
+        if let Some(t) = w.hunt.as_ref().map(|h| &h.tally) {
+            for (k, (name, n)) in [("GREEN PULSES", t.greens), ("PULSE RIFLE", t.pulses), ("TEETH", t.bites), ("GRENADE", t.grenades), ("FLARE", t.flares), ("SHOCK TRAP", t.traps), ("THUNDERBLAST", t.thunder)].into_iter().enumerate() {
+                if n > self.used_n[k].0 {
+                    self.used_n[k] = (n, game.t);
+                }
+                if n > 0 && game.t - self.used_n[k].1 < 1.8 {
+                    now.push(name);
+                }
+            }
+        }
+        if !now.is_empty() {
+            let now = now.join(" + ");
+            let wide = measure_text(&now, None, 34, 1.0).width + 40.0;
+            panel(sw * 0.5 - wide * 0.5, 16.0, wide, 46.0);
+            mid_text(&now, sw * 0.5, 49.0, 34.0, GOLD);
+        }
+        true
+    }
+
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
     /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
@@ -2206,6 +2482,23 @@ impl Front {
         let (what, tip) = what.split_once("tip-").map_or((what, ""), |q| (if q.1 == "treed" { "siege" } else { "play" }, q.1));
         match what {
             "menu" | "menu-phone" => return f,
+            "test-pack" => {
+                f.packing = true;
+                return f;
+            }
+            "test-room" => {
+                use crate::sim::spy::test_room::{self, Foes};
+                f.foes = match std::env::var("ISLA_FOES").as_deref() { Ok("commando") => Foes::Commando, Ok("both") => Foes::Both, _ => Foes::Hunter };
+                test_room::against(f.foes);
+                f.open_room(game);
+                // (ISLA_SECS seconds of the commando's fight against a player who stands and looks at him)
+                for _ in 0..std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).map_or(0, |s| (s * 60.0) as u32) {
+                    let look = game.world.rival().map(|r| (r.x, r.y));
+                    game.world.spy_frame(&Orders { look, ..Default::default() }, 1.0 / 60.0, || false);
+                }
+                f.settle(game);
+                return f;
+            }
             "talk" | "choice" => {
                 f.go(Stage::Talk);
                 f.said = 1e6;
@@ -2627,15 +2920,31 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
             crate::ruins_art::pickup_boat(p, cam, out * out * 900.0);
         }
     }
+    draw_commando(world, s, cam, t);
     if s.kit.up.is_none() {
-        draw_man(world, cam, t);
+        draw_man(world, s, cam, t);
     }
 }
 
 /// Up a tree he is drawn over it (called by `draw_world`, after the trees).
 pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
-    if world.spy.as_ref().map_or(false, |s| s.kit.up.is_some()) {
-        draw_man(world, cam, t);
+    if let Some(s) = world.spy.as_ref().filter(|s| s.kit.up.is_some()) {
+        draw_man(world, s, cam, t);
+    }
+}
+
+/// The commando of the testing room, where the player sees him or saw him a moment ago, with his arrows on their way.
+fn draw_commando(world: &World, me: &Spy, cam: &Cam, t: f32) {
+    let Some(s) = world.rival() else { return };
+    if me.end.is_some() || world.spy_sees(s.x, s.y, 8.0) || s.end.is_none() && me.recalls(s.id, world.time) {
+        draw_man(world, s, cam, t);
+    }
+    for f in &s.kit.flights {
+        let u = (f.t / f.secs.max(0.01)).min(1.0);
+        let p = cam.to_screen(f.from.0 + (f.to.0 - f.from.0) * u, f.from.1 + (f.to.1 - f.from.1) * u);
+        let a = (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0);
+        let (dx, dy) = (a.cos() * 9.0 * cam.zoom, a.sin() * 9.0 * cam.zoom);
+        draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 2.0 * cam.zoom, Color::from_rgba(230, 206, 160, 255));
     }
 }
 
@@ -2649,8 +2958,10 @@ fn draw_bed(x: f32, y: f32, z: f32, t: f32) {
     draw_texture_ex(&bed, x - w * 0.5, y - h * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
 }
 
-fn draw_man(world: &World, cam: &Cam, t: f32) {
-    let Some(s) = &world.spy else { return };
+fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
+    // (the commando of the testing room, in darker clothes)
+    let other = world.is_commando(s.id);
+    let gait = if other { &GAIT_OTHER } else { &GAIT };
     if s.end == Some(End::Extracted) {
         return;
     }
@@ -2684,7 +2995,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             }
         }
     }
-    let mut g = GAIT.get();
+    let mut g = gait.get();
     let dt = (t - g.man_t).clamp(0.0, 0.1);
     let went = dist(g.at.0, g.at.1, s.x, s.y);
     let ahead = (s.x - g.at.0) * s.aim.cos() + (s.y - g.at.1) * s.aim.sin();
@@ -2727,7 +3038,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
     }
     g.fade = (g.fade + dt / 0.12).min(1.0);
-    GAIT.set(g);
+    gait.set(g);
     let going = g.pace > 5.0;
     // (standing he breathes; crawling and swimming he pulls himself along)
     let pull = if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
@@ -2748,7 +3059,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
         draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
     }
-    let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
+    let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else if other { Color::new(0.62, 0.60, 0.72, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
         let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
         let tint = Color { a, ..tint };
@@ -3118,6 +3429,12 @@ fn run_from(b: &[u8]) -> Option<(Spy, Vec<(f32, f32)>, ending::Journey, mail::Ke
 
 /// Said of a run that can't be read.
 const OTHER_VERSION: &str = "That mission was saved by another version of the game and can't be opened.";
+
+fn load_pack() -> [u32; 4] {
+    use crate::sim::spy::test_room::{PACK, PACK_MOST};
+    let pack: Option<[u32; 4]> = read_slot(PACK_SLOT).and_then(|b| serde_json::from_slice(&b).ok());
+    pack.filter(|p| p.iter().zip(PACK_MOST).all(|(n, most)| *n <= most)).unwrap_or(PACK)
+}
 
 fn load_bar() -> [Slot; 8] {
     // (whatever else is in there, each thing must be on it once)

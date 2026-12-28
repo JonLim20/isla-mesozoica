@@ -1,0 +1,209 @@
+// The hunter killers' second gun (Jon, 27 Dec 2026): "a slow moving green pulse weapon that creates 3 homing pulses. They home slightly,
+// but then commit to heading straight ahead once 2/3rds to me". Only at a target out of doors, "as they impact walls".
+//
+// It is there to keep him moving: it fires them while its rifle recovers and goes round him as they fly. They are slow enough to be seen
+// coming, turn after him only a little, and burn white from the moment they fly straight: that is when to step aside. A wall, a rock or
+// an animal in the way stops them. `ISLA_GREEN=off` leaves them out, to compare.
+
+use super::*;
+
+/// How many*, how far apart they set off (radians), how fast they fly (he walks at 45 and runs at 79), and how far they turn after him
+/// in a second (radians).
+pub const HOW_MANY_GREEN: usize = 3;
+const FAN: f32 = 0.40;
+pub const GREEN_SPEED: f32 = 115.0;
+const TURNS: f32 = 0.75;
+/// They turn after him for this share of the way to him, and then fly straight on.*
+pub const COMMITS: f32 = 2.0 / 3.0;
+/// What one does to him (not enough by itself to send the hunters off content, as a hit of the rifle does), how big it is, how long it flies.
+const GREEN_HURTS: f32 = 18.0;
+pub const GREEN_R: f32 = 6.0;
+const GREEN_SECS: f32 = 5.5;
+/// They gather for so long, and it needn't stand for that: a good shot would have driven it off by then. It fires from so near to so far, and not again for so long.
+pub const GATHERS: f32 = 0.7;
+const GREEN_FROM: (f32, f32) = (140.0, 460.0);
+const GREEN_AGAIN: (f32, f32) = (9.0, 13.0);
+/// Only while the rifle has so long to go yet. As a fight begins it opens with them this often, and so soon: they take 2 s from there
+/// to reach him, so it still never strikes in the moment it finds him.
+const RIFLE_RESTS: f32 = 1.6;
+const OPENS: (f32, f32) = (0.75, 0.4);
+/// How long the splash of one shows.
+pub const SPLASH: f32 = 0.45;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Green {
+    pub x: f32,
+    pub y: f32,
+    pub a: f32,
+    pub t: f32,
+    /// How far it was to him as it was fired, how far it has flown, and whether it flies straight by now.
+    pub far: f32,
+    pub went: f32,
+    pub set: bool,
+    /// He rolled clear of this one: it is past him.
+    past: bool,
+    pub by: u32,
+    /// Which of the three.
+    pub n: u8,
+}
+
+impl Green {
+    /// One on its way. (For checks and pictures.)
+    pub fn at(p: (f32, f32), a: f32, far: f32) -> Green {
+        Green { x: p.0, y: p.1, a, t: 0.0, far, went: 0.0, set: false, past: false, by: 0, n: 0 }
+    }
+}
+
+pub fn green_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("ISLA_GREEN").map_or(false, |v| v == "off"))
+}
+
+impl World {
+    /// Whether this is a moment for them: he is in its sight and out of doors, with nothing in the way of any of the three, and neither
+    /// rifle is about to fire.
+    fn wants_green(&self, h: &Hunt, k: &Killer, c: &Creature, g: &Glimpse, d: f32) -> bool {
+        let (ux, uy) = ((g.x - c.x) / d.max(1.0), (g.y - c.y) / d.max(1.0));
+        !green_off()
+            && k.sees
+            && k.since > OPENS.1
+            && !k.arms.melee_only
+            && k.arms.truce <= 0.0
+            && k.arms.green_t <= 0.0
+            // (under fire they come first: it needn't stand still for them)
+            && (nerve::on() && k.arms.smart > TOO_HOT || k.arms.shoot_t > if k.since < SIZES_UP { 0.0 } else { RIFLE_RESTS })
+            && (GREEN_FROM.0..GREEN_FROM.1).contains(&d)
+            && h.show.greens.is_empty()
+            && h.killers.iter().all(|q| q.arms.beam.map_or(true, |b| b.at.is_some()))
+            && !self.indoors(g.x, g.y)
+            && !self.indoors(c.x, c.y)
+            && [-26.0, 0.0, 26.0].iter().all(|s| !self.blocks_green((c.x, c.y), (g.x - uy * s, g.y + ux * s)))
+            && self.nothing_between(c, uy.atan2(ux), d)
+    }
+
+    /// A wall or a rock between two places.
+    fn blocks_green(&self, p: (f32, f32), q: (f32, f32)) -> bool {
+        if self.wall_between(p.0, p.1, q.0, q.1) {
+            return true;
+        }
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let l2 = (dx * dx + dy * dy).max(1e-6);
+        let m = ((p.0 + q.0) * 0.5, (p.1 + q.1) * 0.5);
+        self.rock_grid.any(m.0, m.1, l2.sqrt() * 0.5 + 60.0, |i| {
+            let r = &self.rocks[i];
+            let t = (((r.x - p.0) * dx + (r.y - p.1) * dy) / l2).clamp(0.0, 1.0);
+            dist(p.0 + dx * t, p.1 + dy * t, r.x, r.y) < r.r * 0.9
+        })
+    }
+
+    /// They gather as it goes, and it lets all three go at once.
+    pub(super) fn fires_green(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
+        let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
+        let Some(began) = k.arms.gathers.filter(|t| self.time - t < GATHERS + 0.2) else {
+            k.arms.gathers = None;
+            if self.wants_green(h, k, c, g, d) {
+                if k.since < SIZES_UP && !h.rng.chance(OPENS.0) {
+                    k.arms.green_t = 2.0;
+                    return;
+                }
+                k.arms.gathers = Some(self.time);
+                self.says("killer_green_charge", 1.0, c.x, c.y, 1300.0);
+            }
+            return;
+        };
+        // (he may have gone in, or behind something, meanwhile)
+        if !k.sees || self.indoors(g.x, g.y) {
+            (k.arms.gathers, k.arms.green_t) = (None, 1.5);
+            return;
+        }
+        if self.time - began < GATHERS {
+            return;
+        }
+        k.arms.gathers = None;
+        k.arms.green_t = h.rng.range(GREEN_AGAIN.0, GREEN_AGAIN.1);
+        k.arms.spot_t = 0.0;
+        for n in 0..HOW_MANY_GREEN {
+            let a = to + (n as f32 - (HOW_MANY_GREEN as f32 - 1.0) * 0.5) * FAN;
+            h.show.greens.push(Green { x: c.x + a.cos() * 16.0, y: c.y + a.sin() * 16.0, a, t: 0.0, far: d, went: 16.0, set: false, past: false, by: c.id, n: n as u8 });
+        }
+        h.tally.greens += HOW_MANY_GREEN as u32;
+        h.jot(self.time, c, "green pulses", format!("three at him, {d:.0} away"), (g.x, g.y));
+        self.says("killer_green", 1.0, c.x, c.y, 2500.0);
+    }
+
+    /// (For the checks.)
+    pub fn greens_for_test(&mut self, h: &mut Hunt, show: &mut Show, dt: f32) {
+        self.greens_fly(h, show, dt);
+    }
+
+    /// They fly on.
+    pub(super) fn greens_fly(&mut self, h: &mut Hunt, show: &mut Show, dt: f32) {
+        for q in &mut show.splashes {
+            q.2 += dt;
+        }
+        show.splashes.retain(|q| q.2 < SPLASH);
+        let mut left = Vec::new();
+        for mut p in std::mem::take(&mut show.greens) {
+            let him = self.spy.as_ref().and_then(|s| self.get(s.id)).copied();
+            p.t += dt;
+            if let Some(m) = him.filter(|_| !p.set) {
+                let d = dist(p.x, p.y, m.x, m.y);
+                if p.went >= p.far * COMMITS || d <= p.far * (1.0 - COMMITS) {
+                    p.set = true;
+                } else if !self.wall_between(p.x, p.y, m.x, m.y) {
+                    // (they lead him by the way he goes: whoever keeps to it is hit, whoever changes it as they turn bright isn't)
+                    let ahead = d / GREEN_SPEED;
+                    let off = turn_between((m.y + m.vy * ahead - p.y).atan2(m.x + m.vx * ahead - p.x), p.a);
+                    p.a += off.clamp(-TURNS * dt, TURNS * dt);
+                }
+            }
+            let was = (p.x, p.y);
+            let go = GREEN_SPEED * dt;
+            (p.x, p.y, p.went) = (p.x + p.a.cos() * go, p.y + p.a.sin() * go, p.went + go);
+            if self.blocks_green(was, (p.x, p.y)) {
+                show.splashes.push((was.0, was.1, 0.0));
+                self.says("killer_green_hit", 0.5, p.x, p.y, 900.0);
+                continue;
+            }
+            // (never through a wall: one on the other side of it isn't touched)
+            if let Some(m) = him.filter(|m| !p.past && dist(m.x, m.y, p.x, p.y) < m.radius() + GREEN_R && !self.wall_between(m.x, m.y, p.x, p.y)) {
+                if self.hurts_him(h, GREEN_HURTS, "hunter killer's green pulse") {
+                    h.tally.green_hits += 1;
+                    h.file(p.by).hits += 1;
+                    h.tell(self.time, p.by, "Hit you with a green pulse.".into());
+                    show.splashes.push((p.x, p.y, 0.0));
+                    self.says("killer_green_hit", 1.0, p.x, p.y, 900.0);
+                    continue;
+                }
+                p.past = true;
+            }
+            let mut near = Vec::new();
+            self.creature_grid.query(p.x, p.y, 60.0, &mut near);
+            let who = near.iter().map(|&j| j as usize).find(|&j| {
+                let q = &self.creatures[j];
+                q.alive && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
+            });
+            if let Some(j) = who {
+                if let Some(c) = self.get(p.by).copied() {
+                    self.killer_hurts(h, j, GREEN_HURTS, &c, 0.0);
+                }
+                show.splashes.push((p.x, p.y, 0.0));
+                self.says("killer_green_hit", 0.6, p.x, p.y, 900.0);
+                continue;
+            }
+            if p.t < GREEN_SECS {
+                left.push(p);
+            } else {
+                show.splashes.push((p.x, p.y, SPLASH * 0.3));
+            }
+        }
+        show.greens = left;
+    }
+}
+
+impl Killer {
+    /// How far they have gathered, 0 to 1. (For the pictures.)
+    pub fn gathering(&self, now: f32) -> Option<f32> {
+        self.arms.gathers.map(|t| (now - t) / GATHERS).filter(|v| *v <= 1.15)
+    }
+}

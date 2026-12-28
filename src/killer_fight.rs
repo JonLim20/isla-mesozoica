@@ -5,12 +5,25 @@
 // in with its teeth when his hands are full or he is badly hurt; and once it has been hurt enough it leaves, eats, heals, and comes back.
 
 use super::*;
+#[path = "killer_nerve.rs"]
+pub mod nerve;
+#[path = "killer_stalk.rs"]
+pub mod stalk;
+#[path = "killer_plays.rs"]
+pub mod plays;
+#[path = "killer_learns.rs"]
+pub mod learns;
+#[path = "killer_green.rs"]
+pub mod green;
+use green::*;
 
 /// The pulse rifle: seconds of charging*, when the aim is set, damage to anything*, how long animals stand stunned*, how far it
 /// reaches, and from how far off it is heard by the hunters that come to see.
 pub const CHARGING: f32 = 1.5;
 pub const LOCKED: f32 = 1.12;
 const PULSE: f32 = 50.0;
+/// What it does to him: a fifth or so more than it did* (Jon, 27 Dec 2026: "let it do extra damage"). Two still kill him, and one doesn't.
+const PULSE_HIM: f32 = 60.0;
 const STUNS: f32 = 2.0;
 const PULSE_FAR: f32 = 640.0;
 const PULSE_DRAWS: f32 = 2600.0;
@@ -21,14 +34,26 @@ const STRAYS: f32 = 0.022;
 /// before it risks his guns again: his chance to break away or see to himself. And it sizes him up before the first.
 const MOVES_ON: (f32, f32) = (5.0, 8.0);
 const DRAWS_OFF: (f32, f32) = (9.0, 13.0);
-pub(super) const SIZES_UP: f32 = 2.5;
+pub const SIZES_UP: f32 = 2.5;
 /// Nor does it use its teeth in the moment it finds him.
 pub(super) const NOT_AT_ONCE: f32 = 1.5;
 /// It doesn't stay to be shot at. Once it has hurt him, been hurt (`SMARTS`), or got nowhere for `BOUT` seconds, it slips off out of
 /// his sight and leaves him be for so long (after a hit, or without one); then it has to find him again. Nearer than `CORNERED` it fights.
 const LULL_HIT: (f32, f32) = (120.0, 200.0);
 const LULL: (f32, f32) = (75.0, 130.0);
-const BOUT: f32 = 30.0;
+/// But for a scratch it stays: a man with more health than this left (one pulse of the rifle takes 60, so two never follow each other).
+const PRESSES: f32 = 65.0;
+const BOUT: f32 = 150.0;
+/// It closes in with its teeth when it suspects that he is low on rounds and he isn't shooting back* (Jon, 27 Dec 2026): when he hasn't fired
+/// for so long, from so far off, and again so soon after a bite. What it suspects comes of what it hears and sees (`suspects`, sure at 1):
+/// it counts his shots, as many as the gun in his hands holds, hears the click of an empty one, and wonders when he stands in its sight
+/// and doesn't fire, the more the longer (so many seconds make it sure).
+const QUIET: f32 = 2.5;
+const CLOSES: f32 = 430.0;
+const WONDERS: f32 = 10.0;
+const BITES_ON: (f32, f32) = (3.0, 4.5);
+/// After a hit that leaves him with less than `PRESSES` it stays too, unless it is under half its health, but gives him so long.
+const BREATH: f32 = 7.0;
 pub(super) const CORNERED: f32 = 90.0;
 /// How near it comes to him to shoot.
 const STANDS_OFF: (f32, f32) = (210.0, 330.0);
@@ -40,7 +65,7 @@ const FEINTS_AT: f32 = 0.5;
 const COVER: f32 = 260.0;
 const HIDES: f32 = 3.2;
 /// Teeth and claws: what they do to him, to an animal, and how often.
-const BITES_HIM: f32 = 25.0;
+const BITES_HIM: f32 = 32.0;
 const BITES: f32 = 46.0;
 const BITE_GAP: f32 = 0.72;
 /// And how often an animal bites it.
@@ -50,16 +75,24 @@ pub const PLATES: f32 = 0.25;
 pub const BACK: f32 = 0.4;
 pub const WORST: f32 = 60.0;
 const FRONT: f32 = 1.15;
+/// And what gets through as it runs for its life, its plates folded over its back.
+pub const FOLDED: f32 = 0.2;
+/// And while it charges the rifle, its plates half open. (All of it until 27 Dec 2026: with the rifle that took 200 off it in one charge.)
+pub const CHARGED: f32 = 0.55;
+/// Nor does it stop to charge the rifle at a man who has hurt it this much in the last few seconds and still has his gun on it.
+const TOO_HOT: f32 = 25.0;
 /// A shot that does this much spoils its aim.
-const FLINCHES: f32 = 44.0;
+const FLINCHES: f32 = 55.0;
 /// The share of its health at which it has had enough, and what it takes in a few seconds before it moves off for a moment.
-const ENOUGH: f32 = 0.45;
-const SMARTS: f32 = 42.0;
+/// (0.45 until "it still decides to run too readily"*, Jon, 27 Dec 2026.)
+const ENOUGH: f32 = 0.3;
+/// (42 until 27 Dec 2026, which was four rounds of the rifle: more nerve*.)
+const SMARTS: f32 = 240.0;
 /// Its own skin comes first* (Jon, 27 Dec 2026: "it should also choose self preservation especially in a bad situation like that"). Hurt
 /// already, and against a man who looks unhurt and has a gun on it, this share of `SMARTS` is enough. And once he has driven it off it
 /// keeps going for so long, from cover to cover: near him it no longer turns to fight, unless it has nowhere to go or sees that he can't
 /// fire. (It used to turn back whenever he was nearer than `CORNERED`, and was shot for it.)
-const ODDS: f32 = 0.6;
+const ODDS: f32 = 0.75;
 const GRIM: f32 = 14.0;
 /// Driven off, it lets a thunderblast go first* (Jon, 27 Dec 2026: "Give it a 1 second area stun if it decides flee with the thunderblast
 /// effect radiating out from it ... It will not attack anything 10 seconds after that stun for sure"). It stuns everything this near with
@@ -68,6 +101,9 @@ const GRIM: f32 = 14.0;
 /// holds its fire until he can move again, and as long more as he has to get clear of any shot.
 pub const THUNDER: f32 = 270.0;
 pub const THUNDER_STUNS: f32 = 1.0;
+/// How long the bang of his burst holds it (other animals 0.8 s): his opening burst and the rifle after it took over half its health
+/// before it had done anything (Jon's fights of 27 Dec 2026). Then it dives for cover at once: `ducks`.
+pub const SHAKES_OFF: f32 = 0.3;
 pub const TRUCE: f32 = 10.0;
 pub const THUNDER_SHOWS: f32 = 0.9;
 /// How it picks its cover: this many places looked at, how far off they may be, and how much of the way there it looks at. What each
@@ -91,6 +127,7 @@ const GRENADE_BACK: f32 = DAY_SECONDS * 0.25;
 pub const FUSE: f32 = 2.5;
 pub const BLAST: f32 = 95.0;
 const BLAST_HURTS: f32 = 42.0;
+const BLAST_HURTS_HIM: f32 = 52.0;
 const LOBS: f32 = 300.0;
 /// Flares: how far one lights, for how long, and how long until the next.
 pub const FLARE_R: f32 = 350.0;
@@ -102,7 +139,7 @@ const TRAP_BACK: f32 = DAY_SECONDS * 0.125;
 pub const TRAP_ARMS: f32 = 1.2;
 pub const TRAP_SECS: f32 = 100.0;
 pub const TRAP_R: f32 = 24.0;
-const TRAP_HURTS: f32 = 10.0;
+const TRAP_HURTS: f32 = 13.0;
 pub const TRAP_HOLDS: f32 = 1.4;
 /// The yell: a ninth of the map*, for animals up to this size*, and how long until the next.
 const YELL_GAP: f32 = 170.0;
@@ -114,7 +151,7 @@ const RIVAL_BOLDER: f32 = 0.09;
 const RIVAL_AGAIN: f32 = 25.0;
 /// Eating: meat a second, what each second gives it back.
 const EATS: f32 = 9.0;
-const HEALS: f32 = 13.0;
+const HEALS: f32 = 19.5;
 const FILLS: f32 = 4.5;
 /// It was driven off by him if it had him in sight so lately.
 const FROM_HIM: f32 = 20.0;
@@ -146,8 +183,14 @@ pub(super) const BERTH: (f32, f32) = (290.0, 150.0);
 /// How long its two roars last (Jon's recordings, `killer_yell_1` and `_2`). It roars to clear animals off (above), and of its own
 /// accord*: in a fight, and now and then as it looks for him, so that he may hear from far off where one is. So long from one to the next.
 pub const ROARS: [f32; 2] = [5.3, 4.8];
-const ROARS_AT_HIM: (f32, f32) = (20.0, 34.0);
-const ROARS_AFAR: (f32, f32) = (150.0, 300.0);
+/// Jon, 27 Dec 2026: "it should also be roaring more, in combat and in general, as an intimidation tactic" (these were 20 to 34 and 150 to
+/// 300 s). While it looks for him within so long of a fight with him, he is to know that it is still about. And as it comes at him with its
+/// teeth, if its last roar began so long ago.
+const ROARS_AT_HIM: (f32, f32) = (11.0, 19.0);
+const ROARS_AFAR: (f32, f32) = (60.0, 130.0);
+const ROARS_NEAR: (f32, f32) = (22.0, 45.0);
+const STILL_ABOUT: f32 = 120.0;
+const ROARS_COMING: f32 = 7.0;
 /// It yells as it joins a fight with him, unless it was in one so lately.
 const JOINS_AGAIN: f32 = 15.0;
 /// How far these send the smaller animals running; and near it, any roar roots them to the spot for a moment first.*
@@ -213,6 +256,73 @@ pub struct Arms {
     /// He has taken a shard, and it is to roar.* (Not saved.)
     #[serde(skip)]
     pub answers: bool,
+    /// Until it may fire its green pulses again, and since when they have been gathering. (killer_green.rs; not saved.)
+    #[serde(skip)]
+    pub green_t: f32,
+    #[serde(skip)]
+    pub gathers: Option<f32>,
+    /// Its leaps and its ducking behind things (killer_nerve.rs; not saved).
+    /// How many shots he had fired when it last looked, and when that last changed.
+    #[serde(skip)]
+    shots: u32,
+    #[serde(skip)]
+    shot_at: f32,
+    #[serde(skip)]
+    clicks: u32,
+    /// How strongly it suspects that he is out of rounds: see `CLOSES`.
+    #[serde(skip)]
+    pub suspects: f32,
+    #[serde(skip)]
+    pub leap: Option<(f32, f32)>,
+    #[serde(skip)]
+    pub leap_t: f32,
+    #[serde(skip)]
+    pub aimed_t: f32,
+    #[serde(skip)]
+    pub duck: Option<nerve::Duck>,
+    #[serde(skip)]
+    pub duck_at: f32,
+    /// Whether it is held by his smoke, when it last saw some, and when it may next give ground for fear of it. (killer_learns.rs)
+    #[serde(skip)]
+    pub in_smoke: bool,
+    #[serde(skip)]
+    pub smoked: Option<f32>,
+    #[serde(skip)]
+    pub clear_at: f32,
+    /// Stalking him, its last charge (seconds left of it, and whether it has had it), so long nothing turns its rush, and when it may next
+    /// answer a burst and cover its vanishing with a blast. (killer_stalk.rs)
+    #[serde(skip)]
+    pub stalk: Option<stalk::Stalk>,
+    #[serde(skip)]
+    pub play: plays::Play,
+    #[serde(skip)]
+    pub played: plays::Played,
+    #[serde(skip)]
+    pub frenzy: f32,
+    #[serde(skip)]
+    pub spent: bool,
+    #[serde(skip)]
+    pub bold: f32,
+    #[serde(skip)]
+    pub answer_at: f32,
+    /// How much longer a sight of him or a shot of his that hit it keeps it sharp (killer_sense.rs); the shot alone; and when it last saw him.
+    #[serde(skip)]
+    pub keen_t: f32,
+    #[serde(skip)]
+    pub hit_t: f32,
+    #[serde(skip)]
+    pub saw_at: f32,
+    /// The last print it followed before they gave out: it doesn't go over those again, only on to fresher ones.
+    #[serde(skip)]
+    pub trail_end: u32,
+    /// It has lost him in a fight, and presses on after him. (killer_press.rs)
+    #[serde(skip)]
+    pub press: Option<press::Press>,
+    /// When it last saw him out of doors, and when it saw him go into a house. (`on_steps`)
+    #[serde(skip)]
+    pub out_at: f32,
+    #[serde(skip)]
+    pub saw_in: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -223,10 +333,10 @@ pub struct Arms {
     flinch: bool,
     /// Whether the last harm it came to was his doing.
     #[serde(skip)]
-    his: bool,
+    pub his: bool,
     /// It stood stunned a moment ago. (For its diary.)
     #[serde(skip)]
-    reels: bool,
+    pub reels: bool,
     /// The body it is eating from, and how much of a meal that has been; those it has had its meal from; and when it will next go and
     /// eat for a wound's sake.
     #[serde(skip)]
@@ -250,6 +360,11 @@ pub struct Arms {
     pub roars: u32,
     /// Until it roars again of its own accord.
     pub roar_t: f32,
+    /// When its last roar began, and when it was last in a fight with him. (Not saved.)
+    #[serde(skip)]
+    roared: f32,
+    #[serde(skip)]
+    fought: f32,
     /// When it was last in a fight with him, or joined one: see `JOINS_AGAIN`. (Not saved.)
     #[serde(skip)]
     pub joined: f32,
@@ -257,7 +372,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -310,6 +425,11 @@ pub struct Show {
     /// Thunderblasts, the same.
     #[serde(skip)]
     pub thunder: Vec<(f32, f32, f32)>,
+    /// Green pulses on their way, and the splashes of those that struck something. (killer_green.rs; not saved.)
+    #[serde(skip)]
+    pub greens: Vec<Green>,
+    #[serde(skip)]
+    pub splashes: Vec<(f32, f32, f32)>,
     pub lasers: Vec<(u32, u32, f32)>,
     pub(super) blows: Vec<(usize, usize, u32)>,
 }
@@ -331,9 +451,16 @@ impl World {
             let mut k = h.killers[i].clone_out();
             self.body_goes_on(h, &mut k, &mut c, dt);
             let reels = self.is_dazed(c.id);
+            self.notes_smoke(h, &mut k, &c);
             if reels && !k.arms.reels {
+                h.book.bursts += (nerve::on() && self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == c.id && d.1 <= 1.0))) as u32;
                 let by = self.spy.as_ref().and_then(|s| s.dazed.iter().find(|d| d.0 == c.id)).map_or("", |d| if d.1 > 1.0 { "by your smoke" } else { "by the bang of your burst" });
                 h.jot(self.time, &c, "stunned", by, (c.x, c.y));
+                // (a dive begun before it goes on afresh after it)
+                (k.arms.duck, k.arms.duck_at) = (None, 0.0);
+            }
+            if k.arms.reels && !reels {
+                self.answers_burst(h, &mut k, &c);
             }
             k.arms.reels = reels;
             if std::mem::take(&mut k.arms.answers) && !reels && k.plan != Plan::Break {
@@ -347,6 +474,17 @@ impl World {
                 (c.vx, c.vy, c.speed_now) = (0.0, 0.0, 0.0);
                 k.arms.beam = None;
             } else {
+                let his = self.spy.as_ref().and_then(|s| self.get(s.id)).map_or(0.0, |q| q.health);
+                if stalk::intent(&k) {
+                    k.noted = h.struck;
+                } else if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && c.health > VIGOUR * if his > PRESSES || stalk::on() { ENOUGH } else { 0.5 } {
+                    // (it presses on, but gives him a moment: a short one after a scratch)
+                    k.noted = h.struck;
+                    let wait = if his > PRESSES { 4.0 } else { BREATH };
+                    k.arms.shoot_t = k.arms.shoot_t.max(wait);
+                    k.arms.bite_t = k.arms.bite_t.max(if his > PRESSES { BITES_ON.0 } else { wait });
+                    k.arms.green_t = k.arms.green_t.max(wait);
+                }
                 if h.struck > k.noted {
                     // one of them has hurt him: both give him room, and wait for what that did
                     k.noted = h.struck;
@@ -360,6 +498,11 @@ impl World {
                 self.minds_animals(h, &mut k, &mut c, dt);
                 // (killer_fire.rs)
                 let flames = self.minds_fire(&mut k, &mut c, dt);
+                if flames {
+                    (k.arms.leap, k.arms.duck) = (None, None);
+                } else {
+                    self.leaps(h, &mut k, &c, dt);
+                }
                 let mut held = !flames && self.charges(h, &mut k, &mut c, dt);
                 let clear = flames || !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
@@ -374,6 +517,12 @@ impl World {
                         }
                         _ => false,
                     };
+                }
+                if stalk::on() && k.plan == Plan::Break && hides(&k, &c) {
+                    k.pace = k.pace.max(stalk::FLEES);
+                }
+                if k.plan != Plan::Fight {
+                    k.arms.stalk = None;
                 }
                 let pace = k.pace;
                 if flames {
@@ -440,7 +589,7 @@ impl World {
             self.drip(c.x, c.y, 2.0);
         }
         let a = &mut k.arms;
-        for t in [&mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce] {
+        for t in [&mut a.bold, &mut a.shoot_t, &mut a.bite_t, &mut a.rush, &mut a.spot_t, &mut a.lob_t, &mut a.drop_t, &mut a.flare_t, &mut a.yell_t, &mut a.door_cd, &mut a.threat_t, &mut a.voice_t, &mut a.laser_t, &mut a.hide_t, &mut a.roar_t, &mut a.grim, &mut a.truce, &mut a.green_t] {
             *t = (*t - dt).max(0.0);
         }
         a.roar = a.roar.map(|r| Roar { left: r.left - dt, ..r }).filter(|r| r.left > 0.0);
@@ -460,6 +609,8 @@ impl World {
                 a.traps += 1;
             }
         }
+        a.keen_t = (a.keen_t - dt).max(0.0);
+        a.hit_t = (a.hit_t - dt).max(0.0);
         let lost = a.last - c.health;
         if lost > 0.5 && !a.flinch {
             // (whichever animal is at it)
@@ -491,7 +642,8 @@ impl World {
             // (an animal's bite doesn't: it stands and fires)
             if std::mem::take(&mut a.flinch) {
                 a.beam = None;
-                a.rush = 0.0;
+                a.gathers = None;
+                a.rush = if a.bold > 0.0 { a.rush } else { 0.0 };
                 a.shoot_t = a.shoot_t.max(0.8);
             }
             if a.voice_t <= 0.0 {
@@ -503,7 +655,14 @@ impl World {
             }
             if c.health < VIGOUR * ENOUGH && k.plan != Plan::Break && !self.sees_it_through(k, c) {
                 let his = k.seen.map_or(false, |g| self.time - g.at <= FROM_HIM);
-                self.breaks_off(h, k, c, Some(his));
+                if his && self.is_spent(k) {
+                    // (it has had its last charge: out of his sight first, and then away)
+                    if k.arms.stalk.is_none() {
+                        self.leaves(h, k, c);
+                    }
+                } else if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c, false) || self.saves_it(h, k, c))) {
+                    self.breaks_off(h, k, c, Some(his));
+                }
             }
         }
     }
@@ -523,6 +682,7 @@ impl World {
         }
         k.arms.beam = None;
         k.arms.rush = 0.0;
+        (k.arms.duck, k.arms.stalk, k.arms.frenzy, k.arms.bold) = (None, None, 0.0, 0.0);
         k.arms.grim = if driven == Some(true) { GRIM } else { 0.0 };
         k.plan = Plan::Break;
         k.set_out();
@@ -534,6 +694,21 @@ impl World {
             self.drops_trap(h, k, c);
         }
         self.says("killer_retreat", 1.0, c.x, c.y, 1800.0);
+    }
+
+    /// It is off for good, and he doesn't see it go. (killer_stalk.rs)
+    pub(super) fn steals_away(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        h.tally.broke_off += 1;
+        h.file(c.id).fled[0] += 1;
+        (k.arms.beam, k.arms.gathers, k.arms.duck, k.arms.stalk) = (None, None, None, None);
+        (k.arms.rush, k.arms.bold, k.arms.smart, k.arms.frenzy) = (0.0, 0.0, 0.0, 0.0);
+        k.arms.grim = GRIM;
+        k.lull = k.lull.max(self.time + TRUCE);
+        k.plan = Plan::Break;
+        k.set_out();
+        k.pace = CHARGE;
+        k.goal = self.way_off(h, k, c);
+        h.jot(self.time, c, "steals away", format!("health {:.0}", c.health), k.goal);
     }
 
     /// The thunderblast as it flees: see `THUNDER`.
@@ -565,10 +740,11 @@ impl World {
             // (nor does he go on fanning: until 27 Dec 2026 a burst he had begun ran on)
             (s.fanning, s.fan_t) = (false, 0.0);
             s.strikes.clear();
-            s.note("A thunderblast! You can't move for a second, but it is running.");
+            s.note("A thunderblast! You can't move for a second.");
             h.tally.thunder_him += 1;
             // (nothing is to hit him while he stands there: no grenade near him goes off, and the other one doesn't fire or come at him)
             h.show.nades.retain(|n| dist(n.x, n.y, p.0, p.1) > BLAST * 2.0);
+            h.show.greens.clear();
             for q in &mut h.killers {
                 q.arms.beam = q.arms.beam.filter(|b| b.at.is_some());
                 q.arms.rush = 0.0;
@@ -785,13 +961,18 @@ impl World {
     /// The quickest way out of the sight of one who stands at `from`: the place that is hidden from there, with the least of the way to
     /// it in his view, and that the less the nearer to him.
     fn to_cover(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32) -> Option<(f32, f32)> {
+        self.cover_within(h, c, from, away, COVER_FAR)
+    }
+
+    /// The same, so far off.
+    fn cover_within(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32, far: (f32, f32)) -> Option<(f32, f32)> {
         let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius());
         let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0;
         let mut best: Option<(f32, (f32, f32))> = None;
         for n in 0..COVERS {
             // (never back past him)
             let a = away + ((n as f32 + h.rng.range(0.0, 1.0)) / COVERS as f32 - 0.5) * 4.0;
-            let r = h.rng.range(COVER_FAR.0, COVER_FAR.1);
+            let r = h.rng.range(far.0, far.1);
             let at = |t: f32| (c.x + a.cos() * t, c.y + a.sin() * t);
             let p = at(r);
             if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.4 || self.indoors(p.0, p.1) || shows(p.0, p.1) {
@@ -1019,15 +1200,20 @@ impl World {
         k.arms.roar_t = h.rng.range(ROARS_AT_HIM.0, ROARS_AT_HIM.1);
     }
 
-    /// Now and then it roars for no other reason than to be heard.
+    /// Now and then it roars for no other reason than to be heard, and to frighten him.*
     fn roars_by_itself(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
-        if k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
+        if k.plan == Plan::Fight {
+            k.arms.fought = self.time;
+        }
+        if k.arms.stalk.is_some() || k.arms.roar_t > 0.0 || k.arms.roar.is_some() || k.arms.beam.is_some() {
             return;
         }
         let (gap, fright) = match k.plan {
             Plan::Fight => (ROARS_AT_HIM, FRIGHT_AT_HIM),
             // (not while it half notices something, nor hungry, when it would only scare off its food)
-            Plan::Search | Plan::Trail(..) if !k.sees && k.notice < 0.2 && k.hunger >= HUNGRY => (ROARS_AFAR, FRIGHT_AFAR),
+            Plan::Search | Plan::Trail(..) if !k.sees && k.notice < 0.2 && k.hunger >= HUNGRY => {
+                (if k.arms.fought > 0.0 && self.time - k.arms.fought < STILL_ABOUT { ROARS_NEAR } else { ROARS_AFAR }, FRIGHT_AFAR)
+            }
             _ => return,
         };
         self.roars(h, k, c, fright);
@@ -1039,6 +1225,7 @@ impl World {
         let a = &mut k.arms;
         let take = h.rng.below(ROARS.len());
         a.roars += 1;
+        a.roared = self.time;
         a.roar = Some(Roar { n: a.roars, take: take as u8, left: ROARS[take] });
         a.roar_t = a.roar_t.max(ROARS_AT_HIM.0);
         h.tally.roars += 1;
@@ -1076,6 +1263,10 @@ impl World {
         let mut q = self.creatures[j];
         if q.sp == DEINO || !q.alive {
             return; // (Deinonychus, itself and the other one)
+        }
+        if self.is_a_man(q.id) {
+            // (the man it isn't after: commando.rs)
+            return self.man_loses(j, dmg, (q.y - c.y).atan2(q.x - c.x), "a hunter killer", "hunter killer");
         }
         self.startled(&mut q);
         q.health -= dmg;
@@ -1141,7 +1332,7 @@ impl World {
             return false;
         }
         h.tally.harm += dmg;
-        if dmg > 15.0 {
+        if dmg > 20.0 {
             h.struck = self.time;
         }
         if let Some(d) = self.decoy.as_mut() {
@@ -1233,7 +1424,7 @@ impl World {
         let id = struck.map(|j| self.creatures[j].id);
         if let Some(j) = struck {
             if id == him {
-                if self.hurts_him(h, PULSE, "hunter killer's pulse rifle") {
+                if self.hurts_him(h, PULSE_HIM, "hunter killer's pulse rifle") {
                     h.tally.pulse_hits += 1;
                     h.file(c.id).hits += 1;
                     h.tell(self.time, c.id, "Hit you with its rifle.".into());
@@ -1268,23 +1459,76 @@ impl World {
 
     // ---------------------------------------------------------------- against him
 
+    /// What it makes of his shots: whether he seems to be out of rounds and isn't shooting back (see `CLOSES`).
+    fn counts_shots(&self, k: &mut Killer, d: f32, dt: f32) -> bool {
+        let shots = self.spy.as_ref().map_or(0, |s| s.shots);
+        let (clicks, holds) = self.spy.as_ref().map_or((0, 1), |s| (s.clicks, s.gun().map_or(5, |g| GUNS[g].holds)));
+        if k.arms.shots != shots {
+            // (if he fires when it took him for empty, he has loaded, and it counts afresh)
+            let before = if k.arms.suspects >= 1.0 { 0.0 } else { k.arms.suspects };
+            k.arms.suspects = before + shots.saturating_sub(k.arms.shots).min(holds) as f32 / holds as f32;
+            (k.arms.shots, k.arms.shot_at) = (shots, self.time);
+        }
+        if k.arms.clicks != clicks {
+            (k.arms.clicks, k.arms.suspects) = (clicks, 1.0);
+        }
+        let silent = k.since > QUIET && self.time - k.arms.shot_at > QUIET;
+        if silent && k.sees && d < CLOSES {
+            k.arms.suspects += dt / WONDERS;
+        }
+        nerve::on() && silent && k.arms.suspects >= 1.0
+    }
+
     /// One moment of the fight with him. True if it stands still for it.
     fn fights(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) -> bool {
         k.arms.joined = self.time;
-        let Some(g) = k.seen else { return false };
+        let Some(mut g) = k.seen else { return false };
+        // (what it hears of him since counts as well)
+        if let Some(w) = word_of(k).filter(|w| stalk::on() && !k.sees && w.2 > g.at + 0.3) {
+            g = Glimpse { x: w.0, y: w.1, vx: 0.0, vy: 0.0, at: w.2, ..g };
+        }
         let ago = self.time - g.at;
         let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
         let fit = c.health / VIGOUR;
         let night = sleep::night_depth(self.time_of_day());
+        let quiet = self.counts_shots(k, d, dt);
+        // (its last charge, or a stalk: killer_stalk.rs)
+        let raves = self.raves(h, k, c, &g, dt);
+        if k.plan != Plan::Fight {
+            return false;
+        }
+        if !raves {
+            self.plays(h, k, c, &g);
+            if k.plan != Plan::Fight {
+                return false;
+            }
+            if let Some(still) = self.stalks(h, k, c, &g) {
+                return still;
+            }
+        }
         // had enough for the moment: off to one side, and a trap behind it
         // (sooner when it is hurt already and the odds are plainly bad*: he looks unhurt, his hands are ready, and the gun in them points its way)
         let had = SMARTS * if fit < 0.8 && self.outgunned(k, c) { ODDS } else { 1.0 };
-        if k.arms.smart > had || k.since > BOUT {
+        if !raves && (k.arms.smart > had || k.since > BOUT) {
+            // (not for good, as long as it has something left: it only gives ground)
+            if stalk::on() {
+                k.since = 0.0;
+                self.vanishes(h, k, c, &g);
+                return false;
+            }
             let driven = (k.arms.smart > had).then_some(true);
             k.arms.smart = 0.0;
             k.lull = self.time + h.rng.range(LULL.0, LULL.1);
             self.breaks_off(h, k, c, driven);
             return false;
+        }
+        // near enough for his smoke, which it has learned to fear
+        if !raves && self.shuns_smoke(h, k, c, &g, d) {
+            return false;
+        }
+        // a burst: out of it, and back from another side
+        if let Some(still) = self.ducks(h, k, c, &g) {
+            return still;
         }
         // dark, and he is hard to make out: a flare over him
         if night > 0.5 && k.arms.flare_t <= 0.0 && ago > 0.6 && d < 520.0 && h.show.flares.iter().all(|f| !f.lights(g.x, g.y)) && !self.indoors(g.x, g.y) {
@@ -1303,9 +1547,16 @@ impl World {
             k.pace = if dist(c.x, c.y, k.goal.0, k.goal.1) < 20.0 { 0.0 } else { CHARGE * 0.85 };
             return k.pace <= 0.0;
         }
+        if !k.sees && self.looks_out(k, c) {
+            return false;
+        }
         if !k.sees && ago > 1.0 {
             // to where he went
             k.goal = (g.x + g.vx * ago.min(2.0), g.y + g.vy * ago.min(2.0));
+            // (or, roused by his shot, to where it has heard him since)
+            if let Some(w) = super::word_of(k).filter(|w| k.keen() > 0.0 && w.2 > g.at + 0.5) {
+                k.goal = (w.0, w.1);
+            }
             if !self.terrain.is_land(k.goal.0, k.goal.1) {
                 k.goal = (g.x, g.y);
             }
@@ -1314,20 +1565,43 @@ impl World {
                     self.breaks_in(h, k, c, b, r, true);
                 }
             }
-            k.pace = CHARGE;
+            k.pace = if k.arms.rush > 0.0 { k.rushes() } else { CHARGE };
+            if k.arms.frenzy <= 0.0 && dist(c.x, c.y, k.goal.0, k.goal.1) < 25.0 {
+                k.arms.bold = 0.0;
+                if press::on() && !self.indoors(g.x, g.y) {
+                    // (gone from there: on after him, not round and about)
+                    k.plan = Plan::Search;
+                    k.since = 0.0;
+                    self.begins_press(k);
+                } else {
+                    self.slips_round(h, k, c, &g);
+                }
+            }
             return false;
         }
         // teeth, when his hands are full, he is badly hurt or it is upon him already
         let covered = turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < 0.5;
-        let dares = k.arms.truce <= 0.0 && fit > 0.55 && ((g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
-        if dares && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && k.arms.spot_t < 1.5 {
-            k.arms.rush = 3.0;
+        let dares = k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
+        if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
+            k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
+            if k.arms.roar.is_none() && self.time - k.arms.roared > ROARS_COMING {
+                self.roars(h, k, c, FRIGHT_AT_HIM);
+                k.arms.roar_t = h.rng.range(ROARS_AT_HIM.0, ROARS_AT_HIM.1);
+            }
+        }
+        // (he fires after all, and it isn't upon him yet: it goes back to leaping about)
+        if k.arms.rush > 0.0 && k.arms.bold <= 0.0 && !quiet && !g.open && !g.weak && d > 140.0 {
+            k.arms.rush = 0.0;
         }
         if k.arms.rush > 0.0 {
             let Some(me) = self.spy.as_ref().map(|s| (s.id, s.kit.up.is_some())) else { return false };
             k.goal = (g.x + g.vx * 0.2, g.y + g.vy * 0.2);
-            k.pace = CHARGE;
+            k.pace = k.rushes();
+            // (it sees him through a window, and the doors are shut)
+            if let Some((b, r)) = self.nav.clone().and_then(|n| n.room_at(g.x, g.y)).filter(|_| stalk::on() && !self.can_get_to(c, g.x, g.y)) {
+                self.breaks_in(h, k, c, b, r, true);
+            }
             let him = self.get(me.0).copied();
             if let Some(q) = him.filter(|q| k.sees && dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 14.0 && !self.wall_between(q.x, q.y, c.x, c.y)) {
                 if !self.winds_up(c.id, q.id) {
@@ -1340,18 +1614,27 @@ impl World {
                     self.hurts_him(h, BITES_HIM, "hunter killer");
                     // in, and out again
                     k.arms.rush = 0.0;
-                    k.arms.bite_t = h.rng.range(6.0, 9.0);
+                    k.arms.bite_t = if quiet { h.rng.range(BITES_ON.0, BITES_ON.1) } else { h.rng.range(6.0, 9.0) };
                     k.arms.shoot_t = k.arms.shoot_t.max(6.0);
                     k.arms.spot_t = 0.0;
+                    // (and out of his sight again, unless he has nothing to shoot with)
+                    if k.arms.play == plays::Play::Rush && !raves {
+                        k.arms.bite_t = plays::RUSH_BITES;
+                    } else if stalk::on() && !raves && !quiet && !self.indoors(c.x, c.y) {
+                        self.vanishes(h, k, c, &g);
+                    }
                 }
                 return dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 4.0;
             }
             return false;
         }
+        // three green pulses to keep him moving, while the rifle recovers
+        self.fires_green(h, k, c, &g);
         // the rifle, from where it stands
         // (never both at once: two pulses kill him, so the second waits until the first has fired)
-        let other = h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
-        if k.sees && !other && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        let other = !h.show.greens.is_empty() || k.arms.gathers.is_some() || h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
+        let hot = nerve::on() && k.arms.smart > TOO_HOT && k.arms.aimed_t > 0.0;
+        if k.sees && !other && !hot && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             let feint = !k.arms.feinted && k.wits.habits.rolls > FEINTS_AT && h.rng.chance(k.wits.habits.rolls * 0.6);
             if let Some(b) = k.arms.beam.as_mut() {
@@ -1559,6 +1842,7 @@ impl World {
             b.4 += dt;
         }
         show.bolts.retain(|b| b.4 < 0.35);
+        self.greens_fly(h, &mut show, dt);
         for b in show.blasts.iter_mut().chain(&mut show.yells).chain(&mut show.thunder) {
             b.2 += dt;
         }
@@ -1693,14 +1977,14 @@ impl World {
         for j in near {
             let q = self.creatures[j as usize];
             let d = dist(q.x, q.y, x, y);
-            if q.alive && d < BLAST && !self.is_spy(q.id) && open(self, q.x, q.y) {
+            if q.alive && d < BLAST && !self.is_him(q.id) && open(self, q.x, q.y) {
                 self.killer_hurts(h, j as usize, BLAST_HURTS * share(d), &ghost, 0.0);
             }
         }
         let him = self.spy.as_ref().map(|s| (s.x, s.y));
         if let Some(p) = him.filter(|p| dist(p.0, p.1, x, y) < BLAST && open(self, p.0, p.1)) {
             let d = dist(p.0, p.1, x, y);
-            self.hurts_him(h, BLAST_HURTS * share(d), "hunter killer's grenade");
+            self.hurts_him(h, BLAST_HURTS_HIM * share(d), "hunter killer's grenade");
         }
         // doors shut near it give
         let Some(mut s) = self.spy.take() else { return };
@@ -1738,13 +2022,15 @@ impl World {
         let front = turn_between((c.y - q.y).atan2(c.x - q.x), q.heading).abs() < FRONT;
         // (`s` is out of the world while he acts, so what he has stunned himself is asked of him: until 27 Dec 2026 neither his burst nor
         // his smoke opened the plates, whatever the notes said)
-        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.arms.beam.is_some() || matches!(k.plan, Plan::Sleep | Plan::Feed));
-        let turned = front && !open && !crit;
-        let dmg = (dmg * if turned { PLATES } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
+        let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Sleep || k.plan == Plan::Feed && q.speed_now < 5.0);
+        let charging = !open && self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.id == q.id && k.arms.beam.is_some()));
+        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0 || matches!(k.arms.duck, Some(nerve::Duck::To(..))));
+        let turned = (front || runs) && !open && !charging && !crit;
+        let dmg = (dmg * if turned && runs { FOLDED } else if turned { PLATES } else if charging && !crit { CHARGED } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
         q.health -= dmg;
         q.hurt_t = 0.45;
         if turned {
-            s.note("Its plates turned most of that. Hit it from behind, or while it charges the rifle.");
+            s.note(if runs { "It has folded its plates over its back to run." } else { "Its plates turned most of that. Hit it from behind, or while it charges the rifle." });
         }
         self.fx_as(Fx::BloodSpray, q.x, q.y, q.sp, (q.y - c.y).atan2(q.x - c.x), q.radius(), None);
         if q.health <= 0.0 {
@@ -1755,6 +2041,9 @@ impl World {
             injure(&mut self.rng, &mut q, 6.0, dmg);
         }
         self.creatures[j] = q;
+        if self.is_commando(s.id) {
+            return; // (it has eyes for the player only: commando.rs)
+        }
         // it knows where that came from
         let now = self.time;
         if let Some(mut h) = self.hunt.take() {
@@ -1767,6 +2056,9 @@ impl World {
                 let q = &mut h.killers[k];
                 q.arms.flinch |= dmg >= FLINCHES;
                 q.arms.his = true;
+                if matches!(how, Hit::Bullet | Hit::Arrow) {
+                    (q.arms.keen_t, q.arms.hit_t) = (KEEN_GONE, KEEN_GONE);
+                }
                 let guns = &mut q.wits.habits.guns;
                 *guns += 0.25 * (1.0 - *guns);
                 q.wits.odd = None;

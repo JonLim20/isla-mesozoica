@@ -642,6 +642,7 @@ impl World {
         let mut base = World::alone(seed);
         base.killers_wanted = 2;
         let nav = base.nav.clone().unwrap();
+        let (mut greens, mut green_hits) = (0, 0);
         let (mut n, mut dead, mut slain, mut back, mut open_s, mut harm, mut lost, mut offs, mut pulses, mut bites, mut trades) = (0, 0, 0, 0, 0.0f32, 0.0f32, 0.0f32, 0, 0, 0, 0);
         for t in 0..tries {
             let mut r = Rng::new(t * 131 + 7);
@@ -670,7 +671,7 @@ impl World {
             k.seen = Some(Glimpse { x: p.0, y: p.1, vx: 0.0, vy: 0.0, aim: a, at: now, open: false, weak: false });
             (k.notice, k.plan) = (1.0, Plan::Fight);
             w.me().aim = a;
-            super::pilot(super::Style::Fighter, t as u32, f32::MAX);
+            super::pilot(match std::env::var("ISLA_PLAYER").as_deref() { Ok("ordinary") => super::Style::Ordinary, Ok("careful") => super::Style::Careful, _ => super::Style::Fighter }, t as u32, f32::MAX);
             let (t0, mut apart, mut was, mut broke) = (w.time, 0.0, Plan::Fight, None::<f32>);
             // (over when one of them is dead, or they have been out of each other's sight for 20 seconds)
             while w.time - t0 < 90.0 && apart < 20.0 && w.spy.as_ref().unwrap().end.is_none() && w.get(id).map_or(false, |c| c.alive) {
@@ -704,11 +705,12 @@ impl World {
             lost += from - left;
             let y = &w.hunt.as_ref().unwrap().tally;
             harm += y.harm;
+            (greens, green_hits) = (greens + y.greens, green_hits + y.green_hits);
             (pulses, bites) = (pulses + y.pulses, bites + y.bites);
             trades += (y.harm > 0.0) as u32;
         }
         let m = n.max(1) as f32;
-        println!("DUEL seed {seed} near {near:.0} from {from:.0}: {n} fights, hunter killed {dead}, he killed {slain}, it lost {:.0} and he {:.0} a fight (hurt in {trades}), it broke off {:.2} times and turned back within 6 s {:.2} times, {:.1} s a fight running in his sight, {:.1} pulses, {:.1} bites", lost / m, harm / m, offs as f32 / m, back as f32 / m, open_s / m, pulses as f32 / m, bites as f32 / m);
+        println!("DUEL seed {seed} near {near:.0} from {from:.0}: {n} fights, hunter killed {dead}, he killed {slain}, it lost {:.0} and he {:.0} a fight (hurt in {trades}), it broke off {:.2} times and turned back within 6 s {:.2} times, {:.1} s a fight running in his sight, {:.1} pulses, {:.1} bites, {:.1} green pulses of which {:.2} hit", lost / m, harm / m, offs as f32 / m, back as f32 / m, open_s / m, pulses as f32 / m, bites as f32 / m, greens as f32 / m, green_hits as f32 / m);
     }
 
     /// He goes after one that he has shot up and that has got away, as Jon did on 27 Dec 2026: does it stand and let him come, or walk

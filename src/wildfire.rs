@@ -680,7 +680,7 @@ impl World {
             let near = c.x > b.0 - 60.0 && c.x < b.2 + 60.0 && c.y > b.1 - 60.0 && c.y < b.3 + 60.0;
             let room = if near || !self.wild.houses.is_empty() { nav.as_ref().and_then(|n| n.room_at(c.x, c.y)) } else { None };
             let in_house = room.map_or(false, |r| self.wild.houses.iter().any(|h| h.0 == r.0));
-            let up = self.is_spy(c.id) && self.spy.as_ref().map_or(false, |s| s.kit.aloft());
+            let up = self.is_him(c.id) && self.spy.as_ref().map_or(false, |s| s.kit.aloft());
             let flames = near && !up && room.is_none() && self.wild.flames_at(c.x, c.y) && c.depth < 0.15;
             if !(flames || in_house) {
                 continue;
@@ -688,6 +688,10 @@ impl World {
             let share = if flames { SEARS * (10.0 / c.radius().max(4.0)).powf(0.4) } else { HOUSE_COSTS } * TICK;
             if self.is_killer(c.id) {
                 self.sear_killer(i, share);
+                continue;
+            }
+            if self.is_commando(c.id) {
+                self.creatures[i].health -= spy::HEALTH * share;
                 continue;
             }
             if self.is_spy(c.id) {

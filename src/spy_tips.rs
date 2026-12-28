@@ -201,7 +201,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.w.hunt.as_ref().map_or(false, |h| !h.killers.is_empty() && h.prints.len() > 12) && v.s.secured.len() > 0,
         holds: |v| v.w.hunt.as_ref().map_or(false, |h| !h.killers.is_empty()),
         knows: 0,
-        steps: &[step(|_| "Hunter killers follow footprints, and they know where you were when you took that shard. Mud and sand show every step, grass only one here and there, and roads, rock and water none. Crouching with [C] leaves fainter ones.".into(), |v| v.w.takes_prints(v.s.x, v.s.y) <= 0.0 || v.s.stance != Stance::Standing, Point::Nothing)],
+        steps: &[step(|_| "Hunter killers follow footprints, and they know where you were when you took that shard. Mud and sand show every step, grass only one here and there, and roads, rock and water none. One that has seen you or been shot by you can track you even there, for a while. Crouching with [C] leaves fainter ones.".into(), |v| v.w.takes_prints(v.s.x, v.s.y) <= 0.0 || v.s.stance != Stance::Standing, Point::Nothing)],
     },
     Lesson {
         id: "steps",

@@ -48,6 +48,22 @@ const TIRED_EARS: f32 = 0.35;
 const TIRED_LEGS: f32 = 0.18;
 const TIRED_TRACKS: f32 = 0.25;
 const TIRED_AIM: f32 = 2.5;
+/// The sight of him, or a shot of his that hits it, sharpens it* (Jon, 28 Dec 2026: "the adrenaline of being in a fight gives the hunter temporary hearing and sight boost", fading
+/// "after a minute, or a time that you feel is right", at first "only ... if a shot from me lands", then also "when it has actually seen you"): all of it until `KEEN_FULL` seconds
+/// after it last saw him or his last hit, bullet or arrow, then less and less until `KEEN_GONE`. Its eyes reach that much further and further round, it finds him again at once for longer, and its ears take in
+/// more. (At first gone after 60 s; two minutes and sharper senses since Jon's "that last evasion was still too easy", 28 Dec 2026.) A man who creeps or lies flat gets the better of most of that: only `KEEN_SNEAK` of it counts against him.
+const KEEN_FULL: f32 = 40.0;
+const KEEN_SEEN: f32 = 0.5;
+pub const KEEN_GONE: f32 = 120.0;
+const KEEN_EYES: f32 = 0.5;
+const KEEN_ROUND: f32 = 0.65;
+const KEEN_QUICK: f32 = 12.0;
+const KEEN_EARS: f32 = 1.1;
+const KEEN_SNEAK: f32 = 0.3;
+/// How much faster it goes after him with it, while it looks for him or follows his steps: not in the fight itself, which Jon wants as it is.
+const KEEN_LEGS: f32 = 0.25;
+/// And it goes on after him by ear alone, as long as it last heard him so lately.
+pub(super) const BY_EAR: f32 = 3.0;
 /// How much less it believes a kind of clue each time that led it nowhere, how little at most, and how long until that is forgotten.
 const DOUBTS: f32 = 0.3;
 const DOUBTS_MOST: f32 = 0.75;
@@ -95,7 +111,7 @@ pub struct Wits {
     /// How far it has gone on from the last print without finding another.
     pub(super) cast: u32,
     /// When it may lie down again.
-    pub(super) nap_at: f32,
+    pub nap_at: f32,
     /// Whether its guesses have been given somewhere to go since the last clue.
     pub(super) sorted: bool,
     /// It had him in sight, and he hasn't been told yet that it has lost him.
@@ -156,7 +172,8 @@ impl Killer {
     }
 
     pub fn legs(&self) -> f32 {
-        1.0 - TIRED_LEGS * self.tired()
+        let roused = if matches!(self.plan, Plan::Trail(..) | Plan::Search) { KEEN_LEGS * self.keen() } else { 0.0 };
+        (1.0 - TIRED_LEGS * self.tired()) * (1.0 + roused)
     }
 
     pub(super) fn reads_right(&self, many: bool) -> f32 {
@@ -172,6 +189,19 @@ impl Killer {
         (1.0 - TIRED_EARS * self.tired()) * if c.speed_now < 5.0 { 1.15 } else if c.speed_now > 60.0 { 0.75 } else { 1.0 }
     }
 
+    /// How much his last hit has sharpened it, 1 at first and 0 two minutes after, or its last sight of him, half as much.
+    pub fn keen(&self) -> f32 {
+        if keen_off() { 0.0 } else { {
+            let left = |t: f32| (t / (KEEN_GONE - KEEN_FULL)).clamp(0.0, 1.0);
+            left(self.arms.hit_t).max(KEEN_SEEN * left(self.arms.keen_t))
+        } }
+    }
+
+    /// What that is worth to its ears against a sound of his that carries so far (creeping is quieter than a walk).
+    pub(super) fn keen_ears(&self, reach: f32) -> f32 {
+        1.0 + KEEN_EARS * self.keen() * if reach < super::super::FOOTFALL { KEEN_SNEAK } else { 1.0 }
+    }
+
     /// How nearly it has noticed him, for the sign over it: 0 to 1, and whether it only wonders at something.
     pub fn sign(&self, now: f32) -> f32 {
         if self.plan == Plan::Sleep {
@@ -184,6 +214,16 @@ impl Killer {
             self.notice.min(0.99)
         }
     }
+}
+
+pub fn keen_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("ISLA_KEEN").map_or(false, |v| v == "off"))
+}
+
+/// How much of its keenness counts against him as he goes now.
+fn keen_on(k: &Killer, s: &Spy) -> f32 {
+    k.keen() * if s.stance == Stance::Standing { 1.0 } else { KEEN_SNEAK }
 }
 
 impl World {
@@ -214,7 +254,7 @@ impl World {
     }
 
     fn reach_to(&self, k: &Killer, s: &Spy, him: &Creature, dark: f32, lit: bool) -> f32 {
-        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * self.kept_from_killers(s) * (1.0 - TIRED_EYES * k.tired())
+        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * self.kept_from_killers(s) * (1.0 - TIRED_EYES * k.tired()) * (1.0 + KEEN_EYES * keen_on(k, s))
     }
 
     /// How sure it grows of him in a second as it stands now; none if it can't see him.
@@ -234,7 +274,8 @@ impl World {
         }
         // (head down over its food it hardly looks about)
         let ahead = off < FOCUS && !(k.plan == Plan::Feed && c.speed_now < 5.0);
-        if off > EDGE {
+        let keen = keen_on(k, s);
+        if off > EDGE + KEEN_ROUND * keen {
             return None;
         }
         let far = self.reach_to(k, s, him, dark, lit) * share.min(1.0) * self.noticed(c, him) * self.vantage(c.x, c.y, him.x, him.y) * if ahead { 1.0 } else { ASIDE };
@@ -243,7 +284,7 @@ impl World {
         }
         let near = 1.0 - d / far;
         // (what it had in its eye just now it finds again at once)
-        let quick = if k.seen.map_or(false, |g| self.time - g.at < 6.0) { 4.0 } else { 1.0 };
+        let quick = if k.seen.map_or(false, |g| self.time - g.at < 6.0 + KEEN_QUICK * keen) { 4.0 } else { 1.0 };
         Some((SURE + SURER * near * near) * quick * if ahead { 1.0 } else { ASIDE_SLOW } * if him.speed_now < 3.0 && s.stance != Stance::Standing { STILL_SLOW } else { 1.0 } * (1.0 - TIRED_SURE * k.tired()))
     }
 
@@ -289,7 +330,9 @@ impl World {
         let t = self.time + k.id as f32 * 1.7;
         let to = |x: f32, y: f32| (y - c.y).atan2(x - c.x);
         let beam = k.arms.beam.map(|b| b.a);
+        let word = word_of(k).filter(|_| fight::stalk::on() && k.plan == Plan::Fight);
         let had = k.seen.filter(|g| self.time - g.at < 3.0).map(|g| to(g.x, g.y));
+        let had = word.filter(|w| self.time - w.2 < 6.0).map(|w| to(w.0, w.1)).or(had);
         let odd = k.wits.odd.map(|o| to(o.0, o.1));
         let want = if k.plan == Plan::Sleep { Some(c.heading) } else { beam.or(had.filter(|_| k.plan != Plan::Break || k.sees)).or(odd) };
         let want = want.unwrap_or_else(|| c.heading + match k.plan {
