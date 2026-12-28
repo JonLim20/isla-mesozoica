@@ -1,5 +1,5 @@
 // Checks of how the animals manage in buildings, on a real island (ISLA_SEED), printed as one line a case:
-// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|dither`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
+// `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|dither|waver`. ISLA_DT sets the step (the game's own 1/60 s, or up to the soak's 0.25 s).
 use super::indoors::*;
 use super::*;
 
@@ -525,6 +525,9 @@ impl World {
             // an ordinary island left to itself: how often animals in a settlement, and out in the country, go to and fro without
             // getting anywhere, or stand trying to walk (ISLA_SECS=<seconds watched>, ISLA_WHO=<how many of them to describe>)
             "dither" => w.dither(seed, dt),
+            // the big hunters of an ordinary island, hungry: how often each turns to and fro or flicks between two things, and
+            // between which (ISLA_SECS, ISLA_WHO as for dither)
+            "waver" => w.waver(seed, dt),
             // the pull of a favourite bed: moved 900 away after 0 or 4 good nights in a room, does it go back?
             _ => {
                 for nights in [0u8, 4] {
@@ -639,6 +642,98 @@ impl World {
             }
             line(place, "ALL", all);
         }
+    }
+}
+
+/// A large hunter's last few moments: where it was, what it was at, what it was after.
+#[derive(Clone, Copy)]
+struct Moment {
+    t: f32,
+    at: (f32, f32),
+    way: Option<f32>,
+    state: State,
+    target: Option<u32>,
+    goal: (f32, f32),
+    hunger: f32,
+}
+
+impl World {
+    /// Hungry large hunters by themselves: how often they turn about, and between which two things they waver.
+    fn waver(&mut self, seed: u32, dt: f32) {
+        const SPAN: f32 = 8.0;
+        let num = |k: &str, d: f32| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let (secs, mut who) = (num("ISLA_SECS", 600.0), num("ISLA_WHO", 0.0) as u32);
+        *self = World::new(seed);
+        for _ in 0..1600 {
+            self.step(0.25);
+        }
+        let nav = self.nav.clone().unwrap();
+        let big = |c: &Creature| matches!(c.sp, TREX | CARN | BARY | UTAH) && c.growth() > 0.7;
+        for c in self.creatures.iter_mut().filter(|c| c.alive && big(c)) {
+            c.hunger = c.hunger.min(58.0);
+        }
+        let mut lives: std::collections::HashMap<u32, Vec<Moment>> = Default::default();
+        let mut sums: std::collections::BTreeMap<(&'static str, bool), [u32; 4]> = Default::default();
+        let mut why: std::collections::HashMap<String, u32> = Default::default();
+        for _ in 0..(secs / dt) as u32 {
+            self.step(dt);
+            for c in self.creatures.iter().filter(|c| c.alive && big(c)) {
+                let l = lives.entry(c.id).or_default();
+                let way = (c.speed_now > 3.0).then(|| c.vy.atan2(c.vx));
+                l.push(Moment { t: self.time, at: (c.x, c.y), way, state: c.state, target: c.target_id, goal: (c.tx, c.ty), hunger: c.hunger });
+                if self.time - l[0].t < SPAN {
+                    continue;
+                }
+                let l = lives.remove(&c.id).unwrap();
+                if l[0].hunger > 70.0 || matches!(c.state, State::Sleeping | State::Resting) {
+                    continue;
+                }
+                let net = dist(c.x, c.y, l[0].at.0, l[0].at.1);
+                let walked: f32 = l.windows(2).map(|w| dist(w[0].at.0, w[0].at.1, w[1].at.0, w[1].at.1)).sum();
+                let every = ((0.25 / dt) as usize).max(1);
+                let ways: Vec<f32> = l.iter().step_by(every).filter_map(|m| m.way).collect();
+                // (each time it is over 100 degrees off the way it last settled on)
+                let (mut turns, mut held) = (0, ways.first().copied());
+                for &a in &ways {
+                    if held.map_or(false, |b| (a - b).cos() < -0.17) {
+                        turns += 1;
+                        held = Some(a);
+                    }
+                }
+                let changes = l.windows(2).filter(|w| w[0].state != w[1].state || w[0].target != w[1].target).count();
+                let fro = turns >= 2 && net < walked * 0.5;
+                let flick = changes >= 4;
+                let e = sums.entry((SPECIES[c.sp].name, nav.built_up(c.x, c.y))).or_default();
+                for (k, yes) in [true, fro, flick, fro || flick].into_iter().enumerate() {
+                    e[k] += yes as u32;
+                }
+                if fro || flick {
+                    let mut said: Vec<&str> = l.iter().map(|m| m.state.name()).collect();
+                    said.sort();
+                    said.dedup();
+                    *why.entry(format!("{}: {}", SPECIES[c.sp].name, said.join(" / "))).or_default() += 1;
+                    if who > 0 {
+                        who -= 1;
+                        println!("#{} {} hunger {:.0} thirst {:.0} turns {} changes {} walked {:.0} net {:.0}", c.id, SPECIES[c.sp].name, c.hunger, c.thirst, turns, changes, walked, net);
+                        let mut last: Option<Moment> = None;
+                        for m in &l {
+                            if last.map_or(true, |p| p.state != m.state || p.target != m.target || dist(p.goal.0, p.goal.1, m.goal.0, m.goal.1) > 60.0) {
+                                let prey = m.target.and_then(|t| self.get(t)).map_or("-", |p| SPECIES[p.sp].name);
+                                println!("    {:6.2} {:<16} {:?} {} at {:.0},{:.0} for {:.0},{:.0} way {:.1}", m.t - l[0].t, m.state.name(), m.target, prey, m.at.0, m.at.1, m.goal.0, m.goal.1, m.way.unwrap_or(9.0));
+                                last = Some(*m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (k, e) in &sums {
+            let share = |k: usize| 100.0 * e[k] as f32 / e[0].max(1) as f32;
+            println!("waver {:<20} {:<7} spells {:5} to and fro {:5.2}% flicking {:5.2}% either {:5.2}%", k.0, if k.1 { "town" } else { "country" }, e[0], share(1), share(2), share(3));
+        }
+        let mut why: Vec<_> = why.into_iter().collect();
+        why.sort_by_key(|w| std::cmp::Reverse(w.1));
+        why.iter().take(14).for_each(|(w, n)| println!("why {n:4} {w}"));
     }
 }
 

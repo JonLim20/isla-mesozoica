@@ -667,6 +667,15 @@ pub struct Creature {
     pub skirt_for: (f32, f32),
     #[serde(skip)]
     pub skirt_t: f32,
+    /// It has been to where it last saw its quarry, and is looking round about.
+    #[serde(skip)]
+    pub casting: bool,
+    /// Where it is backing off to, and until when it keeps to that.
+    #[serde(skip)]
+    pub retreat: (f32, f32, f32),
+    /// It has followed a blood trail to its end: until when it leaves blood alone.
+    #[serde(skip)]
+    pub trail_done: f32,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -2481,6 +2490,22 @@ impl World {
         (x, y)
     }
 
+    /// The next place on land for a hunter snapping up small prey: always on round the same way, so that it works the
+    /// ground in a loop. (Turning at random it paced to and fro; going straight on, it strolled away from the prey it had lost.)
+    fn point_round(&mut self, c: &Creature, spread: f32) -> (f32, f32) {
+        let way = if c.speed_now > 2.0 { c.vy.atan2(c.vx) } else { c.heading };
+        let side = if c.id % 2 == 0 { 1.0 } else { -1.0 };
+        for k in 0..12 {
+            let a = way + side * (self.rng.range(0.6, 1.3) + 0.3 * k as f32);
+            let r = self.rng.range(0.3, 0.6) * spread;
+            let (x, y) = (c.x + a.cos() * r, c.y + a.sin() * r);
+            if self.terrain.is_land(x, y) && self.can_get_to(c, x, y) {
+                return (x, y);
+            }
+        }
+        self.near_point_land(c.x, c.y, spread)
+    }
+
     fn populate_flora(&mut self) {
         let mut placed = 0;
         let mut guard = 0;
@@ -2773,6 +2798,9 @@ impl World {
             skirt: (0.0, 0.0),
             skirt_for: (0.0, 0.0),
             skirt_t: 0.0,
+            casting: false,
+            retreat: (0.0, 0.0, 0.0),
+            trail_done: 0.0,
             heed_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
@@ -5414,7 +5442,7 @@ impl World {
                     c.state = State::Wary;
                     c.fx = wx;
                     c.fy = wy;
-                    let (px, py) = self.flee_point(&c);
+                    let (px, py) = self.back_off_to(&mut c);
                     c.tx = px;
                     c.ty = py;
                     frac = 0.45;
@@ -5464,7 +5492,7 @@ impl World {
                 c.fy = fy;
                 c.target_id = None;
                 c.committed_to = None;
-                let (px, py) = self.flee_point(&c);
+                let (px, py) = self.back_off_to(&mut c);
                 c.tx = px;
                 c.ty = py;
                 frac = 0.6;
@@ -5625,7 +5653,10 @@ impl World {
                     // a tight-knit pack hunts as one: when the pack goes after a quarry, every grown member
                     // that isn't full or spent joins in (and wakes for it, unless very tired)
                     let pack_call = close_pack(c.sp) && c.growth() > 0.5 && c.hunger < 95.0 && c.fatigue < 75.0 && group.map_or(false, |gi| self.groups[gi].hunt_target.is_some() && !self.out_of_call(&c, gi));
-                    let worn_out = c.fatigue > 88.0 && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
+                    // (once it has lain down for that it stays down until it has its breath back: one mark both
+                    // ways had it get up and lie down again many times a second)
+                    let spent = c.fatigue > if c.state == State::Resting && c.rest_t > 0.0 { 60.0 } else { 88.0 };
+                    let worn_out = spent && c.hunger > 30.0 && c.committed_to.is_none() && c.state != State::Feeding;
                     // a starving hunter (under 12) that hasn't drawn blood breaks off the chase and
                     // forages for small game and scraps below, rather than chasing herds until it drops
                     // (half of all T. rex deaths were starvation in the middle of a hunt)
@@ -5640,6 +5671,11 @@ impl World {
                     }
                     if !decided && !worn_out && !gives_up && (pack_call || self.under_tree(c.id) || c.heed == Heed::Meal || c.hunger < peckish || (c.state == State::Feeding && c.hunger < 98.0) || c.committed_to.is_some() || c.state == State::TrackingBlood || (c.target_id.is_some() && matches!(c.state, State::Stalking | State::Sneaking | State::LyingInWait | State::Hunting | State::Searching | State::Besieging))) {
                         decided = self.carn_hunt(&mut c, dt, &mut frac, group);
+                        // (what was near is no prey for it after all: it goes on with its fishing, rather than
+                        // turn back to the river each time an animal comes just within reach)
+                        if !decided && !tracks && c.sp == BARY && (c.hunger < 75.0 || (c.state == State::Fishing && c.hunger < 97.0)) {
+                            decided = self.bary_fish(&mut c, dt, &mut frac);
+                        }
                     }
                     // an adult hunter that can't find a meal gets by on lizards, small game and scraps:
                     // enough to keep it alive (up to 40), never enough to breed on, so when prey crashes
@@ -5661,10 +5697,10 @@ impl World {
                         c.hunger = (c.hunger + gain).min(40.0);
                         self.stats.food_eaten += gain;
                         if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
-                            let (x, y) = self.near_point_land(c.x, c.y, 300.0);
+                            let (x, y) = self.point_round(&c, 300.0);
                             c.tx = x;
                             c.ty = y;
-                            c.wander_t = 6.0;
+                            c.wander_t = 14.0;
                         }
                         frac = 0.35;
                         decided = true;
@@ -5677,10 +5713,10 @@ impl World {
                         c.hunger = (c.hunger + gain).min(100.0);
                         self.stats.food_eaten += gain;
                         if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
-                            let (x, y) = self.near_point_land(c.x, c.y, 150.0);
+                            let (x, y) = self.point_round(&c, 150.0);
                             c.tx = x;
                             c.ty = y;
-                            c.wander_t = 4.0;
+                            c.wander_t = 9.0;
                         }
                         frac = 0.3;
                         decided = true;
@@ -6558,6 +6594,19 @@ impl World {
         (px, py)
     }
 
+    /// Where an animal keeping its distance goes. A hunter keeps to the place it has picked for 1.5 s while that
+    /// still takes it away from what it minds: picked afresh every step, it swung between two of them.
+    fn back_off_to(&mut self, c: &mut Creature) -> (f32, f32) {
+        let (x, y, until) = c.retreat;
+        let away = (x - c.x) * (c.x - c.fx) + (y - c.y) * (c.y - c.fy) > 0.0;
+        if c.is_carn() && self.time < until && until - self.time <= 1.5 && away && dist(c.x, c.y, x, y) > 60.0 {
+            return (x, y);
+        }
+        let (x, y) = self.flee_point(c);
+        c.retreat = (x, y, self.time + 1.5);
+        (x, y)
+    }
+
     /// The nearest living member of `c`'s group within `r`: (x, y, distance).
     fn nearest_mate(&self, c: &Creature, r: f32) -> Option<(f32, f32, f32)> {
         let gid = c.group?;
@@ -7334,7 +7383,7 @@ impl World {
                 }
             }
             c.state = State::Wary;
-            let (px, py) = self.flee_point(c);
+            let (px, py) = self.back_off_to(c);
             c.tx = px;
             c.ty = py;
             *frac = 0.5;
@@ -7957,12 +8006,15 @@ impl World {
                 continue;
             }
             let d = dist(c.x, c.y, p.x, p.y);
+            // (the shoal it is making for already, unless another is a good deal nearer)
+            let d = if c.state == State::Fishing && (c.tx, c.ty) == (p.x, p.y) { d * 0.7 } else { d };
             if d < 1350.0 && best.map_or(true, |b| d < b.1) {
                 best = Some((pi as usize, d));
             }
         }
-        if let Some((pi, d)) = best {
+        if let Some((pi, _)) = best {
             let p = self.plants[pi];
+            let d = dist(c.x, c.y, p.x, p.y);
             let was_eating = c.state == State::Fishing && c.speed_now < 3.0;
             c.state = State::Fishing;
             if d < radius + 24.0 {
@@ -8465,7 +8517,7 @@ impl World {
             }
             // a fresh blood trail: follow it toward the freshest drop (smell scales with alertness)
             let smell = vision * (1.0 + 0.08 * c.stat(ALE));
-            if c.hunger < 75.0 && (c.state == State::TrackingBlood || self.rng.chance(0.2)) {
+            if c.hunger < 75.0 && (c.state == State::TrackingBlood || (self.time >= c.trail_done && self.rng.chance(0.2))) {
                 if let Some((bx, by, age)) = self.freshest_blood(c.x, c.y, smell) {
                     // (it sets off for a drop more than 80 away, and follows the trail on to within 25:
                     // one rule for both had it flick between the trail and its pack at the end of it)
@@ -8475,6 +8527,10 @@ impl World {
                         c.ty = by;
                         *frac = 0.6;
                         return true;
+                    }
+                    if c.state == State::TrackingBlood && age > 12.0 {
+                        // (nothing at the end of it: it doesn't take the same trail up again as soon as it has left)
+                        c.trail_done = self.time + 25.0;
                     }
                 }
             }
@@ -8638,6 +8694,7 @@ impl World {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;
             c.search_t = search_budget;
+            c.casting = false;
             c.siege.left = 0.0;
         }
         c.target_id = Some(tid);
@@ -8661,6 +8718,7 @@ impl World {
             c.last_seen_x = prey.x;
             c.last_seen_y = prey.y;
             c.search_t = search_budget;
+            c.casting = false;
         } else {
             // Lost from sight behind foliage, a boulder or a hill: go to where it was last seen (a
             // clever hunter allows for the way it was heading) and search round about.
@@ -8688,10 +8746,14 @@ impl World {
                 c.state = State::Searching;
             }
             let to_last = dist(c.x, c.y, c.last_seen_x, c.last_seen_y);
-            if to_last > 45.0 && c.wander_t <= 0.0 {
+            // (there first; from then on from one spot round it to the next, each looked at before another is
+            // picked: a fresh pick every step, or a return to the middle in between, had it spin on the spot)
+            let arrived = !c.casting && to_last <= 45.0;
+            if !c.casting && !arrived {
                 c.tx = c.last_seen_x;
                 c.ty = c.last_seen_y;
-            } else if to_last <= 45.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
+            } else if arrived || c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
+                c.casting = true;
                 // look behind the nearest bush or boulder first, otherwise cast about
                 let mut out = Vec::new();
                 self.cover_grid.query(c.last_seen_x, c.last_seen_y, 200.0, &mut out);
@@ -8701,13 +8763,22 @@ impl World {
                     None
                 };
                 let (sx, sy) = hide.unwrap_or_else(|| {
-                    let a = self.rng.range(0.0, std::f32::consts::TAU);
-                    let rr = self.rng.range(60.0, 180.0);
-                    (c.last_seen_x + a.cos() * rr, c.last_seen_y + a.sin() * rr)
+                    // (of three such spots, the one that takes least turning)
+                    let mut best = (c.last_seen_x, c.last_seen_y, f32::MIN);
+                    for _ in 0..3 {
+                        let a = self.rng.range(0.0, std::f32::consts::TAU);
+                        let rr = self.rng.range(60.0, 180.0);
+                        let (x, y) = (c.last_seen_x + a.cos() * rr, c.last_seen_y + a.sin() * rr);
+                        let on = ((x - c.x) * c.vx + (y - c.y) * c.vy) / dist(c.x, c.y, x, y).max(1.0);
+                        if on > best.2 && dist(c.x, c.y, x, y) > 40.0 {
+                            best = (x, y, on);
+                        }
+                    }
+                    (best.0, best.1)
                 });
                 c.tx = sx;
                 c.ty = sy;
-                c.wander_t = 2.5;
+                c.wander_t = 5.0;
             }
             *frac = 0.55;
             return true;
@@ -8862,6 +8933,9 @@ impl World {
                 }
             }
         }
+        // (a charge once begun is carried through, not taken up and dropped again at every step; nor does one
+        // already running at its quarry go back to creeping because it still hasn't been noticed)
+        let charge_now = charge_now || c.charge_t > 0.0 || (c.state == State::Hunting && unaware && d <= charge_d * 1.3);
         // a pack that has been spotted at close quarters rushes in rather than lying in wait
         let pack_rush = in_pack && !unaware && d < sneak_range;
         if d <= reach && !self.wall_between(c.x, c.y, prey.x, prey.y) {
@@ -9068,9 +9142,11 @@ impl World {
             c.tx = prey.x + ang.cos() * keep + prey.vx * lead;
             c.ty = prey.y + ang.sin() * keep + prey.vy * lead;
             *frac = 0.8;
-        } else if !charge_now && unaware && d > reach && d < sneak_range && !committed {
+        } else if !charge_now && unaware && d > reach && d < sneak_range * if was_sneaking { 1.15 } else { 1.0 } && !committed {
             // Sneaking: creep in low and slow, holding still whenever the moment isn't right.
+            // (it is near enough now: it doesn't go back to circling downwind)
             c.state = State::Sneaking;
+            c.stealth = false;
             c.heading = (prey.y - c.y).atan2(prey.x - c.x);
             let creep = 0.28 + 0.025 * c.stat(AGI);
             // hold still (and save the creep for a better moment) when:
@@ -9265,8 +9341,20 @@ impl World {
                     // the closer it is to where it's going, the less it lets neighbours push it aside
                     // (otherwise it orbits food that others are already eating)
                     let push = 1.5 * (d / 180.0).clamp(0.0, 1.0);
-                    let nx = dx + ax * push;
-                    let ny = dy + ay * push;
+                    (ax, ay) = (ax * push, ay * push);
+                    // (neighbours that push a hunter straight back as hard as it goes forward had it tread the same
+                    // spot: with somewhere to go it bends round them, just wandering it soon goes elsewhere)
+                    let back = -(ax * dx + ay * dy);
+                    if c.is_carn() && back > 0.7 {
+                        if matches!(c.state, State::Wandering | State::SnappingInsects) {
+                            c.wander_t = c.wander_t.min(2.0);
+                        } else {
+                            ax += dx * (back - 0.7);
+                            ay += dy * (back - 0.7);
+                        }
+                    }
+                    let nx = dx + ax;
+                    let ny = dy + ay;
                     let l = (nx * nx + ny * ny).sqrt().max(0.001);
                     dx = nx / l;
                     dy = ny / l;

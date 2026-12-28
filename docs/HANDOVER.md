@@ -37,6 +37,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
 - An airport town on every island and 3 to 6 villages (25 Dec 2026): "The airport town" in MECHANICS.md. Aeroplanes are solid.
 - Abandoned settlements animals can use (23 Dec 2026): `src/ruins.rs` lays them out, `src/indoors.rs` is how animals use them; "Buildings
   animals can use" in MECHANICS.md. Windows give a limited view (24 Dec 2026); `World::view_share` is the rule for animals and a later player. Ideas for later, not built and without a go-ahead: a larger island, barricades, doors broken down when a person is inside. The building art is a placeholder.
+- Hungry big hunters no longer waver in the open (28 Dec 2026): "Hungry hunters keep to one thing" in MECHANICS.md. Measure it with `--indoor-test waver`.
 - Animals in settlements no longer dither at corners or freeze at the edge of town (27 Dec 2026): "No dithering at corners" in MECHANICS.md. Measure it with `--indoor-test dither`
   (8 islands, 5 minutes each: to and fro with one goal all along 0.57% of 6-second spells in town before, 0.14% after; held up 1.47% before, 0.04% after; open country 0.04% to 0.08% and 0.03%).
 - Life stories, nudges, dawn stories and crossing paths (24 Dec 2026): `src/stories.rs` (observe only) and `src/stories_ui.rs`; "The animals' life

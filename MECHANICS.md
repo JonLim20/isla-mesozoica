@@ -2368,6 +2368,21 @@ small game on the run.
 - **Ways** are planned on a grid of 4-unit cells that knows how much clear ground is round each one: out by the best door of the
   building it is in, in by the best door of the one it is going to. An animal keeps to the way it chose for up to 40 s, unless its goal moves. If wedged
   for a second it backs off to where there is more room. Where no wall lies across the line it steers as it does in open country.
+- **Hungry hunters keep to one thing** (28 Dec 2026; values estimated). T. rex, Carnotaurus, Baryonyx and Utahraptor
+  used to waver in the open; most of this holds for every hunter:
+  - *Rest:* one worn out (fatigue over 88) rests until it is down to 60 or its rest is over. One mark both ways had it get up
+    and lie down again many times a second.
+  - *Charge:* a charge once begun is carried through, whether or not the prey has noticed. It used to drop back to
+    a creep at every other step. One that is running at prey that hasn't noticed it runs on within 1.3 times its charging distance. Within 15% past sneaking range it goes on sneaking, and it no longer turns back downwind.
+  - *Search:* it goes to where it last saw its quarry, then from spot to spot round it (5 s at most for each, taking the one of three
+    that needs least turning), instead of picking a new spot at every step.
+  - *Neighbours:* other hunters can push one with somewhere to go back by at most 0.7 of its own way, so it bends round them
+    instead of treading the same spot; one just wandering picks somewhere else within 2 s.
+  - *Small prey:* snapping it up, it works the ground in a loop, always turning the same way, instead of turning at random.
+  - *Backing off:* it keeps to the retreat it has picked for 1.5 s while that still leads away.
+  - *Blood:* at the end of a cold trail (its last drop over 12 s old), it leaves blood alone for 25 s.
+  - *Baryonyx:* it goes on fishing when what came near is no prey for it, and keeps to its shoal unless another is 30% nearer.
+  - Measure it with `--indoor-test waver`.
 - **No dithering at corners** (27 Dec 2026; values estimated). Every one of these is about not thinking again at every step:
   - A hunter that a wall has just come to hide is borne in mind for 3 s, where it was last seen. (Before, an animal at a corner saw it, turned away,
     lost sight of it, turned back, and so on several times a second.)
