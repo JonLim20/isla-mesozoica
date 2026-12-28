@@ -3033,6 +3033,18 @@ Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
 F7: recolonisation from the sea on or off (wave 1; off makes extinctions final).
 
+### Meat for the taking (Jon, 28 Dec 2026; numbers estimated)
+Code: `src/carrion.rs`. `ISLA_CARRION=off` is how they fed before, exactly. Jon saw hunters ignoring bodies, such as a T. rex leaving a Deinonychus it had killed in anger. Three things caused it: a hunter looked at a body only when hungry enough
+to hunt (below 60 for most), the first gulp of a kill (+30) often put the killer over that mark, and one worn out or starving never looked.
+- **Any meat- or egg-eater below 92 hunger eats from a body near by**, however it died, and goes on until 98. The hungrier it is the further it goes for it: 0.35 of its sight at 92, rising to 1.5 (as before) at 60.
+- **A killer stays to eat its kill**, whether it was hunted or killed in a fight to the death. The first gulp now fills it no further than 75: the rest it must eat from the body.
+- It eats before it runs in out of the rain. Thirst, sleep, a nest to guard, a mate, a cry or a trail it is following, and a quarry it has bled still come first.
+- As before: it gives way to a mightier animal at a body, and eats its own kind only below 40. A Deinosuchus that isn't hungry takes only bodies within 160 of water.
+- One that has finished a body and isn't hungry goes back to wandering; before, it could go straight on to hunt.
+
+`--soak` prints two `CARRION` lines: meat eaten, kills their killer ate from, and what those near a body with room for it were doing.
+@@RESULT@@
+
 ### Wildfires (Jon, 27 and 28 Dec 2026; numbers marked * are Jon's, the rest estimated)
 Code: `src/wildfire.rs` (rules), `src/wildfire_art.rs` (placeholder flames), `src/killer_fire.rs` (hunter killers). Fire has dice of its own: `ISLA_FIRES=off` leaves fires and storms out, and the island then runs as it did before them.
 - **How one starts.** In The Spy's Tale, hold F at a burning campfire for 2 s* (a tap still puts it out); not in rain, indoors, or where nothing within 130 will burn. By lightning: each rain has a 15% chance to be a storm*. A storm gathers for

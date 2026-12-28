@@ -183,6 +183,7 @@ animals can use" in MECHANICS.md. Options:
 - `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
 - `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
+- Hunters and egg-eaters eat from any body near by unless they are full, their own kills included. `ISLA_CARRION=off` is how they fed before 28 Dec 2026.
 - Wildfires (see MECHANICS.md): 0 (zero) in The Living Island brings a dry spell and a fire at the pointer; in The Spy's Tale hold F at a campfire. `ISLA_FIRES=off` leaves out fires and storms,
   `ISLA_STORMS=<0-1>` sets the share of rains that are storms and `ISLA_LIGHTNING=<n>` the strikes in the hour before and after one. `--fire-test held|real|when|storms` measures them, `--spy-test fire` checks the rules,
   and `ISLA_FIRE=<secs>,<zoom>[,night][,house]` with `--screenshot` shows a fire that has burnt so long.

@@ -21,6 +21,8 @@ pub mod sleep;
 pub mod indoors;
 #[path = "cries.rs"]
 pub mod cries;
+#[path = "carrion.rs"]
+pub mod carrion;
 use cries::{Cry, Heed};
 #[path = "stories.rs"]
 pub mod stories;
@@ -1990,6 +1992,7 @@ pub struct Probe {
     pub sg_chased: [u32; NSP],
     pub sg_escaped: [u32; NSP],
     pub cries: cries::CryTally,
+    pub carrion: carrion::CarrionTally,
     pub sg_flushes: u32,
     pub sg_spread: u32,
 }
@@ -5525,6 +5528,11 @@ impl World {
             decided = self.sleep_or_watch(&mut c, dt, &mut frac, group);
         }
 
+        // ---------------- a body near by: meat for the taking (carrion.rs)
+        if !decided {
+            decided = self.scavenge(&mut c, dt, &mut frac);
+        }
+
         // ---------------- in out of the rain (indoors.rs)
         if !decided {
             decided = self.out_of_the_rain(&mut c, dt, &mut frac, group);
@@ -5622,8 +5630,7 @@ impl World {
                     }
                 }
                 Diet::Omni => {
-                    // (an Oviraptor keeps an eye out for eggs whenever it isn't full)
-                    let peckish = if c.sp == OVI { 82.0 } else { 65.0 };
+                    let peckish = self.peckish(&c);
                     if c.hunger < peckish || (matches!(c.state, State::Grazing | State::RaidingNest | State::Feeding | State::Stalking) && c.hunger < 97.0) {
                         decided = self.omni_forage(&mut c, dt, &mut frac);
                     }
@@ -5633,16 +5640,7 @@ impl World {
                     }
                 }
                 Diet::Carn => {
-                    // Deinonychus hunt whenever peckish (original isHungry: hunger < 78), others below 60
-                    let peckish = match c.sp {
-                        DEINO => 78.0,
-                        UTAH => 70.0,
-                        // (wave 2) a cold-blooded giant: it waits until it is properly hungry
-                        DSUC => 50.0,
-                        _ => 60.0,
-                    };
-                    // (Jon, 22 Dec 2026) by night a pack takes its chances sooner, while its prey sleeps and sees badly
-                    let peckish = if self.prowling(c.sp) { f32::max(peckish + 12.0, 78.0) } else { peckish };
+                    let peckish = self.peckish(&c);
                     // Baryonyx fish first unless prey is right there (original L2043: preyDist > 190)
                     // (a hungry one goes for a small animal it can see rather than fish)
                     let ambush_range = if c.hunger < 50.0 { vision * 0.7 } else { 190.0 };
@@ -7191,7 +7189,7 @@ impl World {
                 self.note_attack(oi, c.id);
             }
             if c.is_carn() {
-                c.hunger = (c.hunger + 30.0).min(100.0); // the first gulp, as for any kill
+                c.hunger = carrion::first_gulp(c.hunger); // as for any kill
                 remember(c, o.x, o.y, 3);
             }
             self.fx(Fx::Takedown, o.x, o.y, o.sp, c.heading, o.radius());
@@ -7202,6 +7200,7 @@ impl World {
             c.irate = 0.0;
             c.irate_at = None;
             c.chase_t = 0.0;
+            self.stays_to_eat(c, o.sp);
             return true;
         }
         let ev = injure(&mut self.rng, p, c.radius(), dmg);
@@ -7914,6 +7913,7 @@ impl World {
                 c.hunger = (c.hunger + take * 1.2).min(100.0);
                 c.thirst = (c.thirst + take * 1.2 * c.food_quench()).min(100.0);
                 self.stats.food_eaten += take;
+                self.probe.carrion.eats(c, take);
                 c.tx = c.x;
                 c.ty = c.y;
             } else {
@@ -7998,6 +7998,7 @@ impl World {
                     }
                     c.hunger = (c.hunger + take * 1.3).min(100.0);
                     self.stats.food_eaten += take;
+                    self.probe.carrion.eats(c, take);
                     c.tx = c.x;
                     c.ty = c.y;
                 } else {
@@ -8275,47 +8276,8 @@ impl World {
         // T. rex is left to its meal by everything but another T. rex. Its own kind's
         // carcass only when hungry (under 40).
         if let Some((ci, d)) = self.nearest_carcass_for(c, vision * 1.5) {
-            let k = self.carcasses[ci];
-            let mut near = Vec::new();
-            self.creature_grid.query(k.x, k.y, 250.0, &mut near);
-            let rival = near.iter().map(|&j| &self.creatures[j as usize]).any(|o| {
-                o.alive
-                    && o.id != c.id
-                    && o.is_carn()
-                    && o.group.map_or(true, |g| Some(g) != c.group)
-                    && o.state == State::Feeding
-                    && dist(o.x, o.y, k.x, k.y) < 250.0
-                    && if o.sp == c.sp { o.might() >= c.might() && agg < 8.0 } else { gives_way(c, self.side_of(c), self.side_of(o)) }
-            });
-            if !rival {
-                c.target_id = None;
-                if c.heed == Heed::Meal {
-                    self.found_meal(c, k.x, k.y);
-                }
-                c.state = State::Feeding;
-                if d < radius + 18.0 {
-                    let rate = 4.0 + def.base_radius * 0.3;
-                    let take = (rate * dt).min(self.carcasses[ci].meat);
-                    self.carcasses[ci].meat -= take;
-                    if self.rng.chance(1.4 * dt) {
-                        let a = (k.y - c.y).atan2(k.x - c.x);
-                        self.fx(Fx::BloodSpray, k.x, k.y, c.sp, a, radius);
-                    }
-                    // (a carcass is a far bigger meal for a little Velociraptor: each mouthful fills it 1.8x
-                    // as much, so a pack sharing one kill isn't left starving)
-                    let fill = if c.sp == VELO { 1.4 } else { 1.0 };
-                    c.hunger = (c.hunger + take * fill).min(100.0);
-                    // (meat holds water too: a dry-country hunter gets much of what it needs from it)
-                    c.thirst = (c.thirst + take * fill * c.food_quench()).min(100.0);
-                    self.stats.food_eaten += take;
-                    c.tx = c.x;
-                    c.ty = c.y;
-                    c.chase_t = 0.0;
-                } else {
-                    c.tx = k.x;
-                    c.ty = k.y;
-                    *frac = 0.6;
-                }
+            if !self.carcass_taken(c, ci) {
+                self.feed_on(c, ci, d, dt, frac, true);
                 return true;
             }
         }
@@ -9127,7 +9089,7 @@ impl World {
                         self.probe.vendetta_won[c.sp] += 1;
                     }
                     remember(c, prey.x, prey.y, 3); // a good hunting ground
-                    c.hunger = (c.hunger + 30.0).min(100.0); // original first gulp
+                    c.hunger = carrion::first_gulp(c.hunger);
                     c.target_id = None;
                     c.committed_to = None;
                     c.chase_t = 0.0;
@@ -9140,6 +9102,7 @@ impl World {
                     }
                     let msg = format!("{} brought down {} (kill #{})", self.name_of(c.id, c.sp), self.name_of(prey.id, prey.sp), c.total_kills());
                     self.push_log(msg, (235, 120, 100));
+                    self.stays_to_eat(c, prey.sp);
                 } else if self.rng.chance(0.4) {
                     self.fx(Fx::Alarm, prey.x, prey.y, prey.sp, 0.0, prey.radius() * 3.0);
                 }
@@ -9697,6 +9660,7 @@ impl World {
         let day = self.day();
         for c in &dead {
             let meat = c.def().max_health * c.size() * 0.8;
+            self.probe.carrion.meat += meat;
             self.carcasses.push(Carcass { x: c.x, y: c.y, meat, max: meat, sp: c.sp, age: 0.0, heading: c.heading, scale: c.size() * c.draw_scale(), charred: c.burn > 0.3 || c.cause == "fire" });
             if let Some(h) = self.hunt.as_mut().filter(|_| c.cause == "a hunter killer") {
                 h.lit.retain(|p| self.carcasses.iter().any(|k| (k.x, k.y) == *p));
