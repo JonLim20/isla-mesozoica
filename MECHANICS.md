@@ -955,6 +955,10 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
   nudge; otherwise a fresh normal(5.5, 1.7). Rounded and clamped to 1-10. Founders roll normal(5.5, 1.7).
   A fresh roll adds the species' starting bonus (`species_bonus` in `src/sim.rs`), for hatchlings too since
   28 Dec 2026; before, only founders and newcomers had it, and it was gone from a species within about 8 days.
+- **Gifted hatchlings** (Jon, 28 Dec 2026): one hatchling in three (`GIFTED`), of any species, gets one of its six
+  stats at 8, 9 or 10 (60%, 30%, 10%) unless it is already higher, and can pass it on.
+  Tested on 8 islands x 24 days: hatchlings with a stat of 8+ went from 76% to 89%, with two or more from 39% to 58%;
+  average stats rose by about 0.35, the islands held as many animals as before.
 - Age decline from 70% of lifespan: loss = min((life - 0.7)/0.3, 1.3) x 3.5 x (1.15 - 0.09 x base
   Hardiness), applied to every stat (minimum 1). Hardiness 10 loses about 0.9 at most; Hardiness 1 loses
   about 4.8.

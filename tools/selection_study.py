@@ -26,6 +26,8 @@ assert len(NAMES) == len(AGES) == len(DIET)
 GROWN = [a[0] * 2.4 * 3.5 for a in AGES]                 # LIFE_SCALE x CHILDHOOD
 LONGEST = [a[2] * 2.4 * 3.0 * 1.15 + 1200 for a in AGES]  # LIFE_SCALE x LIFESPAN_BOOST, Hardiness 10, and some
 DAY = 1800.0
+# the chance of a gifted hatchling (GIFTED in src/sim.rs); STUDY_GIFTED=0 for registers from before it (28 Dec 2026)
+GIFTED = float(os.environ.get("STUDY_GIFTED", 1 / 3))
 # the species' bonuses (species_bonus in src/sim.rs), added to a hatchling's fresh rolls; STUDY_BONUS=0 for registers
 # from before that (28 Dec 2026), when only the first animals and newcomers had them
 _consts = {k: int(v) for k, v in re.findall(r"pub const (\w+): usize = (\d+);", src)}
@@ -106,6 +108,9 @@ def gene_drop(b, reps, rng):
         fresh_roll = np.clip(np.round(rng.normal(5.5, 1.7, (n, reps))), 1, 10) + bonus[k][:, None]
         v = np.where(kept, base + rng.normal(0, 0.7, (n, reps)), fresh_roll)
         out[k, :n] = np.clip(np.round(v), 1, 10)
+        lucky = np.nonzero(rng.random(reps) < GIFTED)[0]
+        which = rng.integers(0, 6, len(lucky))
+        out[k, which, lucky] = np.maximum(out[k, which, lucky], rng.choice([8, 9, 10], len(lucky), p=[0.6, 0.3, 0.1]))
         fresh = np.clip(rng.normal(0, 0.05, reps), -0.12, 0.12)
         out[k, n] = np.where(rng.random(reps) < 0.7, np.where(rng.random(reps) < 0.5, m[n], f[n]), fresh)
     return out
