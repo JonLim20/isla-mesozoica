@@ -20,6 +20,9 @@ const PACK_EVERY: f32 = 10.0;
 const KILLERS_EVERY: f32 = 1.0;
 /// Seconds between handing over what has been written.
 const HAND_OVER: f32 = 15.0;
+/// In the testing room: seconds between two notes of what his hands do and exactly where the two of them are, and how many go in a line.
+const HANDS_EVERY: f32 = 0.05;
+const HANDS_LINE: usize = 20;
 /// How far off an animal is put down as near him.
 const NEARBY: f32 = 700.0;
 /// An animal that takes him up again within this many seconds never let him go.
@@ -38,6 +41,15 @@ pub struct Screens {
     pub stars: bool,
 }
 
+/// The player's hands on the keys and the mouse. Noted in the testing room only (Jon, 28 Dec 2026: "to train an AI of a human commando").
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Hands {
+    /// The sum of what is held down: 1 up, 2 down, 4 left, 8 right, 16 sprint, 32 the left button, 64 the right one.
+    pub held: u8,
+    /// Where on the island the mouse points.
+    pub mouse: (f32, f32),
+}
+
 /// What there is to know of a frame besides the island.
 #[derive(Default)]
 pub struct Frame {
@@ -53,6 +65,8 @@ pub struct Frame {
     pub zoom: f32,
     /// The hunter killers' music that is playing.
     pub music: Option<&'static str>,
+    /// Only in the testing room.
+    pub hands: Option<Hands>,
 }
 
 struct Hunter {
@@ -107,6 +121,11 @@ pub struct Recorder {
     worst: f32,
     sim: f32,
     going: f32,
+    /// The hands' notes waiting for their line, when the next is due, and the last one.
+    hands: Vec<Value>,
+    hands_t: f32,
+    hands_at: f32,
+    hands_was: Option<[i32; 9]>,
 }
 
 fn r1(v: f32) -> f64 {
@@ -138,8 +157,45 @@ impl Recorder {
         self.out.push('\n');
     }
 
+    /// What the hands do and where the two of them are, 20 times a second: [r in thousandths, held, his x and y in tenths, the mouse from him, his aim in
+    /// degrees, the hunter's x and y in tenths and which way it faces in degrees]. One that is like the last but for the time is left out.
+    fn notes_hands(&mut self, w: &World, s: &Spy, h: Hands, dt: f32) {
+        self.hands_t -= dt;
+        if self.hands_t > 0.0 {
+            return;
+        }
+        // (at a steady pace, but without catching up after a long frame)
+        self.hands_t = (self.hands_t + HANDS_EVERY).max(0.0);
+        let k = w.hunt.as_ref().and_then(|q| q.killers.first()).and_then(|k| w.get(k.id)).filter(|c| c.alive);
+        let ten = |v: f32| (v * 10.0).round() as i32;
+        let (kx, ky, kh) = k.map_or((0, 0, 0), |c| (ten(c.x), ten(c.y), c.heading.to_degrees().rem_euclid(360.0).round() as i32));
+        let now = [h.held as i32, ten(s.x), ten(s.y), (h.mouse.0 - s.x).round() as i32, (h.mouse.1 - s.y).round() as i32, s.aim.to_degrees().rem_euclid(360.0).round() as i32, kx, ky, kh];
+        if self.hands_was == Some(now) {
+            return;
+        }
+        self.hands_was = Some(now);
+        self.hands_at = w.time;
+        let mut v = vec![(self.r as f64 * 1000.0).round() as i64];
+        v.extend(now.iter().map(|n| *n as i64));
+        if k.is_none() {
+            v.truncate(7);
+        }
+        self.hands.push(json!(v));
+        if self.hands.len() >= HANDS_LINE {
+            self.puts_hands();
+        }
+    }
+
+    fn puts_hands(&mut self) {
+        if !self.hands.is_empty() {
+            let all = std::mem::take(&mut self.hands);
+            self.put(self.hands_at, "hands", json!({ "all": all }));
+        }
+    }
+
     /// What has been written since this was last asked.
     pub fn take(&mut self) -> String {
+        self.puts_hands();
         std::mem::take(&mut self.out)
     }
 
@@ -150,13 +206,16 @@ impl Recorder {
 
     /// He is off the island's screen: back to the choice of modes, or the tracker was switched off.
     pub fn leave(&mut self, w: &World, why: &str) {
+        self.puts_hands();
         if self.run.take().is_some() && !self.ended {
             self.put(w.time, "leave", json!({ "why": why }));
         }
         self.last = None;
     }
 
-    fn begin(&mut self, w: &World, s: &Spy, run: (u32, u32)) {
+    fn begin(&mut self, w: &World, s: &Spy, run: (u32, u32), room: bool) {
+        self.puts_hands();
+        (self.hands_t, self.hands_was) = (0.0, None);
         self.run = Some(run);
         self.ended = false;
         self.hunters.clear();
@@ -171,7 +230,7 @@ impl Recorder {
         let place = |p: Option<(f32, f32)>| p.map(|p| json!([r1(p.0), r1(p.1)]));
         self.put(w.time, "start", json!({
             "v": 1, "seed": w.terrain.seed, "day": w.day(), "hour": r1(w.time_of_day() * 24.0), "since_landing": r1(w.time - s.landed),
-            "at": [r1(s.x), r1(s.y)], "island": [WORLD_W, WORLD_H], "day_seconds": DAY_SECONDS, "browser": cfg!(target_arch = "wasm32"),
+            "at": [r1(s.x), r1(s.y)], "island": [WORLD_W, WORLD_H], "day_seconds": DAY_SECONDS, "browser": cfg!(target_arch = "wasm32"), "room": room,
             "shard": [r1(s.shard.x), r1(s.shard.y)], "shard_taken": s.shard.taken, "shards": s.secured.len(),
             "dock": place(w.pickup_at(s, false)), "hilltop": place(w.pickup_at(s, true)), "sites": sites,
         }));
@@ -186,7 +245,7 @@ impl Recorder {
             if s.end.is_some() {
                 return;
             }
-            self.begin(w, s, run);
+            self.begin(w, s, run, f.hands.is_some());
         }
         if self.ended {
             return;
@@ -195,6 +254,9 @@ impl Recorder {
         let last = self.last.take().unwrap_or_else(|| Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: Vec::new(), job: None, screens: Screens::default(), asleep: s.kit.asleep, stirs: s.kit.stir.on() });
 
         // the player's hands
+        if let Some(h) = f.hands.filter(|_| !f.screens.paused) {
+            self.notes_hands(w, s, h, f.dt);
+        }
         for k in &f.keys {
             self.put(t, "key", json!({ "k": k }));
         }
@@ -386,6 +448,7 @@ impl Recorder {
         }
         if let Some(end) = s.end {
             self.ended = true;
+            self.puts_hands();
             // (and the file kept on each: killer_file.rs)
             for (name, alive, say, lines) in w.killer_files() {
                 self.put(t, "hk_file", json!({ "name": name, "alive": alive, "say": say, "lines": lines.iter().map(|l| json!([r1(l.0), l.1])).collect::<Vec<_>>() }));
@@ -456,6 +519,13 @@ fn presses() -> Vec<String> {
     v
 }
 
+/// What is held down now.
+fn held() -> u8 {
+    use KeyCode::*;
+    let keys = [[W, Up], [S, Down], [A, Left], [D, Right], [LeftShift, RightShift]].iter().enumerate().map(|(n, k)| (is_key_down(k[0]) || is_key_down(k[1])) as u8 * (1 << n)).sum::<u8>();
+    keys + is_mouse_button_down(MouseButton::Left) as u8 * 32 + is_mouse_button_down(MouseButton::Right) as u8 * 64
+}
+
 impl Tracker {
     pub fn new() -> Tracker {
         Tracker { on: read_slot(TRACK_SLOT).map_or(true, |b| b != b"off"), rec: Recorder::default(), music: None, hand_t: 0.0, word: ("", 0.0), told: 0.0, sim: 0.0 }
@@ -500,9 +570,10 @@ impl Tracker {
         }
     }
 
+    /// (`room`: where the mouse points on the island, in the testing room, where the hands are noted too.)
     /// Every frame of the mode, once the rest of it is drawn. `live`: somebody is at the keys (it isn't a picture). `tips`:
     /// what became of the tips since the last frame.
-    pub fn frame(&mut self, w: &World, at: At, screens: Screens, zoom: f32, sounds: bool, live: bool, tips: &[(&'static str, usize, &'static str)]) {
+    pub fn frame(&mut self, w: &World, at: At, screens: Screens, zoom: f32, sounds: bool, live: bool, room: Option<(f32, f32)>, tips: &[(&'static str, usize, &'static str)]) {
         let dt = get_frame_time();
         if at == At::Elsewhere {
             return;
@@ -518,7 +589,7 @@ impl Tracker {
                     self.rec.put(w.time, "tip", json!({ "id": t.0, "step": t.1, "what": t.2 }));
                 }
                 let over = self.rec.ended;
-                self.rec.watch(w, &Frame { dt, sim: self.sim, screens, going, keys: presses(), sounds, zoom, music: self.music });
+                self.rec.watch(w, &Frame { dt, sim: self.sim, screens, going, keys: presses(), sounds, zoom, music: self.music, hands: room.map(|mouse| Hands { held: held(), mouse }) });
                 if self.rec.ended && !over {
                     self.hand_over();
                 }
@@ -723,5 +794,47 @@ mod tests {
         let secs = lines.last().unwrap()["r"].as_f64().unwrap();
         assert!(secs > 10.0 && n("pos") as f64 > secs * 1.8, "{} in {secs} s", n("pos"));
         assert!(n("shot") > 1 && n("pack") >= 1, "{} {}", n("shot"), n("pack"));
+    }
+
+    /// The hands are noted in the testing room, often enough and in few enough letters, and change nothing there either.
+    #[test]
+    fn hands_in_the_room() {
+        const SECS: usize = 40;
+        let play = |rec: &mut Option<Recorder>| {
+            let mut w = (0..9).map(|k| World::new(3 + k)).find_map(|mut w| w.open_room().then_some(w)).expect("a testing room");
+            let mut took = 0.0;
+            for k in 0..60 * SECS {
+                let go = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][k / 45 % 4];
+                let (x, y) = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let mouse = (x + (k as f32 * 0.05).cos() * 200.0, y + (k as f32 * 0.05).sin() * 200.0);
+                let o = Orders { go, look: Some(mouse), fire: k % 40 == 0, dodge: k % 300 == 0, tool: (k == 1).then_some(Tool::Rifle), ..Default::default() };
+                w.spy_frame(&o, 1.0 / 60.0, || false);
+                if let Some(r) = rec {
+                    let began = std::time::Instant::now();
+                    r.watch(&w, &Frame { dt: 1.0 / 60.0, going: true, hands: Some(Hands { held: 1 << (k / 45 % 4), mouse }), ..Default::default() });
+                    took += began.elapsed().as_secs_f64();
+                }
+                w.spy.as_mut().unwrap().cues.clear();
+                // (he is to last, and his gun too)
+                w.room_refill();
+            }
+            let s = w.spy.as_ref().unwrap();
+            ((s.x, s.y, s.shots, w.creatures.iter().map(|c| c.x as f64 + c.y as f64 + c.health as f64).sum::<f64>()), took)
+        };
+        let mut rec = Some(Recorder::default());
+        let (with, took) = play(&mut rec);
+        assert_eq!(play(&mut None).0, with);
+        let text = rec.unwrap().take();
+        let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines[0]["room"], true);
+        let of: Vec<&Value> = lines.iter().filter(|l| l["e"] == "hands").collect();
+        let notes: Vec<&Value> = of.iter().flat_map(|l| l["all"].as_array().unwrap()).collect();
+        let letters = text.lines().filter(|l| l.contains("\"e\":\"hands\"")).map(|l| l.len()).sum::<usize>();
+        let (rate, size, all) = (notes.len() as f64 / SECS as f64, letters / SECS, text.len() / SECS);
+        println!("{rate:.1} notes a second, {size} letters a second of {all}; {:.4} ms a frame for the whole recorder", took * 1000.0 / (60 * SECS) as f64);
+        assert!((18.0..21.0).contains(&rate), "{rate}");
+        assert!(size < 1500, "{size}");
+        assert!(notes.iter().all(|n| [7, 10].contains(&n.as_array().unwrap().len())));
+        assert!(notes.windows(2).all(|n| n[0][0].as_i64() < n[1][0].as_i64()));
     }
 }

@@ -5,7 +5,7 @@
 
 Takes the file the browser saves, the desktop game's isla_spy_track.jsonl, or documents of the `plays` collection of the
 claude.ai copy as db_query gives them (one JSON object a line, or a list). Pieces found twice count once.
---map draws each mission's path (needs Pillow, and the game built, for the ground under it); --timeline lists every event.
+--map draws each mission's path (needs Pillow, and the game built, for the ground under it); --timeline lists every event but the notes of his hands.
 """
 import json, math, os, subprocess, sys, tempfile
 from collections import Counter, defaultdict
@@ -85,6 +85,9 @@ def report(run, k, timeline):
     if not pos:
         return
 
+    hands = [n for l in of['hands'] for n in l['all']]
+    if hands:
+        print(f"Testing room: {len(hands)} notes of the keys, the mouse and where the two of them were (what is in them: docs/HANDOVER.md)")
     print('\nHow he moved')
     share = Counter(p['how'] for p in pos)
     print('  ' + ', '.join(f'{h} {pct(n, len(pos))}' for h, n in share.most_common()))
@@ -239,7 +242,7 @@ def report(run, k, timeline):
     if timeline:
         print('\nTimeline')
         for l in run:
-            if l['e'] not in ('pos', 'pack', 'prompt', 'start', 'killers', 'hk', 'hk_file'):
+            if l['e'] not in ('pos', 'pack', 'prompt', 'start', 'killers', 'hk', 'hk_file', 'hands'):
                 line(l, r0)
 
 
