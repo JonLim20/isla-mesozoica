@@ -230,8 +230,12 @@ impl World {
     /// gets out of his sight or goes to eat. `quiet`: for how long it hasn't fought, or None if it hasn't since the last time he was told.
     pub fn room_tells(&mut self, quiet: &mut Option<f32>, dt: f32) {
         use killer::Plan;
-        match self.hunt.as_ref().and_then(|h| h.killers.first()).map(|k| k.plan) {
+        let first = self.hunt.as_ref().and_then(|h| h.killers.first());
+        let roused = first.map_or(false, |k| k.arms.press.is_some() || matches!(k.plan, Plan::Trail(..)) && k.keen() > 0.0);
+        match first.map(|k| k.plan) {
             Some(Plan::Fight) => *quiet = Some(0.0),
+            // (it is still hot on his heels)
+            Some(_) if roused => *quiet = quiet.map(|_| 0.0),
             Some(Plan::Search | Plan::House(_) | Plan::Trail(..)) => {
                 *quiet = quiet.map(|t| t + dt);
                 if quiet.map_or(false, |t| t > GIVEN_UP) {

@@ -51,15 +51,17 @@ const TIRED_AIM: f32 = 2.5;
 /// The sight of him, or a shot of his that hits it, sharpens it* (Jon, 28 Dec 2026: "the adrenaline of being in a fight gives the hunter temporary hearing and sight boost", fading
 /// "after a minute, or a time that you feel is right", at first "only ... if a shot from me lands", then also "when it has actually seen you"): all of it until `KEEN_FULL` seconds
 /// after it last saw him or his last hit, bullet or arrow, then less and less until `KEEN_GONE`. Its eyes reach that much further and further round, it finds him again at once for longer, and its ears take in
-/// more. A man who creeps or lies flat gets the better of most of that: only `KEEN_SNEAK` of it counts against him.
-const KEEN_FULL: f32 = 20.0;
+/// more. (At first gone after 60 s; two minutes and sharper senses since Jon's "that last evasion was still too easy", 28 Dec 2026.) A man who creeps or lies flat gets the better of most of that: only `KEEN_SNEAK` of it counts against him.
+const KEEN_FULL: f32 = 40.0;
 const KEEN_SEEN: f32 = 0.5;
-pub const KEEN_GONE: f32 = 60.0;
-const KEEN_EYES: f32 = 0.35;
-const KEEN_ROUND: f32 = 0.5;
+pub const KEEN_GONE: f32 = 120.0;
+const KEEN_EYES: f32 = 0.5;
+const KEEN_ROUND: f32 = 0.65;
 const KEEN_QUICK: f32 = 12.0;
-const KEEN_EARS: f32 = 0.8;
+const KEEN_EARS: f32 = 1.1;
 const KEEN_SNEAK: f32 = 0.3;
+/// How much faster it goes after him with it, while it looks for him or follows his steps: not in the fight itself, which Jon wants as it is.
+const KEEN_LEGS: f32 = 0.25;
 /// And it goes on after him by ear alone, as long as it last heard him so lately.
 pub(super) const BY_EAR: f32 = 3.0;
 /// How much less it believes a kind of clue each time that led it nowhere, how little at most, and how long until that is forgotten.
@@ -170,7 +172,8 @@ impl Killer {
     }
 
     pub fn legs(&self) -> f32 {
-        1.0 - TIRED_LEGS * self.tired()
+        let roused = if matches!(self.plan, Plan::Trail(..) | Plan::Search) { KEEN_LEGS * self.keen() } else { 0.0 };
+        (1.0 - TIRED_LEGS * self.tired()) * (1.0 + roused)
     }
 
     pub(super) fn reads_right(&self, many: bool) -> f32 {
@@ -186,7 +189,7 @@ impl Killer {
         (1.0 - TIRED_EARS * self.tired()) * if c.speed_now < 5.0 { 1.15 } else if c.speed_now > 60.0 { 0.75 } else { 1.0 }
     }
 
-    /// How much his last hit has sharpened it, 1 at first and 0 a minute after, or its last sight of him, half as much.
+    /// How much his last hit has sharpened it, 1 at first and 0 two minutes after, or its last sight of him, half as much.
     pub fn keen(&self) -> f32 {
         if keen_off() { 0.0 } else { {
             let left = |t: f32| (t / (KEEN_GONE - KEEN_FULL)).clamp(0.0, 1.0);

@@ -1760,9 +1760,9 @@ impl World {
         let keen = self.on_steps(k);
         let (marks, reach) = if keen { (&h.steps, STEPS_NEAR) } else { (&h.prints, PRINT_NEAR) };
         let near = marks.iter().filter(|p| p.n > k.arms.trail_end && (!keen || self.makes_out_step(k, p))).filter(|p| dist(p.x, p.y, c.x, c.y) < reach && p.t > old && !self.wall_between(p.x, p.y, c.x, c.y)).max_by_key(|p| p.n).copied();
-        // (none under its nose: it takes them up where it last saw him, if it hasn't been along them already)
+        // (none under its nose: it takes them up where it last saw him, if it hasn't been along them already, nor had later word of him elsewhere)
         let near = near.or_else(|| {
-            let g = k.seen.filter(|g| keen && g.at > k.lost_trail && dist(g.x, g.y, c.x, c.y) < STEPS_FROM)?;
+            let g = k.seen.filter(|g| keen && k.lead.map_or(true, |l| l.at < g.at + 3.0) && g.at > k.lost_trail && dist(g.x, g.y, c.x, c.y) < STEPS_FROM)?;
             h.steps.iter().filter(|p| p.n > k.arms.trail_end && p.t < g.at + 1.0 && self.makes_out_step(k, p) && dist(p.x, p.y, g.x, g.y) < STEPS_NEAR).max_by_key(|p| p.n).copied()
         });
         let Some(p) = near else { return false };

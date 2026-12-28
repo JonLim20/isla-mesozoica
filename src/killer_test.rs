@@ -2807,7 +2807,7 @@ impl World {
             }
             check(fights >= 8 && fired * 10 >= fights * 8, format!("fighting from corner to corner it fires in {fired} of {fights} fights, first after {:.0} s, {shots} times in all", first / fired.max(1) as f32));
 
-            // a shot of his that lands sharpens it for a minute, a miss or its own bite doesn't
+            // a shot of his that lands sharpens it for two minutes, a miss or its own bite doesn't
             let mut w = World::arena(seed);
             let id = w.one_hunter(0.0, 300.0);
             w.spared = true;
@@ -2815,16 +2815,16 @@ impl World {
             let before = w.hunter(id).arms.hit_t;
             w.killer_struck(id, 12.0);
             let mut keen = vec![];
-            for secs in [1.0, 18.0, 21.0, 21.0] {
+            for secs in [1.0, 38.0, 41.0, 41.0] {
                 for _ in 0..(secs / STEP) as usize {
                     w.me().health = HEALTH;
                     let i = w.index[&w.spy.as_ref().unwrap().id];
                     w.creatures[i].health = 100.0;
                     w.tick(Orders::default());
                 }
-                keen.push((w.hunter(id).arms.hit_t / 40.0).min(1.0));
+                keen.push((w.hunter(id).arms.hit_t / 80.0).min(1.0));
             }
-            check(before == 0.0 && keen[0] == 1.0 && keen[1] > 0.95 && (0.3..0.7).contains(&keen[2]) && keen[3] == 0.0, format!("a hit sharpens it at once and for a minute: {before} before, {keen:.2?} after 1, 19, 40 and 61 s"));
+            check(before == 0.0 && keen[0] == 1.0 && keen[1] > 0.95 && (0.3..0.7).contains(&keen[2]) && keen[3] == 0.0, format!("a hit sharpens it at once and for two minutes: {before} before, {keen:.2?} after 1, 39, 80 and 121 s"));
 
             // he hits it once and makes off, round the houses: how much of the next 40 seconds is it on to him?
             let mut on_to = [[0.0f32; 2]; 2];
@@ -2966,7 +2966,7 @@ impl World {
             for (i, what) in ["walks", "creeps straight on", "hides in a house", "goes from cover to cover"].iter().enumerate() {
                 println!("     he {what}: rid of it a minute later {} of {runs} times, in its sight {:.0} s, {:.0} from it at the end", got[i].0, got[i].1 / m, got[i].2 / m);
             }
-            check(runs >= 6 && got[0].0 * 4 <= runs && got[3].0 > got[0].0 && got[3].0 * 8 >= runs, format!("walking away is not enough to be rid of it ({} of {runs}), going from cover to cover still is ({})", got[0].0, got[3].0));
+            check(runs >= 6 && got[0].0 * 4 <= runs && got[3].0 > got[0].0 && got[3].0 * 10 >= runs, format!("walking away is not enough to be rid of it ({} of {runs}), going from cover to cover still is ({})", got[0].0, got[3].0));
         }
         if on(26) {
             // prints that lead nowhere, and he far off: it follows them once, and not over and over (as in Jon's fight of 28 Dec 2026)
