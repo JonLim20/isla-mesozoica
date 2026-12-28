@@ -54,6 +54,7 @@
 {"name": "stat mean", "group": "stats", "value": 5.5, "source": "person's request: normal distribution 1-10"},
 {"name": "stat spread (sd)", "group": "stats", "value": 1.7, "estimated": true},
 {"name": "stat inheritance chance", "group": "stats", "value": 0.65, "estimated": true},
+{"name": "fresh stat roll of a hatchling", "group": "stats", "value": "normal(5.5, 1.7) + the species' starting bonus (since 28 Dec 2026)", "estimated": true},
 {"name": "age decline starts", "group": "stats", "value": 0.7, "unit": "of lifespan", "estimated": true},
 {"name": "elder threshold", "group": "stats", "value": 0.75, "unit": "of lifespan", "estimated": true},
 {"name": "temper threshold", "group": "behaviour", "value": 5, "estimated": true},

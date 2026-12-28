@@ -953,6 +953,8 @@ Ankylosaurus 560 apart and 520 from predators. Oviraptor 420 apart and 580 from 
 ### Personal stats (1-10)
 - Newborn stats: per stat, 65% inherited (mother 50%, father 25%, average 25%) plus a normal(0, 0.7)
   nudge; otherwise a fresh normal(5.5, 1.7). Rounded and clamped to 1-10. Founders roll normal(5.5, 1.7).
+  A fresh roll adds the species' starting bonus (`species_bonus` in `src/sim.rs`), for hatchlings too since
+  28 Dec 2026; before, only founders and newcomers had it, and it was gone from a species within about 8 days.
 - Age decline from 70% of lifespan: loss = min((life - 0.7)/0.3, 1.3) x 3.5 x (1.15 - 0.09 x base
   Hardiness), applied to every stat (minimum 1). Hardiness 10 loses about 0.9 at most; Hardiness 1 loses
   about 4.8.

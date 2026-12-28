@@ -24,6 +24,8 @@ pub mod cries;
 use cries::{Cry, Heed};
 #[path = "stories.rs"]
 pub mod stories;
+#[path = "lives.rs"]
+pub mod lives;
 #[path = "wildfire.rs"]
 pub mod wildfire;
 #[path = "indoors_test.rs"]
@@ -274,8 +276,32 @@ pub fn random_stats(rng: &mut Rng) -> [f32; 6] {
     s
 }
 
-/// Each stat: 65% inherited (one parent, or their average) with a small mutation, else random.
-pub fn inherit_stats(rng: &mut Rng, m: &[f32; 6], f: &[f32; 6]) -> [f32; 6] {
+/// What each species is born better at than 5.5: added to every fresh roll of a stat, for the first animals, newcomers
+/// and the stats a hatchling doesn't inherit alike, so that a species keeps its character down the generations.
+pub fn species_bonus(sp: usize) -> [f32; 6] {
+    match sp {
+        // clever little omnivores
+        OVI => [0.0, 0.0, 2.0, 2.0, 0.0, 2.0],
+        TROO => [0.0, 0.0, 1.0, 3.0, 0.0, 2.0],
+        // nimble, sharp-eyed pack hunters; watchful little browsers
+        VELO => [0.0, 0.0, 2.0, 1.0, 0.0, 1.0],
+        PSIT => [0.0, 0.0, 0.0, 0.0, 0.0, 2.0],
+        // (wave 2) the swift, keen-eyed runner; the stubborn little Protoceratops; the patient giant
+        STRU => [0.0, 0.0, 2.0, 0.0, 0.0, 2.0],
+        PROTO => [1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
+        DSUC => [1.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+        // (wave 3) the sturdy Stegosaurus; the hardy, quick, watchful Pachycephalosaurus; the strong,
+        // fleet Carnotaurus
+        STEG => [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        PACH => [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+        CARN => [0.0, 1.0, 2.0, 0.0, 0.0, 0.0],
+        _ => [0.0; 6],
+    }
+}
+
+/// Each stat: 65% inherited (one parent, or their average) with a small mutation, else a fresh roll for the species.
+pub fn inherit_stats(rng: &mut Rng, sp: usize, m: &[f32; 6], f: &[f32; 6]) -> [f32; 6] {
+    let bonus = species_bonus(sp);
     let mut s = [0.0; 6];
     for k in 0..6 {
         s[k] = if rng.chance(0.65) {
@@ -286,7 +312,7 @@ pub fn inherit_stats(rng: &mut Rng, m: &[f32; 6], f: &[f32; 6]) -> [f32; 6] {
             };
             (base + normal(rng, 0.0, 0.7)).round().clamp(1.0, 10.0)
         } else {
-            random_stat(rng)
+            (random_stat(rng) + bonus[k]).min(10.0)
         };
     }
     s
@@ -2676,24 +2702,7 @@ impl World {
         let fatigue = self.rng.f() * 26.0; // original L1159
         let sleep_need = if born { 20.0 } else { (sleep::usual_need(sp, self.time_of_day()) + self.rng.range(-8.0, 8.0)).clamp(0.0, 90.0) };
         let mut stats = random_stats(&mut self.rng);
-        // clever little omnivores start sharper (their young mostly inherit it)
-        let bias: [f32; 6] = match sp {
-            OVI => [0.0, 0.0, 2.0, 2.0, 0.0, 2.0],
-            TROO => [0.0, 0.0, 1.0, 3.0, 0.0, 2.0],
-            // nimble, sharp-eyed pack hunters; watchful little browsers
-            VELO => [0.0, 0.0, 2.0, 1.0, 0.0, 1.0],
-            PSIT => [0.0, 0.0, 0.0, 0.0, 0.0, 2.0],
-            // (wave 2) the swift, keen-eyed runner; the stubborn little Protoceratops; the patient giant
-            STRU => [0.0, 0.0, 2.0, 0.0, 0.0, 2.0],
-            PROTO => [1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
-            DSUC => [1.0, 1.0, 0.0, 1.0, 0.0, 0.0],
-            // (wave 3) the sturdy Stegosaurus; the hardy, quick, watchful Pachycephalosaurus; the strong,
-            // fleet Carnotaurus
-            STEG => [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-            PACH => [1.0, 0.0, 1.0, 0.0, 0.0, 1.0],
-            CARN => [0.0, 1.0, 2.0, 0.0, 0.0, 0.0],
-            _ => [0.0; 6],
-        };
+        let bias = species_bonus(sp);
         for k in 0..6 {
             stats[k] = (stats[k] + bias[k]).min(10.0);
         }
@@ -4095,6 +4104,7 @@ impl World {
             c.home_x = hx;
             c.home_y = hy;
             self.stories.ashore(self.time, &c);
+            lives::begins(self.time, &c, 'W', 0);
             self.creatures.push(c);
             self.stats.migrants += 1;
             self.history.on_arrival(r.sp, 1);
@@ -4139,7 +4149,7 @@ impl World {
                 let x = n.x + k as f32 * 6.0;
                 let x = if self.wall_between(n.x, n.y, x + 6.0, n.y) { n.x + k as f32 * 0.5 } else { x };
                 let mut c = self.new_creature(n.sp, x, n.y, s, male, true);
-                c.stats = inherit_stats(&mut self.rng, &n.m_stats, &n.f_stats);
+                c.stats = inherit_stats(&mut self.rng, n.sp, &n.m_stats, &n.f_stats);
                 c.temper = inherit_temper(c.id, n.x, n.y, &n.m_temper, &n.f_temper);
                 c.look = Look::inherit(&mut self.rng, &n.m_look, &n.f_look);
                 c.generation = n.generation;
@@ -4153,6 +4163,7 @@ impl World {
                 c.hunger = 85.0;
                 c.thirst = 85.0;
                 self.stories.hatched(self.time, &n, &c);
+                lives::begins(self.time, &c, 'H', n.id);
                 self.creatures.push(c);
                 self.stats.births += 1;
                 self.stats.hatched[n.sp] += 1;
@@ -5834,6 +5845,7 @@ impl World {
                         });
                         self.creatures[j].nest = Some(nid);
                         self.stories.clutch(nid, &c, &f, eggs, self.count(c.sp));
+                        lives::clutch(self.time, nid, &c, &f, eggs);
                         learn(&mut c, f.id, f.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         learn(&mut self.creatures[j], c.id, c.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         // (Baryonyx rest longer between clutches, at the person's request)
@@ -9691,6 +9703,7 @@ impl World {
                 h.lit.push((c.x, c.y));
             }
             self.stats.deaths += 1;
+            lives::ends(self.time, c);
             self.hear(heard::DEATH, c.x, c.y, c.sp);
             self.hear(heard::FALL, c.x, c.y, c.sp);
             if c.cause == "predation" && !c.is_carn() {
