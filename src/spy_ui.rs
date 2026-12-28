@@ -180,6 +180,8 @@ struct Pictures {
     arms: Texture2D,
     bow: Texture2D,
     bed: Texture2D,
+    /// Lying down with other things in hand than the rifle.
+    prone: Texture2D,
 }
 
 /// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
@@ -226,6 +228,17 @@ enum Holds {
     Bow(usize),
 }
 
+/// Whether he has these in hand lying down too (assets/sprites/spy_prone.png, tools/prone_frames.py): a column of it. With the rifle he is in spy.png.
+fn lying(h: Holds, kicks: bool) -> Option<usize> {
+    match h {
+        Holds::Revolver => Some(kicks as usize),
+        Holds::Bow(k) => Some(2 + (k > 0) as usize),
+        Holds::Both => Some(4 + kicks as usize),
+        Holds::Radio => Some(6),
+        Holds::Rifle | Holds::Blade => None,
+    }
+}
+
 /// Seconds a swing of the machete is seen, and the last of it at rest; and the revolver's kick.
 const SWING: f32 = 0.30;
 const SWUNG: f32 = 0.42;
@@ -248,7 +261,7 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -264,6 +277,12 @@ fn frames() -> (Texture2D, Texture2D) {
 fn bow_sheet() -> Texture2D {
     picture(false);
     PICTURES.with(|p| p.get().unwrap().bow.weak_clone())
+}
+
+/// Him lying down with the revolver, the bow or the scanner.
+fn prone_sheet() -> Texture2D {
+    picture(false);
+    PICTURES.with(|p| p.get().unwrap().prone.weak_clone())
 }
 
 // where things are in spy_bow.png
@@ -1214,7 +1233,7 @@ impl Front {
         }
         self.room_keys(game);
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
-        let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders::default() };
+        let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders { aim: !self.live && std::env::var("ISLA_AIMS").is_ok(), ..Default::default() } };
         self.lower(game, &mut orders);
         if game.world.would_radio(&orders) {
             self.calling = Some(0.0);
@@ -2472,7 +2491,7 @@ impl Front {
         true
     }
 
-    /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, dodge, giant, map,
+    /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, prone-revolver, prone-bow, prone-scanner, prone-both, both (these with ISLA_FACE quarter turns from the right, the bow drawn with ISLA_AIMS=1), dodge, giant, map,
     /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
@@ -3018,12 +3037,13 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let (col, flip) = [(1, false), (0, false), (1, true), (2, false)][g.faces];
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
-    let swings = s.kit.swung < SWUNG;
+    let swings = s.kit.swung < SWUNG && s.stance != Stance::Prone;
     let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, Tool::Bow => Holds::Bow({
         // (just let go or held long enough: the full draw)
         let full = s.kit.bow_cd > kit::BOW_GAP - 0.25 || s.aimed >= STEADY;
         match (s.stance == Stance::Crouched, s.aiming && s.kit.arrows > 0) {
             (true, aims) => (aims || full) as usize,
+            _ if s.stance == Stance::Prone => (s.aiming && s.kit.arrows > 0) as usize,
             _ if full => 3,
             (_, false) => 0,
             _ => if g.pace > 5.0 { 4 } else { 2 },
@@ -3033,7 +3053,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         (g.shots, g.shot_t) = (s.shots, t);
     }
     let kicks = t - g.shot_t < KICK && t > KICK;
-    let pose = if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: Holds::Rifle, walks: false, row: still, col, flip } };
+    let pose = if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: if still == 3 && s.end.is_none() { holds } else { Holds::Rifle }, walks: false, row: still, col, flip } };
     if g.now != Some(pose) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
     }
@@ -3067,6 +3087,12 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             let src = Rect::new(x as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0);
             draw_texture_ex(sheet, p.x - dw * 0.5, p.y - dh * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
         };
+        if let Some(k) = lying(q.holds, kicks).filter(|_| !q.walks) {
+            let (w, h) = (dw / 84.0 * 112.0, dh / 68.0 * 104.0);
+            let src = Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0);
+            draw_texture_ex(&prone_sheet(), p.x - w * 0.5, p.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+            return;
+        }
         if !q.walks {
             part(&picture(false), q.col, q.row);
             return;
