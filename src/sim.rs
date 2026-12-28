@@ -24,6 +24,8 @@ pub mod cries;
 use cries::{Cry, Heed};
 #[path = "stories.rs"]
 pub mod stories;
+#[path = "lives.rs"]
+pub mod lives;
 #[path = "wildfire.rs"]
 pub mod wildfire;
 #[path = "indoors_test.rs"]
@@ -4095,6 +4097,7 @@ impl World {
             c.home_x = hx;
             c.home_y = hy;
             self.stories.ashore(self.time, &c);
+            lives::begins(self.time, &c, 'W', 0);
             self.creatures.push(c);
             self.stats.migrants += 1;
             self.history.on_arrival(r.sp, 1);
@@ -4153,6 +4156,7 @@ impl World {
                 c.hunger = 85.0;
                 c.thirst = 85.0;
                 self.stories.hatched(self.time, &n, &c);
+                lives::begins(self.time, &c, 'H', n.id);
                 self.creatures.push(c);
                 self.stats.births += 1;
                 self.stats.hatched[n.sp] += 1;
@@ -5834,6 +5838,7 @@ impl World {
                         });
                         self.creatures[j].nest = Some(nid);
                         self.stories.clutch(nid, &c, &f, eggs, self.count(c.sp));
+                        lives::clutch(self.time, nid, &c, &f, eggs);
                         learn(&mut c, f.id, f.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         learn(&mut self.creatures[j], c.id, c.sp, Tie::Mate, bonds::TIE_CLUTCH);
                         // (Baryonyx rest longer between clutches, at the person's request)
@@ -9691,6 +9696,7 @@ impl World {
                 h.lit.push((c.x, c.y));
             }
             self.stats.deaths += 1;
+            lives::ends(self.time, c);
             self.hear(heard::DEATH, c.x, c.y, c.sp);
             self.hear(heard::FALL, c.x, c.y, c.sp);
             if c.cause == "predation" && !c.is_carn() {

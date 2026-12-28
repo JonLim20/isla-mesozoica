@@ -1498,6 +1498,7 @@ fn soak_inner(days: f32) {
     let mut doing: Vec<[std::collections::HashMap<State, u32>; 2]> = (0..NSP).map(|_| Default::default()).collect();
     let end = w.time + days * DAY_SECONDS;
     let quiet = std::env::var("ISLA_SOAK_FAST").is_ok();
+    w.register_first();
     while w.time < end {
         // (a line of counts every hour of the island's clock)
         let d = w.hour();
@@ -1551,6 +1552,7 @@ fn soak_inner(days: f32) {
                 }
             }
         }
+        w.register_hour();
         // (wave 1) calibration: what breeding-age adults sense of their home range, and the island figure
         if std::env::var("ISLA_LOCAL_DEBUG").is_ok() {
             let mut acc = [(0.0f64, 0u32); NSP];
@@ -1618,6 +1620,7 @@ fn soak_inner(days: f32) {
             w.fish_per_bary
         );
     }
+    w.register_close();
     println!(
         "group spread (mean distance from the group's centre, share more than 400 away): {}",
         (0..NSP).filter(|&s| spread[s].1 > 0).map(|s| format!("{} {:.0}/{:.1}%", tag(s), spread[s].0 / spread[s].1 as f64, spread[s].2 as f64 * 100.0 / spread[s].1 as f64)).collect::<Vec<_>>().join("  ")
