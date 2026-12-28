@@ -1705,6 +1705,14 @@ impl Front {
         };
         // (below the sights, or above them near the bottom of the window)
         let y = if my + R + 60.0 < screen_height() { my + R + 28.0 } else { my - R - 34.0 };
+        // (while it loads, only a small word with a thin shadow, no strip: Jon's words)
+        let murmur = |words: &str| {
+            let (x, y) = ((mx - measure_text(words, None, 20, 1.0).width * 0.5).round(), y.round());
+            for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (1.0, 2.0)] {
+                text(words, x + dx, y + dy, 20.0, black(0.45));
+            }
+            text(words, x, y, 20.0, Color::new(CREAM.r, CREAM.g, CREAM.b, 0.85));
+        };
         if s.aiming && if s.tool == Tool::Bow { s.kit.arrows == 0 } else { s.loaded[1] == 0 } {
             line(if s.tool == Tool::Bow { "No arrows" } else { "Empty: R to reload" }, y, 20.0, Color::new(1.0, 0.62, 0.45, 1.0));
         } else if s.aimed >= STEADY {
@@ -1725,10 +1733,12 @@ impl Front {
         } else if s.aimed > 0.0 {
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
             draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * s.aimed / STEADY, GOLD);
+            murmur("Aiming...");
         } else if s.fan_t > 0.0 {
             // the revolver winding up: full, it fires every round
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
             draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * (s.fan_t / FAN_READY).min(1.0), GOLD);
+            murmur("AHHH, DIE!!");
         } else if self.gave_up.1 < 1.2 {
             let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
             line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
