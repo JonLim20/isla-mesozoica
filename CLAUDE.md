@@ -37,6 +37,7 @@ all three of its waves are built, so don't build them again.
 - Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|portal|dither|waver`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
+- Natural selection: `ISLA_LIVES=<file>` with `--soak` records every birth, clutch and death (`src/lives.rs`, only watches); `tools/selection_study.py <out dir> <files>` reads them.
 - Terrain: `--terrain-stats <n>`, `--lake-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`, `ISLA_LAKES=off` (islands before 25 Dec 2026).
 - Browser: `./build_web.sh` (needs `rustup target add wasm32-unknown-unknown`), then
   `python3 -m http.server -d web 8000`. In Claude's cloud workspace the wasm target can't be downloaded, so

@@ -130,7 +130,8 @@ up a folder, play it with `Audio::cue("<name without the take number>", volume)`
 checks that list). `tools/prepare_sounds.py` readies new recordings (the rifle is made by `tools/mix_rifle.py`).
 Check options: `--spatial-demo out.wav` (a call at set distances and sides, with its levels), `--sound-load` (loads every sound through the audio engine without playing, prints the count), `--sound-music` (how far other sounds stand above the hunter killers' music).
 
-Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census).
+Run: `cargo run`. Options: `--screenshot file.png`, `--self-test file.json`, `--soak <days>` (prints a census). `ISLA_LIVES=<file>` with it records every
+birth, clutch and death, for `tools/selection_study.py`.
 `--soak` ends with a per-species SUMMARY (lowest count, early and late averages, days with 4 or fewer and
 with none, births, deaths and arrivals); `--soak` takes parts of a day (12.5 days, 22,500 s, equals the 500 old 45 s days of earlier tests);
 `ISLA_PROF=1` adds where the time went, `ISLA_IMMIGRATION=off` stops newcomers. `ISLA_SEED=<n>` starts a different island, for
