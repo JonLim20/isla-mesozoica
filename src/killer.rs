@@ -515,7 +515,7 @@ pub struct Hunt {
     /// Every step he took lately, on hard ground and floors too: only one whose blood is up finds these. (See `keen`.)
     #[serde(skip)]
     pub steps: Vec<Print>,
-    next_print: u32,
+    pub next_print: u32,
     last_print: (f32, f32),
     pub cams: Vec<TrailCam>,
     pub(in crate::sim) noises: Vec<Noise>,
@@ -554,6 +554,12 @@ pub struct Hunt {
     /// Every spiteful animal that has lost him and gone after him: since when it has had no eye for him, and whether that is still open.
     pub raged: Vec<(u32, f32, bool)>,
     after: Vec<(u32, f32, f32, f32)>,
+    /// When each that is after him really last had him in sight, where he was, and which way he was going. (spite.rs)
+    #[serde(skip)]
+    pub sights: Vec<spite::Sight>,
+    /// How each rage at him that has ended did: whose, how long it was on his track, and why it stopped (for the checks).
+    #[serde(skip)]
+    pub let_go: Vec<(u32, f32, &'static str)>,
     /// Where the dead ones lie, so that a body still looks like the one that died.
     #[serde(skip)]
     pub fallen: Vec<(f32, f32, u32)>,
@@ -710,7 +716,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), sights: Vec::new(), let_go: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
