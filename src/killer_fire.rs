@@ -1,6 +1,9 @@
 // What fire is to a hunter killer (Jon, 27 Dec 2026: they fear it and burn). It keeps well clear of flames, breaks off a fight that they
 // come near, goes round them if there is a way and waits if there is none. Its armour takes some of the heat and none of the fear. Where
 // nothing burns this does nothing, and it throws none of the hunters' dice.
+//
+// And what a fire tells it (Jon, 28 Dec 2026): it sees a wildfire break out from anywhere on the island, and thinks that he may have lit
+// it. If it is sure that he is somewhere else, it pays it no heed.
 
 use super::*;
 use crate::sim::wildfire::{Wildfire, BURN_HEALS};
@@ -13,6 +16,15 @@ const ARMOUR: f32 = 0.6;
 const WORST_BURN: f32 = 0.6;
 /// Its burns heal this many times as fast as an animal's.
 const MENDS: f32 = 3.0;
+/// How near to where a fire was lit he is thought to have been, and how near it must go to have been there to see (it can't go into it).
+const LIT_FROM: f32 = 130.0;
+pub(super) const HAS_BEEN: f32 = 300.0;
+/// It is sure that he is elsewhere if this share of its guesses lie within `ABOUT` of one place, and the fire doesn't; or if it knew
+/// where he was, and he can't have got to the fire since at `GETS_ABOUT` (a little over a walk: he can't run all the way).
+const SURE: f32 = 0.5;
+const ABOUT: f32 = 1500.0;
+const GETS_ABOUT: f32 = 55.0;
+const NOT_THERE: f32 = 600.0;
 
 impl World {
     /// Flames have it: `share` of a creature's health, before its armour.
@@ -43,6 +55,42 @@ impl World {
             h.jot(now, &c, "burnt", format!("health {:.0}", c.health), (c.x, c.y));
             self.says("killer_hurt", 0.9, c.x, c.y, 1400.0);
         }
+    }
+
+    /// Once a second: has a wildfire broken out that hunter `k` hasn't thought about yet? However far off it is, it sees it, unless it
+    /// sleeps; then it sees it when it wakes, if it still burns.
+    pub(super) fn sees_blazes(&mut self, h: &mut Hunt, k: usize, c: &Creature) {
+        if self.wild.quiet() {
+            return;
+        }
+        for (x, y, at) in self.wild.lit.clone() {
+            let q = &mut h.killers[k];
+            if q.wits.knows(Sign::Wildfire, x, y) {
+                continue;
+            }
+            q.wits.notes(Sign::Wildfire, x, y);
+            // (it has heard of him since)
+            if q.lead.map_or(false, |l| l.at > at + 2.0) {
+                continue;
+            }
+            if self.sure_elsewhere(q, x, y, at) {
+                h.jot(self.time, c, "ignores", "a wildfire: sure he is elsewhere", (x, y));
+                h.tell(self.time, c.id, "Saw a wildfire break out, but was sure you were somewhere else.".into());
+                continue;
+            }
+            self.learn(h, k, Clue { what: Sign::Wildfire, x, y, err: LIT_FROM, at, head: None });
+        }
+    }
+
+    /// Whether it feels strongly that he wasn't at a place at a time. (By its own clues and guesses alone.)
+    pub(in crate::sim) fn sure_elsewhere(&self, k: &Killer, x: f32, y: f32, at: f32) -> bool {
+        let saw = k.seen.map(|g| (g.x, g.y, 0.0, g.at));
+        let told = k.lead.filter(|l| l.what.trust() >= 0.9).map(|l| (l.x, l.y, l.err, l.at));
+        if [saw, told].iter().flatten().any(|p| dist(p.0, p.1, x, y) > NOT_THERE + p.2 + (at - p.3).abs() * GETS_ABOUT) {
+            return true;
+        }
+        let n = k.guesses.len() as f32;
+        k.guesses.iter().step_by(6).any(|m| dist(m.x, m.y, x, y) > ABOUT && k.guesses.iter().filter(|g| dist(g.x, g.y, m.x, m.y) < ABOUT).count() as f32 >= n * SURE)
     }
 
     /// Whether flames lie on the straight way from `c` towards `a`, as far as `far`.
