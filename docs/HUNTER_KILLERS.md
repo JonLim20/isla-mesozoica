@@ -369,7 +369,10 @@ Jon asked for a chance that they don't do the good or rational thing*, above all
 
 - **The recording** (`src/track.rs`, read with `tools/read_track.py`) has a line for each thing a hunter senses, decides and does*, with where it was and how far from him (`hk`), besides where each is once a second and what it goes by (`killers`, `knows`). At the end comes the file on each (`hk_file`). It is kept for good* as it doesn't slow the game (see "Measured", below).
 - **The end screen***: beside the map, how often they found him and what led them, **how many animals they killed and what kinds***, **how often they were forced to retreat***, **how many injuries they took***, each with how many of those were his doing; and a page for each hunter with its hunt, line by line.
-  `ISLA_SPY=won ISLA_PAGE=hunters --screenshot` shows that page with made-up numbers.
+  `ISLA_SPY=won ISLA_PAGE=hunters --screenshot` (or `ISLA_SPY=dead`, with `ISLA_FRAME=260`) shows that page with made-up numbers.
+  Their page has Jon's painting of one* (28 Dec 2026), won or lost, under the list and as large as the window lets it be; what is written keeps
+  its own dark panel beside it. The original is `assets/sprites/source/hunter_killer_art.jpg`; the game carries `assets/sprites/hunter_art.jpg`, the
+  same size saved again at quality 85 (336 KB, a third), read only when the page is first opened (`painting` in `src/spy_end.rs`).
 
 ## Spiteful dinosaurs (Jon, 26 Dec 2026)
 
@@ -661,7 +664,7 @@ Seen from above like the rest of the island, transparent background (PNG), light
 | 9 | Explosion | 6 to 8 frames in a row, about 190 units across in the game |
 | 10 | Electric sparks | 4 frames, for the shock trap and for stunned animals |
 | 11 | Boot print | One left and one right, and the same two in blood |
-| 12 | Portrait (if you like) | Its head from the side, for tips and the end screen |
+| 12 | Portrait (if you like) | Its head from the side, for tips. (The end screen has Jon's painting since 28 Dec 2026) |
 
 ### Sounds
 MP3, one file for each take, named as below with `_1`, `_2` and so on. Put them in `assets/sounds`; each then replaces its stand-in by itself (`STAND_INS` in `src/audio.rs`).

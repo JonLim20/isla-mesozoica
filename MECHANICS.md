@@ -2803,6 +2803,7 @@ home" means: that is left open on purpose.
   the run in numbers (30 units count as a metre; a hunt is over when the hunter has left him alone for 20 s; "passed close by" is meat-eaters within 300 that never hunted him); and a page with the life story of every
   animal he killed*, taken down as it falls: who it was, what stood out, whom it leaves and what happened to it when. Only kills by bullet, arrow, blade or a room full of smoke count. A third page* has every animal he hurt that lived through it, with each harm
   (when, with what, from how far, how much of its health), how it is now, and its life, including what it died of if it did, bleeding too; it is looked at again every 2 s. The record is kept in his save, so a run carried on has all of it. It only watches.
+  The hunter killers have a page too, with Jon's painting of one* beside what each did.
   It stays until something is chosen* (until 25 Dec 2026 the island went on by itself after 45 s). The last run's end is kept, and "Your last run" opens it again from the choice of modes and from The Living Island,
   where the fates of the animals he hurt go on being told while it is the same island (not after loading one). Only the last run is kept.
 - **Signs** (Jon's*, 26 Dec 2026; the numbers are not): a panel over his health, always there. *Stance*: standing, crouched, lying down or asleep, the one he is in lit. *Noise*: nine bars and how far off middling ears hear him now (30 units a metre):
