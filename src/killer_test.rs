@@ -2878,6 +2878,102 @@ impl World {
             let m = runs.max(1) as f32;
             check(runs >= 10 && on_to[0][1] > on_to[0][0] && on_to[1][1] < on_to[0][1], format!("he makes off for 40 s, {runs} times: on foot it is on to him for {:.1} s, {:.1} s after a hit; crouched {:.1} and {:.1}", on_to[0][0] / m, on_to[0][1] / m, on_to[1][0] / m, on_to[1][1] / m));
         }
+        if on(24) {
+            // he slips into a big building before its eyes, from a hit or without one, and stays in there or goes on through it: does it find him?
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let nav = base.nav.clone().unwrap();
+            // [without a hit, hit] [stays, goes on] [without his steps, with them]: found, and how soon
+            let show = std::env::var("ISLA_SHOW").is_ok();
+            let word_at = |k: &Killer| k.seen.map_or(-1e9, |g| g.at).max(k.lead.map_or(-1e9, |l| l.at));
+            let mut found = [[[(0, 0.0f32); 2]; 2]; 2]; // (and for how many seconds it hadn't him in sight)
+            let mut runs = [0, 0];
+            let big: Vec<usize> = (0..nav.ruins.buildings.len()).filter(|&b| nav.ruins.buildings[b].rooms.len() >= 4).collect();
+            for &b in big.iter().cycle().take(big.len().min(14)) {
+                let p = &nav.ruins.buildings[b];
+                let doors: Vec<usize> = (0..p.openings.len()).filter(|&i| p.openings[i].b.is_none() && p.openings[i].width > 16.0).collect();
+                let Some(&i) = doors.first() else { continue };
+                let from = base.before_that(b, i);
+                // (the room furthest in, and a way out on the other side)
+                let ways: Vec<Vec<(f32, f32)>> = (0..p.rooms.len()).filter(|&r| nav.fits[b][r] >= 9.0).filter_map(|r| { let m = p.rooms[r].mid(); base.footpath(from, p.to_world(m.0, m.1), 7.0, 500.0) }).collect();
+                let long = |w: &[(f32, f32)]| w.windows(2).map(|q| dist(q[0].0, q[0].1, q[1].0, q[1].1)).sum::<f32>();
+                let Some(inside) = ways.into_iter().max_by(|a, b| long(a).total_cmp(&long(b))) else { continue };
+                let end = *inside.last().unwrap();
+                let out = doors.iter().skip(1).map(|&j| base.before_that(b, j)).max_by(|a, b| dist(a.0, a.1, from.0, from.1).total_cmp(&dist(b.0, b.1, from.0, from.1)));
+                let on = out.and_then(|o| {
+                    let l = dist(o.0, o.1, p.x, p.y).max(1.0);
+                    let far = (o.0 + (o.0 - p.x) / l * 160.0, o.1 + (o.1 - p.y) / l * 160.0);
+                    let mut w = inside.clone();
+                    w.extend(base.footpath(end, o, 7.0, 500.0)?);
+                    w.extend(base.footpath(o, far, 9.0, 500.0)?);
+                    Some(w)
+                });
+                // (it stands in front of the door, off to one side, with him before it)
+                let l = dist(from.0, from.1, p.x, p.y).max(1.0);
+                let Some(at) = (0..40).map(|n| { let a = (from.1 - p.y).atan2(from.0 - p.x) + (n as f32 * 0.5).ceil() * 0.1 * if n % 2 == 0 { 1.0 } else { -1.0 }; (from.0 + a.cos() * 300.0, from.1 + a.sin() * 300.0) }).find(|q| l > 1.0 && !base.indoors(q.0, q.1) && base.terrain.is_land(q.0, q.1) && base.view_share(from.0, from.1, q.0, q.1) > 0.0 && base.line_of_sight(from.0, from.1, q.0, q.1)) else { continue };
+                for hit in 0..2 {
+                    for (go_on, way) in [Some(&inside), on.as_ref()].into_iter().enumerate() {
+                        let Some(way) = way else { continue };
+                        runs[go_on] += hit;
+                        for steps in 0..2 {
+                            let mut w = base.clone();
+                            w.hunt.as_mut().unwrap().reroll(40 + b as u64);
+                            let id = w.killer_ids[0];
+                            let me = w.spy.as_ref().unwrap().id;
+                            w.set_down(from.0, from.1);
+                            w.put_killer(id, at);
+                            let now = w.time;
+                            let k = w.hunter(id);
+                            k.arms = Default::default();
+                            k.seen = Some(Glimpse { x: from.0, y: from.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                            (k.plan, k.lull, k.notice) = (Plan::Fight, 0.0, 1.0);
+                            if hit > 0 {
+                                w.killer_struck(id, 12.0);
+                            }
+                            let (mut j, mut lost, mut got) = (0, 0.0, None);
+                            for n in 0..(45.0 / STEP) as usize {
+                                let i = w.index[&me];
+                                w.creatures[i].health = 100.0;
+                                w.me().health = HEALTH;
+                                w.me().stunned = 0.0;
+                                let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                                while j + 1 < way.len() && dist(s.0, s.1, way[j].0, way[j].1) < 8.0 {
+                                    j += 1;
+                                }
+                                let go = (way[j].0 - s.0, way[j].1 - s.1);
+                                w.tick(Orders { go: if go.0.hypot(go.1) < 6.0 { (0.0, 0.0) } else { go }, sprint: true, ..Default::default() });
+                                found[hit][go_on][steps].1 += if w.hunter(id).sees { 0.0 } else { STEP };
+                                if steps == 0 {
+                                    w.hunt.as_mut().unwrap().steps.clear();
+                                }
+                                if show && steps == 1 && n % 30 == 0 {
+                                    let (c, t) = (*w.get(id).unwrap(), w.time);
+                                    let inside = w.indoors(c.x, c.y) as u8;
+                                    let k = w.hunter(id);
+                                    println!("  {b} {hit}{go_on} {:4.1} {:?} sees {} stalk {:?} word {:.0} d {:.0} pace {:.0} in {}", n as f32 * STEP, k.plan, k.sees, k.arms.stalk.map(|q| q.way), t - word_at(k), dist(c.x, c.y, s.0, s.1), k.pace, inside);
+                                }
+                                let sees = w.hunter(id).sees;
+                                lost = if sees { 0.0 } else { lost + STEP };
+                                if got.is_none() && lost > 3.0 {
+                                    got = Some(0.0);
+                                } else if got == Some(0.0) && sees {
+                                    got = Some(n as f32 * STEP);
+                                }
+                            }
+                            // (never lost: found all along)
+                            found[hit][go_on][steps].0 += (got != Some(0.0)) as i32;
+                        }
+                    }
+                }
+            }
+            for (hit, what) in ["it only saw him go in", "he had hit it"].iter().enumerate() {
+                let q = found[hit];
+let m = |g: usize| runs[g].max(1) as f32;
+                println!("     {what}: staying inside he is found {} of {} times and out of its sight {:.0} s of 45 ({}, {:.0} s without his steps to go by); going on through it {} of {}, {:.0} s ({}, {:.0} s)", q[0][1].0, runs[0], q[0][1].1 / m(0), q[0][0].0, q[0][0].1 / m(0), q[1][1].0, runs[1], q[1][1].1 / m(1), q[1][0].0, q[1][0].1 / m(1));
+            }
+            let out = |steps: usize| found.iter().flatten().map(|q| q[steps].1).sum::<f32>() / (2 * (runs[0] + runs[1])).max(1) as f32;
+            check(runs[0] >= 4 && out(1) < out(0), format!("his steps on a floor help it find him: he is out of its sight for {:.1} s, {:.1} without them", out(1), out(0)));
+        }
         if on(22) {
             // he gives it a burst from inside a house: it doesn't make off, but waits by a door out of his sight, and comes in
             let mut base = World::new(seed);
