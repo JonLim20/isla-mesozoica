@@ -124,6 +124,11 @@ What the end screen shows (path, numbers, lives of the killed) doesn't come from
 - **How much is kept:** in a browser the last 8 million letters, about 3 hours of play with hunter killers (5 without); the oldest pieces go first. Each piece is stored under its own key.
 - **Reading it:** `python3 tools/read_track.py <files> [--timeline] [--map out.png]`. To try the reader: `ISLA_TRACK=<file>` with `--spy-test run`.
 
+**In the testing room it notes his hands too** (28 Dec 2026, to train a computer-controlled commando on Jon's fights): 20 times a second, a line
+`hands` with, in `all`, `[r in ms, held, his x, his y, mouse x, mouse y, aim, hunter x, hunter y, hunter's heading]`. `held` is a sum: 1 up, 2 down, 4 left, 8 right,
+16 sprint, 32 left button, 64 right button. Places are in tenths of a unit, the mouse is in units from him, angles in degrees; the last three are missing when no
+hunter is alive. A note like the last one is left out, so the last one still holds. The `start` line has `"room": true`. Missions are recorded as before.
+
 From The Living Island (where a lost run ends up) the "Save the play recording" button beside the time skips hands over the same file, if this browser holds one.
 
 ## Publishing on GitHub Pages

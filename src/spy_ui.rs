@@ -652,7 +652,8 @@ impl Front {
         let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
         self.track.music = sound.as_ref().and_then(|a| a.hunt_music());
-        self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, &tips);
+        let mouse = self.room.map(|_| { let m = mouse_position(); game.cam.to_world(m.0, m.1).into() });
+        self.track.frame(&game.world, at, screens, game.cam.zoom, sound.is_some(), self.live, mouse, &tips);
         if let Some(au) = sound.as_mut() {
             if self.live && is_key_pressed(KeyCode::X) {
                 au.muted = !au.muted;
