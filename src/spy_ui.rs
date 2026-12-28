@@ -1739,6 +1739,9 @@ impl Front {
             draw_circle_lines(mx, my, R + 1.0, 6.0, black(0.45));
             draw_arc(mx, my, 48, R - 2.0, -90.0, 4.0, 360.0 * (s.fan_t / FAN_READY).min(1.0), GOLD);
             murmur("AHHH, DIE!!");
+        } else if s.fanning {
+            // (and on until the gun is empty)
+            murmur("AHHH, DIE!!");
         } else if self.gave_up.1 < 1.2 {
             let a = ((1.2 - self.gave_up.1) / 0.4).min(1.0);
             line(self.gave_up.0, y, 20.0, Color::new(1.0, 0.62, 0.45, a));
