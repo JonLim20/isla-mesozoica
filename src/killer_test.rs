@@ -1892,6 +1892,76 @@ impl World {
                 "its story tells of the rage, and how it ended: gave up, killed him, was shot, he got away, or something else had him".into(),
             );
         }
+        if on(28) {
+            // each kind that can be spiteful loses him as it does in play: he is out of its sight and walks on, and it first looks round
+            // about where it last saw him, by its own hunting, before its rage begins
+            // (ISLA_KIND=deinonychus and so on: only that one)
+            let kind = std::env::var("ISLA_KIND").ok();
+            for sp in [DEINO, UTAH, CARN, TREX, VELO, BARY].into_iter().filter(|&s| kind.as_deref().map_or(true, |k| k == SPECIES[s].id)) {
+                for soft in [true, false] {
+                    let (mut n, mut set_out, mut met, mut held) = (0, 0, 0, Vec::new());
+                    let mut whys = std::collections::BTreeMap::new();
+                    for k in 0..12u32 {
+                        let mut w = World::alone(seed + k % 4);
+                        w.at_the_hour(11.0);
+                        w.killers_wanted = 0;
+                        let (p, a) = if soft { w.sands(620.0) } else { (w.clearing(420.0), k as f32 * 0.7) };
+                        w.set_down(p.0, p.1);
+                        w.land_killers();
+                        let mut c = w.new_creature(sp, p.0 - a.cos() * 60.0, p.1 - a.sin() * 60.0, 1.0, true, false);
+                        c.age = c.def().growth_s() * 1.3;
+                        c.stats = [6.0; 6];
+                        c.stats[AGG] = 8.0;
+                        while !c.spiteful() {
+                            c.id += 1;
+                        }
+                        (c.hunger, c.thirst, c.fatigue, c.health) = (55.0, 90.0, 5.0, c.max_health());
+                        let (id, him) = (c.id, w.spy.as_ref().unwrap().id);
+                        // (which of his steps on grass leave a print goes by their number: another stretch each time)
+                        w.hunt.as_mut().unwrap().next_print = 500 * k;
+                        // (he has 15 s on it: it last had him in sight as he set out)
+                        let saw = killer::spite::Sight { id, at: p, t: w.time, a };
+                        w.hunt.as_mut().unwrap().sights.push(saw);
+                        let go = Orders { go: (a.cos(), a.sin()), ..Default::default() };
+                        w.ticks(15.0, go);
+                        w.next_id = w.next_id.max(id + 1);
+                        (c.target_id, c.last_seen_x, c.last_seen_y, c.search_t, c.state) = (Some(him), p.0, p.1, 22.0, State::Hunting);
+                        w.creatures.push(c);
+                        w.rebuild_index();
+                        w.stories.ashore(w.time, &c);
+                        n += 1;
+                        let (mut t, mut on_it, mut out) = (0.0, 0.0f32, false);
+                        while t < 240.0 && w.spy.as_ref().unwrap().end.is_none() {
+                            w.weather = Weather::Mild;
+                            // (he stops where the beach does, or after a minute)
+                            w.tick(if t < if soft { 0.0 } else { 45.0 } { go } else { Orders::default() });
+                            t += STEP;
+                            let Some(&j) = w.index.get(&id) else { break };
+                            let on_track = w.tracks_him(&w.creatures[j]);
+                            out |= on_track;
+                            on_it += if on_track { STEP } else { 0.0 };
+                            let h = w.hunt.as_ref().unwrap();
+                            if h.tally.caught_up > 0 || out && !on_track || !out && t > 60.0 {
+                                break;
+                            }
+                        }
+                        let h = w.hunt.as_ref().unwrap();
+                        set_out += out as u32;
+                        met += (h.tally.caught_up > 0) as u32;
+                        if out {
+                            held.push(on_it);
+                            *whys.entry(if h.tally.caught_up > 0 { "caught up" } else { h.let_go.last().map_or("still on it", |l| l.2) }).or_insert(0) += 1;
+                        }
+                    }
+                    held.sort_by(f32::total_cmp);
+                    let mid = held.get(held.len() / 2).copied().unwrap_or(0.0);
+                    println!("     {} on {}: {set_out} of {n} set out, {met} caught up, on his track for {mid:.0} s (median; {:.0} to {:.0}); {whys:?}", SPECIES[sp].name, if soft { "sand and mud" } else { "grass" }, held.first().unwrap_or(&0.0), held.last().unwrap_or(&0.0));
+                    if !soft {
+                        check(set_out * 2 > n && mid > 30.0, format!("a spiteful {} keeps after him over grass for more than half a minute", SPECIES[sp].name));
+                    }
+                }
+            }
+        }
         if on(13) {
             // none of them until he takes his first shard: then they come from the far side
             let (mut got, mut held) = (Vec::new(), true);
