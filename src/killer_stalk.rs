@@ -233,6 +233,11 @@ impl World {
         if corner && s.way != Way::Away && !waits_out && news > LOOKS_AGAIN && news < plays::AFTER_HIM && now - s.began > LOOKS_AGAIN && k.arms.truce <= 0.0 && self.steps_out(h, k, c, him) {
             return None;
         }
+        // (roused by his shot it needn't guess: where he was it takes up his track)
+        if s.way != Way::Away && news > LOOKS_AGAIN && d < 100.0 && k.keen() > 0.0 && !k.sees {
+            k.arms.stalk = None;
+            return None;
+        }
         if s.way != Way::Away && news > LOOKS_AGAIN && d > 40.0 {
             (k.goal, k.pace) = (him, CREEPS);
             k.arms.stalk = Some(s);

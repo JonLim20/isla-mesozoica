@@ -62,6 +62,15 @@ const PRINT_GRASS: f32 = 240.0;
 const PRINT_GAP: f32 = 45.0;
 /// How near it must come to one to notice it, how often it reads the direction right, and over how wide a gap it can pick them up again.
 const PRINT_NEAR: f32 = 60.0;
+/// Roused by a shot of his (`keen`), it finds his every step*, on paving and floors too (Jon, 28 Dec 2026: "maybe adrenaline gives ability to
+/// track on pavement and concrete so its not as easy to lose in a big building"): this near, and as long as they are no older than this.
+const STEPS_NEAR: f32 = 120.0;
+const STEPS_LAST: f32 = 60.0;
+const STEPS_FROM: f32 = 500.0;
+/// One that saw him go into a house finds his steps in there without that* (Jon, 28 Dec 2026), for so long, and only those of his first
+/// seconds inside: if he moves on it loses him.
+const SAW_IN: f32 = 25.0;
+const FIRST_STEPS: f32 = 6.0;
 /// What the rain leaves of its hearing. It wakes to a man walking up to within the first of these, or creeping up to within the second.
 const IN_RAIN: f32 = 0.6;
 const WAKES: (f32, f32) = (55.0, 24.0);
@@ -492,6 +501,9 @@ pub struct Hunt {
     pub him: u32,
     pub killers: Vec<Killer>,
     pub prints: Vec<Print>,
+    /// Every step he took lately, on hard ground and floors too: only one whose blood is up finds these. (See `keen`.)
+    #[serde(skip)]
+    pub steps: Vec<Print>,
     next_print: u32,
     last_print: (f32, f32),
     pub cams: Vec<TrailCam>,
@@ -687,7 +699,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -1015,8 +1027,14 @@ impl World {
         let shows = self.many_prints || holds >= PRINT_SOFT || s.bleeding > 0.0 || holds <= 0.0 || odd;
         // (the number goes on, so a gap in the trail is a gap in the numbers)
         h.next_print += 1;
+        let step = Print { n: h.next_print, x: s.x, y: s.y, t: self.time, age: 0.0, life: STEPS_LAST, a, blood: s.bleeding > 0.0 };
+        // (not in water, nor up a tree)
+        if s.kit.up.is_none() && self.terrain.is_land(s.x, s.y) && self.terrain.depth_at(s.x, s.y) <= 0.08 {
+            h.steps.retain(|p| self.time - p.t < STEPS_LAST);
+            h.steps.push(step);
+        }
         if life > 0.0 && shows && s.kit.up.is_none() {
-            h.prints.push(Print { n: h.next_print, x: s.x, y: s.y, t: self.time, age: 0.0, life, a, blood: s.bleeding > 0.0 });
+            h.prints.push(Print { life, ..step });
         }
     }
 
@@ -1202,6 +1220,14 @@ impl World {
                 let went = him.vx.hypot(him.vy) > 5.0;
                 self.learn(h, k, Clue { what: Sign::Seen, x: him.x, y: him.y, err: 5.0, at: now, head: went.then(|| him.vy.atan2(him.vx)) });
                 self.calls_out(h, k, &c, new);
+            }
+            // (did it see him go in?)
+            let inside = self.indoors(him.x, him.y);
+            let q = &mut h.killers[k].arms;
+            if !inside {
+                q.out_at = if sees { now } else { q.out_at };
+            } else if now - q.out_at < 1.0 {
+                (q.saw_in, q.out_at) = (now, -1e9);
             }
             h.killers[k].sees = sees;
             // (it has lost him: he is told, unless it is only drawing off)
@@ -1567,7 +1593,7 @@ impl World {
         }
         k.pace = if news < FRESH { HASTE } else { CRUISE };
         // tracks
-        if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > 6.0 && !close.map_or(false, |o| o.hot) && self.finds_trail(h, k, c) {
+        if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > if self.on_steps(k) { 2.0 } else { 6.0 } && !close.map_or(false, |o| o.hot) && self.finds_trail(h, k, c) {
             return;
         }
         if let Plan::Trail(..) = k.plan {
@@ -1698,13 +1724,28 @@ impl World {
         k.pause = 0.0;
     }
 
+    /// Whether it can find his steps where no print shows; and whether this one.
+    fn on_steps(&self, k: &Killer) -> bool {
+        k.keen() > 0.0 || !sense::keen_off() && self.time - k.arms.saw_in < SAW_IN
+    }
+    fn makes_out_step(&self, k: &Killer, p: &Print) -> bool {
+        self.time - p.t < STEPS_LAST && (k.keen() > 0.0 || p.t < k.arms.saw_in + FIRST_STEPS)
+    }
+
     /// Prints under its nose: it sets off along them, one time in five the wrong way.
     fn finds_trail(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) -> bool {
         // (not those it has better news than)
         let old = k.lead.map_or(f32::MIN, |l| l.at - 2.0);
-        let near = h.prints.iter().filter(|p| dist(p.x, p.y, c.x, c.y) < PRINT_NEAR && p.t > old && !self.wall_between(p.x, p.y, c.x, c.y)).max_by_key(|p| p.n).copied();
+        let keen = self.on_steps(k);
+        let (marks, reach) = if keen { (&h.steps, STEPS_NEAR) } else { (&h.prints, PRINT_NEAR) };
+        let near = marks.iter().filter(|p| !keen || self.makes_out_step(k, p)).filter(|p| dist(p.x, p.y, c.x, c.y) < reach && p.t > old && !self.wall_between(p.x, p.y, c.x, c.y)).max_by_key(|p| p.n).copied();
+        // (none under its nose: it takes them up where it last saw him, if it hasn't been along them already)
+        let near = near.or_else(|| {
+            let g = k.seen.filter(|g| keen && g.at > k.lost_trail && dist(g.x, g.y, c.x, c.y) < STEPS_FROM)?;
+            h.steps.iter().filter(|p| p.t < g.at + 1.0 && self.makes_out_step(k, p) && dist(p.x, p.y, g.x, g.y) < STEPS_NEAR).max_by_key(|p| p.n).copied()
+        });
         let Some(p) = near else { return false };
-        let right = h.rng.chance(k.reads_right(self.many_prints));
+        let right = h.rng.chance(k.reads_right(self.many_prints)) || keen;
         k.plan = Plan::Trail(p.n, right);
         k.since = 0.0;
         k.back = 0;
@@ -1716,11 +1757,17 @@ impl World {
     /// Along the prints, each a little fresher than the last. False when they give out.
     fn follows(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) -> bool {
         let Plan::Trail(n, right) = k.plan else { return false };
-        k.pace = if k.wits.cast > 0 { HASTE } else { TRAILING };
+        let keen = self.on_steps(k);
+        k.pace = if k.wits.cast > 0 || keen { HASTE } else { TRAILING };
         if dist(c.x, c.y, k.goal.0, k.goal.1) > 40.0 && k.since < 9.0 {
             return true;
         }
-        let here = h.prints.iter().find(|p| p.n == n).copied();
+        let marks = if keen { &h.steps } else { &h.prints };
+        let here = marks.iter().find(|p| p.n == n).copied();
+        // (he has shut himself in: that is for `goes_through`)
+        if keen && here.map_or(false, |p| self.indoors(p.x, p.y) && !self.can_get_to(c, p.x, p.y)) {
+            return false;
+        }
         if let (Some(p), true) = (here, right) {
             let i = Clue { what: if p.blood { Sign::Blood } else { Sign::Print }, x: p.x, y: p.y, err: 30.0, at: p.t, head: Some(p.a) };
             if k.lead.map_or(true, |l| i.at > l.at) {
@@ -1736,7 +1783,8 @@ impl World {
         let next = if right {
             // (over a gap it casts about for the next)
             let across = if self.many_prints { PRINT_ACROSS } else { PRINT_NEXT };
-            h.prints.iter().filter(|p| p.n > n && dist(p.x, p.y, at.0, at.1) < if p.n <= n + 2 { 150.0 } else { across }).min_by_key(|p| p.n)
+            let marks = if keen { &h.steps } else { &h.prints };
+            marks.iter().filter(|p| !keen || self.makes_out_step(k, p)).filter(|p| p.n > n && dist(p.x, p.y, at.0, at.1) < if p.n <= n + 2 { 150.0 } else { across }).min_by_key(|p| p.n)
         } else {
             h.prints.iter().rev().filter(|p| p.n < n && p.n + 3 > n).max_by_key(|p| p.n)
         };
