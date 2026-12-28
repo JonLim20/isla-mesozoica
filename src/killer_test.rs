@@ -407,6 +407,8 @@ impl World {
         let mut used = [0u32; 11];
         let (mut cuts, mut gone, mut played) = (0, 0.0f32, 0.0f32);
         let mut roars = 0;
+        // (seconds in which he sees it run from him with its back to him; times it is off for good; seconds from giving ground to its next blow or shot)
+        let (mut backs, mut offs_n, mut gaps, mut gap_n) = (0.0f32, 0, 0.0f32, 0);
         let (mut tried, mut dropped) = ([0u32; plays::ALL.len()], 0);
         for n in 0..tries {
             let mut w = base.clone();
@@ -420,6 +422,7 @@ impl World {
             let id = w.killer_ids[0];
             let (mut t, mut first, mut plan) = (0.0, None, Plan::Fight);
             let mut began = None::<f32>;
+            let (mut gave, mut did) = (None::<f32>, 0);
             // (how often the music of the fight left off and began again, and for how long it was away)
             let (mut score, mut away) = (crate::killer_music::Score::new(), None::<f32>);
             while t < secs && w.spy.as_ref().unwrap().end.is_none() && w.get(id).map_or(false, |c| c.alive) {
@@ -460,6 +463,22 @@ impl World {
                     let (c, s) = (w.get(id).unwrap(), w.spy.as_ref().unwrap());
                     println!("  {n}: {t:.1} {:?} sees {} health {:.0}, {:.0} off, going {:.0}, smart {:.0}; he has {:.0}, fired {}", k.plan, k.sees, c.health, dist(c.x, c.y, s.x, s.y), c.speed_now, k.arms.smart, s.health, s.shots);
                 }
+                if let (Some(c), Some(s)) = (w.get(id), w.spy.as_ref()) {
+                    let to = (s.y - c.y).atan2(s.x - c.x);
+                    let back = crate::sim::spy::turn_between(c.heading, to).abs() > 1.9 && crate::sim::spy::turn_between(c.vy.atan2(c.vx), to).abs() > 1.9 && c.speed_now > 50.0;
+                    if back && dist(c.x, c.y, s.x, s.y) < 600.0 && w.view_share(s.x, s.y, c.x, c.y) > 0.0 && w.line_of_sight(s.x, s.y, c.x, c.y) {
+                        backs += STEP;
+                    }
+                    let y = &w.hunt.as_ref().unwrap().tally;
+                    let n = y.pulses + y.greens + y.bites + y.strikes + y.grenades;
+                    if (k.plan == Plan::Break || k.arms.stalk.is_some()) && gave.is_none() {
+                        gave = Some(t);
+                    } else if let Some(t0) = gave.filter(|_| n > did && k.arms.stalk.is_none() && k.plan == Plan::Fight) {
+                        (gaps, gap_n, gave) = (gaps + t - t0, gap_n + 1, None);
+                    }
+                    offs_n += (k.plan == Plan::Break && plan != Plan::Break) as u32;
+                    did = n;
+                }
                 plan = k.plan;
                 fought += if plan == Plan::Fight { STEP } else { 0.0 };
                 if plan == Plan::Break && first.is_none() {
@@ -492,6 +511,7 @@ impl World {
         }
         let m = tries as f32;
         println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time; {:.1} roars a run", played / m, cuts as f32 / m, gone / cuts.max(1) as f32, roars as f32 / m);
+        println!("FLEES seed {seed}: its back to him in his sight {:.1} s a fight, off for good {:.2} times; at him again {:.1} s after giving ground ({:.2} times a fight)", backs / m, offs_n as f32 / m, gaps / gap_n.max(1) as f32, gap_n as f32 / m);
         println!("PLAYS seed {seed}: {} a fight; {:.2} dropped as losing", plays::ALL.iter().map(|p| format!("{} {:.2}", p.words(), tried[*p as usize] as f32 / m)).collect::<Vec<_>>().join(", "), dropped as f32 / m);
         println!("OPENING seed {seed}: 5 s after his first shot it has {:.0} health; it had used no weapon when it first made off in {idle} of {offs}; shot at its meal {:.2} times a fight, {:.0} lost", after5 / opened.max(1) as f32, meals_hit as f32 / m, at_meals / m);
         println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks, vanished {:.1}, struck {:.1}, last charges {:.1}", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m, used[8] as f32 / m, used[9] as f32 / m, used[10] as f32 / m);
@@ -2041,7 +2061,8 @@ impl World {
                 roars += w.hunt.as_ref().unwrap().tally.roars;
             }
             check(roars >= 10 && cut.iter().all(|c| c.0 >= 3 && c.0 == c.1), format!("{roars} roars in {secs:.0} s of fights; broken off when it drew off {} of {} times, when it died {} of {}", cut[0].1, cut[0].0, cut[1].1, cut[1].0));
-            check(said[0] >= cut[0].0 && said[1] >= cut[1].0 && told == cut[1].0, format!("its retreat was heard {} times, its death {}, and he was told of that {told} times", said[0], said[1]));
+            // (it steals away from him without a sound since 28 Dec 2026, unless he still sees it when it is off)
+            check(said[0] <= cut[0].0 && said[1] >= cut[1].0 && told == cut[1].0, format!("its retreat was heard {} times, its death {}, and he was told of that {told} times", said[0], said[1]));
 
             // the music of a fight: from its first blow on the door he is behind, and until it goes back to looking for him
             let (mut homes, mut early, mut late, mut on_for, mut fought, mut after) = (0, 0, 0, 0.0, 0.0, 0);
@@ -2745,6 +2766,95 @@ impl World {
             check(fights >= 10 && many >= 3, format!("in {fights} fights it begins with {many} patterns: {}", plays::ALL.iter().map(|p| format!("{} {}", p.words(), kinds[*p as usize])).collect::<Vec<_>>().join(", ")));
             check(kept == 0 && left * 10 >= fights * 7 && other == left, format!("losing, it drops its pattern (or gets its own back) within 14 s in {left} of {fights}, for another in {other}, and never in its first 3 s ({kept})"));
             check(rounds >= 10 && knows == rounds, format!("having met two bursts it begins round a corner, or at him if he is near, in {knows} of {rounds} while he holds the revolver"));
+        }
+        if on(22) {
+            // he gives it a burst from inside a house: it doesn't make off, but waits by a door out of his sight, and comes in
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let nav = base.nav.clone().unwrap();
+            let (x, y) = base.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+            let mut rooms: Vec<(f32, (f32, f32))> = Vec::new();
+            for (b, p) in nav.ruins.buildings.iter().enumerate() {
+                for (r, m) in p.rooms.iter().enumerate() {
+                    let at = p.to_world(m.mid().0, m.mid().1);
+                    if nav.fits[b][r] >= 9.0 && p.openings.iter().filter(|o| o.b.is_none() && o.width > 14.0).count() > 1 && nav.room_at(at.0, at.1) == Some((b, r)) {
+                        rooms.push((dist(at.0, at.1, x, y), at));
+                    }
+                }
+            }
+            rooms.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut sits_n = 0;
+            let (mut fights, mut fled, mut waited, mut shown, mut came, mut close, mut doors, mut secs) = (0, 0, 0, 0, 0, 0, 0, 0.0);
+            for t in 0..12usize {
+                let Some(&(_, at)) = rooms.get(t % rooms.len().max(1)) else { continue };
+                let mut w = base.clone();
+                w.hunt.as_mut().unwrap().reroll(700 + t as u64);
+                let id = w.killer_ids[0];
+                let me = w.spy.as_ref().unwrap().id;
+                w.set_down(at.0, at.1);
+                // (just outside, in sight of him if it can be)
+                let near = (0..60).map(|n| { let (a, r) = (n as f32 * 2.4, 60.0 + n as f32 * 3.0); (at.0 + a.cos() * r, at.1 + a.sin() * r) }).filter(|p| !w.indoors(p.0, p.1) && w.terrain.is_land(p.0, p.1));
+                let near: Vec<_> = near.collect();
+                let Some(&p) = near.iter().find(|p| w.view_share(at.0, at.1, p.0, p.1) > 0.0).or(near.first()) else { continue };
+                w.put_killer(id, p);
+                let now = w.time;
+                let i = w.index[&id];
+                w.creatures[i].health = VIGOUR * 0.55;
+                let k = w.hunter(id);
+                k.arms = Default::default();
+                k.arms.last = VIGOUR * 0.55;
+                k.seen = Some(Glimpse { x: at.0, y: at.1, vx: 0.0, vy: 0.0, aim: 0.0, at: now, open: false, weak: false });
+                (k.plan, k.lull, k.arms.smart) = (Plan::Fight, 0.0, 120.0);
+                fights += 1;
+                let (mut sat, mut seen, mut near, mut ran, mut n) = (false, 0, 1e9f32, false, 0);
+                while n < (45.0 / STEP) as usize && near > 60.0 {
+                    let i = w.index[&me];
+                    w.creatures[i].health = 100.0;
+                    w.me().health = HEALTH;
+                    w.tick(Orders::default());
+                    n += 1;
+                    let c = *w.get(id).unwrap();
+                    let k = w.hunter(id);
+                    ran |= matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_));
+                    let sits = k.arms.stalk.map_or(false, |s| matches!(s.way, stalk::Way::Near(_)));
+                    if sits {
+                        sat = true;
+                        seen += (w.view_share(at.0, at.1, c.x, c.y) > 0.0 && w.line_of_sight(at.0, at.1, c.x, c.y)) as i32;
+                    }
+                    // (it had given ground, and is back)
+                    if !sits && n as f32 * STEP > 1.5 && w.hunt.as_ref().unwrap().tally.strikes > 0 {
+                        near = near.min(dist(c.x, c.y, at.0, at.1));
+                    }
+                }
+                if std::env::var("ISLA_JOTS").is_ok() {
+                    for j in &w.hunt.as_ref().unwrap().diary.all {
+                        println!("  JOT {t}: {:.1} {} {} ({:.0} off)", j.t - now, j.what, j.say, j.d);
+                    }
+                }
+                let h = w.hunt.as_ref().unwrap();
+                doors += h.diary.all.iter().filter(|j| j.what == "goes to a door").count();
+                fled += ran as i32;
+                waited += (sat || h.tally.strikes > 0) as i32;
+                sits_n += sat as i32;
+                shown += (seen > 10) as i32;
+                came += (h.tally.strikes > 0) as i32;
+                close += (near <= 60.0) as i32;
+                secs += n as f32 * STEP;
+            }
+            // (and he is told when it has given up, once, and not while it only waits out of his sight)
+            let mut w = base.clone();
+            let (id, mut quiet, mut told) = (w.killer_ids[0], None, Vec::new());
+            for plan in [Plan::Fight, Plan::Search, Plan::Fight, Plan::Break, Plan::Search] {
+                w.hunter(id).plan = plan;
+                w.me().notes.clear();
+                for _ in 0..(3.0 / STEP) as usize {
+                    w.room_tells(&mut quiet, STEP);
+                }
+                told.push(w.me().notes.len());
+            }
+            check(told == [0, 1, 0, 0, 1], format!("he is told when it searches again after a fight: {told:?}"));
+            check(fights >= 8 && fled * 6 <= fights && waited * 10 >= fights * 8, format!("hurt from inside a house, it makes off {fled} times of {fights}, and waits by a door or is at him again {waited} times (waits {sits_n}, in his sight {shown}; {doors} doors in all)"));
+            check(came * 10 >= fights * 7 && close * 10 >= fights * 6, format!("it comes in for him {came} times of {fights}, and to within 60 of him {close}, after {:.0} s", secs / fights.max(1) as f32));
         }
         if on(19) {
             // it closes in when it suspects that he is out of rounds and he isn't shooting back, and not otherwise

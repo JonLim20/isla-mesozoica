@@ -392,6 +392,8 @@ pub struct Front {
 struct Room {
     music: Option<usize>,
     night: bool,
+    /// For how long the hunter hasn't fought (`World::room_tells`).
+    quiet: Option<f32>,
 }
 
 // Whether the page is on a phone or a tablet, without a mouse (web/index.html).
@@ -640,6 +642,13 @@ impl Front {
             Stage::Over => track::At::Over,
             _ => track::At::Elsewhere,
         };
+        if self.room.is_some() && at != track::At::Menu {
+            crate::sim::spy::test_room::remembers(&game.world);
+        }
+        if let Some(mut r) = self.room.filter(|_| at == track::At::Play && !self.stopped()) {
+            game.world.room_tells(&mut r.quiet, dt);
+            self.room = Some(r);
+        }
         let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
         self.track.music = sound.as_ref().and_then(|a| a.hunt_music());

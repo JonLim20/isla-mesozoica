@@ -1487,7 +1487,7 @@ impl World {
             return;
         }
         // (hurt by him, it first gets well away and out of his sight)
-        let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < 0.62 && k.hunger >= STARVED);
+        let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < fight::stalk::feeds_at() && k.hunger >= STARVED);
         let flees = (since < 5.0 || matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_))) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
         if flees {
             if k.plan != Plan::Break || dist(c.x, c.y, k.goal.0, k.goal.1) < 60.0 || k.stuck > 1.0 {
@@ -1497,13 +1497,13 @@ impl World {
             (k.pace, k.pause) = (CHARGE, 0.0);
             return;
         }
-        let wants = fit < 0.62 || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
+        let wants = fit < fight::stalk::feeds_at() || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
         let mend = !wants && self.eats_to_mend(k, c, news);
-        if (wants && (news > OVER_FOOD || fit < 0.62 || k.hunger < STARVED)) || mend {
+        if (wants && (news > OVER_FOOD || fit < fight::stalk::feeds_at() || k.hunger < STARVED)) || mend {
             if let Some(m) = self.meat_for(c, k, mend) {
                 k.goal = m;
-                k.pace = if fit < 0.62 { HASTE } else { CRUISE };
+                k.pace = if fit < fight::stalk::feeds_at() { HASTE } else { CRUISE };
                 set(k, Plan::Feed);
                 return;
             }
@@ -1513,7 +1513,7 @@ impl World {
                 }
             }
             // (it doesn't hunt only to top up what it has had)
-            if let Some(id) = (fit < 0.62 || k.hunger < HUNGRY || mend).then(|| self.quarry_for(h, k, c)).flatten() {
+            if let Some(id) = (fit < fight::stalk::feeds_at() || k.hunger < HUNGRY || mend).then(|| self.quarry_for(h, k, c)).flatten() {
                 h.tally.beasts.hunts += 1;
                 k.plan = Plan::Prey(id);
                 k.since = 0.0;
@@ -1664,7 +1664,7 @@ impl World {
         word_of(k).filter(|w| self.time - w.2 < SHY_FOR).map_or(false, |w| {
             let (dx, dy) = (p.0 - c.x, p.1 - c.y);
             let t = (((w.0 - c.x) * dx + (w.1 - c.y) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
-            let hurt = c.health < VIGOUR * 0.62 && k.hunger >= STARVED;
+            let hurt = c.health < VIGOUR * fight::stalk::feeds_at() && k.hunger >= STARVED;
             hurt && (dist(w.0, w.1, p.0, p.1) < EATS_AWAY || dist(w.0, w.1, p.0, p.1) < 1500.0 && self.line_of_sight(w.0, w.1, p.0, p.1) && self.view_share(w.0, w.1, p.0, p.1) > 0.0) || dist(w.0, w.1, p.0, p.1) < SHY || dist(w.0, w.1, c.x + dx * t, c.y + dy * t) < SHY.min(0.95 * dist(w.0, w.1, c.x, c.y))
         })
     }
@@ -2044,6 +2044,9 @@ impl World {
         c.walk_phase += went / (c.radius() * 0.9).max(3.0);
         if leap.is_some() {
             // (it keeps its plates to him)
+        } else if let Some(w) = word_of(k).filter(|_| fight::stalk::backs(k)) {
+            // (it gives ground with its face to him)
+            c.heading += turn_between((w.1 - c.y).atan2(w.0 - c.x), c.heading).clamp(-9.0 * dt, 9.0 * dt);
         } else if c.speed_now > 4.0 && k.arms.beam.is_none() {
             let off = turn_between(c.vy.atan2(c.vx), c.heading);
             c.heading += off.clamp(-7.0 * dt, 7.0 * dt);

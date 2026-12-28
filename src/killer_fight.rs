@@ -296,8 +296,6 @@ pub struct Arms {
     pub bold: f32,
     #[serde(skip)]
     pub answer_at: f32,
-    #[serde(skip)]
-    pub blast_at: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -347,7 +345,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { play: Default::default(), played: Default::default(), stalk: None, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, blast_at: 0.0, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { play: Default::default(), played: Default::default(), stalk: None, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -451,7 +449,7 @@ impl World {
                 let his = self.spy.as_ref().and_then(|s| self.get(s.id)).map_or(0.0, |q| q.health);
                 if stalk::intent(&k) {
                     k.noted = h.struck;
-                } else if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && c.health > VIGOUR * if his > PRESSES { ENOUGH } else { 0.5 } {
+                } else if h.struck > k.noted && nerve::on() && k.plan == Plan::Fight && c.health > VIGOUR * if his > PRESSES || stalk::on() { ENOUGH } else { 0.5 } {
                     // (it presses on, but gives him a moment: a short one after a scratch)
                     k.noted = h.struck;
                     let wait = if his > PRESSES { 4.0 } else { BREATH };
@@ -627,7 +625,12 @@ impl World {
             }
             if c.health < VIGOUR * ENOUGH && k.plan != Plan::Break && !self.sees_it_through(k, c) {
                 let his = k.seen.map_or(false, |g| self.time - g.at <= FROM_HIM);
-                if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c) || self.saves_it(h, k, c))) {
+                if his && self.is_spent(k) {
+                    // (it has had its last charge: out of his sight first, and then away)
+                    if k.arms.stalk.is_none() {
+                        self.leaves(h, k, c);
+                    }
+                } else if k.arms.frenzy <= 0.0 && !(his && (self.last_charge(h, k, c) || self.saves_it(h, k, c))) {
                     self.breaks_off(h, k, c, Some(his));
                 }
             }
@@ -663,6 +666,21 @@ impl World {
         self.says("killer_retreat", 1.0, c.x, c.y, 1800.0);
     }
 
+    /// It is off for good, and he doesn't see it go. (killer_stalk.rs)
+    pub(super) fn steals_away(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+        h.tally.broke_off += 1;
+        h.file(c.id).fled[0] += 1;
+        (k.arms.beam, k.arms.gathers, k.arms.duck, k.arms.stalk) = (None, None, None, None);
+        (k.arms.rush, k.arms.bold, k.arms.smart, k.arms.frenzy) = (0.0, 0.0, 0.0, 0.0);
+        k.arms.grim = GRIM;
+        k.lull = k.lull.max(self.time + TRUCE);
+        k.plan = Plan::Break;
+        k.set_out();
+        k.pace = CHARGE;
+        k.goal = self.way_off(h, k, c);
+        h.jot(self.time, c, "steals away", format!("health {:.0}", c.health), k.goal);
+    }
+
     /// The thunderblast as it flees: see `THUNDER`.
     pub(in crate::sim) fn thunders(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
         if k.arms.truce > 0.0 {
@@ -692,7 +710,7 @@ impl World {
             // (nor does he go on fanning: until 27 Dec 2026 a burst he had begun ran on)
             (s.fanning, s.fan_t) = (false, 0.0);
             s.strikes.clear();
-            s.note("A thunderblast! You can't move for a second, but it is running.");
+            s.note("A thunderblast! You can't move for a second.");
             h.tally.thunder_him += 1;
             // (nothing is to hit him while he stands there: no grenade near him goes off, and the other one doesn't fire or come at him)
             h.show.nades.retain(|n| dist(n.x, n.y, p.0, p.1) > BLAST * 2.0);
@@ -913,13 +931,18 @@ impl World {
     /// The quickest way out of the sight of one who stands at `from`: the place that is hidden from there, with the least of the way to
     /// it in his view, and that the less the nearer to him.
     fn to_cover(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32) -> Option<(f32, f32)> {
+        self.cover_within(h, c, from, away, COVER_FAR)
+    }
+
+    /// The same, so far off.
+    fn cover_within(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32, far: (f32, f32)) -> Option<(f32, f32)> {
         let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius());
         let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0;
         let mut best: Option<(f32, (f32, f32))> = None;
         for n in 0..COVERS {
             // (never back past him)
             let a = away + ((n as f32 + h.rng.range(0.0, 1.0)) / COVERS as f32 - 0.5) * 4.0;
-            let r = h.rng.range(COVER_FAR.0, COVER_FAR.1);
+            let r = h.rng.range(far.0, far.1);
             let at = |t: f32| (c.x + a.cos() * t, c.y + a.sin() * t);
             let p = at(r);
             if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.4 || self.indoors(p.0, p.1) || shows(p.0, p.1) {
@@ -1453,6 +1476,12 @@ impl World {
         // (sooner when it is hurt already and the odds are plainly bad*: he looks unhurt, his hands are ready, and the gun in them points its way)
         let had = SMARTS * if fit < 0.8 && self.outgunned(k, c) { ODDS } else { 1.0 };
         if !raves && (k.arms.smart > had || k.since > BOUT) {
+            // (not for good, as long as it has something left: it only gives ground)
+            if stalk::on() {
+                k.since = 0.0;
+                self.vanishes(h, k, c, &g);
+                return false;
+            }
             let driven = (k.arms.smart > had).then_some(true);
             k.arms.smart = 0.0;
             k.lull = self.time + h.rng.range(LULL.0, LULL.1);
@@ -1517,6 +1546,10 @@ impl World {
             let Some(me) = self.spy.as_ref().map(|s| (s.id, s.kit.up.is_some())) else { return false };
             k.goal = (g.x + g.vx * 0.2, g.y + g.vy * 0.2);
             k.pace = k.rushes();
+            // (it sees him through a window, and the doors are shut)
+            if let Some((b, r)) = self.nav.clone().and_then(|n| n.room_at(g.x, g.y)).filter(|_| stalk::on() && !self.can_get_to(c, g.x, g.y)) {
+                self.breaks_in(h, k, c, b, r, true);
+            }
             let him = self.get(me.0).copied();
             if let Some(q) = him.filter(|q| k.sees && dist(q.x, q.y, c.x, c.y) < c.radius() + q.radius() + 14.0 && !self.wall_between(q.x, q.y, c.x, c.y)) {
                 if !self.winds_up(c.id, q.id) {
@@ -1939,7 +1972,7 @@ impl World {
         // his smoke opened the plates, whatever the notes said)
         let open = self.is_dazed(q.id) || s.dazed.iter().any(|d| d.0 == q.id) || self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Sleep || k.plan == Plan::Feed && q.speed_now < 5.0);
         let charging = !open && self.hunt.as_ref().map_or(false, |h| h.killers.iter().any(|k| k.id == q.id && k.arms.beam.is_some()));
-        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0 || matches!(k.arms.duck, Some(nerve::Duck::To(..))) || k.arms.stalk.map_or(false, |s| s.way == stalk::Way::Away));
+        let runs = self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == q.id)).map_or(false, |k| k.plan == Plan::Break && k.arms.grim > 0.0 || matches!(k.arms.duck, Some(nerve::Duck::To(..))));
         let turned = (front || runs) && !open && !charging && !crit;
         let dmg = (dmg * if turned && runs { FOLDED } else if turned { PLATES } else if charging && !crit { CHARGED } else if !open && !crit { BACK } else { 1.0 }).min(if dmg > 1e5 { f32::MAX } else { WORST });
         q.health -= dmg;

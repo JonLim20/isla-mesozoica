@@ -14,14 +14,25 @@ pub const PACK_MOST: [u32; 4] = [GUNS[0].most, GUNS[1].most, kit::MOST_ARROWS, M
 
 thread_local! {
     static CHOSEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new(PACK) };
+    /// What the hunters of the last fight in here had learned of him: the next one knows it, until the game is closed. (None: not wanted.)
+    static LEARNED: std::cell::RefCell<Option<killer::fight::plays::Book>> = const { std::cell::RefCell::new(None) };
 }
 
 /// What he is to have from now on.
 pub fn stock(pack: [u32; 4]) {
     CHOSEN.set(std::array::from_fn(|k| pack[k].min(PACK_MOST[k])));
 }
+
+/// The fight in here is being left, or begun again: what they have learned is kept for the next.
+pub fn remembers(w: &World) {
+    if let Some(h) = &w.hunt {
+        LEARNED.with(|l| *l.borrow_mut() = Some(h.book.clone()));
+    }
+}
 /// How far off the hunter begins, and between where its food is.
 const BEGINS: f32 = 250.0;
+/// It has given up when it has been looking for him for so long and not fought.
+const GIVEN_UP: f32 = 1.0;
 const LARDER: (f32, f32) = (900.0, 1900.0);
 const PREY: usize = 16;
 const BODIES: usize = 4;
@@ -62,6 +73,9 @@ impl World {
         let wanted = std::mem::replace(&mut self.killers_wanted, 1);
         self.begin_hunt();
         self.killers_wanted = wanted;
+        if let (Some(h), Some(b)) = (self.hunt.as_mut(), LEARNED.with(|l| l.borrow().clone())) {
+            h.book = b;
+        }
         self.room_hunter();
         !self.killer_ids.is_empty()
     }
@@ -173,6 +187,25 @@ impl World {
                 k.wits.gaze = to;
                 (k.noted, k.wits.nap_at) = (h.struck, now + 900.0);
             }
+        }
+    }
+
+    /// Tells him when the hunter has really given up the fight and looks for him again (Jon, 28 Dec 2026, for trying things out), not when it only
+    /// gets out of his sight or goes to eat. `quiet`: for how long it hasn't fought, or None if it hasn't since the last time he was told.
+    pub fn room_tells(&mut self, quiet: &mut Option<f32>, dt: f32) {
+        use killer::Plan;
+        match self.hunt.as_ref().and_then(|h| h.killers.first()).map(|k| k.plan) {
+            Some(Plan::Fight) => *quiet = Some(0.0),
+            Some(Plan::Search | Plan::House(_) | Plan::Trail(..)) => {
+                *quiet = quiet.map(|t| t + dt);
+                if quiet.map_or(false, |t| t > GIVEN_UP) {
+                    *quiet = None;
+                    if let Some(s) = self.spy.as_mut() {
+                        s.note("Testing room: the hunter has given up the fight and is searching for you.");
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

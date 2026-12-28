@@ -598,7 +598,7 @@ fn o_at(h: &crate::ruins::Building, k: usize) -> (f32, f32) {
     (h.openings[k].x, h.openings[k].y)
 }
 
-fn turn_between(a: f32, b: f32) -> f32 {
+pub(in crate::sim) fn turn_between(a: f32, b: f32) -> f32 {
     (a - b + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
