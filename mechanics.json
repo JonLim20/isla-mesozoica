@@ -55,6 +55,7 @@
 {"name": "stat spread (sd)", "group": "stats", "value": 1.7, "estimated": true},
 {"name": "stat inheritance chance", "group": "stats", "value": 0.65, "estimated": true},
 {"name": "fresh stat roll of a hatchling", "group": "stats", "value": "normal(5.5, 1.7) + the species' starting bonus (since 28 Dec 2026)", "estimated": true},
+{"name": "gifted hatchling", "group": "stats", "value": "(Jon, 28 Dec 2026) 1 in 3: one random stat becomes 8, 9 or 10 (60%, 30%, 10%) unless already higher", "estimated": true},
 {"name": "age decline starts", "group": "stats", "value": 0.7, "unit": "of lifespan", "estimated": true},
 {"name": "elder threshold", "group": "stats", "value": 0.75, "unit": "of lifespan", "estimated": true},
 {"name": "temper threshold", "group": "behaviour", "value": 5, "estimated": true},
