@@ -1104,6 +1104,9 @@ impl World {
                         s.cue_at(if wall { "arrow_land_wall" } else { "arrow_land_ground" }, 0.8, x, y, 700.0);
                         self.knock(s.id, x, y, ARROW_STARTLES, ARROW_HEARD);
                         self.trap_struck(x, y);
+                        if let Some(i) = self.cam_at(x, y) {
+                            self.cam_shot(s, i, true);
+                        }
                     }
                     if self.rng.chance(ARROW_KEPT) && self.terrain.is_land(x, y) {
                         s.kit.loot.push(Loot { x, y, what: Find::Arrow });
@@ -1390,7 +1393,10 @@ impl World {
         let far = o.look.map_or(BOW_RANGE, |l| dist(l.0, l.1, c.x, c.y)).clamp(30.0, BOW_RANGE);
         let shaky = if s.stance == Stance::Standing { 1.0 } else { 0.6 } * if s.aiming || crit >= 1.0 { 0.5 } else { 1.0 } * if c.speed_now > 4.0 { 2.0 } else { 1.0 };
         let a = s.aim + normal(&mut self.rng, 0.0, 0.02 * shaky * s.kit.shake());
-        let (end, wall, hit) = self.ray(c, a, far);
+        let (mut end, mut wall, mut hit) = self.ray(c, a, far);
+        if let Some((_, d)) = self.cam_in_way(c, a, end) {
+            (end, wall, hit) = (d, true, None);
+        }
         let to = (c.x + a.cos() * end, c.y + a.sin() * end);
         let (id, keen) = (hit.map(|j| self.creatures[j].id), self.rng.chance(crit));
         s.aimed = 0.0;

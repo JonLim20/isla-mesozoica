@@ -61,6 +61,19 @@ pub fn draw_ground(world: &World, cam: &Cam, t: f32) {
 
 fn draw_cam(cam: &Cam, q: &TrailCam, t: f32) {
     let (s, z) = (cam.to_screen(q.x, q.y), cam.zoom);
+    if q.wrecked() {
+        // (its legs flung about, the box split, the lens on the ground)
+        for (a, d) in [(0.4f32, 11.0f32), (2.3, 14.0), (4.4, 10.0)] {
+            let (x, y, b) = (s.x + a.cos() * d * z, s.y + a.sin() * d * z, a * 1.7 + 0.6);
+            draw_line(x - b.cos() * 4.5 * z, y - b.sin() * 4.5 * z, x + b.cos() * 4.5 * z, y + b.sin() * 4.5 * z, 2.0 * z, STEEL);
+        }
+        for (x, y, w, h, turn) in [(-3.5f32, 1.5f32, 7.0f32, 8.0f32, 0.5f32), (4.5, -2.5, 6.0, 7.0, -0.7)] {
+            draw_rectangle_ex(s.x + x * z, s.y + y * z, w * z, h * z, DrawRectangleParams { rotation: q.a + turn, offset: vec2(0.5, 0.5), color: Color::new(0.12, 0.14, 0.13, 1.0) });
+        }
+        draw_circle(s.x + 9.0 * z, s.y + 7.0 * z, 2.6 * z, Color::new(0.05, 0.05, 0.08, 1.0));
+        draw_circle_lines(s.x + 9.0 * z, s.y + 7.0 * z, 2.6 * z, 1.0, STEEL);
+        return;
+    }
     let live = if q.off { Color::new(0.25, 0.25, 0.25, 1.0) } else if q.alert > 0.0 { PULSE } else { Color::new(0.3, 1.0, 0.45, 1.0) };
     if !q.off {
         // (what it sees, as a cone that turns)
@@ -81,6 +94,12 @@ fn draw_cam(cam: &Cam, q: &TrailCam, t: f32) {
     draw_circle(s.x + ux * 6.5 * z, s.y + uy * 6.5 * z, 3.0 * z, Color::new(0.05, 0.05, 0.08, 1.0));
     let blink = q.off || (t * 2.0).fract() < 0.6;
     draw_circle(s.x - ux * 3.0 * z, s.y - uy * 3.0 * z, 1.7 * z, if blink { live } else { STEEL });
+    if q.arrows > 0 {
+        // (an arrow stands in it)
+        let wood = Color::new(0.62, 0.47, 0.28, 1.0);
+        draw_line(s.x + 1.0 * z, s.y - 1.0 * z, s.x + 13.0 * z, s.y - 12.0 * z, 1.6 * z, wood);
+        draw_line(s.x + 11.0 * z, s.y - 13.0 * z, s.x + 15.0 * z, s.y - 11.0 * z, 1.4 * z, PALE);
+    }
 }
 
 fn draw_trap(s: Vec2, z: f32, age: f32, t: f32) {
