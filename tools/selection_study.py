@@ -26,6 +26,14 @@ assert len(NAMES) == len(AGES) == len(DIET)
 GROWN = [a[0] * 2.4 * 3.5 for a in AGES]                 # LIFE_SCALE x CHILDHOOD
 LONGEST = [a[2] * 2.4 * 3.0 * 1.15 + 1200 for a in AGES]  # LIFE_SCALE x LIFESPAN_BOOST, Hardiness 10, and some
 DAY = 1800.0
+# the species' bonuses (species_bonus in src/sim.rs), added to a hatchling's fresh rolls; STUDY_BONUS=0 for registers
+# from before that (28 Dec 2026), when only the first animals and newcomers had them
+_consts = {k: int(v) for k, v in re.findall(r"pub const (\w+): usize = (\d+);", src)}
+BONUS = np.zeros((len(NAMES), 9))
+_sim = (ROOT / "src/sim.rs").read_text()
+if os.environ.get("STUDY_BONUS") != "0":
+    for k, v in re.findall(r"^        ([A-Z]+) => \[([\d., ]+)\],", _sim[_sim.index("pub fn species_bonus"):].split("\n}\n")[0], re.M):
+        BONUS[_consts[k], :6] = [float(x) for x in v.split(",")]
 STATS = ["Hardiness", "Strength", "Agility", "Intelligence", "Aggression", "Alertness"]
 TEMPER = ["Curiosity", "Sociability", "Nerve"]
 LOOKS = ["hue", "light", "tail", "head", "neck", "crest"]
@@ -86,6 +94,7 @@ def gene_drop(b, reps, rng):
     at = {i: k for k, i in enumerate(b.id)}
     mo, fa = b.mother.to_numpy(), b.father.to_numpy()
     n = len(TRAITS)
+    bonus = BONUS[b.sp.to_numpy()]
     for k in range(len(b)):
         if np.isnan(mo[k]):
             out[k] = first[k][:, None]
@@ -94,7 +103,8 @@ def gene_drop(b, reps, rng):
         p = rng.random((n, reps))
         base = np.where(p < 0.5, m[:n], np.where(p < 0.75, f[:n], (m[:n] + f[:n]) / 2))
         kept = rng.random((n, reps)) < 0.65
-        v = np.where(kept, base + rng.normal(0, 0.7, (n, reps)), rng.normal(5.5, 1.7, (n, reps)))
+        fresh_roll = np.clip(np.round(rng.normal(5.5, 1.7, (n, reps))), 1, 10) + bonus[k][:, None]
+        v = np.where(kept, base + rng.normal(0, 0.7, (n, reps)), fresh_roll)
         out[k, :n] = np.clip(np.round(v), 1, 10)
         fresh = np.clip(rng.normal(0, 0.05, reps), -0.12, 0.12)
         out[k, n] = np.where(rng.random(reps) < 0.7, np.where(rng.random(reps) < 0.5, m[n], f[n]), fresh)

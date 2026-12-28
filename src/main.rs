@@ -2871,7 +2871,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
             let mut rng = noise::Rng::new(5);
             let m = [9.0; 6];
             let f = [9.0; 6];
-            let kids: Vec<[f32; 6]> = (0..400).map(|_| inherit_stats(&mut rng, &m, &f)).collect();
+            let kids: Vec<[f32; 6]> = (0..400).map(|_| inherit_stats(&mut rng, DRYO, &m, &f)).collect();
             let kid_mean = kids.iter().flat_map(|k| k.iter()).sum::<f32>() / (400.0 * 6.0);
             let marked = clicked_id.map_or(false, |id| game.world.is_bookmarked(id) && game.world.names.contains_key(&id));
             let elders = game.world.creatures.iter().filter(|c| c.is_elder()).count();
