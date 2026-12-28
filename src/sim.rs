@@ -299,7 +299,12 @@ pub fn species_bonus(sp: usize) -> [f32; 6] {
     }
 }
 
+/// (Jon, 28 Dec 2026) The chance that a hatchling is gifted: one of its six stats, whichever, is 8, 9 or 10 (60%, 30% and
+/// 10% of the time) unless it was already higher. The same for every species. Gifts are passed on like any other stat.
+pub const GIFTED: f32 = 1.0 / 3.0;
+
 /// Each stat: 65% inherited (one parent, or their average) with a small mutation, else a fresh roll for the species.
+/// Then one may be a gift (`GIFTED`).
 pub fn inherit_stats(rng: &mut Rng, sp: usize, m: &[f32; 6], f: &[f32; 6]) -> [f32; 6] {
     let bonus = species_bonus(sp);
     let mut s = [0.0; 6];
@@ -314,6 +319,11 @@ pub fn inherit_stats(rng: &mut Rng, sp: usize, m: &[f32; 6], f: &[f32; 6]) -> [f
         } else {
             (random_stat(rng) + bonus[k]).min(10.0)
         };
+    }
+    if rng.chance(GIFTED) {
+        let k = rng.below(6) as usize;
+        let r = rng.f();
+        s[k] = s[k].max(if r < 0.6 { 8.0 } else if r < 0.9 { 9.0 } else { 10.0 });
     }
     s
 }
