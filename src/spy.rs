@@ -774,7 +774,15 @@ impl World {
                 (s.kit.asleep, s.kit.owed) = (true, 4.2);
                 s.kit.stir.hears(&[TREX], self.time, 0.0);
             }
-            "both" => s.tool = Tool::Both,
+            "both" | "prone-both" | "prone-revolver" | "prone-bow" | "prone-scanner" => {
+                s.tool = match what { "prone-revolver" => Tool::Revolver, "prone-bow" => Tool::Bow, "prone-scanner" => Tool::Scanner, _ => Tool::Both };
+                if what != "both" {
+                    s.stance = Stance::Prone;
+                }
+                (s.kit.bow, s.kit.arrows) = (true, 6);
+                s.aiming = std::env::var("ISLA_AIMS").is_ok();
+                s.aim = std::env::var("ISLA_FACE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * std::f32::consts::FRAC_PI_2;
+            }
             "worn" => (s.kit.food, s.kit.wet, s.kit.owed, self.time) = (-0.1, -0.1, 7.5, (self.time / 45.0).floor() * 45.0 + 45.2),
             "dodge" => {
                 (s.dodged, s.bleeding, s.health) = (0.2, 40.0, 38.0);

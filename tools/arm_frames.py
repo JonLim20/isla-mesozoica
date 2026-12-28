@@ -2,6 +2,7 @@
 # to go on the walking legs of tools/walk_frames.py. What the sheet lacks is put together from its own pieces: the revolver and the
 # radio seen from the front, the radio seen from behind, and the machete's swing.
 #   python3 tools/arm_frames.py <the sheet> [folder for a picture to look at]
+# Then run tools/prone_frames.py: it mends the last two columns of the middle row, where a third arm showed, and makes the lying poses.
 # Writes assets/sprites/spy_arms.png: 11 columns (revolver, revolver kicking, radio, six of the swing, and the revolver with the radio, still and kicking) by
 # 3 rows (facing down, right, up), each cell 112 x 104 with his hip at (56, 64).
 import math
