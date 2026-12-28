@@ -353,12 +353,12 @@ impl World {
     pub(super) fn weighs_clues(&self, k: &mut Killer, c: &Creature) {
         let now = self.time;
         let Some(l) = k.lead else { return };
-        if !matches!(l.what, Sign::Noise | Sign::CamOff | Sign::Fire | Sign::Smoke | Sign::Barricade | Sign::Glimpse | Sign::Deino) {
+        if !matches!(l.what, Sign::Noise | Sign::CamOff | Sign::Fire | Sign::Smoke | Sign::Wildfire | Sign::Barricade | Sign::Glimpse | Sign::Deino) {
             return;
         }
         if k.sees {
             k.wits.doubts.retain(|q| q.0 != l.what);
-        } else if now - l.at > 3.5 && dist(c.x, c.y, l.x, l.y) < 90.0 + l.err.min(60.0) && !k.wits.been.iter().rev().take(3).any(|q| q.0 == l.what && dist(q.1, q.2, l.x, l.y) < 5.0) {
+        } else if now - l.at > 3.5 && dist(c.x, c.y, l.x, l.y) < if l.what == Sign::Wildfire { fire::HAS_BEEN } else { 90.0 + l.err.min(60.0) } && !k.wits.been.iter().rev().take(3).any(|q| q.0 == l.what && dist(q.1, q.2, l.x, l.y) < 5.0) {
             if k.wits.been.len() >= 20 {
                 k.wits.been.remove(0);
             }

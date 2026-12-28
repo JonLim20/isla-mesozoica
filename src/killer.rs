@@ -204,6 +204,8 @@ pub enum Sign {
     Glimpse,
     /// Smoke coming out of a house, by a window or a door.*
     Smoke,
+    /// The brush on fire, anywhere on the island*. (killer_fire.rs. `Fire` is a campfire of his.)
+    Wildfire,
 }
 
 impl Sign {
@@ -217,7 +219,8 @@ impl Sign {
             Sign::CamOff | Sign::Fire | Sign::Smoke => 0.75,
             Sign::Noise => 0.6,
             Sign::Glimpse => 0.55,
-            Sign::Body | Sign::Barricade => 0.5,
+            // (lightning lights them too)
+            Sign::Body | Sign::Barricade | Sign::Wildfire => 0.5,
             Sign::Wound => 0.3,
         }
     }
@@ -239,6 +242,7 @@ impl Sign {
             Sign::Called => "the other one called",
             Sign::Glimpse => "half saw something",
             Sign::Smoke => "smoke from a house",
+            Sign::Wildfire => "a wildfire",
         }
     }
     /// The same, as what led it to him.
@@ -254,7 +258,7 @@ impl Sign {
             Sign::Fire => "your fire",
             Sign::Called => "the other one's call",
             Sign::Glimpse => "a glimpse of you",
-            Sign::Shot | Sign::Noise | Sign::Blood | Sign::Smoke | Sign::Barricade => self.words(),
+            Sign::Shot | Sign::Noise | Sign::Blood | Sign::Smoke | Sign::Barricade | Sign::Wildfire => self.words(),
         }
     }
 }
@@ -1174,6 +1178,9 @@ impl World {
                     h.killers[k].nap = 0.0;
                 }
                 continue;
+            }
+            if second {
+                self.sees_blazes(h, k, &c);
             }
             // eyes, a few times a second
             h.killers[k].look_t -= dt;

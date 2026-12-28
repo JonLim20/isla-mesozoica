@@ -6,6 +6,9 @@
 //
 // The stand-in knows of a hunter only what the game shows a player: whether it is in his sight (`Spy::recalls`), and the sound of
 // the rifle charging. He reacts after a moment, and not always rightly; how quickly and how well is the style's.
+#[path = "killer_fire_test.rs"]
+mod fire_test;
+
 use super::*;
 use crate::sim::spy::killer::fight::*;
 use crate::sim::spy::killer::*;
@@ -3458,6 +3461,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-after" => { World::goes_after(seed, std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24)); }
         "hunt-still" => World::lies(seed),
         "hunt-trail" => World::trailed(seed),
+        "hunt-fires" => World::fire_clues(seed),
         "hunt-decoy" => {
             let mut w = World::new(seed);
             assert!(w.start_decoy());
@@ -3507,6 +3511,6 @@ pub(super) fn main(seed: u32, what: &str) {
                 println!("SITE {} {}", s.x, s.y);
             }
         }
-        _ => println!("hunters, hunt-sneak, hunt-trail, hunt-nights, hunt-pier, hunt-doors, hunt-beasts, hunt-sim, hunt-decoy or hunt-replay"),
+        _ => println!("hunters, hunt-sneak, hunt-trail, hunt-fires, hunt-nights, hunt-pier, hunt-doors, hunt-beasts, hunt-sim, hunt-decoy or hunt-replay"),
     }
 }

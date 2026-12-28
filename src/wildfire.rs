@@ -136,6 +136,8 @@ pub struct Wildfire {
     t: f32,
     /// The last flash of lightning: where, and when.
     pub flash: Option<(f32, f32, f32)>,
+    /// Where and when each fire that burns, or burnt along with it, was lit: hunter killers see that from anywhere. (Not saved.)
+    pub lit: Vec<(f32, f32, f32)>,
     pub storm: Storm,
     /// The share of rains that are storms, and the strikes in the hour before and after one.
     pub stormy: f32,
@@ -166,6 +168,7 @@ impl Wildfire {
             rng: Rng::new(seed as u64 * 77 + 13),
             t: 0.0,
             flash: None,
+            lit: Vec::new(),
             storm: Storm::None,
             stormy: set("ISLA_STORMS").and_then(|v| v.parse().ok()).unwrap_or(STORMS),
             strikes_an_hour: set("ISLA_LIGHTNING").and_then(|v| v.parse().ok()).unwrap_or(STRIKES),
@@ -443,6 +446,11 @@ impl World {
         }
         let Some((_, c, f)) = best else { return false };
         let first = self.wild.quiet();
+        if first {
+            self.wild.lit.clear();
+        }
+        let (lx, ly) = Wildfire::mid(c as u32);
+        self.wild.lit.push((lx, ly, self.time));
         self.kindle(c, f);
         self.measure_fire();
         if first {
