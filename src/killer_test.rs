@@ -2968,6 +2968,44 @@ impl World {
             }
             check(runs >= 6 && got[0].0 * 4 <= runs && got[3].0 > got[0].0 && got[3].0 * 8 >= runs, format!("walking away is not enough to be rid of it ({} of {runs}), going from cover to cover still is ({})", got[0].0, got[3].0));
         }
+        if on(26) {
+            // prints that lead nowhere, and he far off: it follows them once, and not over and over (as in Jon's fight of 28 Dec 2026)
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let (mut runs, mut again, mut most) = (0, 0, 0);
+            for t in 0..12u64 {
+                let mut w = base.clone();
+                w.hunt.as_mut().unwrap().reroll(700 + t);
+                w.room_hunter();
+                let id = w.killer_ids[0];
+                let c = *w.get(id).unwrap();
+                let Some(a) = (0..24).map(|i| i as f32 * 0.26 + t as f32).find(|a| (1..9).all(|n| { let q = (c.x + a.cos() * 50.0 * n as f32, c.y + a.sin() * 50.0 * n as f32); w.terrain.is_land(q.0, q.1) && !w.indoors(q.0, q.1) && w.can_get_to(&c, q.0, q.1) })) else { continue };
+                let Some(far) = (0..60).map(|i| { let b = i as f32 * 0.7; (c.x + b.cos() * 3500.0, c.y + b.sin() * 3500.0) }).find(|q| w.terrain.is_land(q.0, q.1) && !w.indoors(q.0, q.1)) else { continue };
+                let me = w.index[&w.spy.as_ref().unwrap().id];
+                (w.creatures[me].x, w.creatures[me].y) = far;
+                (w.me().x, w.me().y) = far;
+                w.me().stance = Stance::Prone;
+                let now = w.time;
+                let h = w.hunt.as_mut().unwrap();
+                h.prints = (1..9).map(|n| Print { n, x: c.x + a.cos() * 50.0 * n as f32, y: c.y + a.sin() * 50.0 * n as f32, t: now - 60.0 + n as f32, age: 0.0, life: 600.0, a, blood: false }).collect();
+                let k = w.hunter(id);
+                (k.plan, k.sees, k.seen, k.lead, k.lost_trail) = (Plan::Search, false, None, None, -1e9);
+                (k.arms.hit_t, k.arms.saw_at, k.arms.saw_in) = (0.0, -1e9, -1e9);
+                let (mut was, mut times) = (false, 0);
+                for _ in 0..(120.0 / STEP) as usize {
+                    w.tick(Orders::default());
+                    let is = matches!(w.hunter(id).plan, Plan::Trail(..));
+                    times += (is && !was) as u32;
+                    was = is;
+                }
+                if times > 0 {
+                    runs += 1;
+                    again += (times > 1) as u32;
+                    most = most.max(times);
+                }
+            }
+            check(runs >= 6 && again * 4 <= runs, format!("prints that give out, {runs} trails: it goes back over the same ones in {again}, at most {most} times in two minutes"));
+        }
         if on(24) {
             // he slips into a big building before its eyes, from a hit or without one, and stays in there or goes on through it: does it find him?
             let mut base = World::new(seed);

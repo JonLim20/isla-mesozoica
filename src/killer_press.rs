@@ -40,6 +40,16 @@ pub fn on() -> bool {
     *ON.get_or_init(|| std::env::var("ISLA_PRESS").map_or(true, |v| v != "off"))
 }
 
+impl Killer {
+    /// The prints it followed have given out.
+    pub(super) fn ends_trail(&mut self, now: f32) {
+        if let Plan::Trail(n, true) = self.plan {
+            self.arms.trail_end = self.arms.trail_end.max(n);
+        }
+        self.lost_trail = now;
+    }
+}
+
 impl World {
     /// It has lost him in a fight.
     pub(super) fn begins_press(&self, k: &mut Killer) {
@@ -139,7 +149,7 @@ impl World {
                 k.arms.press = Some(p);
                 return true;
             }
-            k.lost_trail = now;
+            k.ends_trail(now);
         }
         if k.plan != Plan::Search {
             (k.plan, k.since) = (Plan::Search, 0.0);

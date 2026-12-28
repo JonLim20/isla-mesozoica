@@ -339,7 +339,7 @@ impl World {
         h.files.iter().enumerate().map(|(n, f)| {
             let name = self.names.get(&f.id).cloned().unwrap_or_else(|| format!("Hunter killer {}", n + 1));
             let times = |n: usize| match n { 1 => "once".into(), 2 => "twice".into(), n => format!("{n} times") };
-            let how = if f.found.is_empty() { "It never found you.".into() } else { format!("It found you {}, and had you in sight for {:.0} seconds.", times(f.found.len()), f.watched.max(1.0)) };
+            let how = if f.found.is_empty() && f.watched >= 1.0 { format!("It had you in sight for {:.0} seconds.", f.watched) } else if f.found.is_empty() { "It never found you.".into() } else { format!("It found you {}, and had you in sight for {:.0} seconds.", times(f.found.len()), f.watched.max(1.0)) };
             let end = match &f.died {
                 Some((_, of)) => format!("It died: {of}."),
                 None => format!("It is still about, with {:.0}% of its health.", (f.health / VIGOUR * 100.0).clamp(1.0, 100.0)),
@@ -408,7 +408,7 @@ impl World {
         by.sort_by(|a, b| b.1.cmp(&a.1));
         let both = |f: &dyn Fn(&File) -> [u32; 2]| h.files.iter().map(|q| f(q)).fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]);
         let near = |f: &dyn Fn(&File) -> Option<f32>| h.files.iter().filter_map(|q| f(q)).min_by(|a, b| a.total_cmp(b));
-        let mut out = vec![("Hunter killers", if found.is_empty() { "never found you".into() } else { format!("found you {}", match found.len() { 1 => "once".into(), n => format!("{n} times") }) })];
+        let mut out = vec![("Hunter killers", if found.is_empty() && watched >= 1.0 { "had you in sight from the start".into() } else if found.is_empty() { "never found you".into() } else { format!("found you {}", match found.len() { 1 => "once".into(), n => format!("{n} times") }) })];
         if let Some(b) = by.first() {
             out.push(("  mostly led to you by", b.0.into()));
             out.push(("  had you in sight", format!("{watched:.0} s")));
