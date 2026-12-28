@@ -33,7 +33,7 @@ all three of its waves are built, so don't build them again.
 - The Spy's Tale: `--spy-test rules|kit|arrow|smoke|stir|tree|walk|run|guns`; pictures with `ISLA_SPY=<scene>`. The dialogue is Jon's: never reword it.
 - Hunter killers: `--spy-test hunters` (`ISLA_PART=0-8|10-16`), `hunt-sneak`, `hunt-trail`, `hunt-nights`, `hunt-pier`, `hunt-beasts`, `hunt-sim`, `hunt-decoy`; many missions at once with `tools/hunt_sims.py`; `ISLA_KILLERS=off|1|2`. On main since 26 Dec 2026; the Tracking Test, the choice of none/one/two, the recording and the simulated players stay in for now (Jon).
 - Wildfires: `--spy-test fire`, `--fire-test held|real|when|storms`; `ISLA_FIRES=off` leaves fires and storms out.
-- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|portal|dither`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
+- Buildings: `--indoor-test move|herd|chase|siege|night|rain|den|vermin|temper|windows|pier|airport|portal|dither|waver`; `ISLA_AIRPORT=off` is the settlements before 25 Dec 2026; `ISLA_BUILDINGS=off` leaves them out, `ISLA_WINDOWS=off` only the windows.
 - Screenshot: `ISLA_SEED=3 ISLA_UI=<mode> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png`
   (modes include menu, phone, phone-closed, phone-stats, confirm-new). Other env options are in README.md.
 - Terrain: `--terrain-stats <n>`, `--lake-stats <n>`, `--terrain-png <seed> file.png`, `ISLA_TERRAIN=classic`, `ISLA_LAKES=off` (islands before 25 Dec 2026).
