@@ -2486,12 +2486,14 @@ impl World {
         (x, y)
     }
 
-    /// A place on land to amble on to, more or less the way it is already going (anywhere near if there is none).
-    fn point_ahead(&mut self, c: &Creature, spread: f32) -> (f32, f32) {
+    /// The next place on land for a hunter snapping up small prey: always on round the same way, so that it works the
+    /// ground in a loop. (Turning at random it paced to and fro; going straight on, it strolled away from the prey it had lost.)
+    fn point_round(&mut self, c: &Creature, spread: f32) -> (f32, f32) {
         let way = if c.speed_now > 2.0 { c.vy.atan2(c.vx) } else { c.heading };
+        let side = if c.id % 2 == 0 { 1.0 } else { -1.0 };
         for k in 0..12 {
-            let a = way + self.rng.range(-1.0, 1.0) * (0.9 + 0.15 * k as f32);
-            let r = self.rng.range(0.4, 1.0) * spread;
+            let a = way + side * (self.rng.range(0.6, 1.3) + 0.3 * k as f32);
+            let r = self.rng.range(0.3, 0.6) * spread;
             let (x, y) = (c.x + a.cos() * r, c.y + a.sin() * r);
             if self.terrain.is_land(x, y) && self.can_get_to(c, x, y) {
                 return (x, y);
@@ -5691,7 +5693,7 @@ impl World {
                         c.hunger = (c.hunger + gain).min(40.0);
                         self.stats.food_eaten += gain;
                         if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
-                            let (x, y) = self.point_ahead(&c, 300.0);
+                            let (x, y) = self.point_round(&c, 300.0);
                             c.tx = x;
                             c.ty = y;
                             c.wander_t = 14.0;
@@ -5707,7 +5709,7 @@ impl World {
                         c.hunger = (c.hunger + gain).min(100.0);
                         self.stats.food_eaten += gain;
                         if c.wander_t <= 0.0 || dist(c.x, c.y, c.tx, c.ty) < 30.0 {
-                            let (x, y) = self.point_ahead(&c, 150.0);
+                            let (x, y) = self.point_round(&c, 150.0);
                             c.tx = x;
                             c.ty = y;
                             c.wander_t = 9.0;
@@ -8522,7 +8524,7 @@ impl World {
                         *frac = 0.6;
                         return true;
                     }
-                    if c.state == State::TrackingBlood {
+                    if c.state == State::TrackingBlood && age > 12.0 {
                         // (nothing at the end of it: it doesn't take the same trail up again as soon as it has left)
                         c.trail_done = self.time + 25.0;
                     }
@@ -8929,7 +8931,7 @@ impl World {
         }
         // (a charge once begun is carried through, not taken up and dropped again at every step; nor does one
         // already running at its quarry go back to creeping because it still hasn't been noticed)
-        let charge_now = charge_now || c.charge_t > 0.0 || (c.state == State::Hunting && unaware && d < sneak_range);
+        let charge_now = charge_now || c.charge_t > 0.0 || (c.state == State::Hunting && unaware && d <= charge_d * 1.3);
         // a pack that has been spotted at close quarters rushes in rather than lying in wait
         let pack_rush = in_pack && !unaware && d < sneak_range;
         if d <= reach && !self.wall_between(c.x, c.y, prey.x, prey.y) {
