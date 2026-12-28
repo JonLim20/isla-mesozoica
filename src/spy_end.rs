@@ -541,6 +541,35 @@ pub struct Report {
     drawn: Option<Texture2D>,
 }
 
+/// How wide and tall Jon's painting of a hunter killer is.
+const ART: (f32, f32) = (864.0, 1152.0);
+
+/// The painting, to be drawn this wide: read when their page is first opened, and kept by halves as well, or its fine lines would break up in
+/// a small window.
+fn painting(wide: f32) -> Texture2D {
+    thread_local!(static ART_BY_HALVES: std::cell::OnceCell<Vec<Texture2D>> = const { std::cell::OnceCell::new() });
+    ART_BY_HALVES.with(|p| {
+        let all = p.get_or_init(|| {
+            let mut now = Image::from_file_with_format(include_bytes!("../assets/sprites/hunter_art.jpg"), Some(ImageFormat::Jpeg)).expect("the painting");
+            let mut all = Vec::new();
+            loop {
+                let t = Texture2D::from_image(&now);
+                t.set_filter(FilterMode::Linear);
+                all.push(t);
+                if all.len() == 3 {
+                    return all;
+                }
+                let (w, h) = (now.width as usize / 2, now.height as usize / 2);
+                let from = |x: usize, y: usize, k: usize| now.bytes[(y * now.width as usize + x) * 4 + k] as u16;
+                let bytes = (0..w * h * 4).map(|i| { let (x, y, k) = (i / 4 % w * 2, i / 4 / w * 2, i % 4); ((from(x, y, k) + from(x + 1, y, k) + from(x, y + 1, k) + from(x + 1, y + 1, k) + 2) / 4) as u8 }).collect();
+                now = Image { bytes, width: w as u16, height: h as u16 };
+            }
+        });
+        // (the smallest that needn't be stretched)
+        all.iter().rev().find(|t| t.width() >= wide).unwrap_or(&all[0]).weak_clone()
+    })
+}
+
 /// Whether there is a last run to look at (it is asked every frame, so it isn't read every time).
 static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -700,7 +729,10 @@ impl Front {
             let x0 = (sw - tabs.len() as f32 * (wide + 10.0) + 10.0) * 0.5;
             for (k, (tab, name)) in tabs.iter().enumerate() {
                 let b = Rect::new(x0 + k as f32 * (wide + 10.0), 100.0, wide, 36.0);
-                self.button(b, &format!("{name} [{}]", k + 1), GOLD);
+                // (in a small window only the last words fit)
+                let brief = ["Your path", "Killed", "Hurt", "In a rage", "Hunters"][*tab];
+                let long = format!("{name} [{}]", k + 1);
+                self.button(b, &if measure_text(&long, None, 22, 1.0).width > wide - 6.0 { format!("{brief} [{}]", k + 1) } else { long }, GOLD);
                 if self.end.tab == *tab {
                     draw_rectangle(b.x, b.y + b.h, b.w, 3.0, GOLD);
                 }
@@ -837,7 +869,8 @@ impl Front {
         text("Crosses are animals you killed. Point at a mark to read it.", x, y + 22.0, 15.0, DIM);
     }
 
-    /// Animals he killed or hurt (each with a word on how it is), and the life of the one that is picked.
+    /// Animals he killed or hurt (each with a word on how it is), and the life of the one that is picked. The hunter killers' page has
+    /// Jon's painting of one under the list*, as large as there is room for.
     fn draw_lives(&mut self, game: &mut Game, area: Rect, all: &[(&Killed, &'static str)]) {
         let n = all.len();
         let was = self.end.which;
@@ -847,9 +880,26 @@ impl Front {
         if self.key(KeyCode::Up) || self.key(KeyCode::Left) {
             self.end.which = (self.end.which + n - 1) % n;
         }
-        let wide = area.w.min(1060.0);
+        let row = 32.0;
+        let mut wide = area.w.min(1060.0);
+        let mut list = 300.0f32.min(wide * 0.34);
+        let mut art = None;
+        if self.end.tab == 4 {
+            let under = n as f32 * row + 8.0;
+            let w = ((area.h - under) * ART.0 / ART.1).min(area.w * 0.42).min(ART.0);
+            if w > 100.0 {
+                // (what is written keeps its room)
+                (list, wide) = (w.max(240.0f32.min(area.w * 0.42)), area.w.min(1060.0 + (w - 300.0).max(0.0)));
+                art = Some((w, under));
+            }
+        }
         let x = area.x + (area.w - wide) * 0.5;
-        let (list, row) = (300.0f32.min(wide * 0.34), 32.0);
+        if let Some((w, under)) = art {
+            let r = Rect::new(x + (list - w) * 0.5, area.y + under, w, w * ART.1 / ART.0);
+            draw_rectangle(r.x + 3.0, r.y + 4.0, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.25));
+            draw_texture_ex(&painting(w), r.x, r.y, WHITE, DrawTextureParams { dest_size: Some(vec2(r.w, r.h)), ..Default::default() });
+            draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, Color::new(0.85, 0.75, 0.5, 0.6));
+        }
         let fits = ((area.h / row) as usize).max(1);
         // (a long list moves along with the one picked)
         let first = (self.end.which + 1).saturating_sub(fits);

@@ -13,6 +13,8 @@ macroquad = "0.4"
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"
 serde_json = "1"
+# (macroquad's own reader of pictures, taught JPEG: for the painting of a hunter killer on the end screen)
+image = { version = "0.24", default-features = false, features = ["jpeg"] }
 
 # a thread pool for the parts of each simulation step that can be shared out across every CPU core
 # (the browser build has no threads, so it does them one after another)

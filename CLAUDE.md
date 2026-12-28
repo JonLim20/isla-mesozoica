@@ -53,7 +53,7 @@ all three of its waves are built, so don't build them again.
 ## Art rules
 - New dinosaurs use **Jon's own sprite sheet** (`assets/sprites/source/new_species_parts.png`). Never use
   Claude-drawn dinosaur parts. Keep to the tail fix described in docs/NEXT_UPDATE_PLAN.md section 8.
-- The hunter killers are Jon's sprites too: `tools/cut_hunter_parts.py` cuts `assets/sprites/source/hunter_killer_parts.png` and makes the light of their green lamps.
+- The hunter killers are Jon's sprites too: `tools/cut_hunter_parts.py` cuts `assets/sprites/source/hunter_killer_parts.png` and makes the light of their green lamps. The painting of one on the end screen is Jon's as well (`source/hunter_killer_art.jpg`, saved again smaller as `assets/sprites/hunter_art.jpg`).
 - The spy's walking frames are built from Jon's stills by `tools/walk_frames.py`; run it again if `assets/sprites/spy.png` changes. His upper bodies with the revolver, scanner and machete come from Jon's action sheet by `tools/arm_frames.py`, those with the bow and the River Reeds from his bow and reeds sheets by `tools/bow_frames.py`.
 - The broken portal is cut from Jon's picture (`assets/sprites/source/portal.jpg`, which also has the repaired one, not used yet) by `tools/cut_portal.py`.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
