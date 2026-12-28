@@ -33,6 +33,7 @@ const STALKS: f32 = 50.0;
 const NO_WORD: f32 = 24.0;
 /// With no word of him for so long it creeps up to where he was, for another look.
 const LOOKS_AGAIN: f32 = 4.0;
+const LIES_THERE: f32 = 12.0;
 /// How far round him it goes, how fast (its steps are heard), and how long it waits in one place.
 const ROUND: (f32, f32) = (170.0, 330.0);
 const CREEPS: f32 = 78.0;
@@ -212,6 +213,11 @@ impl World {
         }
         // (he is in a house: by one of its doors)
         if s.way != Way::Away && self.indoors(him.0, him.1) && !self.in_doorway(him) {
+            // (nothing of him for so long: it doesn't lie there while he walks away)
+            if press::on() && news > LIES_THERE && !k.sees {
+                k.arms.stalk = None;
+                return None;
+            }
             return self.haunts(h, k, c, s, him, news);
         }
         s.door = None;
@@ -234,7 +240,7 @@ impl World {
             return None;
         }
         // (roused by his shot it needn't guess: where he was it takes up his track)
-        if s.way != Way::Away && news > LOOKS_AGAIN && d < 100.0 && k.keen() > 0.0 && !k.sees {
+        if s.way != Way::Away && news > LOOKS_AGAIN && d < 100.0 && (k.keen() > 0.0 || press::on()) && !k.sees {
             k.arms.stalk = None;
             return None;
         }

@@ -48,11 +48,12 @@ const TIRED_EARS: f32 = 0.35;
 const TIRED_LEGS: f32 = 0.18;
 const TIRED_TRACKS: f32 = 0.25;
 const TIRED_AIM: f32 = 2.5;
-/// A shot of his that hits it sharpens it* (Jon, 28 Dec 2026: "the adrenaline of being in a fight gives the hunter temporary hearing and sight boost", fading
-/// "after a minute, or a time that you feel is right", and "only ... if a shot from me lands"): all of it until `KEEN_FULL` seconds after his last hit, bullet or
-/// arrow, then less and less until `KEEN_GONE`. Its eyes reach that much further and further round, it finds him again at once for longer, and its ears take in
+/// The sight of him, or a shot of his that hits it, sharpens it* (Jon, 28 Dec 2026: "the adrenaline of being in a fight gives the hunter temporary hearing and sight boost", fading
+/// "after a minute, or a time that you feel is right", at first "only ... if a shot from me lands", then also "when it has actually seen you"): all of it until `KEEN_FULL` seconds
+/// after it last saw him or his last hit, bullet or arrow, then less and less until `KEEN_GONE`. Its eyes reach that much further and further round, it finds him again at once for longer, and its ears take in
 /// more. A man who creeps or lies flat gets the better of most of that: only `KEEN_SNEAK` of it counts against him.
 const KEEN_FULL: f32 = 20.0;
+const KEEN_SEEN: f32 = 0.5;
 pub const KEEN_GONE: f32 = 60.0;
 const KEEN_EYES: f32 = 0.35;
 const KEEN_ROUND: f32 = 0.5;
@@ -185,9 +186,12 @@ impl Killer {
         (1.0 - TIRED_EARS * self.tired()) * if c.speed_now < 5.0 { 1.15 } else if c.speed_now > 60.0 { 0.75 } else { 1.0 }
     }
 
-    /// How much his last hit has sharpened it: 1 at first, 0 a minute after.
+    /// How much his last hit has sharpened it, 1 at first and 0 a minute after, or its last sight of him, half as much.
     pub fn keen(&self) -> f32 {
-        if keen_off() { 0.0 } else { (self.arms.keen_t / (KEEN_GONE - KEEN_FULL)).clamp(0.0, 1.0) }
+        if keen_off() { 0.0 } else { {
+            let left = |t: f32| (t / (KEEN_GONE - KEEN_FULL)).clamp(0.0, 1.0);
+            left(self.arms.hit_t).max(KEEN_SEEN * left(self.arms.keen_t))
+        } }
     }
 
     /// What that is worth to its ears against a sound of his that carries so far (creeping is quieter than a walk).

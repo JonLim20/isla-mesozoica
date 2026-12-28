@@ -22,6 +22,8 @@ pub mod file;
 pub mod fight;
 #[path = "killer_fire.rs"]
 pub mod fire;
+#[path = "killer_press.rs"]
+pub mod press;
 #[path = "killer_sense.rs"]
 pub mod sense;
 #[path = "killer_guess.rs"]
@@ -71,6 +73,11 @@ const STEPS_FROM: f32 = 500.0;
 /// seconds inside: if he moves on it loses him.
 const SAW_IN: f32 = 25.0;
 const FIRST_STEPS: f32 = 6.0;
+/// One that has really seen him* (Jon, 28 Dec 2026: "maybe adrenaline should kick in when it has actually seen you") finds the steps he took in
+/// the next so many seconds, for so long after its last sight of him. Those he crept are gone after `CREPT`: that is how to break the trail.
+const SAW_LAST: f32 = 40.0;
+const NEXT_STEPS: f32 = 8.0;
+const CREPT: f32 = 5.0;
 /// What the rain leaves of its hearing. It wakes to a man walking up to within the first of these, or creeping up to within the second.
 const IN_RAIN: f32 = 0.6;
 const WAKES: (f32, f32) = (55.0, 24.0);
@@ -1027,7 +1034,7 @@ impl World {
         let shows = self.many_prints || holds >= PRINT_SOFT || s.bleeding > 0.0 || holds <= 0.0 || odd;
         // (the number goes on, so a gap in the trail is a gap in the numbers)
         h.next_print += 1;
-        let step = Print { n: h.next_print, x: s.x, y: s.y, t: self.time, age: 0.0, life: STEPS_LAST, a, blood: s.bleeding > 0.0 };
+        let step = Print { n: h.next_print, x: s.x, y: s.y, t: self.time, age: 0.0, life: if s.stance == Stance::Standing || s.bleeding > 0.0 { STEPS_LAST } else { CREPT }, a, blood: s.bleeding > 0.0 };
         // (not in water, nor up a tree)
         if s.kit.up.is_none() && self.terrain.is_land(s.x, s.y) && self.terrain.depth_at(s.x, s.y) <= 0.08 {
             h.steps.retain(|p| self.time - p.t < STEPS_LAST);
@@ -1230,6 +1237,11 @@ impl World {
                 (q.saw_in, q.out_at) = (now, -1e9);
             }
             h.killers[k].sees = sees;
+            if sees {
+                // (that rouses it as a hit does*, for as long after its last sight of him)
+                let q = &mut h.killers[k].arms;
+                (q.keen_t, q.saw_at) = (sense::KEEN_GONE, now);
+            }
             // (it has lost him: he is told, unless it is only drawing off)
             let q = &mut h.killers[k];
             q.wits.had |= sees;
@@ -1503,10 +1515,13 @@ impl World {
             }
             set(k, Plan::Search);
         }
+        // (pressing on after him it fights again when it sees him, or he shoots it)
+        let since = if k.arms.press.is_some() && k.plan != Plan::Fight && !k.sees && since > 0.6 { since.max(5.0) } else { since };
         if since < 5.0 && (fit > 0.35 || since < 1.5) && k.arms.truce <= 0.0 && (now >= k.lull || (since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c))) {
             if k.plan != Plan::Fight {
                 self.roars_at_him(h, k, c);
             }
+            k.arms.press = None;
             set(k, Plan::Fight);
             return;
         }
@@ -1514,6 +1529,7 @@ impl World {
             h.tally.lost += 1;
             k.arms.beam = None;
             set(k, Plan::Search);
+            self.begins_press(k);
         }
         // it leaves him be for now: at the sight of him, or the sound of him coming, it is off again, whatever it was about
         if now < k.lull && k.plan != Plan::Sleep && (k.sees || self.comes_near(k, c)) {
@@ -1592,6 +1608,10 @@ impl World {
             return;
         }
         k.pace = if news < FRESH { HASTE } else { CRUISE };
+        // (it has only just lost him: killer_press.rs)
+        if self.presses(h, k, c) {
+            return;
+        }
         // tracks
         if !matches!(k.plan, Plan::Trail(..)) && now - k.lost_trail > if self.on_steps(k) { 2.0 } else { 6.0 } && !close.map_or(false, |o| o.hot) && self.finds_trail(h, k, c) {
             return;
@@ -1726,10 +1746,11 @@ impl World {
 
     /// Whether it can find his steps where no print shows; and whether this one.
     fn on_steps(&self, k: &Killer) -> bool {
-        k.keen() > 0.0 || !sense::keen_off() && self.time - k.arms.saw_in < SAW_IN
+        !sense::keen_off() && (k.arms.hit_t > 0.0 || self.time - k.arms.saw_in < SAW_IN || self.time - k.arms.saw_at < SAW_LAST)
     }
     fn makes_out_step(&self, k: &Killer, p: &Print) -> bool {
-        self.time - p.t < STEPS_LAST && (k.keen() > 0.0 || p.t < k.arms.saw_in + FIRST_STEPS)
+        let a = &k.arms;
+        self.time - p.t < STEPS_LAST && (a.hit_t > 0.0 || p.t < a.saw_in + FIRST_STEPS || p.t < a.saw_at + NEXT_STEPS && self.time - p.t < p.life)
     }
 
     /// Prints under its nose: it sets off along them, one time in five the wrong way.

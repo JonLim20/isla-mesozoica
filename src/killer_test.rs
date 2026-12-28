@@ -2812,7 +2812,7 @@ impl World {
             let id = w.one_hunter(0.0, 300.0);
             w.spared = true;
             w.ticks(3.0, Orders::default());
-            let before = w.hunter(id).keen();
+            let before = w.hunter(id).arms.hit_t;
             w.killer_struck(id, 12.0);
             let mut keen = vec![];
             for secs in [1.0, 18.0, 21.0, 21.0] {
@@ -2822,7 +2822,7 @@ impl World {
                     w.creatures[i].health = 100.0;
                     w.tick(Orders::default());
                 }
-                keen.push(w.hunter(id).keen());
+                keen.push((w.hunter(id).arms.hit_t / 40.0).min(1.0));
             }
             check(before == 0.0 && keen[0] == 1.0 && keen[1] > 0.95 && (0.3..0.7).contains(&keen[2]) && keen[3] == 0.0, format!("a hit sharpens it at once and for a minute: {before} before, {keen:.2?} after 1, 19, 40 and 61 s"));
 
@@ -2856,14 +2856,14 @@ impl World {
                     for hit in 0..2 {
                         let mut w = w0.clone();
                         w.killer_struck(id, 12.0);
-                        if hit == 0 {
-                            w.hunter(id).arms.keen_t = 0.0;
-                        }
                         let mut j = 0;
                         for _ in 0..(40.0 / STEP) as usize {
                             w.me().health = HEALTH;
                             let y = w.index[&w.spy.as_ref().unwrap().id];
                             w.creatures[y].health = 100.0;
+                            if hit == 0 {
+                                (w.hunter(id).arms.keen_t, w.hunter(id).arms.hit_t) = (0.0, 0.0);
+                            }
                             w.me().stance = stance;
                             let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
                             while j + 1 < way.len() && dist(s.0, s.1, way[j].0, way[j].1) < 12.0 {
@@ -2876,7 +2876,97 @@ impl World {
                 }
             }
             let m = runs.max(1) as f32;
-            check(runs >= 10 && on_to[0][1] > on_to[0][0] && on_to[1][1] < on_to[0][1], format!("he makes off for 40 s, {runs} times: on foot it is on to him for {:.1} s, {:.1} s after a hit; crouched {:.1} and {:.1}", on_to[0][0] / m, on_to[0][1] / m, on_to[1][0] / m, on_to[1][1] / m));
+            check(runs >= 10 && on_to[0][1] > on_to[0][0] && on_to[1][1] < on_to[0][1], format!("he makes off for 40 s, {runs} times: on foot it is on to him for {:.1} s without its adrenaline, {:.1} s after a hit; crouched {:.1} and {:.1}", on_to[0][0] / m, on_to[0][1] / m, on_to[1][0] / m, on_to[1][1] / m));
+        }
+        if on(25) {
+            // he rolls with smoke at the first and makes off without a shot: how often is he rid of it a minute later?
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let show = std::env::var("ISLA_SHOW").is_ok();
+            let mut runs = 0;
+            // walking, creeping, walking to hide in a house, and with skill, from cover to cover. Rid of it, seconds in its sight, how far off it is at the end
+            let mut got = [(0, 0.0f32, 0.0f32); 4];
+            for t in 0..20u64 {
+                let mut w0 = base.clone();
+                w0.hunt.as_mut().unwrap().reroll(1200 + t);
+                w0.me().aim = t as f32 * 1.7;
+                w0.room_hunter();
+                let id = w0.killer_ids[0];
+                let me = w0.spy.as_ref().unwrap().id;
+                let at = w0.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                let c = *w0.get(id).unwrap();
+                let away = (at.1 - c.y).atan2(at.0 - c.x);
+                let Some(far) = (0..16).find_map(|i| {
+                    let a = away + (i as f32 * 0.5).ceil() * 0.25 * if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let to = (at.0 + a.cos() * 1900.0, at.1 + a.sin() * 1900.0);
+                    (w0.terrain.is_land(to.0, to.1) && !w0.indoors(to.0, to.1)).then(|| w0.footpath(at, to, 40.0, 2500.0)).flatten()
+                }) else { continue };
+                // (a room in a house 250 to 700 off on that side)
+                let nav = w0.nav.clone().unwrap();
+                let hide = nav.ruins.buildings.iter().enumerate().filter(|(_, p)| p.rooms.len() >= 2 && (250.0..700.0).contains(&dist(p.x, p.y, at.0, at.1)) && turn_between((p.y - at.1).atan2(p.x - at.0), away).abs() < 1.3).find_map(|(b, p)| {
+                    let r = (0..p.rooms.len()).find(|&r| nav.fits[b][r] >= 9.0)?;
+                    let m = p.rooms[r].mid();
+                    w0.footpath(at, p.to_world(m.0, m.1), 9.0, 900.0)
+                });
+                let Some(hide) = hide else { continue };
+                runs += 1;
+                for (i, way) in [&far, &far, &hide, &far].into_iter().enumerate() {
+                    let mut w = w0.clone();
+                    let (mut j, mut last, mut sight) = (0, 0.0, 0.0);
+                    let (mut way, mut turned) = (way.clone(), 0.0f32);
+                    for n in 0..(60.0 / STEP) as usize {
+                        w.me().health = HEALTH;
+                        w.me().stunned = 0.0;
+                        let y = w.index[&me];
+                        w.creatures[y].health = 100.0;
+                        w.me().stance = if i == 1 && n as f32 * STEP > 2.0 { Stance::Crouched } else { Stance::Standing };
+                        let s = w.spy.as_ref().map(|s| (s.x, s.y)).unwrap();
+                        let mut run = false;
+                        if i == 3 {
+                            // from cover to cover: to somewhere it wouldn't see him from where it is now, further from it; running while it is
+                            // near or has him in sight, else on foot, and creeping when it could hear him
+                            let (t, c) = (n as f32 * STEP, *w.get(id).unwrap());
+                            let hid = |w: &World, p: (f32, f32)| w.view_share(p.0, p.1, c.x, c.y) <= 0.0 || !w.line_of_sight(p.0, p.1, c.x, c.y);
+                            let (d, hidden) = (dist(c.x, c.y, s.0, s.1), hid(&w, s));
+                            run = !hidden || d < 150.0;
+                            w.me().stance = if hidden && (150.0..300.0).contains(&d) { Stance::Crouched } else { Stance::Standing };
+                            if t - turned > 5.0 || !hidden && t - turned > 1.5 {
+                                turned = t;
+                                let to = (0..32).map(|b| { let (a, r) = (b as f32 * 0.7, 90.0 + (b % 4) as f32 * 70.0); (s.0 + a.cos() * r, s.1 + a.sin() * r) }).filter(|p| w.terrain.is_land(p.0, p.1) && w.can_get_to(&c, p.0, p.1));
+                                let mut to: Vec<(f32, (f32, f32))> = to.map(|p| (dist(p.0, p.1, c.x, c.y) + if hid(&w, p) { 400.0 } else { 0.0 } - 0.5 * dist(p.0, p.1, s.0, s.1), p)).collect();
+                                to.sort_by(|a, b| b.0.total_cmp(&a.0));
+                                if let Some(q) = to.iter().take(4).find_map(|q| w.footpath(s, q.1, 9.0, 500.0)) {
+                                    (way, j) = (q, 0);
+                                }
+                            }
+                        }
+                        while j + 1 < way.len() && dist(s.0, s.1, way[j].0, way[j].1) < 14.0 {
+                            j += 1;
+                        }
+                        let go = (way[j].0 - s.0, way[j].1 - s.1);
+                        w.tick(Orders { go: if go.0.hypot(go.1) < 6.0 { (0.0, 0.0) } else { go }, dodge: n == 10, sprint: run, ..Default::default() });
+                        let t = n as f32 * STEP;
+                        if w.hunter(id).sees {
+                            (last, sight) = (t, sight + STEP);
+                        }
+                        if show && n % 60 == 0 {
+                            let c = *w.get(id).unwrap();
+                            let k = w.hunter(id);
+                            println!("  {i} {t:4.0} {:?} sees {} stalk {:?} press {:?} d {:.0} pace {:.0}", k.plan, k.sees, k.arms.stalk.map(|q| q.way), k.arms.press, dist(c.x, c.y, s.0, s.1), k.pace);
+                        }
+                    }
+                    let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().map(|s| (s.x, s.y)).unwrap());
+                    let d = dist(c.x, c.y, s.0, s.1);
+                    got[i].0 += (last < 45.0 && d > 300.0) as i32;
+                    got[i].1 += sight;
+                    got[i].2 += d;
+                }
+            }
+            let m = runs.max(1) as f32;
+            for (i, what) in ["walks", "creeps straight on", "hides in a house", "goes from cover to cover"].iter().enumerate() {
+                println!("     he {what}: rid of it a minute later {} of {runs} times, in its sight {:.0} s, {:.0} from it at the end", got[i].0, got[i].1 / m, got[i].2 / m);
+            }
+            check(runs >= 6 && got[0].0 * 4 <= runs && got[3].0 > got[0].0 && got[3].0 * 8 >= runs, format!("walking away is not enough to be rid of it ({} of {runs}), going from cover to cover still is ({})", got[0].0, got[3].0));
         }
         if on(24) {
             // he slips into a big building before its eyes, from a hit or without one, and stays in there or goes on through it: does it find him?
