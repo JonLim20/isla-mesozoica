@@ -386,6 +386,7 @@
 {"name": "Ankylosaurus armour against bullets", "group": "spy", "value": "turns 20% of bullets; the rest do 20% less", "source": "Jon, 25 Dec 2026"},
 {"name": "critical hits", "group": "spy", "value": "5% of hits, 3x damage, always an injury: 75% minor and bleeding, 15% serious, 6% broken leg, 4% lost eye", "source": "Jon, 24 Dec 2026"},
 {"name": "rifle aimed shot", "group": "spy", "value": "hold 2 s (the ring turns green), then let go: critical if it hits; changing weapon cancels it", "source": "Jon, 24 Dec 2026"},
+{"name": "words under the sights while the second way of firing loads", "group": "spy", "value": "rifle and bow: Aiming...; revolver: AHHH, DIE!!", "source": "Jon, 28 Dec 2026"},
 {"name": "revolver fan fire", "group": "spy", "value": "0.8 s wind-up, then every round at 0.11 s a shot; 9 in 20 true, the rest 15-46 degrees to the side (2 in 5 and 17-52 before 27 Dec 2026); 30% critical; 3 shots or more daze all within 260 for 0.8 s", "source": "Jon, 24 and 27 Dec 2026"},
 {"name": "spy lands with", "group": "spy", "value": "2 meals, 2 bandages (3 before 27 Dec 2026), 10 revolver and 30 rifle rounds", "source": "Jon, 26 and 27 Dec 2026"},
 {"name": "gunshot heard", "group": "spy", "value": "scares small animals within 950 / 1150, draws bigger hunters from 2300 / 2800, angers big plant-eaters within 420", "unit": "units", "estimated": true},
