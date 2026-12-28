@@ -51,6 +51,8 @@ pub struct Played {
     /// How far on it is with it, and since when; and when it last stepped out from a corner.
     step: u8,
     step_at: f32,
+    /// Where it steps out to from its corner.
+    out: (f32, f32),
     /// Where he stood when it last took note, and since when he has kept to that spot.
     spot: (f32, f32),
     spot_at: f32,
@@ -87,7 +89,12 @@ const POUNCES: f32 = 130.0;
 const HOLDS_OUT: f32 = 7.0;
 const TOO_LATE: f32 = 120.0;
 /// How long it shows itself at a corner.
-const SHOWS_FOR: f32 = 4.5;
+const SHOWS_FOR: f32 = 6.0;
+/// It steps out no further than this, and no nearer to him than this.
+const STEPS: f32 = 170.0;
+const NOT_NEARER: f32 = 110.0;
+/// It steps out after him as long as it last heard or saw him so lately.
+pub const AFTER_HIM: f32 = 15.0;
 /// How long its pulses or grenade have to drive him out before it comes in after them.
 const FLUSHED: f32 = 1.4;
 
@@ -152,6 +159,8 @@ impl World {
         match p {
             Play::Rush if k.arms.truce <= 0.0 && k.arms.stalk.is_none() => self.strikes(h, k, c, "in a rush"),
             Play::Stalk if k.arms.stalk.is_none() => self.slips_off(h, k, c, g),
+            // (a shot at him first, if it has him in sight and needn't fear his burst)
+            Play::Corners if k.sees && !self.wary_of_burst(h, k, dist(c.x, c.y, g.x, g.y)) => (k.arms.played.step, k.arms.played.out) = (1, (c.x, c.y)),
             Play::Corners if k.arms.stalk.is_none() => self.slips_round(h, k, c, g),
             Play::Flush => (k.arms.green_t, k.arms.lob_t) = (k.arms.green_t.min(0.3), k.arms.lob_t.min(0.3)),
             _ => {}
@@ -179,6 +188,10 @@ impl World {
                 return;
             }
             k.arms.played.seen = now;
+            // (round its corner it had him out of its sight: that is the same fight)
+            if q.at > 0.0 && k.arms.play == Play::Corners && (q.step == 1 || k.arms.stalk.is_some()) {
+                return self.goes_on(h, k, c, g);
+            }
             let (p, why) = self.picks_play(h, k, c, g, None);
             self.takes_up(h, k, c, g, p, why);
             return;
@@ -220,9 +233,16 @@ impl World {
             Play::Corners => {
                 if k.arms.stalk.is_some() {
                     k.arms.played.step_at = now;
-                } else if free && k.arms.beam.is_none() && k.arms.gathers.is_none() && (now - k.arms.played.step_at > SHOWS_FOR || k.arms.shoot_t > 1.2 && now - k.arms.played.step_at > 1.0 || k.arms.smart > 45.0) {
-                    // (it has shown itself long enough: behind another corner)
-                    self.slips_round(h, k, c, g);
+                } else if free && k.arms.beam.is_none() && k.arms.gathers.is_none() {
+                    let q = k.arms.played;
+                    if q.step == 0 && k.sees && k.arms.smart < 45.0 && k.arms.shoot_t < 1.2 && !self.wary_of_burst(h, k, d) {
+                        // (it has him in sight already)
+                        (k.arms.played.step, k.arms.played.step_at, k.arms.played.out) = (1, now, (c.x, c.y));
+                    } else if q.step == 0 || k.arms.fired > q.step_at || now - q.step_at > SHOWS_FOR || k.arms.smart > 45.0 {
+                        // (it has fired, or shown itself long enough: behind another corner)
+                        k.arms.played.step = 0;
+                        self.slips_round(h, k, c, g);
+                    }
                 }
             }
             Play::Flush => {
@@ -247,6 +267,41 @@ impl World {
             }
             Play::Skirmish => {}
         }
+    }
+
+    /// Out from its corner to the nearest place from which it has a clear shot at where he is. False if there is none near.
+    pub(super) fn steps_out(&self, h: &mut Hunt, k: &mut Killer, c: &Creature, him: (f32, f32)) -> bool {
+        let wary = h.book.bursts >= KNOWS_BURSTS && self.burst_ready(k);
+        let mut best: Option<(f32, (f32, f32))> = None;
+        for _ in 0..24 {
+            let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(20.0, STEPS));
+            let p = (c.x + a.cos() * r, c.y + a.sin() * r);
+            let d = dist(p.0, p.1, him.0, him.1);
+            if d < NOT_NEARER || !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) || self.wall_between(c.x, c.y, p.0, p.1) || !self.shows_at(him, p, c.radius()) {
+                continue;
+            }
+            let cost = r + if wary && d < BURST_REACHES { 150.0 } else { 0.0 };
+            if best.map_or(true, |b| cost < b.0) {
+                best = Some((cost, p));
+            }
+        }
+        let Some((_, out)) = best else { return false };
+        (k.arms.played.step, k.arms.played.step_at, k.arms.played.out) = (1, self.time, out);
+        k.arms.stalk = None;
+        k.arms.shoot_t = k.arms.shoot_t.min(0.3);
+        k.arms.green_t = k.arms.green_t.min(0.8);
+        k.arms.spot_t = 0.0;
+        true
+    }
+
+    /// On its way out from a corner, not yet with him in sight.
+    pub(super) fn looks_out(&self, k: &mut Killer, c: &Creature) -> bool {
+        let q = k.arms.played;
+        if !on() || k.arms.play != Play::Corners || q.step != 1 || k.arms.rush > 0.0 || self.time - q.step_at > SHOWS_FOR || dist(c.x, c.y, q.out.0, q.out.1) < 12.0 {
+            return false;
+        }
+        (k.goal, k.pace) = (q.out, CHARGE);
+        true
     }
 
     /// Whether it lies at a corner only for a moment, to step out and fire; and whether it waits there for him to empty his gun first.

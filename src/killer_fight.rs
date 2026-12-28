@@ -296,6 +296,9 @@ pub struct Arms {
     pub bold: f32,
     #[serde(skip)]
     pub answer_at: f32,
+    /// How much longer a shot of his that hit it keeps it sharp. (killer_sense.rs)
+    #[serde(skip)]
+    pub keen_t: f32,
     pub threat: Option<u32>,
     pub threat_t: f32,
     pub voice_t: f32,
@@ -345,7 +348,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { play: Default::default(), played: Default::default(), stalk: None, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { play: Default::default(), played: Default::default(), stalk: None, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -581,6 +584,7 @@ impl World {
                 a.traps += 1;
             }
         }
+        a.keen_t = (a.keen_t - dt).max(0.0);
         let lost = a.last - c.health;
         if lost > 0.5 && !a.flinch {
             // (whichever animal is at it)
@@ -1509,9 +1513,16 @@ impl World {
             k.pace = if dist(c.x, c.y, k.goal.0, k.goal.1) < 20.0 { 0.0 } else { CHARGE * 0.85 };
             return k.pace <= 0.0;
         }
+        if !k.sees && self.looks_out(k, c) {
+            return false;
+        }
         if !k.sees && ago > 1.0 {
             // to where he went
             k.goal = (g.x + g.vx * ago.min(2.0), g.y + g.vy * ago.min(2.0));
+            // (or, roused by his shot, to where it has heard him since)
+            if let Some(w) = super::word_of(k).filter(|w| k.keen() > 0.0 && w.2 > g.at + 0.5) {
+                k.goal = (w.0, w.1);
+            }
             if !self.terrain.is_land(k.goal.0, k.goal.1) {
                 k.goal = (g.x, g.y);
             }
@@ -2001,6 +2012,9 @@ impl World {
                 let q = &mut h.killers[k];
                 q.arms.flinch |= dmg >= FLINCHES;
                 q.arms.his = true;
+                if matches!(how, Hit::Bullet | Hit::Arrow) {
+                    q.arms.keen_t = KEEN_GONE;
+                }
                 let guns = &mut q.wits.habits.guns;
                 *guns += 0.25 * (1.0 - *guns);
                 q.wits.odd = None;

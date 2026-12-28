@@ -158,6 +158,14 @@ pub(super) fn word_of(k: &Killer) -> Option<(f32, f32, f32)> {
     [saw, heard].into_iter().flatten().max_by(|a, b| a.2.total_cmp(&b.2))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl World {
+    /// When hunter `id` last had word of where he is. (For the checks.)
+    pub(in crate::sim) fn last_word(&self, id: u32) -> f32 {
+        self.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == id)).and_then(word_of).map_or(-1e9, |w| w.2)
+    }
+}
+
 /// What a clue came from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Sign {
@@ -1112,7 +1120,7 @@ impl World {
                     Sign::Shot => (HEARS_GUNS * (1.0 - 0.35 * q.tired()), 50.0 + d * 0.07),
                     Sign::CamOff => (if self.cam_of(h, n.x, n.y) == Some(c.id) { f32::MAX } else { 0.0 }, 30.0),
                     Sign::Fire => (n.reach * 1.2, 60.0),
-                    _ => (n.reach * KEEN * ears * if self.weather == Weather::Monsoon { IN_RAIN } else { 1.0 } * self.muffled(n.x, n.y, c.x, c.y), 15.0 + d * 0.25),
+                    _ => (n.reach * KEEN * ears * q.keen_ears(n.reach) * if self.weather == Weather::Monsoon { IN_RAIN } else { 1.0 } * self.muffled(n.x, n.y, c.x, c.y), 15.0 + d * 0.25),
                 };
                 if d > far * if asleep && far < f32::MAX { 0.45 } else { 1.0 } {
                     continue;
@@ -1428,6 +1436,8 @@ impl World {
         let gives_way = other.filter(|o| o.first);
         let close = gives_way.filter(|o| dist(o.x, o.y, c.x, c.y) < APART);
         let since = k.seen.map_or(1e9, |g| now - g.at);
+        // (still roused by the fight, it goes on by ear)
+        let since = if k.plan == Plan::Fight && k.keen() > 0.0 { word_of(k).filter(|w| now - w.2 < BY_EAR).map_or(since, |w| since.min(now - w.2)) } else { since };
         let news = k.lead.map_or(1e9, |l| now - l.at);
         let set = |k: &mut Killer, p: Plan| {
             if k.plan != p {
