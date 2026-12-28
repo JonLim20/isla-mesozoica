@@ -315,7 +315,7 @@ impl World {
     }
 
     pub fn spy_test(seed: u32, what: &str) {
-        if what.starts_with("hunt") {
+        if what.starts_with("hunt") || what == "commando" {
             return killer_test::main(seed, what);
         }
         let mut w = World::new(seed);

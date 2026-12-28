@@ -2083,6 +2083,9 @@ pub struct World {
     /// The player, in The Spy's Tale (see spy.rs). None on The Living Island.
     #[serde(skip)]
     pub spy: Option<Box<spy::Spy>>,
+    /// The commando of the testing room (see commando.rs). None anywhere else.
+    #[serde(skip)]
+    pub commando: Option<Box<spy::commando::Commando>>,
     /// The hunter killers after him (see killer.rs), which animals they are, and the animals their weapons have stunned.
     #[serde(skip)]
     pub hunt: Option<Box<spy::killer::Hunt>>,
@@ -2219,6 +2222,7 @@ impl World {
             routes: Default::default(),
             stories: Default::default(),
             spy: None,
+            commando: None,
             hunt: None,
             killer_ids: Vec::new(),
             killers_wanted: spy::killer::HOW_MANY,
@@ -3586,7 +3590,7 @@ impl World {
         for i in 0..self.creatures.len() {
             self.update_creature(i, dt);
         }
-        self.hunt_step(dt);
+        self.men_step(dt);
         let t3 = crate::clock::Instant::lap();
         self.prof[0] += (t1 - t0).as_secs_f64();
         self.prof[1] += (t2 - t1).as_secs_f64();
@@ -9584,6 +9588,7 @@ impl World {
 
     fn handle_deaths(&mut self) {
         self.bury_spy();
+        self.bury_commando();
         self.bury_killers();
         let dead: Vec<Creature> = self.creatures.iter().filter(|c| !c.alive).copied().collect();
         if dead.is_empty() {

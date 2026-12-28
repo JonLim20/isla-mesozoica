@@ -1135,7 +1135,7 @@ impl World {
         let mut big = None;
         for &j in &near {
             let q = self.creatures[j as usize];
-            if q.alive && q.id != s.id && dist(q.x, q.y, x, y) - q.radius() < SMOKE_R && !self.wall_between(x, y, q.x, q.y) {
+            if q.alive && q.id != s.id && !self.is_a_man(q.id) && dist(q.x, q.y, x, y) - q.radius() < SMOKE_R && !self.wall_between(x, y, q.x, q.y) {
                 s.dazed.push((q.id, SMOKE_STUNS));
                 s.strikes.retain(|k| k.0 != q.id);
                 big = Some(big.unwrap_or(false) || q.radius() > 14.0);

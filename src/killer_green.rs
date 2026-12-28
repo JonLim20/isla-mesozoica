@@ -181,7 +181,7 @@ impl World {
             self.creature_grid.query(p.x, p.y, 60.0, &mut near);
             let who = near.iter().map(|&j| j as usize).find(|&j| {
                 let q = &self.creatures[j];
-                q.alive && !self.is_spy(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
+                q.alive && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
             });
             if let Some(j) = who {
                 if let Some(c) = self.get(p.by).copied() {

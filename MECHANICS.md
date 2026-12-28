@@ -2831,6 +2831,8 @@ They see nearly as far as he does* (570 by day, 237 at night), only the way they
 They keep 3,500 apart while they look for him*; when one meets him the other closes in*, and when it loses him so does the other*.
 They look as Jon drew them, with green lamps that glow*, stand slightly bigger than a Utahraptor* (radius 13.5) and get into every building* by making themselves narrow (6 to each side).
 They exist only in a mission, in the Tracking Test or in the testing room (`src/test_room.rs`): The Living Island plays out as before. A T. rex or Carnotaurus that sees one fighting may
+
+In the testing room he can fight a commando too, or instead (`src/commando.rs`): a second man with the same body, pack and rules, whose habits are measured from Jon's recorded fights. A man loses 24 health by a revolver round, 12 by a rifle round, 30 by an arrow, 34 by the machete, and 1.6 times that by a critical hit. The hunter is after the player only.
 take it for a rival and attack it*. They keep out of other animals' way and fight one only when they need the meal, are cornered, or are in the middle of a fight with him*; they hunt only when hungry or hurt.
 Word of him less than 2 minutes old comes before a meal*, unless one is starving or badly hurt. **Their own skin comes first***: driven off by a man with a gun on it, one keeps running for up to 14 s, for the nearest wall or rock, and doesn't turn back on him, unless it can't get away or sees that his hands are busy.
 Getting away it goes by what it hears as well as sees: when he comes within 450 it is off again, whatever it was about; it lies low only 1,200 from him, and takes no meal within 380 of him or beyond him.

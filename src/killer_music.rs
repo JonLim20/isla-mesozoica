@@ -95,7 +95,7 @@ impl Score {
         let shard = first != self.first && first.map_or(false, |t| (0.0..3.0).contains(&(w.time - t)));
         self.first = first;
         self.song = if over { f32::MAX } else { self.song + real };
-        let on = w.killer_on_him();
+        let on = w.killer_on_him() || w.commando_on_him();
         self.apart = if on || w.killer_in_touch() { 0.0 } else { self.apart + dt };
         // (the music of a fight never begins by this: it only goes on)
         let holds = holds(self.now, self.apart, w.killer_gap());

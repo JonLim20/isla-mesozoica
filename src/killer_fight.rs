@@ -1238,6 +1238,10 @@ impl World {
         if q.sp == DEINO || !q.alive {
             return; // (Deinonychus, itself and the other one)
         }
+        if self.is_a_man(q.id) {
+            // (the man it isn't after: commando.rs)
+            return self.man_loses(j, dmg, (q.y - c.y).atan2(q.x - c.x), "a hunter killer", "hunter killer");
+        }
         self.startled(&mut q);
         q.health -= dmg;
         q.hurt_t = 0.45;
@@ -1936,7 +1940,7 @@ impl World {
         for j in near {
             let q = self.creatures[j as usize];
             let d = dist(q.x, q.y, x, y);
-            if q.alive && d < BLAST && !self.is_spy(q.id) && open(self, q.x, q.y) {
+            if q.alive && d < BLAST && !self.is_him(q.id) && open(self, q.x, q.y) {
                 self.killer_hurts(h, j as usize, BLAST_HURTS * share(d), &ghost, 0.0);
             }
         }
@@ -2000,6 +2004,9 @@ impl World {
             injure(&mut self.rng, &mut q, 6.0, dmg);
         }
         self.creatures[j] = q;
+        if self.is_commando(s.id) {
+            return; // (it has eyes for the player only: commando.rs)
+        }
         // it knows where that came from
         let now = self.time;
         if let Some(mut h) = self.hunt.take() {

@@ -385,7 +385,7 @@ impl TrailCam {
 
 /// Something heard: where, how far an ordinary ear hears it, and what it was.
 #[derive(Clone, Copy, Serialize, Deserialize)]
-struct Noise {
+pub(in crate::sim) struct Noise {
     x: f32,
     y: f32,
     reach: f32,
@@ -495,7 +495,7 @@ pub struct Hunt {
     next_print: u32,
     last_print: (f32, f32),
     pub cams: Vec<TrailCam>,
-    noises: Vec<Noise>,
+    pub(in crate::sim) noises: Vec<Noise>,
     /// Where he shot something dead, and animals that carry his bullets: which, where they were hit, when.
     bodies: Vec<(f32, f32, f32)>,
     wounds: Vec<(u32, f32, f32, f32)>,

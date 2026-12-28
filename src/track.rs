@@ -180,6 +180,11 @@ impl Recorder {
         if k.is_none() {
             v.truncate(7);
         }
+        // (and the commando's, with his health: always ten numbers before them)
+        if let Some(q) = w.rival().filter(|q| q.end.is_none()) {
+            v.resize(10, 0);
+            v.extend([ten(q.x) as i64, ten(q.y) as i64, q.aim.to_degrees().rem_euclid(360.0).round() as i64, q.health.round() as i64]);
+        }
         self.hands.push(json!(v));
         if self.hands.len() >= HANDS_LINE {
             self.puts_hands();
@@ -230,7 +235,7 @@ impl Recorder {
         let place = |p: Option<(f32, f32)>| p.map(|p| json!([r1(p.0), r1(p.1)]));
         self.put(w.time, "start", json!({
             "v": 1, "seed": w.terrain.seed, "day": w.day(), "hour": r1(w.time_of_day() * 24.0), "since_landing": r1(w.time - s.landed),
-            "at": [r1(s.x), r1(s.y)], "island": [WORLD_W, WORLD_H], "day_seconds": DAY_SECONDS, "browser": cfg!(target_arch = "wasm32"), "room": room,
+            "at": [r1(s.x), r1(s.y)], "island": [WORLD_W, WORLD_H], "day_seconds": DAY_SECONDS, "browser": cfg!(target_arch = "wasm32"), "room": room, "foes": room.then(|| format!("{:?}", crate::sim::spy::test_room::foes())),
             "shard": [r1(s.shard.x), r1(s.shard.y)], "shard_taken": s.shard.taken, "shards": s.secured.len(),
             "dock": place(w.pickup_at(s, false)), "hilltop": place(w.pickup_at(s, true)), "sites": sites,
         }));

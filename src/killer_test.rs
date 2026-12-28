@@ -3229,6 +3229,7 @@ pub(super) fn main(seed: u32, what: &str) {
         "hunt-doors" => World::fast_doors(seed),
         "hunt-duel" => World::duels(seed),
         "hunt-film" => World::films(seed),
+        "commando" => commando::main(seed),
         "hunt-room" => World::rooms(seed),
         "hunt-after" => { World::goes_after(seed, std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(24)); }
         "hunt-still" => World::lies(seed),

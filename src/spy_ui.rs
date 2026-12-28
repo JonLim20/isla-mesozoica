@@ -56,6 +56,8 @@ const RECORDING_WIDE: f32 = 460.0;
 const HEARD_SLOT: u32 = 6;
 // What he has in the testing room.
 const PACK_SLOT: u32 = 9;
+/// Whom he fights in the testing room.
+const FOES_SLOT: u32 = 10;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 /// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
@@ -200,6 +202,8 @@ struct Gait {
     sight: (f32, f32, f32, f32),
 }
 
+const STANDS: Gait = Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0, 0.0) };
+
 /// A set of pictures: from the sheet of frames or the sheet of stills, the row, and whether it is mirrored.
 #[derive(Clone, Copy, PartialEq)]
 struct Pose {
@@ -231,7 +235,8 @@ const KICK: f32 = 0.09;
 const FRAMES: usize = 16;
 
 thread_local! {
-    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(Gait { at: (0.0, 0.0), t: 0.0, man_t: 0.0, climb: 0.0, stride: 0.0, pace: 0.0, faces: 0, now: None, was: None, fade: 1.0, shots: 0, shot_t: 0.0, sight: (0.0, 0.0, 0.0, 0.0) }) };
+    static GAIT_OTHER: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
+    static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -385,6 +390,7 @@ pub struct Front {
     room: Option<Room>,
     /// What he takes into the testing room, and whether he is choosing it now.
     pack: [u32; 4],
+    foes: crate::sim::spy::test_room::Foes,
     packing: bool,
 }
 
@@ -413,7 +419,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), packing: false }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), packing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -468,7 +474,7 @@ impl Front {
     fn room_keys(&mut self, game: &mut Game) {
         let Some(mut r) = self.room.filter(|_| !self.stopped() && !self.map && !self.craft) else { return };
         if self.key(KeyCode::H) {
-            game.world.room_hunter();
+            game.world.room_foes();
             game.cues.push("ui_click");
         }
         if self.key(KeyCode::O) {
@@ -491,9 +497,15 @@ impl Front {
     }
 
     fn draw_room(&self) {
+        use crate::sim::spy::test_room::{self, Foes};
         let Some(r) = self.room else { return };
         let music = r.music.map_or("as the fight goes", |k| crate::killer_music::TO_TRY[k].0);
-        let rows = ["TESTING ROOM".to_string(), "[H]  hunter back, unhurt".into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
+        let back = match test_room::foes() {
+            Foes::Hunter => "[H]  hunter back, unhurt",
+            Foes::Commando => "[H]  commando back, unhurt",
+            Foes::Both => "[H]  both back, unhurt",
+        };
+        let rows = ["TESTING ROOM".to_string(), back.into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
         panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
         for (k, s) in rows.iter().enumerate() {
             text(s, 28.0, 40.0 + 22.0 * k as f32, 18.0, if k == 0 { GOLD } else { CREAM });
@@ -1058,13 +1070,35 @@ impl Front {
     /// What he is to have in the testing room, before it opens*: "let me define my ammo numbers ... so i can test encountering one when i'm
     /// depleted vs when I'm fully stocked" (Jon, 27 Dec 2026).
     fn packs(&mut self, game: &mut Game) -> Next {
-        use crate::sim::spy::test_room::{stock, PACK, PACK_MOST};
+        use crate::sim::spy::test_room::{against, stock, Foes, PACK, PACK_MOST};
         let (sw, sh) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.88));
         let (w, x) = (560.0f32.min(sw - 24.0), (sw - 560.0f32.min(sw - 24.0)) * 0.5);
-        let mut y = (sh * 0.5 - 235.0).max(8.0);
-        mid_text("Testing room: what do you carry?", sw * 0.5, y + 28.0, 30.0, GOLD);
-        y += 50.0;
+        let mut y = (sh * 0.5 - 285.0).max(8.0);
+        mid_text("Testing room: whom do you fight?", sw * 0.5, y + 28.0, 30.0, GOLD);
+        y += 44.0;
+        // (Jon, 28 Dec 2026: "give the option in the test to spawn a hunter, or the commando, or both")
+        let third = (w - 20.0) / 3.0;
+        for (k, (name, foes, key)) in [("[H] Hunter", Foes::Hunter, KeyCode::H), ("[C] Commando", Foes::Commando, KeyCode::C), ("[B] Both", Foes::Both, KeyCode::B)].into_iter().enumerate() {
+            let r = Rect::new(x + k as f32 * (third + 10.0), y, third, 40.0);
+            self.button(r, name, GOLD);
+            if self.foes == foes {
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 5.0, GOLD);
+            }
+            if (over(r) && self.click()) || self.key(key) {
+                self.foes = foes;
+                game.cues.push("ui_click");
+            }
+        }
+        y += 48.0;
+        mid_text(match self.foes {
+            Foes::Hunter => "A hunter killer.",
+            Foes::Commando => "A man who fights the way you do, with the pack you choose.",
+            Foes::Both => "The hunter is after you alone. The commando attacks you and the hunter.",
+        }, sw * 0.5, y + 14.0, 18.0, CREAM);
+        y += 30.0;
+        mid_text("What do you carry?", sw * 0.5, y + 14.0, 24.0, GOLD);
+        y += 26.0;
         // (as after a hard fight, as the room had it at first, and all he can carry)
         let sets = [("[1] Depleted", [3, 6, 2, 1]), ("[2] Usual", PACK), ("[3] Fully stocked", PACK_MOST)];
         let each = (w - 20.0) / 3.0;
@@ -1076,7 +1110,7 @@ impl Front {
                 game.cues.push("ui_click");
             }
         }
-        y += 60.0;
+        y += 52.0;
         for (k, name) in ["Revolver rounds", "Rifle rounds", "Arrows", "Bandages"].iter().enumerate() {
             let most = PACK_MOST[k];
             let n = self.pack[k];
@@ -1109,7 +1143,9 @@ impl Front {
             self.packing = false;
             game.cues.push("ui_click");
             write_slot(PACK_SLOT, serde_json::to_string(&self.pack).unwrap_or_default().as_bytes());
+            write_slot(FOES_SLOT, serde_json::to_string(&self.foes).unwrap_or_default().as_bytes());
             stock(self.pack);
+            against(self.foes);
             return Next::Room;
         }
         Next::Stay
@@ -1440,13 +1476,14 @@ impl Front {
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
-        for &(x0, y0, x1, y1, age) in &s.tracers {
+        for &(x0, y0, x1, y1, age) in s.tracers.iter().chain(g.world.rival().into_iter().flat_map(|r| &r.tracers)) {
             let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
             draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(1.0, 0.92, 0.6, 0.8 * (1.0 - age / 0.12)));
             if age < 0.05 {
                 draw_circle(a.x, a.y, 7.0 * g.cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
             }
         }
+        self.commando_circles(&g.world, &g.cam);
         self.focus(g);
         self.first_shard(g);
         let at = g.cam.to_screen(s.x, s.y);
@@ -1852,6 +1889,19 @@ impl Front {
         draw_rectangle(x, y, 3.0, h, CYAN);
         for (k, row) in rows.iter().enumerate() {
             text(row, x + 16.0, y + 25.0 + k as f32 * 23.0, 19.0, CREAM);
+        }
+    }
+
+    /// On the commando, while the player sees him: a red circle that fills as he takes aim, and a gold one as he winds up the revolver.
+    fn commando_circles(&self, w: &World, cam: &Cam) {
+        let Some(s) = w.rival().filter(|s| w.spy_sees(s.x, s.y, 8.0)) else { return };
+        let (winds, aims) = w.commando_aims();
+        let p = cam.to_screen(s.x, s.y);
+        let r = TALL * cam.zoom * 0.72;
+        for (part, col) in [(winds, GOLD), (aims, Color::new(1.0, 0.36, 0.26, 1.0))] {
+            let Some(k) = part else { continue };
+            draw_circle_lines(p.x, p.y, r, 5.0, Color::new(0.0, 0.0, 0.0, 0.45));
+            draw_arc(p.x, p.y, 48, r - 2.0, -90.0, 4.0, 360.0 * k, col);
         }
     }
 
@@ -2424,7 +2474,16 @@ impl Front {
                 return f;
             }
             "test-room" => {
+                use crate::sim::spy::test_room::{self, Foes};
+                f.foes = match std::env::var("ISLA_FOES").as_deref() { Ok("commando") => Foes::Commando, Ok("both") => Foes::Both, _ => Foes::Hunter };
+                test_room::against(f.foes);
                 f.open_room(game);
+                // (ISLA_SECS seconds of the commando's fight against a player who stands and looks at him)
+                for _ in 0..std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).map_or(0, |s| (s * 60.0) as u32) {
+                    let look = game.world.rival().map(|r| (r.x, r.y));
+                    game.world.spy_frame(&Orders { look, ..Default::default() }, 1.0 / 60.0, || false);
+                }
+                f.settle(game);
                 return f;
             }
             "talk" | "choice" => {
@@ -2848,15 +2907,31 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
             crate::ruins_art::pickup_boat(p, cam, out * out * 900.0);
         }
     }
+    draw_commando(world, s, cam, t);
     if s.kit.up.is_none() {
-        draw_man(world, cam, t);
+        draw_man(world, s, cam, t);
     }
 }
 
 /// Up a tree he is drawn over it (called by `draw_world`, after the trees).
 pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
-    if world.spy.as_ref().map_or(false, |s| s.kit.up.is_some()) {
-        draw_man(world, cam, t);
+    if let Some(s) = world.spy.as_ref().filter(|s| s.kit.up.is_some()) {
+        draw_man(world, s, cam, t);
+    }
+}
+
+/// The commando of the testing room, where the player sees him or saw him a moment ago, with his arrows on their way.
+fn draw_commando(world: &World, me: &Spy, cam: &Cam, t: f32) {
+    let Some(s) = world.rival() else { return };
+    if me.end.is_some() || world.spy_sees(s.x, s.y, 8.0) || s.end.is_none() && me.recalls(s.id, world.time) {
+        draw_man(world, s, cam, t);
+    }
+    for f in &s.kit.flights {
+        let u = (f.t / f.secs.max(0.01)).min(1.0);
+        let p = cam.to_screen(f.from.0 + (f.to.0 - f.from.0) * u, f.from.1 + (f.to.1 - f.from.1) * u);
+        let a = (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0);
+        let (dx, dy) = (a.cos() * 9.0 * cam.zoom, a.sin() * 9.0 * cam.zoom);
+        draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 2.0 * cam.zoom, Color::from_rgba(230, 206, 160, 255));
     }
 }
 
@@ -2870,8 +2945,10 @@ fn draw_bed(x: f32, y: f32, z: f32, t: f32) {
     draw_texture_ex(&bed, x - w * 0.5, y - h * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
 }
 
-fn draw_man(world: &World, cam: &Cam, t: f32) {
-    let Some(s) = &world.spy else { return };
+fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
+    // (the commando of the testing room, in darker clothes)
+    let other = world.is_commando(s.id);
+    let gait = if other { &GAIT_OTHER } else { &GAIT };
     if s.end == Some(End::Extracted) {
         return;
     }
@@ -2905,7 +2982,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
             }
         }
     }
-    let mut g = GAIT.get();
+    let mut g = gait.get();
     let dt = (t - g.man_t).clamp(0.0, 0.1);
     let went = dist(g.at.0, g.at.1, s.x, s.y);
     let ahead = (s.x - g.at.0) * s.aim.cos() + (s.y - g.at.1) * s.aim.sin();
@@ -2948,7 +3025,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
     }
     g.fade = (g.fade + dt / 0.12).min(1.0);
-    GAIT.set(g);
+    gait.set(g);
     let going = g.pace > 5.0;
     // (standing he breathes; crawling and swimming he pulls himself along)
     let pull = if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
@@ -2969,7 +3046,7 @@ fn draw_man(world: &World, cam: &Cam, t: f32) {
         let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
         draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
     }
-    let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
+    let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else if other { Color::new(0.62, 0.60, 0.72, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
         let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
         let tint = Color { a, ..tint };

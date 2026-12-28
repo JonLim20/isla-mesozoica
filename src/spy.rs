@@ -28,6 +28,8 @@ pub mod killer;
 pub mod decoy;
 #[path = "test_room.rs"]
 pub mod test_room;
+#[path = "commando.rs"]
+pub mod commando;
 // a hunter under his tree
 #[path = "spy_tree.rs"]
 pub mod tree;
@@ -603,7 +605,13 @@ pub(in crate::sim) fn turn_between(a: f32, b: f32) -> f32 {
 }
 
 impl World {
+    /// Whether it is a man: him, or the commando of the testing room.
     pub fn is_spy(&self, id: u32) -> bool {
+        self.is_him(id) || self.is_a_man(id)
+    }
+
+    /// Whether it is the man in the world (`World::spy`).
+    pub(super) fn is_him(&self, id: u32) -> bool {
         self.spy.as_ref().map_or(false, |s| s.id == id)
     }
 
@@ -839,6 +847,7 @@ impl World {
 
     /// Puts the spy down on the island, with the first data shard to find. False on an island without buildings or a pier.
     pub fn land_spy(&mut self) -> bool {
+        self.commando = None;
         let Some(nav) = self.nav.clone().filter(|n| !n.ruins.piers.is_empty()) else { return false };
         let mut c = self.new_creature(DRYO, 0.0, 0.0, 0.875, true, false);
         c.age = c.def().growth_s() * 1.2;
@@ -1826,6 +1835,9 @@ impl World {
             self.killer_shot(s, c, j, dmg, crit, how);
             return;
         }
+        if self.is_a_man(self.creatures[j].id) {
+            return self.man_shot(s, j, crit, angle, how);
+        }
         let mut q = self.creatures[j];
         self.startled(&mut q);
         q.stumble_t = 0.0;
@@ -1942,7 +1954,7 @@ impl World {
         self.creature_grid.query(x, y, GUNS[0].range + 60.0, &mut near);
         for &j in &near {
             let q = &self.creatures[j as usize];
-            if q.alive && q.id != s.id && dist(q.x, q.y, x, y) - q.radius() <= GUNS[0].range && !self.wall_between(x, y, q.x, q.y) {
+            if q.alive && q.id != s.id && !self.is_a_man(q.id) && dist(q.x, q.y, x, y) - q.radius() <= GUNS[0].range && !self.wall_between(x, y, q.x, q.y) {
                 s.dazed.push((q.id, if self.is_killer(q.id) { killer::fight::SHAKES_OFF } else { DAZED }));
             }
         }
@@ -1999,7 +2011,7 @@ impl World {
         let mut told: Vec<u32> = Vec::new();
         for j in 0..self.creatures.len() {
             let mut q = self.creatures[j];
-            if !q.alive || q.id == s.id || Some(q.id) == struck || self.is_killer(q.id) {
+            if !q.alive || q.id == s.id || Some(q.id) == struck || self.is_killer(q.id) || self.is_a_man(q.id) {
                 continue;
             }
             let d = dist(q.x, q.y, x, y);

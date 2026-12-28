@@ -12,7 +12,17 @@ pub const PACK: [u32; 4] = [10, 30, kit::MOST_ARROWS, MOST_BANDAGES];
 /// The most of each he can carry on a mission.
 pub const PACK_MOST: [u32; 4] = [GUNS[0].most, GUNS[1].most, kit::MOST_ARROWS, MOST_BANDAGES];
 
+/// Whom he fights in it: a hunter killer, the commando (commando.rs), or both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum Foes {
+    #[default]
+    Hunter,
+    Commando,
+    Both,
+}
+
 thread_local! {
+    static FOES: std::cell::Cell<Foes> = const { std::cell::Cell::new(Foes::Hunter) };
     static CHOSEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new(PACK) };
     /// What the hunters of the last fight in here had learned of him: the next one knows it, until the game is closed. (None: not wanted.)
     static LEARNED: std::cell::RefCell<Option<killer::fight::plays::Book>> = const { std::cell::RefCell::new(None) };
@@ -21,6 +31,14 @@ thread_local! {
 /// What he is to have from now on.
 pub fn stock(pack: [u32; 4]) {
     CHOSEN.set(std::array::from_fn(|k| pack[k].min(PACK_MOST[k])));
+}
+
+pub fn against(foes: Foes) {
+    FOES.set(foes);
+}
+
+pub fn foes() -> Foes {
+    FOES.get()
 }
 
 /// The fight in here is being left, or begun again: what they have learned is kept for the next.
@@ -45,6 +63,7 @@ impl World {
     pub fn open_room(&mut self) -> bool {
         let Some(at) = self.room_spot() else { return false };
         self.killers_leave();
+        self.commando = None;
         // (he may lie dead from the last fight)
         if let Some(s) = self.spy.take() {
             self.creatures.retain(|c| c.id != s.id);
@@ -69,6 +88,10 @@ impl World {
             s.notes.clear();
             s.tool = Tool::Revolver;
         }
+        if FOES.get() == Foes::Commando {
+            self.send_commando();
+            return self.commando.is_some();
+        }
         // (one is enough to try things on; the menu's choice is left as it was)
         let wanted = std::mem::replace(&mut self.killers_wanted, 1);
         self.begin_hunt();
@@ -77,6 +100,9 @@ impl World {
             h.book = b;
         }
         self.room_hunter();
+        if FOES.get() == Foes::Both {
+            self.send_commando();
+        }
         !self.killer_ids.is_empty()
     }
 
@@ -92,7 +118,7 @@ impl World {
     }
 
     /// Out of doors on dry, open ground.
-    fn roomy(&self, x: f32, y: f32, r: f32) -> bool {
+    pub(super) fn roomy(&self, x: f32, y: f32, r: f32) -> bool {
         self.terrain.is_land(x, y)
             && self.terrain.depth_at(x, y) <= 0.0
             && !self.indoors(x, y)
@@ -145,6 +171,16 @@ impl World {
             }
         }
         self.rebuild_index();
+    }
+
+    /// Those he chose to fight are back, unhurt.
+    pub fn room_foes(&mut self) {
+        if FOES.get() != Foes::Commando {
+            self.room_hunter();
+        }
+        if FOES.get() != Foes::Hunter {
+            self.send_commando();
+        }
     }
 
     /// A hunter in full health, just round a corner from him, and coming for him (in the open it would be shot before it had begun): the one that is out there, or a new one.
@@ -250,7 +286,7 @@ impl World {
             }
         }
         let dark = sleep::night_depth(self.time_of_day()) > 0.5;
-        if let Some(s) = self.spy.as_mut() {
+        for s in self.spy.as_mut().into_iter().chain(self.commando.as_mut().and_then(|k| k.other.as_mut())) {
             s.kit.lamp_on = dark;
         }
     }
