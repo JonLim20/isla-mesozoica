@@ -140,10 +140,15 @@ impl World {
         }
         if self.killer_ids.is_empty() || self.hunt.as_ref().map_or(true, |h| h.killers.is_empty()) {
             let wanted = std::mem::replace(&mut self.killers_wanted, 1);
+            // (the next one knows what the last one learned of him)
+            let book = self.hunt.as_ref().map(|h| h.book.clone());
             self.killers_leave();
             self.begin_hunt();
             self.land_killers();
             self.killers_wanted = wanted;
+            if let (Some(h), Some(b)) = (self.hunt.as_mut(), book) {
+                h.book = b;
+            }
         }
         let (Some(&id), Some((x, y, aim))) = (self.killer_ids.first(), self.spy.as_ref().map(|s| (s.x, s.y, s.aim))) else { return };
         let ways: Vec<(f32, f32)> = (0..48).map(|k| { let (a, r) = (aim + 0.6 + k as f32 * 2.4, BEGINS + 40.0 * ((k % 5) as f32 - 2.0)); (x + a.cos() * r, y + a.sin() * r) }).filter(|p| self.roomy(p.0, p.1, 16.0)).collect();

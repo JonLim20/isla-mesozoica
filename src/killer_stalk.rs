@@ -21,7 +21,7 @@ const ANSWERS: f32 = 270.0;
 const CHARGES: f32 = 0.65;
 const ANSWERS_AGAIN: f32 = 20.0;
 /// What it takes in a few seconds before it vanishes, and how long until its thunderblast is ready to cover that again.
-const VANISHES: f32 = 90.0;
+pub const VANISHES: f32 = 90.0;
 const THUNDERS_AGAIN: f32 = 45.0;
 /// How long it takes at most to get out of his sight, the whole of a stalk, and how long it may have been without word of him.
 const AWAY_SECS: f32 = 6.0;
@@ -105,7 +105,7 @@ impl World {
     }
 
     /// At him with its teeth, and it means it: his fire doesn't turn it.
-    fn strikes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, why: &'static str) {
+    pub(super) fn strikes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, why: &'static str) {
         if c.health < VIGOUR * ENOUGH && self.last_charge(h, k, c) {
             return;
         }
@@ -125,13 +125,7 @@ impl World {
 
     /// Out of his sight, and then it stalks him.
     pub(super) fn vanishes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
-        let away = (c.y - g.y).atan2(c.x - g.x);
-        let at = self.to_cover(h, c, (g.x, g.y), away).unwrap_or_else(|| self.way_off(h, k, c));
-        (k.arms.beam, k.arms.gathers, k.arms.duck) = (None, None, None);
-        (k.arms.rush, k.arms.bold, k.arms.smart) = (0.0, 0.0, 0.0);
-        k.arms.stalk = Some(Stalk { way: Way::Away, at, since: self.time, began: self.time });
-        h.tally.vanished += 1;
-        h.jot(self.time, c, "vanishes", "", at);
+        self.slips_off(h, k, c, g);
         // (the bang covers it, now and then; it doesn't touch him for as long as it does when it flees)
         if self.time >= k.arms.blast_at && dist(c.x, c.y, g.x, g.y) < THUNDER {
             k.arms.blast_at = self.time + THUNDERS_AGAIN;
@@ -139,6 +133,17 @@ impl World {
             self.thunders(h, k, c);
             k.lull = lull;
         }
+    }
+
+    /// The same without the bang.
+    pub(super) fn slips_off(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
+        let away = (c.y - g.y).atan2(c.x - g.x);
+        let at = self.to_cover(h, c, (g.x, g.y), away).unwrap_or_else(|| self.way_off(h, k, c));
+        (k.arms.beam, k.arms.gathers, k.arms.duck) = (None, None, None);
+        (k.arms.rush, k.arms.bold, k.arms.smart) = (0.0, 0.0, 0.0);
+        k.arms.stalk = Some(Stalk { way: Way::Away, at, since: self.time, began: self.time });
+        h.tally.vanished += 1;
+        h.jot(self.time, c, "vanishes", "", at);
     }
 
     /// He has slipped out of its sight close by: round to where he may be seen again, instead of standing where he was.
@@ -171,7 +176,9 @@ impl World {
         let fresh = k.sees && now - g.at < 0.5;
         if s.way != Way::Away && fresh && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
             let off = turn_between(bearing, g.aim).abs();
-            let why = if g.open { "your hands were full" } else if self.in_doorway(him) { "you stood in a doorway" } else if off > BEHIND { "from behind" } else { "" };
+            let why = if self.wary_of_burst(h, k, d) {
+                ""
+            } else if g.open { "your hands were full" } else if self.in_doorway(him) { "you stood in a doorway" } else if off > BEHIND { "from behind" } else { "" };
             if !why.is_empty() {
                 self.strikes(h, k, c, why);
                 return None;
@@ -209,19 +216,26 @@ impl World {
                 };
                 k.pace = if shown { nerve::DIVES } else { CREEPS };
                 if dist(c.x, c.y, s.at.0, s.at.1) < 24.0 {
-                    (s.way, s.since) = (Way::Near(now + h.rng.range(WAITS.0, WAITS.1)), now);
+                    let waits = if self.at_corners(h, k).0 { 0.35 } else { 1.0 };
+                    (s.way, s.since) = (Way::Near(now + h.rng.range(WAITS.0, WAITS.1) * waits), now);
                 } else if now - s.since > 12.0 {
                     (s.since, s.at) = (now, self.lurks(h, c, him, g.aim).unwrap_or(s.at));
                 }
             }
             Way::Near(until) => {
                 k.pace = 0.0;
-                let ready = now > until && k.arms.truce <= 0.0;
-                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < STRIKES && h.rng.chance(OUT_OF_HIDING) {
+                let (corner, waits_out) = self.at_corners(h, k);
+                // (he has emptied his gun at nothing: now)
+                if corner && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
+                    self.strikes(h, k, c, "you had emptied your gun");
+                    return None;
+                }
+                let ready = now > until && k.arms.truce <= 0.0 && !waits_out;
+                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < STRIKES && !self.wary_of_burst(h, k, d) && h.rng.chance(if corner { 0.35 } else { OUT_OF_HIDING }) {
                     self.strikes(h, k, c, "out of hiding");
                     return None;
                 }
-                if shown && turn_between(bearing, g.aim).abs() < 0.5 && k.sees && now - s.since > 0.6 || ready && now - g.at < 4.0 && h.rng.chance(0.4) {
+                if shown && turn_between(bearing, g.aim).abs() < 0.5 && k.sees && now - s.since > 0.6 || ready && (corner && news < 6.0 || now - g.at < 4.0 && h.rng.chance(0.4)) {
                     // (he has found it, or it has waited long enough: it steps out and fires)
                     k.arms.stalk = None;
                     k.arms.shoot_t = k.arms.shoot_t.min(0.3);
@@ -229,7 +243,7 @@ impl World {
                     k.arms.spot_t = 0.0;
                     return None;
                 }
-                if now > until {
+                if now > until && !waits_out {
                     // (or on to another corner)
                     (s.way, s.since, s.at) = (Way::Round, now, self.lurks(h, c, him, g.aim).unwrap_or(s.at));
                 }

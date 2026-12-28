@@ -28,6 +28,8 @@ checks that they walk exactly the same way wherever he is, as long as he leaves 
 | `src/killer_file.rs` | The file kept on each: what clues it has come upon and what they are worth (when it breaks a door down), its diary for the recording, its part in the run for the end screen |
 | `src/killer_green.rs` | The green pulses (a child of `killer_fight.rs`); art from `tools/green_pulse_art.py` |
 | `src/killer_nerve.rs` | Leaping aside, ducking behind things and coming round (a child of `killer_fight.rs`) |
+| `src/killer_stalk.rs` | Answering his burst, vanishing, stalking him, its last charge (a child of `killer_fight.rs`) |
+| `src/killer_plays.rs` | The patterns it fights by, and changing them (a child of `killer_fight.rs`) |
 | `src/test_room.rs` | The testing room |
 | `src/killer_ui.rs` | How it all looks (Jon's sprites and their green light; what they carry is placeholders), and the Tracking Test's screen |
 | `tools/cut_hunter_parts.py` | Cuts Jon's sheet of them into `assets/sprites/hunter_killer.png` and works out the light of the green lamps |
@@ -235,6 +237,20 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
 - **It closes in when he seems out of rounds*** (Jon, 27 Dec 2026: "it should close for melee when it suspects I am low on ammo, and am not shooting back"). It counts his shots, as many as the gun in his hands holds; it hears the click of an empty one; and it wonders when he stands in its sight for 10 s without firing. When it is sure
   and he hasn't fired for 2.5 s, it rushes him from up to 430 off, and again 3 to 4.5 s after a bite. If he fires after all while it is over 140 off, it breaks that off and counts afresh. (`suspects` in `fights`; `ISLA_PART=19`.)
 - **Bolder still*** (Jon, 27 Dec 2026: "it still decides to run too readily"). In the testing room, 160 fights of up to 4 minutes, before and after: it first makes off with about 220 health left of 400, now about 125, and in 28 of them never; the player loses 48 health a fight, now 83, and dies in 3, now 40; the hunter dies in 21. Nine whole missions (ordinary, two hunters, islands 1 to 9), the 450-health version, this one, and this one with more roars: 41, 88 and 62 harm by hunters a mission; killed by one 1, 4 and 3 times; none got away in any. Few missions, so only a rough guide.
+- **Dread, not difficulty*** (Jon, 27 Dec 2026: "I am still lacking a sense of fear when fighting it", "I always open with a revolver burst, which is enough to send it running"; `src/killer_stalk.rs`, `ISLA_STALK=off`).
+  - *It answers his burst*: it is over the bang after 0.3 s (`SHAKES_OFF`; smoke still holds it for 2 s) and either comes at him or dives out of his sight. Its charge is 165 fast and was 94 or so.
+  - *It vanishes instead of fleeing*: 90 damage in a few seconds and it is out of his sight, behind a house if there is one, roars once, and goes round him quietly.
+  - *It stalks him*: it strikes from behind, when his hands are full, when he stands in a doorway, or from round a corner. If it loses him for 24 s, or he goes indoors, it looks for him as it always did: that part frightened Jon already and is left alone.
+  - *Its last charge**: at 30% health one all-out charge of up to 10 s at 185. From more than 280 off it hides first and makes it from there. Once only, until it is over 60% health again.
+  - *It eats out of his reach*: hurt by him it gets 900 away and out of sight before it feeds (it was shot at its meals in Jon's fights), and never goes for food with him in sight in the last 5 s.
+  - *Measured*, against a stand-in who opens as Jon does (`ISLA_PLAYER=opener`): 5 s after his first shot it had about 115 health left, now about 185. Nine whole missions: 62 harm by hunters a mission before and 107 after, killed by one 3 and 5 times.
+- **It changes its tactics*** (Jon, 27 Dec 2026: "a fight that is not going well forces it to change its patterns", "I am feeling very comfortable fighting it, but would be discombobulated if it changed up its tactics"; `src/killer_plays.rs`, `ISLA_PLAYS=off`; numbers mine). Out of doors it fights by one of five patterns:
+  - *Skirmish* (round him with rifle and pulses, as before), *rush* (teeth, again every 1.8 s), *corner fight* (out from a corner, a shot, behind another), *flush out* (a grenade or green pulses, and in after them 1.4 s later) and *stalk* (above).
+  - It picks by what it senses: how near he is, whether there are houses, whether he seems low on rounds, has his hands full or has kept to one spot for 5 s, and its own health; by what has worked on him so far; and by some chance.
+  - It keeps to one for 6 s at least. When it has lost over 60 health more than twice the harm it did, or did none for 16 s, it takes up another and roars as it does. The one that failed counts for less from then on.
+  - *It learns his opening*: once two of his bursts have caught a hunter, and he holds the revolver, it begins round a corner and comes when he has emptied it, or after 7 s steps out and fires from there. Within 120 of him it goes straight for him.
+  - Both hunters share what is learned (`Book`), for the whole mission; in the testing room the next one H brings knows it too. It isn't saved: a run closed and opened again starts it afresh.
+  - *Measured* (`hunt-room`, 160 fights of 4 minutes): 2 to 3 patterns a fight, 0.5 to 1.1 of them dropped because they were losing. It is no deadlier there: he dies in 33, and 46 before. Knowing his opening doesn't make it win more against a stand-in who hardly misses. Nine whole missions: killed by a hunter 7 times, 5 before; few missions, so a rough guide.
 - **It has 400 health*** (300*, then 450*, then "slightly reduce health"*, all on 27 Dec 2026) and plates: a shot from in front does 25%, from elsewhere 40%, 20% as it runs for its life, 55% while it charges the rifle, and in full while it eats, sleeps or
   is stunned, or on a critical. No shot does more than 60. So it takes 14 shots of the revolver in front or 9 from behind, 36 or 23 of the rifle, and
   at least 7 or 9 in the moments it is open. Smoke stuns it for 2 s, as it does the big hunters, and so does a fanned burst of three shots or more, for 0.8 s.
@@ -357,7 +373,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 
 - The first screen has **Hunter killers: none / one / two** for the next mission, and **Tracking Test** (or key 4).
 - **Testing room*** (Jon, 27 Dec 2026; `src/test_room.rs`; key 5, not on phones): the spy with a full pack among the houses of a settlement, and one hunter in full health coming for him from round a corner. The other animals are gone, but for 16 small ones and 4 bodies 900 to 1,900 away,
-  so that it can run off, eat and come back. H brings it back unhurt, O heals him and refills his pack, with 5 rounds in the revolver and 5 to spare* and 30 in the rifle and none to spare*, N changes day and night, J plays each hunter music in turn. Nothing is saved. `ISLA_SPY=test-room` with `--screenshot` shows it.
+  so that it can run off, eat and come back. H brings it back unhurt, O heals him and refills his pack. Before it opens he chooses his rounds, arrows and bandages*: Depleted, Usual (5 rounds in the revolver and 5 to spare*, 30 in the rifle and none to spare*), Fully stocked, or each by itself; the choice is kept, and O refills to it, N changes day and night, J plays each hunter music in turn. Nothing is saved. `ISLA_SPY=test-room` with `--screenshot` shows it.
   *Checked* (`ISLA_PART=18`, 2 islands, 6 tries each): hurt to a third it ran off every time, some 2,600 away, and was at 94 to 100% health within 4 minutes, but hadn't come back by then. Standing still, he is down to half health in 4.5 to 11 s.
 - **Tracking Test***: The Living Island with a decoy who walks long ways from settlement to settlement. He can't be hurt and other
   animals ignore him; the hunters hunt him, and Deinonychus can still tell on him. There are no hunters until the first press of *He finds a shard*, which also brings Mission Control's message. Buttons: *He finds a shard*, *Make him sleep* (1, 3, 5 or 7
@@ -371,9 +387,9 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 ## Checking it
 
 ```
-ISLA_SEED=3 ISLA_GUN=rifle ./target/release/isla_mesozoica --spy-test hunt-room         # many fights in the testing room (ISLA_TRIES, ISLA_PLAYER=ordinary, ISLA_SECS, ISLA_SHOW=1)
+ISLA_SEED=3 ISLA_GUN=rifle ./target/release/isla_mesozoica --spy-test hunt-room         # many fights in the testing room (ISLA_TRIES, ISLA_PLAYER=ordinary or opener, ISLA_SECS, ISLA_BURSTS=2: it knows his opening, ISLA_SHOW=1, ISLA_JOTS=1: the diary)
 ISLA_SEED=5 ISLA_FROM=0 ISLA_TO=40 ./target/release/isla_mesozoica --spy-test hunt-film    # looks for a fight with every weapon; ISLA_FILM=<file> with --screenshot and ISLA_TRY=<n> films it (raw rgb24, 15 a second, upside down)
-ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-19 runs one part
+ISLA_SEED=3 ./target/release/isla_mesozoica --spy-test hunters          # the rules; ISLA_PART=0-8 or 10-21 runs one part (20: his burst, vanishing, the last charge; 21: the patterns)
 ISLA_SEED=3 ISLA_PLAYER=careful ./target/release/isla_mesozoica --spy-test hunt-sim     # one mission by a stand-in
 ISLA_SEED=3 ISLA_MINUTES=30 ./target/release/isla_mesozoica --spy-test hunt-decoy       # the Tracking Test without a window
 ISLA_SEED=3 ISLA_HOUR=13 ./target/release/isla_mesozoica --spy-test hunt-sneak          # can he get past one? (ISLA_TRIES, ISLA_SHOW=on)

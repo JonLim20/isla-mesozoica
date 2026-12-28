@@ -407,11 +407,14 @@ impl World {
         let mut used = [0u32; 11];
         let (mut cuts, mut gone, mut played) = (0, 0.0f32, 0.0f32);
         let mut roars = 0;
+        let (mut tried, mut dropped) = ([0u32; plays::ALL.len()], 0);
         for n in 0..tries {
             let mut w = base.clone();
             w.rng = Rng::new(n as u64 * 977 + 3);
             w.hunt.as_mut().unwrap().reroll(n as u64 * 7 + 1);
             w.me().aim = n as f32 * 1.7;
+            // (so many bursts of his it has met already: killer_plays.rs)
+            w.hunt.as_mut().unwrap().book.bursts = env_num("ISLA_BURSTS").unwrap_or(0.0) as u32;
             w.room_hunter();
             pilot(style, n, f32::MAX);
             let id = w.killer_ids[0];
@@ -480,12 +483,16 @@ impl World {
             his += w.spy.as_ref().unwrap().end.is_some() as u32;
             harm += y.harm;
             roars += y.roars;
+            let b = &w.hunt.as_ref().unwrap().book;
+            tried.iter_mut().zip(b.tried).for_each(|(a, b)| *a += b);
+            dropped += b.dropped;
             for (u, m) in used.iter_mut().zip([y.pulses, y.greens / 3, y.bites, y.grenades, y.traps, y.thunder, y.leaps, y.ducks, y.vanished, y.strikes, y.frenzies]) {
                 *u += m;
             }
         }
         let m = tries as f32;
         println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time; {:.1} roars a run", played / m, cuts as f32 / m, gone / cuts.max(1) as f32, roars as f32 / m);
+        println!("PLAYS seed {seed}: {} a fight; {:.2} dropped as losing", plays::ALL.iter().map(|p| format!("{} {:.2}", p.words(), tried[*p as usize] as f32 / m)).collect::<Vec<_>>().join(", "), dropped as f32 / m);
         println!("OPENING seed {seed}: 5 s after his first shot it has {:.0} health; it had used no weapon when it first made off in {idle} of {offs}; shot at its meal {:.2} times a fight, {:.0} lost", after5 / opened.max(1) as f32, meals_hit as f32 / m, at_meals / m);
         println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks, vanished {:.1}, struck {:.1}, last charges {:.1}", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m, used[8] as f32 / m, used[9] as f32 / m, used[10] as f32 / m);
     }
@@ -1910,13 +1917,24 @@ impl World {
                 let mut w = World::arena(seed);
                 let id = w.one_hunter(t as f32 * 1.05, 560.0);
                 w.hunt.as_mut().unwrap().reroll(900 + t);
-                w.ticks(20.0, Orders::default());
+                // (he is to live through it)
+                let i = w.index[&w.spy.as_ref().unwrap().id];
+                for _ in 0..(20.0 / STEP) as usize {
+                    w.creatures[i].health = 100.0;
+                    w.me().health = HEALTH;
+                    w.tick(Orders::default());
+                }
                 let (c, s) = (*w.get(id).unwrap(), w.spy.as_ref().map(|s| (s.x, s.y)).unwrap());
                 let d = dist(c.x, c.y, s.0, s.1).max(1.0);
                 w.put_killer(id, (s.0 + (c.x - s.0) / d * 560.0, s.1 + (c.y - s.1) / d * 560.0));
                 let now = w.time;
                 let k = w.hunter(id);
-                (k.arms.roar_t, k.arms.roar, k.plan, k.sees, k.notice, k.seen, k.arms.joined, k.lull, k.arms.stalk, k.arms.truce) = (200.0, None, Plan::Search, false, 0.0, None, now - 60.0, 0.0, None, 0.0);
+                // (nothing left of the last fight)
+                k.arms = Default::default();
+                (k.arms.roar_t, k.plan, k.sees, k.notice, k.seen, k.arms.joined, k.lull) = (200.0, Plan::Search, false, 0.0, None, now - 60.0, 0.0);
+                let i = w.index[&w.spy.as_ref().unwrap().id];
+                w.creatures[i].health = 100.0;
+                w.me().health = HEALTH;
                 w.killer_struck(id, 12.0);
                 w.ticks(0.7, Orders::default());
                 let k = w.hunter(id);
@@ -2630,6 +2648,67 @@ impl World {
             check(answered == 10, format!("the bang of his burst worn off, it goes for him or vanishes {answered} times of 10"));
             check(vanished >= 9 && hidden >= 8 && quiet >= 8, format!("hurt badly it vanishes {vanished} times of 10 (not when it is indoors), is out of his sight within 7 s {hidden}, and roars once at most {quiet}"));
             check(last >= 9, format!("close to death it makes one last charge, and no more, {last} times of 10"));
+        }
+        if on(21) {
+            // its patterns (killer_plays.rs), against one who only stands and looks at it: they vary, a losing one is dropped, and it knows his opening
+            let mut base = World::new(seed);
+            check(base.open_room(), "the testing room opens".into());
+            let mut kinds = [0; plays::ALL.len()];
+            let (mut fights, mut kept, mut left, mut other, mut knows, mut rounds) = (0, 0, 0, 0, 0, 0);
+            for t in 0..16u64 {
+                for bursts in [0, 2] {
+                    let mut w = base.clone();
+                    w.hunt.as_mut().unwrap().reroll(300 + t);
+                    w.hunt.as_mut().unwrap().book.bursts = bursts;
+                    w.me().aim = t as f32 * 1.7;
+                    w.room_hunter();
+                    let id = w.killer_ids[0];
+                    let o = Orders { tool: Some(if bursts > 0 { Tool::Revolver } else { Tool::Scanner }), ..Default::default() };
+                    let tried = |w: &World| w.hunt.as_ref().unwrap().book.tried;
+                    let mut n = 0;
+                    while tried(&w).iter().sum::<u32>() == 0 && n < (12.0 / STEP) as usize {
+                        w.me().health = HEALTH;
+                        w.tick(o);
+                        n += 1;
+                    }
+                    if tried(&w).iter().sum::<u32>() == 0 {
+                        continue;
+                    }
+                    let first = w.hunter(id).arms.play;
+                    if bursts > 0 {
+                        rounds += 1;
+                        knows += matches!(first, plays::Play::Corners | plays::Play::Rush) as i32;
+                        continue;
+                    }
+                    fights += 1;
+                    kinds[first as usize] += 1;
+                    // (it has lost a good deal of health by it, and he none)
+                    let (mut harm, mut n) = (0.0, 0);
+                    let i = w.index[&id];
+                    w.creatures[i].health = VIGOUR * 0.7;
+                    while n < (14.0 / STEP) as usize && w.hunt.as_ref().unwrap().book.dropped == 0 {
+                        w.me().health = HEALTH;
+                        w.tick(o);
+                        harm = w.hunt.as_ref().unwrap().tally.harm;
+                        n += 1;
+                        if n as f32 * STEP < 3.0 {
+                            kept += (w.hunter(id).arms.play != first) as i32;
+                        }
+                    }
+                    if w.hunt.as_ref().unwrap().book.dropped > 0 {
+                        left += 1;
+                        other += (w.hunter(id).arms.play != first) as i32;
+                    } else if harm >= 20.0 {
+                        // (it had its own back: no reason to change)
+                        left += 1;
+                        other += 1;
+                    }
+                }
+            }
+            let many = kinds.iter().filter(|n| **n > 0).count();
+            check(fights >= 10 && many >= 3, format!("in {fights} fights it begins with {many} patterns: {}", plays::ALL.iter().map(|p| format!("{} {}", p.words(), kinds[*p as usize])).collect::<Vec<_>>().join(", ")));
+            check(kept == 0 && left * 10 >= fights * 7 && other == left, format!("losing, it drops its pattern (or gets its own back) within 14 s in {left} of {fights}, for another in {other}, and never in its first 3 s ({kept})"));
+            check(rounds >= 10 && knows == rounds, format!("having met two bursts it begins round a corner, or at him if he is near, in {knows} of {rounds} while he holds the revolver"));
         }
         if on(19) {
             // it closes in when it suspects that he is out of rounds and he isn't shooting back, and not otherwise

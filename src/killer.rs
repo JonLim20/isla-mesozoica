@@ -480,6 +480,9 @@ pub struct Hunt {
     /// Rivals it has just measured up: which animal, and when, so that each makes up its mind once in a while.
     rivals: Vec<(u32, f32)>,
     pub show: Show,
+    /// What they have learned of how he fights. (killer_plays.rs)
+    #[serde(skip)]
+    pub book: fight::plays::Book,
     rng: Rng,
     second_t: f32,
     pub tally: Tally,
@@ -658,7 +661,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -1467,7 +1470,7 @@ impl World {
         }
         // (hurt by him, it first gets well away and out of his sight)
         let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < 0.62 && k.hunger >= STARVED);
-        let flees = matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_)) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
+        let flees = (since < 5.0 || matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_))) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
         if flees {
             if k.plan != Plan::Break || dist(c.x, c.y, k.goal.0, k.goal.1) < 60.0 || k.stuck > 1.0 {
                 k.goal = self.way_off(h, k, c);
