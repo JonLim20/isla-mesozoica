@@ -1017,6 +1017,98 @@ impl World {
         println!("{}", if bad == 0 { "all well".into() } else { format!("{bad} FAILED") });
     }
 
+    /// Asleep in the open with a fire coming: he is asked, with the hours held, before it gets to him.
+    fn smoke_in_his_sleep(base: &World, spot: (f32, f32), check: &mut impl FnMut(&str, bool, String)) {
+        let none = Orders::default();
+        let frame = |w: &mut World, o: &Orders| {
+            w.sound_events.clear();
+            let t0 = w.time;
+            w.spy_frame(o, STEP, || true);
+            ((w.time - t0) / STEP).round() as usize
+        };
+        // (upwind of him, as far off as something burns there)
+        let wind = base.wind_dir();
+        let far = [1300.0f32, 1200.0, 1100.0, 1000.0, 900.0, 800.0, 700.0, 600.0, 500.0];
+        let lit = far.iter().find_map(|d| {
+            let mut w = base.clone();
+            w.me().kit.fires.clear();
+            (w.me().kit.asleep, w.me().kit.owed) = (true, 7.0);
+            w.start_fire(spot.0 - wind.0 * d, spot.1 - wind.1 * d, 60.0).then_some((w, *d))
+        });
+        let Some((mut w, d)) = lit else { return check("a fire upwind of him", false, "none would light".into()) };
+        let mut n = 0;
+        while !w.me().kit.stir.smoke() && w.me().kit.asleep && n < 20000 {
+            frame(&mut w, &none);
+            n += 1;
+        }
+        let near = |w: &World| w.wild.nearest(spot.0, spot.1, 1400.0).map_or(f32::MAX, |f| f.2);
+        let off = near(&w);
+        let hp = w.me().health;
+        check("smoke half wakes him", w.me().kit.stir.smoke() && w.me().kit.asleep && w.me().hurt > 1.0, format!("lit {d} away, smelled {off:.0} away, health {hp:.0}"));
+        let steps = frame(&mut w, &none);
+        check("the hours wait for him", steps == 1 && w.me().kit.asleep, format!("{steps} step a frame"));
+        let mut up = w.clone();
+        frame(&mut up, &Orders { interact: true, ..none });
+        frame(&mut up, &none);
+        check("he can wake fully", !up.me().kit.asleep && !up.me().kit.stir.on(), String::new());
+        let steps = frame(&mut w, &Orders { bag: true, ..none });
+        check("or sleep on", steps > 1 && w.me().kit.asleep && !w.me().kit.stir.on(), format!("{steps} steps a frame"));
+        // asked again nearer, and woken for good if it gets to him
+        let (mut asked, mut at) = (0, Vec::new());
+        let mut n = 0;
+        while w.me().kit.asleep && !w.wild.quiet() && n < 20000 {
+            let smells = w.me().kit.stir.smoke();
+            if smells {
+                asked += 1;
+                at.push(near(&w).round());
+            }
+            frame(&mut w, &Orders { bag: smells, ..none });
+            n += 1;
+        }
+        let again = at.windows(2).all(|p| p[1] < p[0]) && at.first().map_or(true, |a| *a <= off * 0.5 + 1.0);
+        check("asked again as it comes nearer", again && asked < 8, format!("{asked} more times, at {at:?}; awake at the end: {}", !w.me().kit.asleep));
+        // one that burns out, or is rained out, lets the hours fly again
+        let mut out = base.clone();
+        (out.me().kit.asleep, out.me().kit.owed) = (true, 7.0);
+        let now = out.time;
+        out.me().kit.stir.smells(Some(300.0), now);
+        let held = out.me().kit.stir.on();
+        frame(&mut out, &none);
+        let steps = frame(&mut out, &none);
+        check("the smoke gone", held && steps > 1 && out.me().kit.asleep, format!("{steps} steps a frame"));
+    }
+
+    /// Animals that run from a fire call out all the way.
+    fn cries_of_fire(seed: u32, check: &mut impl FnMut(&str, bool, String)) {
+        let mut w = World::new(seed);
+        w.stage_fire(10.0, false, false);
+        w.quiet = false;
+        // (seconds each has run from flames, and its calls; one safe in the water stands there quietly)
+        let mut ran: std::collections::HashMap<u32, (f32, u32)> = Default::default();
+        let (mut full, mut steps, mut heard_all) = (0, 0, 0);
+        for _ in 0..(40.0 / STEP) as usize {
+            let cds: std::collections::HashMap<u32, f32> = w.creatures.iter().map(|c| (c.id, c.vocal_cd)).collect();
+            w.sound_events.clear();
+            w.wild.wet = 0.08;
+            w.step(STEP);
+            steps += 1;
+            full += (w.sound_events.len() >= 32) as i32;
+            heard_all += w.sound_events.iter().filter(|e| e.0 == heard::ALARM).count();
+            for c in &w.creatures {
+                if c.alive && c.depth <= 0.3 && c.state == State::Fleeing && w.wild.nearest(c.fx, c.fy, 60.0).is_some() {
+                    let r = ran.entry(c.id).or_default();
+                    r.0 += STEP;
+                    r.1 += (c.vocal_cd > cds.get(&c.id).copied().unwrap_or(0.0) + 0.5) as u32;
+                }
+            }
+        }
+        let long: Vec<_> = ran.values().filter(|r| r.0 > 6.0).collect();
+        let (secs, calls) = long.iter().fold((0.0, 0), |a, r| (a.0 + r.0, a.1 + r.1));
+        let gap = secs / calls.max(1) as f32;
+        let fewest = long.iter().map(|r| r.0 / r.1.max(1) as f32).fold(0.0, f32::max);
+        check("they call out all the way", !long.is_empty() && gap < 3.0 && fewest < 6.0, format!("{} ran for over 6 s, a call every {gap:.1} s each (the quietest {fewest:.1}); {heard_all} calls in {steps} steps, {full} too full", long.len()));
+    }
+
     /// Setting the brush alight from a campfire, and what fire does to him and to those about.
     fn torch_test(seed: u32) {
         let mut bad = 0;
@@ -1049,6 +1141,8 @@ impl World {
         let mut w3 = base.clone();
         w3.tick(Orders { take_apart: true, ..none });
         check("a tap only puts the campfire out", w3.wild.quiet() && w3.me().kit.fires[0].left <= 0.0, String::new());
+        World::smoke_in_his_sleep(&base, spot, &mut check);
+        World::cries_of_fire(seed, &mut check);
         let mut w4 = base.clone();
         w4.weather = Weather::Monsoon;
         w4.wild.wet = 0.9;

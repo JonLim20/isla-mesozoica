@@ -1,6 +1,7 @@
 // Asleep in a room with a window, he half wakes when an animal goes by outside it with a lot of noise: the hours stop flying,
 // so that the player can hear it, until it has gone, he sleeps on ([B]), or it has gone on for long enough. This only
 // watches: it says how many steps are taken in a frame, and never touches the island.
+// The smoke of a fire in the brush half wakes him too, wherever he sleeps: then he is asked whether to sleep on.
 
 use super::*;
 use crate::audio::{tread, voice_volume, weight_class, STEP_REACH};
@@ -18,6 +19,11 @@ const LONGEST: f32 = 25.0;
 const AGAIN: f32 = 150.0;
 /// Seconds after the hours fly again in which another [B] doesn't get him up.
 const GRACE: f32 = 1.0;
+/// He smells smoke when flames are this near, and from this much further off with the wind blowing from them at its strongest.
+const SMOKE_NEAR: f32 = 450.0;
+const SMOKE_DOWN: f32 = 600.0;
+/// Having slept on, he is asked again when the flames are this share as far off as they were then.
+const CLOSER: f32 = 0.5;
 /// What the hunter killers count as, among the species.
 const METAL: usize = NSP;
 
@@ -29,15 +35,47 @@ pub struct Stir {
     grace: f32,
     /// Kinds of animal, and when each was last heard.
     heard: Vec<(usize, f32)>,
+    /// He smells smoke and hasn't chosen yet: how far off the flames are.
+    smoke: Option<f32>,
+    /// How far off they were when he chose to sleep on, and when he last smelled any.
+    slept_on: Option<(f32, f32)>,
 }
 
 impl Stir {
     /// Half awake, listening.
     pub fn on(&self) -> bool {
-        self.on.is_some()
+        self.on.is_some() || self.smoke.is_some()
+    }
+
+    /// Half awake from the smell of smoke.
+    pub fn smoke(&self) -> bool {
+        self.smoke.is_some()
+    }
+
+    /// A step with flames `off` from him that he can smell, or none. The hours don't fly until he chooses, or the smoke is gone.
+    /// Returns whether there is smoke about: then the noise of what runs from the fire is nothing new.
+    pub(in crate::sim) fn smells(&mut self, off: Option<f32>, now: f32) -> bool {
+        let Some(d) = off else {
+            if self.smoke.take().is_some() {
+                self.grace = GRACE;
+            }
+            self.slept_on = self.slept_on.filter(|s| now - s.1 < AGAIN);
+            return false;
+        };
+        if let Some(s) = &mut self.slept_on {
+            s.1 = now;
+        }
+        if self.smoke.is_some() || self.slept_on.map_or(true, |s| d < s.0 * CLOSER) {
+            (self.smoke, self.on) = (Some(d), None);
+        }
+        true
     }
 
     fn over(&mut self) {
+        if let Some(d) = self.smoke.take() {
+            // (the next step sets the time)
+            self.slept_on = Some((d, f32::MAX));
+        }
         self.on = None;
         self.grace = GRACE;
     }
@@ -71,7 +109,7 @@ impl World {
         if let Some(s) = self.spy.as_mut() {
             let k = &mut s.kit;
             if !k.asleep {
-                (k.stir.on, k.stir.grace) = (None, 0.0);
+                (k.stir.on, k.stir.grace, k.stir.smoke, k.stir.slept_on) = (None, 0.0, None, None);
             } else if o.bag && (k.stir.on() || k.stir.grace > 0.0) {
                 o.bag = false;
                 k.stir.over();
@@ -87,10 +125,25 @@ impl World {
             return;
         }
         let kinds = self.noisy_outside(since);
-        let now = self.time;
+        let (now, smoke) = (self.time, self.smoke_from());
         if let Some(s) = self.spy.as_mut() {
-            s.kit.stir.hears(&kinds, now, dt);
+            if !s.kit.stir.smells(smoke, now) {
+                s.kit.stir.hears(&kinds, now, dt);
+            }
         }
+    }
+
+    /// How far off the flames are that he can smell in his sleep; 0 if the building he is in burns.
+    fn smoke_from(&self) -> Option<f32> {
+        let s = self.spy.as_ref().filter(|_| !self.wild.quiet())?;
+        let inside = self.nav.as_ref().and_then(|n| n.room_at(s.x, s.y));
+        if inside.map_or(false, |r| self.wild.houses.iter().any(|h| h.0 == r.0)) {
+            return Some(0.0);
+        }
+        let (fx, fy, d) = self.wild.nearest(s.x, s.y, SMOKE_NEAR + SMOKE_DOWN)?;
+        let wind = self.wind_now;
+        let down = ((s.x - fx) * wind.0 + (s.y - fy) * wind.1) / d.max(1.0);
+        (d < SMOKE_NEAR + SMOKE_DOWN * down.max(0.0) * (0.3 + 0.7 * self.gust())).then_some(d)
     }
 
     /// The kinds of animal making a lot of noise by a window of the room he is in.

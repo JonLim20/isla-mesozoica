@@ -784,6 +784,19 @@ impl World {
                 (s.kit.asleep, s.kit.owed) = (true, 4.2);
                 s.kit.stir.hears(&[TREX], self.time, 0.0);
             }
+            "smoke-smelled" => {
+                (s.kit.asleep, s.kit.owed) = (true, 4.2);
+                // (on grass, with a real fire, or the smoke would be gone at once)
+                (self.weather, self.weather_timer, self.wild.wet) = (Weather::Dry, 1e9, 0.0);
+                let grass = |w: &World, x: f32, y: f32| w.terrain.biome_at(x, y) == Biome::Plains && !w.indoors(x, y);
+                for k in 0..4000 {
+                    let p = (WORLD_W * (0.1 + 0.8 * ((k * 37) % 101) as f32 / 101.0), WORLD_H * (0.1 + 0.8 * ((k * 53) % 97) as f32 / 97.0));
+                    if grass(self, p.0, p.1) && grass(self, p.0 - 380.0, p.1) && self.start_fire(p.0 - 380.0, p.1, 60.0) {
+                        at = p;
+                        break;
+                    }
+                }
+            }
             "both" | "prone-both" | "prone-revolver" | "prone-bow" | "prone-scanner" => {
                 s.tool = match what { "prone-revolver" => Tool::Revolver, "prone-bow" => Tool::Bow, "prone-scanner" => Tool::Scanner, _ => Tool::Both };
                 if what != "both" {

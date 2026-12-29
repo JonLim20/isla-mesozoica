@@ -41,6 +41,8 @@ const BURN_WASTES: f32 = 0.0035;
 const KEEPS_OFF: f32 = 200.0;
 const SMELLS: f32 = 420.0;
 const RUNS_ON: f32 = 1.5;
+/// Seconds between the calls of one that runs from a fire.
+const CALLS: (f32, f32) = (1.2, 2.8);
 pub const FIRE_DREAD: f32 = 0.8;
 /// A wooden building burns so long.
 const HOUSE_SECS: f32 = 150.0;
@@ -731,6 +733,14 @@ impl World {
         c.burn = (c.burn - dt * rest / BURN_HEALS).max(0.0);
     }
 
+    /// One that runs from a fire calls out again and again, all the way*.
+    fn cries_fire(&mut self, c: &mut Creature) {
+        if c.vocal_cd <= 0.0 {
+            c.vocal_cd = self.wild.rng.range(CALLS.0, CALLS.1);
+            self.hear(heard::ALARM, c.x, c.y, c.sp);
+        }
+    }
+
     /// Fire near: it gets out of the way. How well depends on its wits, and whether it makes it on its legs. True while it does.
     pub(super) fn flee_fire(&mut self, c: &mut Creature, frac: &mut f32) -> bool {
         // (out of a burning building first)
@@ -743,6 +753,7 @@ impl World {
                         (c.state, c.flee_t, c.fx, c.fy) = (State::Fleeing, 3.0, h.x, h.y);
                         (c.tx, c.ty) = out;
                         *frac = 1.0;
+                        self.cries_fire(c);
                         return true;
                     }
                 }
@@ -772,11 +783,12 @@ impl World {
         if c.state != State::Fleeing {
             self.startled(c);
             if c.vocal_cd <= 0.0 {
-                c.vocal_cd = 5.0;
                 self.fx(Fx::Alarm, c.x, c.y, c.sp, 0.0, c.radius() * 4.0);
+                c.vocal_cd = self.wild.rng.range(CALLS.0, CALLS.1);
             }
             c.wander_t = 0.0;
         }
+        self.cries_fire(c);
         (c.state, c.flee_t, c.fx, c.fy) = (State::Fleeing, 1.0, fx, fy);
         (c.target_id, c.committed_to) = (None, None);
         c.irate = 0.0;
