@@ -388,12 +388,16 @@ Jon asked for a chance that they don't do the good or rational thing*, above all
 
 ## Spiteful dinosaurs (Jon, 26 Dec 2026)
 
-Ordinary dinosaurs that hunt him can have the rare trait **Spiteful***: aggressive* ones (Aggression 7 or more), one in two of those. That is about two hunting dinosaurs in eleven*: 124 of 792 on six islands (16%). (Until later on 26 Dec 2026 it was one in eleven.) Only meat-eaters that hunt on land
-have it, not Deinosuchus, Troodon or anything that eats plants.
+Ordinary dinosaurs that hunt him can have the rare trait **Spiteful***: aggressive* ones (Aggression 7 or more), one in two of those. That is about two hunting dinosaurs in eleven*: 132 of 864 on six islands (15%). (Until later on 26 Dec 2026 it was one in eleven.) Only meat-eaters
+have it, Deinosuchus too since 29 Dec 2026 (Jon; 8 of those 132), not Troodon or anything that eats plants.
 
 - **What it does**: when one loses sight of him it follows his footprints by the same rules as the hunter killers*: every print on mud and sand, odd ones on grass that point the way, none on roads, rock, floors or in water. It walks at 55 at most,
   as they do on a trail. When it sees him again it goes for him. The trail begins where it last had him in sight, and it sets out the way he was going then (until 28 Dec 2026 it took up only prints of the last 20 s, though it first looks about for him for 20 s and more: he and those prints were
   long gone, and it gave up after 10 s or so). Where the prints stop it goes on the way the last one pointed, as a hunter killer does, and then once round that print, 240 out, before it gives up; a road or water ends the going on, not the ring.
+- **It calls out*** (29 Dec 2026) as it sets out on his track and then every 12 to 22 s, in its own kind's voice (its call, and one time in three its threat), so he can hear that it is after him, and from where. Other animals take no notice of it.
+- **A Deinosuchus*** tracks him in its own way (how is Claude's): it goes no more than 450 from fresh water after him (200 after any other prey), and water doesn't stop it. Where his trail goes further inland, or gives out, it goes back to the water nearest there and lies in wait for him, silent and
+  without the sign over its head, for the rest of its 4 minutes; if he comes back within its reach and it sees him, it goes for him.
+- **It doesn't sleep on it** (29 Dec 2026): until then a well-fed one, or a Deinosuchus by day, could lie down in the middle of the chase or the moment it lost him. Now only one that can hardly keep its eyes open (sleep need over 96) does.
 - **When it gives up**: when hungry* (under 30 of 100) or thirsty (25); in a bad position*, which is under 55% health, a serious wound, a broken leg, something mightier awake within 300 (a hunter killer counts), or 1,400 from its pack; after some distance* walked on his track (5,000, and 1,000 more for
   each point of Aggression over 7; 1,500 and 300 until 28 Dec 2026, half a minute's walk) or 4 minutes; or when the prints give out.
 - **How he can tell**: a line on the screen when it sets out and when it gives up, if he can see it or it is within 260, and an amber sign with two footprints over its head. Its card says "spiteful" under *By nature*.
@@ -403,6 +407,7 @@ have it, not Deinosuchus, Troodon or anything that eats plants.
 - **Tested** (`ISLA_PART=12`, a Carnotaurus 30 s behind him): on mud and sand all 12 came up with him again, on grass 1 of 12. All gave up when made hungry, hurt or faced with a T. rex, and one without the trait never set out.
 - **Tested as it happens in play** (`ISLA_PART=28`, `ISLA_KIND=<species id>` for one kind; 28 Dec 2026): he is 15 s ahead and it looks for him by its own hunting first. Over grass the six kinds held on for 10 to 12 s before (Baryonyx 45) and caught up with him in none of 64; now for 56 to 59 s (Baryonyx 117) and
   21 of 64. On sand and mud Deinonychus came up with him 0 of 6 times before and 6 of 6 now, Utahraptor 3 of 6 and 6 of 6. The rest lost him where he left no print for a long way.
+- **Deinosuchus** (`ISLA_PART=29`): along the bank 4 of 4 came up with him; where he went inland 8 of 8 stopped (at most 415 from water) and lay in wait in or by the water; when he came back 8 of 8 went for him.
 
 ## Trying it
 

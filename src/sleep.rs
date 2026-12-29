@@ -114,6 +114,9 @@ const WATCH_SECS: f32 = 120.0;
 const FRIGHT_FATIGUE: f32 = 12.0;
 const STIR_FATIGUE: f32 = 4.0;
 
+/// So short of sleep it can hardly keep its eyes open.
+pub const TOO_TIRED: f32 = 96.0;
+
 /// How long sleep has been overdue, 0-1.
 pub fn overdue(c: &Creature) -> f32 {
     ((c.sleep_need - OVERDUE) / (100.0 - OVERDUE)).clamp(0.0, 1.0)
@@ -433,7 +436,9 @@ impl World {
             stay(c);
             return true;
         }
-        if called || !self.sleepy(c) {
+        // (nor does one in a rage at the player lie down on his track, unless it can hardly keep its eyes open: spite.rs)
+        let raging = self.tracks_him(c) && c.sleep_need <= TOO_TIRED;
+        if called || raging || !self.sleepy(c) {
             if c.state == State::SeekingShelter {
                 c.has_bed = false;
             }
@@ -448,7 +453,7 @@ impl World {
             return true;
         }
         // hunger and thirst come first, unless it can hardly keep its eyes open
-        let dropping = c.sleep_need > 96.0;
+        let dropping = c.sleep_need > TOO_TIRED;
         // (a hunter hunts before it sleeps: it can't count on a meal when it wakes)
         let empty = if c.is_carn() && !aquatic(c.sp) { if c.sleep_need < 90.0 { 58.0 } else { 45.0 } } else { 35.0 };
         if (c.hunger < empty || c.thirst < 38.0) && !(dropping && c.hunger > 12.0 && c.thirst > 12.0) {

@@ -26,6 +26,15 @@ const FAR: (f32, f32) = (5000.0, 1000.0);
 const RINGS: u32 = 8;
 const RING: f32 = 240.0;
 const JUST_BEFORE: f32 = 4.0;
+/// On his track it calls out as it sets out and then now and again (Jon, 29 Dec 2026): so many seconds apart, and up to so many more.
+/// Every third time it is its threat, not its call.
+const CALLS: (f32, f32) = (12.0, 10.0);
+/// A Deinosuchus (Jon, 29 Dec 2026: some are spiteful too; how is mine) goes after him no further from fresh water than this: more than
+/// twice as far as after any other prey. Water is no bar to it. Where his trail goes further inland, or gives out, it goes back
+/// to the water nearest there and lies in wait for him, silent, for the rest of its rage.
+pub(in crate::sim) const SHORE: f32 = 450.0;
+/// (what stands in `cast` of one that lies in wait)
+const WAITS: u32 = 1000;
 /// A pack animal goes no further than this from its pack.
 const LEASH: f32 = 1400.0;
 /// It minds a mightier animal, awake, within so far.
@@ -41,7 +50,7 @@ fn off() -> bool {
 impl Creature {
     pub fn spiteful(&self) -> bool {
         let lot = self.id.wrapping_mul(0x9E37_79B1).rotate_left(15).wrapping_mul(0x85EB_CA77) >> 16;
-        self.def().diet == Diet::Carn && self.sp != DSUC && self.stat(AGG) >= FIERCE && lot % RARE == 0
+        self.def().diet == Diet::Carn && self.stat(AGG) >= FIERCE && lot % RARE == 0
     }
 }
 
@@ -76,6 +85,26 @@ pub struct Sight {
 impl World {
     pub fn tracks_him(&self, c: &Creature) -> bool {
         c.heed == Heed::Meal && c.heed_id == TRACKS
+    }
+
+    /// Whether a spiteful animal would go there after him: a Deinosuchus only so far from the water.
+    fn in_its_reach(&self, c: &Creature, x: f32, y: f32) -> bool {
+        c.sp != DSUC || self.nearest_water(x, y, false).map_or(false, |w| w.2 <= SHORE)
+    }
+
+    /// (Deinosuchus) It has followed him as far as it will: to the water nearest where his trail went. False if it has been, or there is none.
+    fn lies_in_wait(&self, g: &mut Grudge, c: &Creature) -> bool {
+        if c.sp != DSUC || g.cast == WAITS {
+            return false;
+        }
+        let Some((x, y, _)) = self.nearest_water(g.goal.0, g.goal.1, false).filter(|w| dist(w.0, w.1, c.x, c.y) < 1500.0) else { return false };
+        (g.cast, g.goal) = (WAITS, (x, y));
+        true
+    }
+
+    /// Whether it lies in the water now, waiting for him to come back.
+    pub fn lies_in_wait_for_him(&self, c: &Creature) -> bool {
+        self.tracks_him(c) && c.state == State::LyingInWait
     }
 
     /// Why it would let him go now.
@@ -134,7 +163,7 @@ impl World {
         let lost: Vec<_> = h.after.iter().copied().filter(|a| now - a.1 > dt * 1.5).collect();
         h.after.retain(|a| now - a.1 <= dt * 1.5);
         for (id, _, x, y) in lost {
-            let Some(c) = self.get(id).copied().filter(|c| c.alive && c.heed != Heed::Meal && !matches!(c.state, State::Feeding | State::Sleeping | State::Fleeing)) else { continue };
+            let Some(c) = self.get(id).copied().filter(|c| c.alive && c.heed != Heed::Meal && !matches!(c.state, State::Feeding | State::Fleeing) && !(c.state == State::Sleeping && c.sleep_need > sleep::TOO_TIRED)) else { continue };
             // (one in a vendetta has him in sight all along, so where it last was is as good)
             let at = if (x, y) == (0.0, 0.0) || dist(x, y, c.x, c.y) > 700.0 { (c.x, c.y) } else { (x, y) };
             let a = h.sights.iter().find(|s| s.id == id).map_or((at.1 - c.y).atan2(at.0 - c.x), |s| s.a);
@@ -147,6 +176,10 @@ impl World {
             h.tally.grudges += 1;
             let q = &mut self.creatures[self.index[&id]];
             (q.heed, q.heed_id, q.heed_at, q.heed_t, q.hunt_rest) = (Heed::Meal, TRACKS, at, 8.0, 0.0);
+            // (it had him in its mind a moment ago: if it has just lain down for its day's or night's sleep, it gets up again)
+            if matches!(q.state, State::Sleeping | State::SeekingShelter) {
+                (q.state, q.sleep_t, q.has_bed) = (State::Investigating, 0.0, false);
+            }
             self.tell_him(&c, "won't let you go: it is following your tracks");
             h.raged.retain(|r| r.0 != id);
             h.raged.push((id, now, true));
@@ -166,8 +199,14 @@ impl World {
             g.leg_t += dt;
             let there = dist(c.x, c.y, g.goal.0, g.goal.1) < 26.0 + c.radius() * 0.5;
             let mut why = self.lets_go(&c, &g);
-            if why.is_none() && (there || g.leg_t > 9.0) {
-                why = (!self.next_print_for(h, &mut g, &c)).then_some("trail");
+            if g.cast == WAITS {
+                // (it waits until its rage has burned out)
+                why = why.map(|w| if w == "far" { "trail" } else { w });
+            } else if why.is_none() && !self.in_its_reach(&c, g.goal.0, g.goal.1) {
+                why = (!self.lies_in_wait(&mut g, &c)).then_some("trail");
+            } else if why.is_none() && (there || g.leg_t > 9.0) {
+                let on = self.next_print_for(h, &mut g, &c) && self.in_its_reach(&c, g.goal.0, g.goal.1);
+                why = (!on && !self.lies_in_wait(&mut g, &c)).then_some("trail");
                 g.leg_t = 0.0;
             }
             if let Some(r) = h.raged.iter_mut().find(|r| r.0 == g.id) {
@@ -176,6 +215,13 @@ impl World {
             let q = &mut self.creatures[self.index[&g.id]];
             let Some(why) = why else {
                 (q.heed_at, q.heed_t) = (g.goal, 8.0);
+                if q.vocal_cd <= 0.0 && g.cast != WAITS {
+                    // (no throw of the island's dice: by its number and the time)
+                    let lot = q.id.wrapping_mul(0x9E37_79B1).wrapping_add(now as u32).wrapping_mul(0x85EB_CA77) >> 16;
+                    q.vocal_cd = CALLS.0 + CALLS.1 * (lot % 1000) as f32 / 1000.0;
+                    let voice = if lot % 3 == 0 { heard::THREAT } else { heard::CALL };
+                    self.fx_as(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 4.0, Some(voice));
+                }
                 h.grudges.push(g);
                 continue;
             };
@@ -240,7 +286,7 @@ impl World {
         if g.round == (0.0, 0.0) {
             g.round = (c.x, c.y); // (from a save)
         }
-        let dry = |to: (f32, f32)| self.terrain.is_land(to.0, to.1) && self.terrain.depth_at(to.0, to.1) < 0.4;
+        let dry = |to: (f32, f32)| self.terrain.is_land(to.0, to.1) && if c.sp == DSUC { self.in_its_reach(c, to.0, to.1) } else { self.terrain.depth_at(to.0, to.1) < 0.4 };
         // (a road takes no prints, nor does water: it doesn't go on over those blindly, but looks for where he came off them)
         if g.cast >= CASTS || self.road_near(c.x, c.y, 60.0).is_some() {
             return self.rings_round(g, dry);
@@ -285,7 +331,7 @@ impl World {
             c.heed = Heed::None;
             return false;
         };
-        if self.can_see(c, &him, c.vision() * self.vision_mult()) && self.can_get_to(c, him.x, him.y) {
+        if self.can_see(c, &him, c.vision() * self.vision_mult()) && self.can_get_to(c, him.x, him.y) && self.in_its_reach(c, him.x, him.y) {
             c.heed = Heed::None;
             (c.target_id, c.committed_to) = (Some(him.id), Some(him.id));
             (c.last_seen_x, c.last_seen_y) = (him.x, him.y);
@@ -293,8 +339,15 @@ impl World {
             c.state = State::Hunting;
             return false;
         }
-        c.state = State::Investigating;
         (c.tx, c.ty) = c.heed_at;
+        let waits = c.sp == DSUC && self.hunt.as_ref().map_or(false, |h| h.grudges.iter().any(|g| g.id == c.id && g.cast == WAITS));
+        if waits && dist(c.x, c.y, c.tx, c.ty) < 26.0 + c.radius() * 0.5 {
+            c.state = State::LyingInWait;
+            (c.tx, c.ty) = (c.x, c.y);
+            *frac = 0.0;
+            return true;
+        }
+        c.state = State::Investigating;
         // (nose to the ground: no faster than a hunter killer on a trail)
         *frac = if dist(c.x, c.y, c.tx, c.ty) < 12.0 { 0.0 } else { (TRAILING / (c.def().max_speed * c.speed_mult()).max(1.0)).min(0.65) };
         true

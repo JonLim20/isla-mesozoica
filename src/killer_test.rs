@@ -1757,7 +1757,7 @@ impl World {
             // spiteful animals (spite.rs)
             let (mut many, mut some, mut kinds) = (0, 0, std::collections::BTreeMap::new());
             for s in 0..6 {
-                for c in World::new(seed + s).creatures.iter().filter(|c| c.def().diet == Diet::Carn && c.sp != DSUC) {
+                for c in World::new(seed + s).creatures.iter().filter(|c| c.def().diet == Diet::Carn) {
                     many += 1;
                     if c.spiteful() {
                         some += 1;
@@ -1900,6 +1900,7 @@ impl World {
             for sp in [DEINO, UTAH, CARN, TREX, VELO, BARY].into_iter().filter(|&s| kind.as_deref().map_or(true, |k| k == SPECIES[s].id)) {
                 for soft in [true, false] {
                     let (mut n, mut set_out, mut met, mut held) = (0, 0, 0, Vec::new());
+                    let (mut calls, mut apart) = (0, f32::MAX);
                     let mut whys = std::collections::BTreeMap::new();
                     for k in 0..12u32 {
                         let mut w = World::alone(seed + k % 4);
@@ -1930,7 +1931,7 @@ impl World {
                         w.rebuild_index();
                         w.stories.ashore(w.time, &c);
                         n += 1;
-                        let (mut t, mut on_it, mut out) = (0.0, 0.0f32, false);
+                        let (mut t, mut on_it, mut out, mut called) = (0.0, 0.0f32, false, f32::MIN);
                         while t < 240.0 && w.spy.as_ref().unwrap().end.is_none() {
                             w.weather = Weather::Mild;
                             // (he stops where the beach does, or after a minute)
@@ -1940,6 +1941,14 @@ impl World {
                             let on_track = w.tracks_him(&w.creatures[j]);
                             out |= on_track;
                             on_it += if on_track { STEP } else { 0.0 };
+                            // (it is alone on the island with him: any voice of its kind is its own)
+                            let spoke = w.sound_events.iter().any(|e| e.3 == sp && matches!(e.0, heard::CALL | heard::THREAT));
+                            w.sound_events.clear();
+                            if spoke && on_track {
+                                calls += 1;
+                                apart = apart.min(t - called);
+                                called = t;
+                            }
                             let h = w.hunt.as_ref().unwrap();
                             if h.tally.caught_up > 0 || out && !on_track || !out && t > 60.0 {
                                 break;
@@ -1956,10 +1965,111 @@ impl World {
                     held.sort_by(f32::total_cmp);
                     let mid = held.get(held.len() / 2).copied().unwrap_or(0.0);
                     println!("     {} on {}: {set_out} of {n} set out, {met} caught up, on his track for {mid:.0} s (median; {:.0} to {:.0}); {whys:?}", SPECIES[sp].name, if soft { "sand and mud" } else { "grass" }, held.first().unwrap_or(&0.0), held.last().unwrap_or(&0.0));
+                    if set_out > 0 {
+                        let all: f32 = held.iter().sum();
+                        check(calls >= set_out && apart >= 11.9, format!("it calls out on his track: {calls} times in {set_out} pursuits, every {:.0} s, never less than {:.0} s apart", all / calls.max(1) as f32, apart.min(999.0)));
+                    }
                     if !soft {
                         check(set_out * 2 > n && mid > 30.0, format!("a spiteful {} keeps after him over grass for more than half a minute", SPECIES[sp].name));
                     }
                 }
+            }
+        }
+        if on(29) {
+            // a spiteful Deinosuchus: along the bank it follows him and comes up with him; where he goes inland it stops at the end of its
+            // reach and lies in wait in the water; and it goes for him when he comes back to it
+            let inland = |w: &World, x: f32, y: f32| w.nearest_water(x, y, false).map_or(f32::MAX, |q| q.2);
+            for case in ["bank", "inland", "back"] {
+                let (mut n, mut set_out, mut met, mut lay, mut at_water, mut furthest, mut calls, mut hushed) = (0, 0, 0, 0, 0, 0.0f32, 0, true);
+                for k in 0..8u32 {
+                    let mut w = World::alone(seed + k % 4);
+                    w.at_the_hour(11.0);
+                    w.killers_wanted = 0;
+                    // (a way from the water's edge: along it, or straight away from it)
+                    let mut rng = Rng::new(11 + k as u64);
+                    let way = (0..400_000).find_map(|_| {
+                        let (x, y, a) = (rng.range(800.0, WORLD_W - 800.0), rng.range(800.0, WORLD_H - 800.0), rng.range(0.0, 6.28));
+                        let far = if case == "bank" { 700.0 } else { 1000.0 };
+                        ((40.0..110.0).contains(&inland(&w, x, y))
+                            && (1..=14).all(|i| {
+                                let q = (x + a.cos() * far * i as f32 / 14.0, y + a.sin() * far * i as f32 / 14.0);
+                                w.terrain.is_land(q.0, q.1) && w.terrain.depth_at(q.0, q.1) <= 0.0 && !w.wall_between(x, y, q.0, q.1) && w.takes_prints(q.0, q.1) > 0.0
+                                    && if case == "bank" { inland(&w, q.0, q.1) < 250.0 && w.takes_prints(q.0, q.1) >= 600.0 } else { i < 14 || inland(&w, q.0, q.1) > 700.0 }
+                            }))
+                        .then_some(((x, y), a))
+                    });
+                    let Some((p, a)) = way else { continue };
+                    w.set_down(p.0, p.1);
+                    w.land_killers();
+                    let mut c = w.new_creature(DSUC, p.0 - a.cos() * 60.0, p.1 - a.sin() * 60.0, 1.0, true, false);
+                    c.age = c.def().growth_s() * 1.3;
+                    c.stats = [6.0; 6];
+                    c.stats[AGG] = 8.0;
+                    while !c.spiteful() {
+                        c.id += 1;
+                    }
+                    (c.hunger, c.thirst, c.fatigue, c.health) = (45.0, 90.0, 5.0, c.max_health());
+                    let (id, him) = (c.id, w.spy.as_ref().unwrap().id);
+                    w.hunt.as_mut().unwrap().sights.push(killer::spite::Sight { id, at: p, t: w.time, a });
+                    let out = Orders { go: (a.cos(), a.sin()), ..Default::default() };
+                    let back = Orders { go: (-a.cos(), -a.sin()), ..Default::default() };
+                    let lead = if case == "bank" { 14.0 } else { 22.0 };
+                    w.ticks(lead, out);
+                    w.next_id = w.next_id.max(id + 1);
+                    (c.target_id, c.last_seen_x, c.last_seen_y, c.search_t, c.state) = (Some(him), p.0, p.1, 1.0, State::Hunting);
+                    w.creatures.push(c);
+                    w.rebuild_index();
+                    w.stories.ashore(w.time, &c);
+                    // (it has been after him until now)
+                    let mut h = w.hunt.take().unwrap();
+                    w.bears_grudges(&mut h, STEP);
+                    w.hunt = Some(h);
+                    n += 1;
+                    let (mut t, mut on, mut lies) = (0.0, false, None);
+                    while t < 230.0 && w.spy.as_ref().unwrap().end.is_none() {
+                        w.weather = Weather::Mild;
+                        // (he goes on till he is well inland; and back when it has lain for a while)
+                        let s = (w.spy.as_ref().unwrap().x, w.spy.as_ref().unwrap().y);
+                        let o = match lies {
+                            Some(at) if case == "back" && t > at + 10.0 && dist(s.0, s.1, p.0, p.1) > 40.0 => back,
+                            _ if case != "bank" && lies.is_none() && inland(&w, s.0, s.1) < 650.0 => out,
+                            _ => Orders::default(),
+                        };
+                        w.tick(o);
+                        t += STEP;
+                        let Some(&j) = w.index.get(&id) else { break };
+                        let q = w.creatures[j];
+                        let spoke = w.sound_events.iter().any(|e| e.3 == DSUC && matches!(e.0, heard::CALL | heard::THREAT));
+                        w.sound_events.clear();
+                        let waits = w.lies_in_wait_for_him(&q);
+                        if w.tracks_him(&q) {
+                            on = true;
+                            calls += spoke as u32;
+                            hushed &= !(waits && spoke);
+                            furthest = furthest.max(inland(&w, q.x, q.y));
+                        }
+                        if waits && lies.is_none() {
+                            lies = Some(t);
+                            at_water += (inland(&w, q.x, q.y) < 60.0) as u32;
+                        }
+                        if w.hunt.as_ref().unwrap().tally.caught_up > 0 || lies.map_or(false, |l| case == "inland" && t > l + 30.0) {
+                            break;
+                        }
+                    }
+                    if std::env::var("ISLA_SHOW").is_ok() {
+                        let q = w.get(id).copied();
+                        println!("     {case} {k}: {t:.0} s, on it {on}, lay {lies:?}, {:?}, {:?}", q.map(|q| (q.state as u32, q.hunger as i32, dist(q.x, q.y, p.0, p.1) as i32, inland(&w, q.x, q.y) as i32)), w.hunt.as_ref().map(|h| (h.tally.caught_up, h.tally.grudges, h.let_go.clone())));
+                    }
+                    set_out += on as u32;
+                    lay += lies.is_some() as u32;
+                    met += (w.hunt.as_ref().unwrap().tally.caught_up > 0) as u32;
+                }
+                let ok = n >= 4 && set_out == n && hushed && furthest < 500.0 && calls >= set_out && match case {
+                    "bank" => met * 4 >= n * 3,
+                    "inland" => met == 0 && lay == n && at_water == n,
+                    _ => lay == n && met * 4 >= n * 3,
+                };
+                check(ok, format!("a spiteful Deinosuchus, {case}: {set_out} of {n} set out, {lay} lay in wait ({at_water} in or by the water), {met} came up with him; at most {furthest:.0} from water; {calls} calls, {} while it lay", if hushed { "none" } else { "some" }));
             }
         }
         if on(13) {
