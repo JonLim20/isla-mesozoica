@@ -1523,6 +1523,9 @@ fn soak_inner(days: f32) {
                     heat[c.sp][cy * mw + cx] += 1;
                 }
             }
+            if w.step_count % 20 == 0 {
+                w.watch_carrion();
+            }
             // test measurement: what hungry Dryosaurus (hunger under 30) are doing
             if w.step_count % 20 == 0 {
                 for c in w.creatures.iter().filter(|c| c.alive && c.sp == DRYO && c.hunger < 30.0) {
@@ -1745,6 +1748,8 @@ fn soak_inner(days: f32) {
         w.probe.danger_attacked, w.probe.danger_seen, w.probe.danger_heard, w.probe.fear_moves, w.probe.bites_feared, w.probe.bites_small
     );
     println!("{}", w.probe.cries.report());
+    println!("{}", w.probe.carrion.report(|s| tag(s).to_string()));
+    println!("{}", w.probe.carrion.passed_by());
     println!(
         "Psittacosaurus escapes: {:.0} s cutting aside from a hunter at their heels, {} dashes for the undergrowth, {} went to ground out of a pursuer's sight",
         w.probe.psit_jinks, w.probe.psit_dashes, w.probe.psit_hid
