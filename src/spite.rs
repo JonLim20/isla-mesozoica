@@ -14,13 +14,18 @@ pub const TRACKS: u32 = u32::MAX;
 /// One in so many of the aggressive is born with it, and how aggressive that is.
 const RARE: u32 = 2;
 const FIERCE: f32 = 7.0;
-/// It gives up under this much food or water (of 100), or this share of its health; after so long; and so far from where it lost him, and
-/// further for each point of aggression over 7.
+/// It gives up under this much food or water (of 100), or this share of its health; after so long; and once it has walked so far on his
+/// track, and further for each point of aggression over 7. (1500 and 300 until 28 Dec 2026, which is half a minute's walk.)
 const HUNGRY: f32 = 30.0;
 const THIRSTY: f32 = 25.0;
 const HURT: f32 = 0.55;
 const LASTS: f32 = 240.0;
-const FAR: (f32, f32) = (1500.0, 300.0);
+const FAR: (f32, f32) = (5000.0, 1000.0);
+/// Where the prints stop it goes on the way the last one pointed, as a hunter killer does (`CASTS`), and then so many legs in a ring this
+/// far round that print before it owns that it has lost him. It takes up prints left from this long before it last saw him.
+const RINGS: u32 = 8;
+const RING: f32 = 240.0;
+const JUST_BEFORE: f32 = 4.0;
 /// A pack animal goes no further than this from its pack.
 const LEASH: f32 = 1400.0;
 /// It minds a mightier animal, awake, within so far.
@@ -54,6 +59,18 @@ pub struct Grudge {
     leg_t: f32,
     gone: f32,
     at: (f32, f32),
+    /// Where the last print was, or where it last saw him, to search round.
+    #[serde(skip)]
+    round: (f32, f32),
+}
+
+/// When one that is after him last had him in sight, where he was, and which way he was going.
+#[derive(Clone, Copy)]
+pub struct Sight {
+    pub id: u32,
+    pub at: (f32, f32),
+    pub t: f32,
+    pub a: f32,
 }
 
 impl World {
@@ -102,6 +119,17 @@ impl World {
                 r.1 = now;
             }
             h.after.push((q.id, now, q.last_seen_x, q.last_seen_y));
+            // (it goes on looking for him for 20 s and more after he is out of its sight: his trail begins where it saw him last, not
+            // where he is by the time it stops)
+            let at = (q.last_seen_x, q.last_seen_y);
+            let old = h.sights.iter().find(|s| s.id == q.id).copied();
+            let new = old.map_or_else(|| self.get(him).map_or(false, |m| dist(m.x, m.y, at.0, at.1) < 60.0), |s| s.at != at);
+            // (none is known of, and he isn't there: it is from before a save, and there is no telling how old it is)
+            if q.state == State::Vendetta || new {
+                let a = old.filter(|s| dist(s.at.0, s.at.1, at.0, at.1) > 0.5).map_or_else(|| self.get(him).map_or(0.0, |m| m.heading), |s| (at.1 - s.at.1).atan2(at.0 - s.at.0));
+                h.sights.retain(|s| s.id != q.id);
+                h.sights.push(Sight { id: q.id, at, t: now, a });
+            }
         }
         let lost: Vec<_> = h.after.iter().copied().filter(|a| now - a.1 > dt * 1.5).collect();
         h.after.retain(|a| now - a.1 <= dt * 1.5);
@@ -109,7 +137,8 @@ impl World {
             let Some(c) = self.get(id).copied().filter(|c| c.alive && c.heed != Heed::Meal && !matches!(c.state, State::Feeding | State::Sleeping | State::Fleeing)) else { continue };
             // (one in a vendetta has him in sight all along, so where it last was is as good)
             let at = if (x, y) == (0.0, 0.0) || dist(x, y, c.x, c.y) > 700.0 { (c.x, c.y) } else { (x, y) };
-            let g = Grudge { id, n: 0, a: (at.1 - c.y).atan2(at.0 - c.x), cast: 0, goal: at, since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y) };
+            let a = h.sights.iter().find(|s| s.id == id).map_or((at.1 - c.y).atan2(at.0 - c.x), |s| s.a);
+            let g = Grudge { id, n: 0, a, cast: 0, goal: at, since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y), round: at };
             if self.lets_go(&c, &g).is_some() {
                 continue;
             }
@@ -153,6 +182,7 @@ impl World {
             (q.heed, q.heed_t) = (Heed::None, 0.0);
             q.hunt_rest = 8.0;
             self.tell_him(&c, "has given up on you");
+            h.let_go.push((g.id, now - g.since, why));
             self.let_go(h, g.id, why);
         }
         // (and those that came up with him, and have turned to something else since)
@@ -198,22 +228,43 @@ impl World {
     /// The next of his prints on from the last one, or a leg further the way that one pointed. False when it has lost them.
     fn next_print_for(&self, h: &Hunt, g: &mut Grudge, c: &Creature) -> bool {
         let across = |p: &Print| if g.n == 0 || p.n <= g.n + 2 { 150.0 } else if self.many_prints { PRINT_ACROSS } else { PRINT_NEXT };
-        // (where it lost him, only what he has left since)
-        let fresh = |p: &&Print| if g.n == 0 { p.t > g.since - 20.0 } else { p.n > g.n };
+        // (where it lost him, only what he has left since it saw him last)
+        let saw = h.sights.iter().find(|s| s.id == g.id).map_or(g.since - 20.0, |s| s.t - JUST_BEFORE);
+        let fresh = |p: &&Print| if g.n == 0 { p.t > saw } else { p.n > g.n };
         let next = h.prints.iter().filter(fresh).filter(|p| dist(p.x, p.y, c.x, c.y) < across(p) && !self.wall_between(p.x, p.y, c.x, c.y));
         let next = if g.n == 0 { next.max_by_key(|p| p.n) } else { next.min_by_key(|p| p.n) };
         if let Some(p) = next {
-            (g.n, g.a, g.cast, g.goal) = (p.n, p.a, 0, (p.x, p.y));
+            (g.n, g.a, g.cast, g.goal, g.round) = (p.n, p.a, 0, (p.x, p.y), (p.x, p.y));
             return true;
         }
+        if g.round == (0.0, 0.0) {
+            g.round = (c.x, c.y); // (from a save)
+        }
+        let dry = |to: (f32, f32)| self.terrain.is_land(to.0, to.1) && self.terrain.depth_at(to.0, to.1) < 0.4;
+        // (a road takes no prints, nor does water: it doesn't go on over those blindly, but looks for where he came off them)
         if g.cast >= CASTS || self.road_near(c.x, c.y, 60.0).is_some() {
-            return false;
+            return self.rings_round(g, dry);
         }
         let side = if g.cast % 2 == 0 { 1.0 } else { -1.0 } * if g.cast == 0 { 1.0 } else { 2.0 };
         let to = (c.x + g.a.cos() * CAST.0 - g.a.sin() * CAST.1 * side, c.y + g.a.sin() * CAST.0 + g.a.cos() * CAST.1 * side);
         g.cast += 1;
         g.goal = to;
-        self.terrain.is_land(to.0, to.1) && self.terrain.depth_at(to.0, to.1) < 0.4
+        dry(to) || self.rings_round(g, dry)
+    }
+
+    /// The next leg of the ring round the last print: ahead first, then to one side and the other, and behind last. False after the last.
+    fn rings_round(&self, g: &mut Grudge, dry: impl Fn((f32, f32)) -> bool) -> bool {
+        g.cast = g.cast.max(CASTS);
+        while g.cast < CASTS + RINGS {
+            let k = g.cast - CASTS;
+            g.cast += 1;
+            let a = g.a + ((k + 1) / 2) as f32 * std::f32::consts::TAU / RINGS as f32 * if k % 2 == 0 { 1.0 } else { -1.0 };
+            g.goal = (g.round.0 + a.cos() * RING, g.round.1 + a.sin() * RING);
+            if dry(g.goal) {
+                return true;
+            }
+        }
+        false
     }
 
     /// A line for the player, if he can know: it is in his sight or near enough to be heard.
@@ -273,7 +324,7 @@ impl World {
             for n in 0..4u32 {
                 h.prints.push(Print { n: n + 1, x: s.0 + 235.0 - 45.0 * n as f32, y: s.1 + 6.0 * (n as f32 * 1.7).sin(), t: now, age: 20.0, life: PRINT_GRASS, a: std::f32::consts::PI, blood: false });
             }
-            h.grudges.push(Grudge { id, n: 1, a: std::f32::consts::PI, cast: 0, goal: (s.0 + 190.0, s.1), since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y) });
+            h.grudges.push(Grudge { id, n: 1, a: std::f32::consts::PI, cast: 0, goal: (s.0 + 190.0, s.1), since: now, leg_t: 0.0, gone: 0.0, at: (c.x, c.y), round: (s.0 + 190.0, s.1) });
         }
     }
 }

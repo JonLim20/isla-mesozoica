@@ -392,14 +392,17 @@ Ordinary dinosaurs that hunt him can have the rare trait **Spiteful***: aggressi
 have it, not Deinosuchus, Troodon or anything that eats plants.
 
 - **What it does**: when one loses sight of him it follows his footprints by the same rules as the hunter killers*: every print on mud and sand, odd ones on grass that point the way, none on roads, rock, floors or in water. It walks at 55 at most,
-  as they do on a trail. When it sees him again it goes for him.
-- **When it gives up**: when hungry* (under 30 of 100) or thirsty (25); in a bad position*, which is under 55% health, a serious wound, a broken leg, something mightier awake within 300 (a hunter killer counts), or 1,400 from its pack; after some distance* (1,500, and 300 more for
-  each point of Aggression over 7) or 4 minutes; or when the prints give out.
+  as they do on a trail. When it sees him again it goes for him. The trail begins where it last had him in sight, and it sets out the way he was going then (until 28 Dec 2026 it took up only prints of the last 20 s, though it first looks about for him for 20 s and more: he and those prints were
+  long gone, and it gave up after 10 s or so). Where the prints stop it goes on the way the last one pointed, as a hunter killer does, and then once round that print, 240 out, before it gives up; a road or water ends the going on, not the ring.
+- **When it gives up**: when hungry* (under 30 of 100) or thirsty (25); in a bad position*, which is under 55% health, a serious wound, a broken leg, something mightier awake within 300 (a hunter killer counts), or 1,400 from its pack; after some distance* walked on his track (5,000, and 1,000 more for
+  each point of Aggression over 7; 1,500 and 300 until 28 Dec 2026, half a minute's walk) or 4 minutes; or when the prints give out.
 - **How he can tell**: a line on the screen when it sets out and when it gives up, if he can see it or it is within 260, and an amber sign with two footprints over its head. Its card says "spiteful" under *By nature*.
 - **Its life story tells of it***: that it flew into a burning rage when the spy got away, that it caught up with him, and how it ended: it gave up (from hunger, wounds, distance, for its pack, before something mightier, or because the trail ran out), caught and killed him, was killed by him or by something
   else with its rage still burning, or never had its revenge because he got off the island or something else killed him. The end screen has a page for the animals that were in a rage at him and that he didn't kill; those he killed tell it on their own page.
 - It works with or without hunter killers in the mission. In The Living Island and the Tracking Test nobody tracks anybody this way, and no random number is drawn for it. `ISLA_SPITE=off` leaves it out. The trait comes from the animal's number and is not inherited.
 - **Tested** (`ISLA_PART=12`, a Carnotaurus 30 s behind him): on mud and sand all 12 came up with him again, on grass 1 of 12. All gave up when made hungry, hurt or faced with a T. rex, and one without the trait never set out.
+- **Tested as it happens in play** (`ISLA_PART=28`, `ISLA_KIND=<species id>` for one kind; 28 Dec 2026): he is 15 s ahead and it looks for him by its own hunting first. Over grass the six kinds held on for 10 to 12 s before (Baryonyx 45) and caught up with him in none of 64; now for 56 to 59 s (Baryonyx 117) and
+  21 of 64. On sand and mud Deinonychus came up with him 0 of 6 times before and 6 of 6 now, Utahraptor 3 of 6 and 6 of 6. The rest lost him where he left no print for a long way.
 
 ## Trying it
 
