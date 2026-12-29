@@ -449,6 +449,7 @@ impl World {
                 Some(n) => format!("Hidden, waiting for {} to come out", n),
                 None => "Hidden, waiting for its prey to come out".into(),
             },
+            State::LyingInWait if self.lies_in_wait_for_him(c) => "Spiteful: lying in wait for the man who got away".into(),
             State::LyingInWait | State::Ambushing => "Waiting for something to come close".into(),
             State::Investigating if self.tracks_him(c) => "Spiteful: following the tracks of the man who got away".into(),
             State::Investigating => "Heard something crying out: there may be a meal in it".into(),

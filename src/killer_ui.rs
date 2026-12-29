@@ -475,7 +475,7 @@ pub fn draw_signs(world: &World, cam: &Cam, t: f32) {
     let me = cam.to_screen(s.x, s.y);
     // (a spiteful animal on his track: spite.rs)
     for g in &h.grudges {
-        let Some(c) = world.get(g.id).filter(|c| c.alive && in_view(world, c)) else { continue };
+        let Some(c) = world.get(g.id).filter(|c| c.alive && in_view(world, c) && !world.lies_in_wait_for_him(c)) else { continue };
         let p = cam.to_screen(c.x, c.y);
         let (x, y) = (p.x, p.y - (c.radius() * c.draw_scale() * DRAWN * 1.9 + 14.0) * cam.zoom - 10.0);
         draw_poly(x, y, 4, 13.5, 0.0, Color::new(0.03, 0.03, 0.03, 0.75));

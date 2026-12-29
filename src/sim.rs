@@ -5664,7 +5664,7 @@ impl World {
                     }
                     // (wave 2) Deinosuchus fishes (and scavenges at the water) only when nothing comes to drink
                     // and it is getting hungry
-                    if c.sp == DSUC && (c.hunger < 35.0 || (c.state == State::Fishing && c.hunger < 70.0)) && !self.prey_within(&c, vision * 0.6) {
+                    if !tracks && c.sp == DSUC && (c.hunger < 35.0 || (c.state == State::Fishing && c.hunger < 70.0)) && !self.prey_within(&c, vision * 0.6) {
                         decided = self.bary_fish(&mut c, dt, &mut frac);
                     }
                     // an exhausted hunter that isn't starving and hasn't drawn blood sleeps before a new hunt
@@ -8685,7 +8685,7 @@ impl World {
         let d = dist(c.x, c.y, prey.x, prey.y);
         let committed = c.committed_to == Some(tid);
         // (wave 2) Deinosuchus never chases far from the water: a quarry that gets away from it is let go
-        if c.sp == DSUC && !committed && self.terrain.water_at(prey.x, prey.y) == Water::None && self.nearest_water(prey.x, prey.y, false).map_or(true, |w| w.2 > 200.0) {
+        if c.sp == DSUC && !committed && self.terrain.water_at(prey.x, prey.y) == Water::None && self.nearest_water(prey.x, prey.y, false).map_or(true, |w| w.2 > if c.spiteful() && self.is_spy(tid) { spy::killer::spite::SHORE } else { 200.0 }) {
             c.target_id = None;
             c.hunt_rest = 6.0;
             return false;
