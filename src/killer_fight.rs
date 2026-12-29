@@ -1581,7 +1581,12 @@ impl World {
         }
         // teeth, when his hands are full, he is badly hurt or it is upon him already
         let covered = turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < 0.5;
-        let dares = k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
+        // (not up a tree, where they don't reach him)
+        let up = self.spy.as_ref().map_or(false, |s| s.treed());
+        if up {
+            (k.arms.rush, k.arms.bold) = (0.0, 0.0);
+        }
+        let dares = !up && k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
         if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
             k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
@@ -1890,7 +1895,7 @@ impl World {
             let mut near = Vec::new();
             self.creature_grid.query(t.x, t.y, 60.0, &mut near);
             let who = near.iter().map(|&j| self.creatures[j as usize]).find(|q| q.alive && q.sp != DEINO && dist(q.x, q.y, t.x, t.y) < TRAP_R.max(q.radius()) && !self.wall_between(q.x, q.y, t.x, t.y));
-            let on = him.filter(|p| dist(p.0, p.1, t.x, t.y) < TRAP_R && !self.wall_between(p.0, p.1, t.x, t.y));
+            let on = him.filter(|p| !self.spy.as_ref().map_or(false, |s| s.treed()) && dist(p.0, p.1, t.x, t.y) < TRAP_R && !self.wall_between(p.0, p.1, t.x, t.y));
             if on.is_none() && who.filter(|q| him.map_or(true, |p| p.2 != q.id)).is_none() {
                 left.push(t);
                 continue;

@@ -560,7 +560,12 @@ impl Kit {
 
     /// What the lamp and a treetop make of how far off he is seen. (Asleep he lies flat.)
     pub(super) fn shows(&self) -> f32 {
-        (1.0 + LAMP_SHOWS * self.glare) * if self.aloft() { ALOFT_SHOWS } else { 1.0 } * if self.asleep { 0.3 } else { 1.0 }
+        self.shows_flat() * if self.aloft() { ALOFT_SHOWS } else { 1.0 }
+    }
+
+    /// The same without the treetop.
+    pub(super) fn shows_flat(&self) -> f32 {
+        (1.0 + LAMP_SHOWS * self.glare) * if self.asleep { 0.3 } else { 1.0 }
     }
 
     fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {

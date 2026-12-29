@@ -391,7 +391,7 @@ impl World {
         let show = std::env::var("ISLA_SHOW").is_ok();
         let tries: u64 = std::env::var("ISLA_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(16);
         // left alone up there: what they do, and for how long
-        for (sp, n) in [(UTAH, 1), (UTAH, 2), (DEINO, 1), (DEINO, 4), (VELO, 4), (BARY, 1)] {
+        for (sp, n) in [(UTAH, 1), (UTAH, 2), (DEINO, 1), (DEINO, 4), (VELO, 4), (BARY, 1), (CARN, 1), (TREX, 1)] {
             let runs: Vec<_> = (0..tries).into_par_iter().map(|k| {
                 let mut w = base.clone();
                 let ids = w.treed_by(sp, n, k);
@@ -444,7 +444,7 @@ impl World {
             let mean = |p: tree::Phase| { let v: Vec<f32> = runs.iter().flat_map(|r| r.0.iter().filter(|q| q.0 == p).map(|q| q.2)).collect(); v.iter().sum::<f32>() / v.len().max(1) as f32 };
             let hid = runs.iter().filter(|r| r.0.iter().any(|q| q.0 == tree::Phase::Hidden)).count();
             println!("     {} x{n}: rages {:.0} s, watches {:.0} s, walks off {:.0} s to {:.0}; {hid} of {tries} came back ({:.0} s) and hid ({:.0} s), {} in undergrowth, {} out of his eye but found with binoculars; guards {:.1}; over after {:.0} s", SPECIES[sp].name, mean(tree::Phase::Rage), mean(tree::Phase::Watch), mean(tree::Phase::Leave), runs.iter().map(|r| r.1).sum::<f32>() / tries as f32, mean(tree::Phase::Back), mean(tree::Phase::Hidden), runs.iter().filter(|r| r.3 > 0).count(), runs.iter().filter(|r| r.5 == 2).count(), runs.iter().map(|r| r.2 as f32).sum::<f32>() / tries as f32, runs.iter().map(|r| r.6).sum::<f32>() / tries as f32);
-            check(&format!("a siege under the tree, {} x{n}", SPECIES[sp].name), runs.iter().all(|r| !r.4 && (r.0.len() >= 3 || sp == BARY) && r.6 < 419.0) && (hid > 0 && hid < tries as usize || sp == BARY), String::new());
+            check(&format!("a siege under the tree, {} x{n}", SPECIES[sp].name), runs.iter().all(|r| !r.4 && (r.0.len() >= 3 || matches!(sp, BARY | CARN | TREX)) && r.6 < 419.0) && (hid > 0 && hid < tries as usize || matches!(sp, BARY | CARN | TREX)), String::new());
         }
         // he comes down: while it is under the tree, after it has gone, and while it hides
         for (what, phase) in [("under the tree", tree::Phase::Watch), ("in hiding", tree::Phase::Hidden)] {
@@ -519,14 +519,66 @@ impl World {
             let most = runs.iter().filter(|r| !r.4).map(|r| r.0).max().unwrap_or(0);
             check(&format!("{} x{n} {} from the tree ({how:?})", SPECIES[sp].name, if arrows == 1 { "hit once" } else { "shot at" }), runs.iter().filter(|r| r.1.map_or(true, |t| t > 14.0)).count() * 5 <= runs.len() && runs.iter().filter(|r| !r.4).map(|r| r.3).sum::<usize>() * 8 <= runs.len() * n && most <= 14 && (arrows > 1 || runs.iter().any(|r| r.2)), format!("out of range after {:.1} s, hit {:.1} times in 4 minutes (at most {most}, but for {} with a broken leg), {} of {tries} came back to hide, {} dead ({} of them where no leg was broken)", runs.iter().map(|r| r.1.unwrap_or(99.0)).sum::<f32>() / tries as f32, runs.iter().map(|r| r.0 as f32).sum::<f32>() / tries as f32, runs.iter().filter(|r| r.4).count(), runs.iter().filter(|r| r.2).count(), runs.iter().map(|r| r.3).sum::<usize>(), runs.iter().filter(|r| !r.4).map(|r| r.3).sum::<usize>()));
         }
-        // the biggest still reach him
-        let runs: Vec<bool> = (0..tries.min(8)).into_par_iter().map(|k| {
-            let mut w = base.clone();
-            w.treed_by(CARN, 1, k);
-            w.ticks(20.0, Orders::default());
-            w.me().health < 99.0
-        }).collect();
-        check("a Carnotaurus reaches him", runs.iter().filter(|r| **r).count() * 2 > runs.len(), format!("{runs:?}"));
+        // nothing but a Brachiosaurus reaches him: every kind, grown and a third grown, after him to the death (hunters: hunting him too)
+        for sp in 0..SPECIES.len() {
+            let runs: Vec<_> = (0..12u64).into_par_iter().map(|k| {
+                let mut w = base.clone();
+                let ids = w.treed_by(sp, 1, k);
+                let (me, small, raging) = (w.me().id, k % 3 == 0, !w.get(ids[0]).unwrap().is_carn() || k % 2 == 0);
+                w.me().kit.up.as_mut().unwrap().t = 1.0;
+                let i = w.index[&ids[0]];
+                let c = &mut w.creatures[i];
+                if small {
+                    (c.born, c.age) = (true, c.def().growth_s() * 0.07);
+                    c.health = c.max_health();
+                }
+                if raging {
+                    (c.target_id, c.state, c.irate_at, c.irate) = (None, State::Vendetta, Some(me), 10.0);
+                }
+                let mut hurt = false;
+                for _ in 0..(40.0 / STEP) as usize {
+                    w.tick(Orders::default());
+                    hurt |= w.me().health < 99.0;
+                }
+                (small, hurt, w.get(ids[0]).map_or(false, |c| c.state == State::Vendetta))
+            }).collect();
+            let hurt = |small: bool| runs.iter().filter(|r| r.0 == small && r.1).count();
+            let of = |small: bool| runs.iter().filter(|r| r.0 == small).count();
+            let still = runs.iter().filter(|r| r.2).count();
+            let ok = hurt(true) == 0 && if sp == BRACH { hurt(false) * 4 >= of(false) * 3 } else { hurt(false) == 0 && still == 0 };
+            check(&format!("up a tree from {}", SPECIES[sp].name), ok, format!("hurt by {} of {} grown and {} of {} a third grown; {still} still raging after 40 s", hurt(false), of(false), hurt(true), of(true)));
+        }
+        // a Brachiosaurus feeding on his tree: it starts, knocks him out of it and goes for him; one feeding on another tree doesn't
+        for his in [true, false] {
+            let runs: Vec<_> = (0..tries).into_par_iter().map(|k| {
+                let mut w = base.clone();
+                let ids = w.treed_by(BRACH, 1, k);
+                let i = w.index[&ids[0]];
+                (w.creatures[i].target_id, w.creatures[i].state, w.creatures[i].hunger) = (None, State::Wandering, 50.0);
+                let me = w.me().id;
+                let u = w.me().kit.up.as_mut().unwrap();
+                u.t = 1.0;
+                let t = u.tree;
+                for (j, q) in w.trees.iter_mut().enumerate() {
+                    q.foliage = if (j == t) == his { q.max } else { 0.0 };
+                }
+                let (mut fell, mut left, mut mad, mut hit, mut t) = (None, 100.0, false, false, 0.0);
+                while t < 40.0 && fell.map_or(true, |f| t < f + 8.0) {
+                    w.tick(Orders::default());
+                    t += STEP;
+                    if fell.is_none() && w.me().kit.up.is_none() {
+                        (fell, left) = (Some(t), w.get(me).map_or(0.0, |c| c.health));
+                        mad = w.get(ids[0]).map_or(false, |c| c.state == State::Vendetta);
+                    }
+                    hit |= fell.is_some() && w.get(me).map_or(true, |c| c.health < left - 1.0);
+                }
+                (fell, left, mad, hit)
+            }).collect();
+            let fell = runs.iter().filter(|r| r.0.is_some()).count();
+            let what = if his { "a Brachiosaurus feeds on his tree" } else { "a Brachiosaurus feeds on another tree" };
+            let ok = if his { fell * 8 >= runs.len() * 7 && runs.iter().all(|r| r.0.is_none() || r.2 && (80.0..90.0).contains(&r.1)) && runs.iter().any(|r| r.3) } else { fell == 0 };
+            check(what, ok, format!("knocked out {fell} of {} times, health then {:.0}, it turned on him {} times and hit him where he stood {} times", runs.len(), runs.iter().map(|r| r.1).fold(100.0, f32::min), runs.iter().filter(|r| r.2).count(), runs.iter().filter(|r| r.3).count()));
+        }
         println!("{}", if bad == 0 { "ALL OF IT HOLDS".to_string() } else { format!("{bad} FAILED") });
     }
 

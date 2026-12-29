@@ -136,6 +136,11 @@ impl World {
 
     /// At him with its teeth, and it means it: his fire doesn't turn it.
     pub(super) fn strikes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, why: &'static str) {
+        // (its teeth don't reach him up a tree: it keeps to what it can shoot)
+        if self.spy.as_ref().map_or(false, |s| s.treed()) {
+            k.arms.bite_t = k.arms.bite_t.max(2.0);
+            return;
+        }
         if c.health < VIGOUR * ENOUGH && self.last_charge(h, k, c, true) {
             return;
         }
@@ -433,7 +438,7 @@ impl World {
     /// Close to death by his hand: one last charge, if it has one in it. True if it makes it. `now`: from wherever it is, his gun or no.
     pub(super) fn last_charge(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, now: bool) -> bool {
         let Some(g) = k.seen.filter(|g| on() && self.time - g.at < if k.arms.stalk.is_some() { NO_WORD } else { 3.0 }) else { return false };
-        if k.arms.spent || k.arms.truce > 0.0 && k.plan != Plan::Fight || dist(c.x, c.y, g.x, g.y) > LAST_FROM || self.spy.as_ref().map_or(true, |s| s.stunned > 0.0) || !now && self.waits_with_last(k, c, &g) {
+        if k.arms.spent || k.arms.truce > 0.0 && k.plan != Plan::Fight || dist(c.x, c.y, g.x, g.y) > LAST_FROM || self.spy.as_ref().map_or(true, |s| s.stunned > 0.0 || s.treed()) || !now && self.waits_with_last(k, c, &g) {
             return false;
         }
         k.arms.spent = true;
@@ -466,7 +471,7 @@ impl World {
         }
         k.arms.frenzy -= dt;
         // (it is over, or he has got away from it)
-        if k.arms.frenzy <= 0.0 || self.time - g.at > 3.0 {
+        if k.arms.frenzy <= 0.0 || self.time - g.at > 3.0 || self.spy.as_ref().map_or(false, |s| s.treed()) {
             k.arms.frenzy = 0.0;
             self.leaves(h, k, c);
             return false;

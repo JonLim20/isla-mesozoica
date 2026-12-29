@@ -134,9 +134,17 @@ impl Watch {
     }
 }
 
-/// Whether this kind can get at him in a treetop.
-pub fn reaches_up(sp: usize) -> bool {
-    SPECIES[sp].base_radius >= SPECIES[CARN].base_radius
+/// How far grown a Brachiosaurus must be to get its head up to him.
+const TALL: f32 = 0.5;
+/// What being knocked out of a tree costs him. It never kills him by itself.
+const FALL_HURTS: f32 = 15.0;
+/// How long a plant-eater, or a Deinosuchus, that is after him to the death fumes under his tree, and what Aggression adds a point.
+const FUMES: (f32, f32) = (6.0, 1.0);
+
+/// Whether this animal can get at him in a treetop: nothing but a Brachiosaurus (Jon, 29 Dec 2026; until then all hunters as big as Carnotaurus, by
+/// their kind, so that even a hatchling T. rex could).
+pub fn reaches_up(c: &Creature) -> bool {
+    c.sp == BRACH && c.growth() >= TALL
 }
 
 /// One on its own bluffs this much less often than the same wits would in a pack: about one time in four*.
@@ -157,6 +165,62 @@ impl Spy {
 impl World {
     fn watch_of(&self, id: u32) -> Option<&Watch> {
         self.spy.as_ref()?.watches.iter().find(|w| w.has(id))
+    }
+
+    /// Whether `o` is the spy, up a tree and out of `c`'s reach.
+    pub(in crate::sim) fn treetop_from(&self, c: &Creature, o: &Creature) -> bool {
+        self.spy.as_ref().map_or(false, |s| s.id == o.id && s.treed()) && !reaches_up(c)
+    }
+
+    /// One that was after him to the death, with him up a tree where it can't get at him: a hunter lays siege to the tree, any other fumes
+    /// under it for a while and goes. False: it has left off.
+    pub(in crate::sim) fn fumes(&mut self, c: &mut Creature, o: &Creature, dt: f32, frac: &mut f32) -> bool {
+        if c.is_carn() && c.sp != DSUC {
+            (c.state, c.irate_at, c.irate, c.chase_t) = (State::Hunting, None, 0.0, 0.0);
+            (c.target_id, c.committed_to) = (Some(o.id), Some(o.id));
+            (c.last_seen_x, c.last_seen_y) = (o.x, o.y);
+            return false;
+        }
+        let d = dist(c.x, c.y, o.x, o.y);
+        let near = d < c.radius() + 45.0;
+        if near {
+            c.chase_t += dt;
+        }
+        if c.chase_t > FUMES.0 + FUMES.1 * c.stat(AGG) || d > 700.0 {
+            (c.state, c.irate_at, c.irate, c.chase_t) = (State::Wandering, None, 0.0, 0.0);
+            let a = (c.y - o.y).atan2(c.x - o.x);
+            let p = (c.x + a.cos() * 420.0, c.y + a.sin() * 420.0);
+            if self.terrain.is_land(p.0, p.1) {
+                (c.tx, c.ty, c.wander_t) = (p.0, p.1, 12.0);
+            }
+            return false;
+        }
+        (c.tx, c.ty) = if near { (c.x, c.y) } else { (o.x, o.y) };
+        *frac = if near { 0.0 } else { 0.8 };
+        c.heading = (o.y - c.y).atan2(o.x - c.x);
+        true
+    }
+
+    /// A Brachiosaurus feeding on tree `ti` finds him in it: it starts, knocks him out of it, and goes for him (Jon, 29 Dec 2026). True if so.
+    pub(in crate::sim) fn shakes_out(&mut self, c: &mut Creature, ti: usize) -> bool {
+        let Some(id) = self.spy.as_ref().filter(|s| s.end.is_none() && s.treed() && s.kit.up.map_or(false, |u| u.tree == ti) && reaches_up(c)).map(|s| s.id) else { return false };
+        let Some(&i) = self.index.get(&id) else { return false };
+        let me = self.creatures[i];
+        if !me.alive {
+            return false;
+        }
+        let dmg = self.on_spy(id, c.sp, c.id, FALL_HURTS).min((me.health - 1.0).max(0.0));
+        self.creatures[i].health -= dmg;
+        self.creatures[i].hurt_t = 0.45;
+        if let Some(s) = self.spy.as_mut() {
+            s.kit.up = None;
+            s.kit.asleep = false;
+            s.kit.glasses = false;
+            s.note("You startled a Brachiosaurus. It knocked you out of the tree!");
+        }
+        self.startled(c);
+        self.enrage(c, &me);
+        true
     }
 
     /// Whether this animal is one of those that have him up a tree.
@@ -196,7 +260,7 @@ impl World {
     /// Whether `c` has given up on him, as long as he stays up there.
     pub(in crate::sim) fn shuns_tree(&self, c: &Creature, o: &Creature) -> bool {
         self.spy.as_ref().map_or(false, |s| {
-            s.id == o.id && s.treed() && !reaches_up(c.sp) && s.shunned.iter().any(|q| q.until > self.time && q.has(c))
+            s.id == o.id && s.treed() && !reaches_up(c) && s.shunned.iter().any(|q| q.until > self.time && q.has(c))
         })
     }
 
@@ -264,8 +328,16 @@ impl World {
     /// Some(false): it has given him up.
     pub(in crate::sim) fn at_the_tree(&mut self, c: &mut Creature, prey: &Creature, vision: f32, group: Option<usize>, dt: f32, frac: &mut f32) -> Option<bool> {
         let s = self.spy.as_ref().filter(|s| s.id == prey.id)?;
-        if reaches_up(c.sp) {
+        if reaches_up(c) {
             return None;
+        }
+        // (no siege by a Deinosuchus: it goes back to its water)
+        if c.sp == DSUC {
+            if !s.treed() {
+                return None;
+            }
+            (c.target_id, c.committed_to, c.hunt_rest, c.state) = (None, None, 45.0, State::Wandering);
+            return Some(false);
         }
         let (up, now) = (s.treed(), self.time);
         let pack = group.filter(|&g| self.groups[g].hunt_target == Some(prey.id)).map(|g| self.groups[g].id);
@@ -629,7 +701,7 @@ impl World {
     /// Hurt by him from up there, where it can't get at him: it runs, and so do those with it. One that is clever and not badly
     /// hurt may come back to hide, but only the first time (a second hit while it is still running counts as the same). (`s` is out of the world meanwhile.) False: nothing of the sort.
     pub(super) fn shot_from_tree(&mut self, s: &mut Spy, c: &Creature, q: &mut Creature) -> bool {
-        if !s.treed() || !q.is_carn() || reaches_up(q.sp) {
+        if !s.treed() || !q.is_carn() || q.sp == DSUC || reaches_up(q) {
             return false;
         }
         let now = self.time;

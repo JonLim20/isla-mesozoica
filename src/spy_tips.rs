@@ -435,7 +435,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| v.night < 0.3 && v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         holds: |v| v.s.kit.up.is_some() || v.w.spy_prompt().map_or(false, |p| p.contains("Climb the tree")),
         knows: CLIMB,
-        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and only the biggest hunters can reach you there, though the others may wait below. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
+        steps: &[step(|_| "[E] climbs it, at the price of half a drink and some food. You see much further from the top, and of all the dinosaurs only a Brachiosaurus can reach you there, though hunters may wait below. Hunter killers find you harder to see up there, but they can shoot you. Move to come down.".into(), |v| v.did & CLIMB != 0, Point::Nothing)],
     },
 ];
 

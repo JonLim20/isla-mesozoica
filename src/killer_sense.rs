@@ -223,7 +223,7 @@ pub fn keen_off() -> bool {
 
 /// How much of its keenness counts against him as he goes now.
 fn keen_on(k: &Killer, s: &Spy) -> f32 {
-    k.keen() * if s.stance == Stance::Standing { 1.0 } else { KEEN_SNEAK }
+    k.keen() * if s.keeps_low() { KEEN_SNEAK } else { 1.0 }
 }
 
 impl World {
@@ -250,11 +250,11 @@ impl World {
 
     /// What keeping still, crouched or lying flat, takes off how far they see him.
     pub(in crate::sim) fn kept_from_killers(&self, s: &Spy) -> f32 {
-        if s.stance != Stance::Standing && self.get(s.id).map_or(false, |c| c.speed_now < 3.0) { STILL } else { 1.0 }
+        if s.keeps_low() && self.get(s.id).map_or(false, |c| c.speed_now < 3.0) { STILL } else { 1.0 }
     }
 
     fn reach_to(&self, k: &Killer, s: &Spy, him: &Creature, dark: f32, lit: bool) -> f32 {
-        self.killer_sight(dark, lit) * s.seen() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * self.kept_from_killers(s) * (1.0 - TIRED_EYES * k.tired()) * (1.0 + KEEN_EYES * keen_on(k, s))
+        self.killer_sight(dark, lit) * s.seen_by_killers() * if self.in_cover(him.x, him.y) { 0.5 } else { 1.0 } * self.kept_from_killers(s) * (1.0 - TIRED_EYES * k.tired()) * (1.0 + KEEN_EYES * keen_on(k, s))
     }
 
     /// How sure it grows of him in a second as it stands now; none if it can't see him.
@@ -285,7 +285,7 @@ impl World {
         let near = 1.0 - d / far;
         // (what it had in its eye just now it finds again at once)
         let quick = if k.seen.map_or(false, |g| self.time - g.at < 6.0 + KEEN_QUICK * keen) { 4.0 } else { 1.0 };
-        Some((SURE + SURER * near * near) * quick * if ahead { 1.0 } else { ASIDE_SLOW } * if him.speed_now < 3.0 && s.stance != Stance::Standing { STILL_SLOW } else { 1.0 } * (1.0 - TIRED_SURE * k.tired()))
+        Some((SURE + SURER * near * near) * quick * if ahead { 1.0 } else { ASIDE_SLOW } * if him.speed_now < 3.0 && s.keeps_low() { STILL_SLOW } else { 1.0 } * (1.0 - TIRED_SURE * k.tired()))
     }
 
     /// Something half seen or heard: it stops and turns to look. He hears it wonder.
