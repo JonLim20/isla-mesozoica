@@ -3047,7 +3047,9 @@ to hunt (below 60 for most), the first gulp of a kill (+30) often put the killer
 - One that has finished a body and isn't hungry goes back to wandering; before, it could go straight on to hunt.
 
 `--soak` prints two `CARRION` lines: meat eaten, kills their killer ate from, and what those near a body with room for it were doing.
-@@RESULT@@
+
+**Test** (7 islands x 12.5 days, seeds 1-7, against `ISLA_CARRION=off`; recolonisation on): killers ate from 97% of their kills (was 60%; T. rex 99%, was 56%), 50% of all meat was eaten (was 38%), and those awake near a body with room for it were
+eating 69% of the time (was 37%). No species fell to none in either. Mean alive: Carnotaurus 26 to 36 (+9.5 +- 3.2), Oviraptor 55 to 75 (+21 +- 8), Deinonychus 49 to 41 (-8 +- 3), T. rex 20 to 21; the rest within chance. Seven islands are too few to be sure of these.
 
 ### Wildfires (Jon, 27 and 28 Dec 2026; numbers marked * are Jon's, the rest estimated)
 Code: `src/wildfire.rs` (rules), `src/wildfire_art.rs` (placeholder flames), `src/killer_fire.rs` (hunter killers). Fire has dice of its own: `ISLA_FIRES=off` leaves fires and storms out, and the island then runs as it did before them.
