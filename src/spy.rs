@@ -529,6 +529,16 @@ impl Spy {
         self.gait().seen * self.kit.shows()
     }
 
+    /// The same to a hunter killer: up a tree he is as hard to see as lying flat, however he sits there (Jon, 29 Dec 2026).
+    pub fn seen_by_killers(&self) -> f32 {
+        if self.treed() { PRONE.seen * self.kit.shows_flat() } else { self.seen() }
+    }
+
+    /// Whether he keeps low: crouched, flat, or up a tree. (For the hunter killers' eyes.)
+    pub fn keeps_low(&self) -> bool {
+        self.stance != Stance::Standing || self.treed()
+    }
+
     /// The same to a dinosaur that isn't after him: from less far while he keeps still*. (Hunter killers have a rule of their own, `STILL`.)
     pub fn seen_still(&self) -> f32 {
         let most = if self.kit.asleep { KEPT_STILL[2] } else { KEPT_STILL[self.stance as usize] };
@@ -1165,8 +1175,8 @@ impl World {
 
     /// Whether `by`'s blow at `id` is still on its way. Between animals blows land at once; the spy sees them coming.
     pub(super) fn winds_up(&mut self, by: u32, id: u32) -> bool {
-        // (only a big hunter reaches him up a tree)
-        let short = self.get(by).map_or(false, |c| !tree::reaches_up(c.sp));
+        // (only a Brachiosaurus reaches him up a tree: no other animal, and no hunter killer's teeth)
+        let short = self.get(by).map_or(false, |c| !tree::reaches_up(c));
         let Some(s) = self.spy.as_mut().filter(|s| s.id == id) else { return false };
         if short && s.treed() {
             return true;

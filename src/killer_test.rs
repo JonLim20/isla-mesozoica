@@ -2376,6 +2376,56 @@ impl World {
             }
             check((0.3..1.1).contains(&(n as f32 / mins)), format!("looking for him, one roars every {:.1} minutes ({n} in {mins:.0} min); it carries {:.0}, a ninth of the island", mins / n.max(1) as f32, yell_reach()));
         }
+        if on(30) {
+            // up a tree: seen as if he lay flat, shot at, and never bitten
+            use rayon::prelude::*;
+            let mut w = World::arena(seed);
+            let id = w.one_hunter(0.0, 300.0);
+            w.me().stance = Stance::Prone;
+            let k = w.hunter(id).clone();
+            let flat = w.killer_reach(&k);
+            w.me().stance = Stance::Standing;
+            let k = w.hunter(id).clone();
+            let stands = w.killer_reach(&k);
+            w.me().kit.up = Some(kit::Climb { tree: 0, t: 1.0, down: false });
+            let k = w.hunter(id).clone();
+            let up = w.killer_reach(&k);
+            check((up - flat).abs() < 1.0 && up < stands * 0.5, format!("made out from {stands:.0} standing, {flat:.0} lying flat, {up:.0} up a tree"));
+            let base = World::alone(seed);
+            // (it has seen him on the ground and he gets up a tree; or it comes by with him up there, within and beyond where it makes him out)
+            for (what, far, climbs) in [("he climbs with it after him", 200.0, true), ("it is near", 110.0, false), ("it is further off", 260.0, false)] {
+                let runs: Vec<_> = (0..16u64).into_par_iter().map(|k| {
+                    let mut w = base.clone();
+                    let trees: Vec<usize> = (0..w.trees.len()).filter(|&i| w.trees[i].r >= kit::CLIMBABLE && !w.indoors(w.trees[i].x, w.trees[i].y) && w.terrain.biome_at(w.trees[i].x, w.trees[i].y) == Biome::Plains).collect();
+                    let i = trees[(k as usize * 7919) % trees.len()];
+                    let at = (w.trees[i].x, w.trees[i].y);
+                    w.set_down(at.0, at.1);
+                    w.at_the_hour(11.0);
+                    let id = w.one_hunter(k as f32 * 0.8, far);
+                    // (half of them close to death, when it would make its last charge)
+                    if k % 2 == 0 {
+                        let j = w.index[&id];
+                        w.creatures[j].health = 60.0;
+                    }
+                    if climbs {
+                        w.ticks(1.0, Orders::default());
+                    }
+                    w.me().kit.up = Some(kit::Climb { tree: i, t: 1.0, down: false });
+                    let had = w.hunt.as_ref().unwrap().tally.bites;
+                    let (mut t, mut saw) = (0.0, false);
+                    while t < 40.0 && w.me().end.is_none() {
+                        w.tick(Orders::default());
+                        t += STEP;
+                        saw |= w.hunter(id).sees;
+                    }
+                    let h = w.hunt.as_ref().unwrap();
+                    (h.tally.pulses + h.tally.greens, h.tally.pulse_hits + h.tally.green_hits, h.tally.bites - had, saw)
+                }).collect();
+                let (shots, hits, bites) = runs.iter().fold((0, 0, 0), |a, r| (a.0 + r.0, a.1 + r.1, a.2 + r.2));
+                let (hit, saw) = (runs.iter().filter(|r| r.1 > 0).count(), runs.iter().filter(|r| r.3).count());
+                check(bites == 0 && (far > 250.0 || hits > 0), format!("up a tree, {what}: it sees him in {saw} of {} runs, {shots} shots, {hits} hits in {hit} runs, {bites} bites", runs.len()));
+            }
+        }
         if on(14) {
             // doors made fast before he came
             let mut w = World::new(seed);

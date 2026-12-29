@@ -3361,7 +3361,7 @@ impl World {
         if share <= 0.0 || (close && share >= 1.0) {
             return share > 0.0;
         }
-        let vision = vision * share * self.spy.as_ref().filter(|s| s.id == o.id).map_or(1.0, |s| if self.after_spy(c) || self.is_killer(c.id) { s.seen() } else { s.seen_still() });
+        let vision = vision * share * self.spy.as_ref().filter(|s| s.id == o.id).map_or(1.0, |s| if self.is_killer(c.id) { s.seen_by_killers() } else if self.after_spy(c) { s.seen() } else { s.seen_still() });
         // (an animal frozen stock-still in the undergrowth is seen only from much closer)
         // (Velociraptors, the troops' specialist hunters, know to look for a frozen Psittacosaurus: 0.42)
         let frozen = if c.sp == VELO && o.sp == PSIT { 0.42 } else { 0.3 };
@@ -7112,6 +7112,10 @@ impl World {
             end(self, c);
             return false;
         };
+        // (the player up a tree, out of its reach: spy_tree.rs)
+        if self.treetop_from(c, &o) {
+            return self.fumes(c, &o, dt, frac);
+        }
         // a hunter that weighs its fights breaks off one that is going against it
         if weighs_fights(c.sp) && fight_cost(c, &o) > 1.0 && self.can_outrun(c, &o) {
             end(self, c);
@@ -7325,8 +7329,8 @@ impl World {
             if o.sp == c.sp && (o.growth() < 1.0 || c.growth() < 1.0) {
                 continue;
             }
-            // a mate, a companion or its mother is welcome
-            if c.dear(o.id) {
+            // a mate, a companion or its mother is welcome, and the player up a tree is out of its way
+            if c.dear(o.id) || self.treetop_from(c, o) {
                 continue;
             }
             // a beaten or crippled neighbour is no challenge: it is left alone, not pecked at again and
@@ -7551,6 +7555,10 @@ impl World {
             if let Some((ti, _)) = best {
                 let t = self.trees[ti];
                 if dist(c.x, c.y, t.x, t.y) < radius + t.r + if c.state == State::Grazing { 14.0 } else { 10.0 } {
+                    // (the player sits in it: spy_tree.rs)
+                    if self.shakes_out(c, ti) {
+                        return true;
+                    }
                     if c.state != State::Grazing {
                         remember(c, t.x, t.y, 0);
                     }
