@@ -1536,13 +1536,16 @@ impl Front {
             draw_bed(p.x, p.y, z, self.t);
             let y = screen_height() * 0.24;
             let stirs = s.kit.stir.on();
-            if stirs {
+            let smoke = s.kit.stir.smoke();
+            if smoke {
+                mid_text("While half asleep, you start to smell smoke...", screen_width() * 0.5, y, (screen_width() / 24.0).min(32.0), CREAM);
+            } else if stirs {
                 mid_text("As you sleep, you are blearily aware of a noise nearby...", screen_width() * 0.5, y, (screen_width() / 27.0).min(32.0), CREAM);
             } else {
                 mid_text("Asleep", screen_width() * 0.5, y, 40.0, CREAM);
             }
             mid_text(&clock_text(g.world.time_of_day()), screen_width() * 0.5, y + 40.0, 36.0, GOLD);
-            mid_text(&if stirs { "[B] Sleep on, and let the hours fly.  Move to wake.".into() } else { format!("{:.1} hours to go. Move to wake.", s.kit.owed) }, screen_width() * 0.5, y + 68.0, 22.0, CREAM);
+            mid_text(&if smoke { "[E] Wake up fully      [B] Sleep on".into() } else if stirs { "[B] Sleep on, and let the hours fly.  Move to wake.".into() } else { format!("{:.1} hours to go. Move to wake.", s.kit.owed) }, screen_width() * 0.5, y + 68.0, 22.0, CREAM);
         }
         // (his eyes falling shut)
         let nod = s.nodding(g.world.time);
