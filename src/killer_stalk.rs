@@ -43,6 +43,9 @@ const OUT_OF_HIDING: f32 = 0.7;
 /// It strikes from so near, and calls it behind him when he faces so far away from it.
 const STRIKES: f32 = 330.0;
 const BEHIND: f32 = 1.9;
+/// Among many men it lies in wait farther off, and shoots from there.
+const FAR_ROUND: (f32, f32) = (480.0, 680.0);
+const FAR_STRIKES: f32 = 820.0;
 /// The last charge: at this share of its health, from so far off, for so long, and how often it bites. It has another in it once it is well again.
 const LAST_FROM: f32 = 280.0;
 const LAST_SECS: f32 = 10.0;
@@ -105,7 +108,7 @@ pub fn intent(k: &Killer) -> bool {
 
 impl World {
     /// Whether he, standing at `from`, could see it at `p`.
-    pub(super) fn shows_at(&self, from: (f32, f32), p: (f32, f32), r: f32) -> bool {
+    pub(in super::super) fn shows_at(&self, from: (f32, f32), p: (f32, f32), r: f32) -> bool {
         self.view_share(from.0, from.1, p.0, p.1) > 0.0 && self.line_of_sight(from.0, from.1, p.0, p.1) && !self.view_blocked(from.0, from.1, p.0, p.1, r)
     }
 
@@ -145,6 +148,12 @@ impl World {
             return;
         }
         let d = k.seen.map_or(200.0, |g| dist(c.x, c.y, g.x, g.y));
+        // (many men: out of hiding with the rifle, not with its teeth)
+        if self.keeps_off(k.id) && d > 110.0 {
+            (k.arms.stalk, k.arms.duck, k.arms.hide_t) = (None, None, 0.0);
+            k.arms.shoot_t = k.arms.shoot_t.min(0.1);
+            return;
+        }
         k.arms.stalk = None;
         k.arms.duck = None;
         k.arms.rush = d / 75.0 + 1.5;
@@ -187,7 +196,7 @@ impl World {
     }
 
     /// It has nothing left: out of his sight as fast as it can, and only then away to eat.
-    pub(super) fn leaves(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+    pub(in super::super) fn leaves(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
         let g = k.seen.unwrap_or(Glimpse { x: c.x, y: c.y, vx: 0.0, vy: 0.0, aim: 0.0, at: self.time, open: false, weak: false });
         self.slips_off(h, k, c, &g);
         // (its roar breaks off*)
@@ -232,11 +241,12 @@ impl World {
             return self.haunts(h, k, c, s, him, news);
         }
         s.door = None;
+        let strikes = if self.keeps_off(k.id) { FAR_STRIKES } else { STRIKES };
         let last = self.out_at_last(k, c, d);
         let shown = self.shows_at(him, (c.x, c.y), c.radius());
         // its moment
         let fresh = k.sees && now - g.at < 0.5;
-        if s.way != Way::Away && fresh && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
+        if s.way != Way::Away && fresh && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < strikes {
             let off = turn_between(bearing, g.aim).abs();
             let why = if last {
                 "with the last of its strength"
@@ -293,7 +303,7 @@ impl World {
                 // (round him, not past him)
                 let turn = turn_between((s.at.1 - him.1).atan2(s.at.0 - him.0), bearing);
                 k.goal = if turn.abs() > 0.8 {
-                    let (a, r) = (bearing + 0.6 * turn.signum(), d.clamp(ROUND.0 + 60.0, ROUND.1 + 60.0));
+                    let (a, r) = (bearing + 0.6 * turn.signum(), { let q = if self.keeps_off(k.id) { FAR_ROUND } else { ROUND }; d.clamp(q.0 + 60.0, q.1 + 60.0) });
                     let p = (him.0 + a.cos() * r, him.1 + a.sin() * r);
                     if self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 { p } else { s.at }
                 } else {
@@ -310,12 +320,12 @@ impl World {
             Way::Near(until) => {
                 k.pace = 0.0;
                 // (he has emptied his gun at nothing: now)
-                if corner && !self.holds_off(h, k, g) && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < STRIKES {
+                if corner && !self.holds_off(h, k, g) && k.arms.suspects >= 1.0 && now - k.arms.shot_at < 3.0 && k.arms.truce <= 0.0 && k.arms.bite_t <= 0.0 && d < strikes {
                     self.strikes(h, k, c, "you had emptied your gun");
                     return None;
                 }
                 let ready = now > until && k.arms.truce <= 0.0 && !waits_out;
-                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < STRIKES && !self.wary_of_burst(h, k, d) && (last || !self.holds_off(h, k, g)) && h.rng.chance(if corner { 0.35 } else { OUT_OF_HIDING }) {
+                if ready && k.arms.bite_t <= 0.0 && news < 5.0 && d < strikes && !self.wary_of_burst(h, k, d) && (last || !self.holds_off(h, k, g)) && h.rng.chance(if corner { 0.35 } else { OUT_OF_HIDING }) {
                     self.strikes(h, k, c, "out of hiding");
                     return None;
                 }
@@ -420,8 +430,9 @@ impl World {
     /// A place to lie in wait: out of his sight, behind a wall if it can be, and the further round to his back the better.
     fn lurks(&self, h: &mut Hunt, c: &Creature, him: (f32, f32), aim: f32) -> Option<(f32, f32)> {
         let mut best: Option<(f32, (f32, f32))> = None;
+        let round = if self.keeps_off(c.id) { FAR_ROUND } else { ROUND };
         for _ in 0..28 {
-            let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(ROUND.0, ROUND.1));
+            let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(round.0, round.1));
             let p = (him.0 + a.cos() * r, him.1 + a.sin() * r);
             if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) || self.shows_at(him, p, c.radius()) || self.others_see(p, c.radius()) {
                 continue;

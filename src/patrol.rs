@@ -1,0 +1,600 @@
+// The commandos after the player (Jon, 30 Dec 2026). When the hunter that came upon them at the portal is dead, those left split up into two
+// groups to look for him, and three more groups of six are about the island. Each group
+//   - tracks him as a hunter killer does (killer_tracks.rs), at a walk, like him;
+//   - sleeps five hours a day, half of it at a time while the others keep watch;
+//   - throws grenades;
+//   - spreads out through a settlement, house by house, but never far from its leader, and what one of them sees all of them know.
+// And each man has his nerve: every one of them that dies near him takes some of it ("a panic meter ... they break and flee when full, coalescing
+// far away when safe"). Those that ran meet in one place, and go on from there as a group.
+// A child of squad.rs. The numbers are mine, but for the five hours, the three groups of six and the two groups.
+use super::*;
+use crate::sim::spy::decoy::Decoy;
+use killer::fight::Nade;
+use killer::tracks::{Route, Tracker, Word};
+
+pub const PATROLS: usize = 3;
+pub const PATROL: usize = 6;
+/// How many groups those at the portal split into.
+pub const SPLIT: usize = 2;
+/// Hours of sleep a day, and in seconds an hour of the island.
+pub const SLEEPS: f32 = 5.0;
+const AN_HOUR: f32 = DAY_SECONDS / 24.0;
+/// They lie down when they owe so much by day, or by night.
+const TIRED: (f32, f32) = (4.0, 1.5);
+/// Nothing seen of anybody for so long, and no word of him, before they do.
+const CALM: f32 = 45.0;
+const NO_NEWS: f32 = 90.0;
+/// How far word of him carries over the radio to the other groups, how far out it is, and how often it is given.
+const RADIO: f32 = 5000.0;
+const ROUGHLY: f32 = 150.0;
+const GIVES_WORD: f32 = 8.0;
+/// They spread out no farther than this from the one who leads, and spend so long on a house; they don't come back to it for so long.
+const SPREADS: f32 = 450.0;
+const A_HOUSE: f32 = 22.0;
+const AGAIN: f32 = 300.0;
+/// Grenades: how many each man has, how near and far he throws, and how soon after another of them, and again himself.
+const GRENADES: u32 = 2;
+const THROWS: (f32, f32) = (135.0, 330.0);
+const NEXT: (f32, f32) = (2.5, 9.0);
+/// Panic, 0 to 1: a death near him counts for this, and this shared out among those who are left near him; how near; and how much of it
+/// he gets over in an hour of the island.
+const DEATH: (f32, f32) = (0.16, 0.75);
+const NEARBY: f32 = 700.0;
+const GETS_OVER: f32 = 0.12;
+/// How far those that run go, how long they wait there with nothing about, and what is left of their panic then.
+const RUNS: (f32, f32) = (1500.0, 2800.0);
+const CATCHES_BREATH: f32 = 25.0;
+const SHAKEN: f32 = 0.35;
+
+/// The man they are after: a stand-in for the player, who walks about the island and runs from what he sees.
+#[derive(Clone, Default)]
+pub struct Runner {
+    walk: Decoy,
+    /// He runs, for so much longer, that way.
+    runs: f32,
+    dir: f32,
+}
+
+#[derive(Clone, Default)]
+pub struct Group {
+    pub tracker: Option<Tracker>,
+    /// Since when they have been resting.
+    pub rest: Option<f32>,
+    think_t: f32,
+    word_t: f32,
+    /// The houses they have been through, and when.
+    checked: Vec<(usize, f32)>,
+    /// Those that ran, formed up again.
+    pub again: bool,
+}
+
+/// What there is to a man besides his mind.
+#[derive(Clone)]
+pub struct Nerve {
+    /// 0 to 1; and how much deaths count for him.
+    pub panic: f32,
+    takes: f32,
+    pub runs: bool,
+    /// Hours of sleep he owes.
+    pub owed: f32,
+    grenades: u32,
+    nade_t: f32,
+    /// The house he is to look into, whether he is at its door yet, and since when.
+    house: Option<(usize, bool, f32)>,
+    route: Route,
+}
+
+impl Nerve {
+    pub fn new(rng: &mut Rng, owed: f32) -> Nerve {
+        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, route: Route::default() }
+    }
+}
+
+/// What the groups have in common, and the count of it all.
+#[derive(Clone, Default)]
+pub struct Watch {
+    pub groups: Vec<Group>,
+    pub split: bool,
+    nade_t: f32,
+    /// Where those that ran are to meet, since when, and the group they are there.
+    pub refuge: Option<((f32, f32), f32, Option<usize>)>,
+    buried: Vec<u32>,
+    pub thrown: u32,
+    pub ran: u32,
+    pub formed: u32,
+    pub slept: f32,
+    pub houses: u32,
+    /// When they first had the player in sight, and for how long in all.
+    pub found: Option<f32>,
+    pub in_sight: f32,
+    pub trailed: f32,
+}
+
+impl Man {
+    /// He knows of a foe just now.
+    pub fn fights(&self) -> bool {
+        self.mind.foes.iter().any(|f| self.mind.t - f.at < 6.0)
+    }
+}
+
+impl Squad {
+    /// The player's stand-in, while he lives.
+    pub fn player(&self) -> Option<usize> {
+        self.men.iter().position(|m| m.player.is_some())
+    }
+    /// The commandos still on their feet.
+    pub fn troops(&self, w: &World) -> Vec<usize> {
+        self.living(w).into_iter().filter(|&i| self.men[i].player.is_none()).collect()
+    }
+    pub fn name(&self, i: usize) -> String {
+        if self.men[i].player.is_some() { "The Poacher".into() } else { format!("Commando {}", i + 1) }
+    }
+}
+
+impl World {
+    /// Places for the patrols: on land, far from the portal and from each other.
+    pub(super) fn patrol_places(&self, from: (f32, f32), rng: &mut Rng) -> Vec<(f32, f32)> {
+        let mut at: Vec<(f32, f32)> = Vec::new();
+        for _ in 0..PATROLS {
+            let far = |p: &(f32, f32)| at.iter().chain([&from]).map(|q| dist(p.0, p.1, q.0, q.1)).fold(9000.0, f32::min);
+            let best = (0..160).map(|_| (rng.range(900.0, WORLD_W - 900.0), rng.range(900.0, WORLD_H - 900.0))).filter(|p| self.roomy(p.0, p.1, 60.0)).max_by(|a, b| far(a).total_cmp(&far(b)));
+            at.extend(best);
+        }
+        at
+    }
+
+    /// Before the men's part of a step: deaths and nerve, rest, and where each group goes.
+    pub(super) fn patrols_think(&mut self, q: &mut Squad, dt: f32) {
+        let now = self.time;
+        let troops = q.troops(self);
+        q.watch.nade_t -= dt;
+        self.nerves(q, &troops, dt);
+        // (the portal: they stay together until the hunter there is dead, or nothing has been seen of it for a while)
+        if !q.watch.split {
+            let first = q.first;
+            let gone = self.get(first).map_or(true, |c| !c.alive);
+            let quiet = now - q.began > 60.0 && troops.iter().filter(|&&i| q.men[i].team < SPLIT).all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM));
+            if gone || quiet {
+                q.watch.split = true;
+                q.told.push((now - q.began, "They split into two groups to look for the Poacher".into()));
+            }
+        }
+        for g in 0..q.watch.groups.len() {
+            let mates: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].team == g && !q.men[i].nerve.runs).collect();
+            // (the last of a group joins the nearest)
+            if let [i] = mates[..] {
+                let me = self.get(q.men[i].id).map_or((0.0, 0.0), |c| (c.x, c.y));
+                let far = |j: usize| self.get(q.men[j].id).map_or(f32::MAX, |c| dist(c.x, c.y, me.0, me.1));
+                if let Some(j) = troops.iter().copied().filter(|&j| j != i && !q.men[j].nerve.runs && q.men[j].team != g).min_by(|&a, &b| far(a).total_cmp(&far(b))) {
+                    q.men[i].team = q.men[j].team;
+                    q.men[i].nerve.house = None;
+                    continue;
+                }
+            }
+            q.watch.groups[g].think_t -= dt;
+            if mates.is_empty() || q.watch.groups[g].think_t > 0.0 || g < SPLIT && !q.watch.split {
+                continue;
+            }
+            q.watch.groups[g].think_t += 0.5;
+            let mut group = std::mem::take(&mut q.watch.groups[g]);
+            self.rests(q, &mut group, &mates);
+            let awake: Vec<(u32, f32)> = mates.iter().filter(|&&i| !asleep(&q.men[i])).map(|&i| (q.men[i].id, q.men[i].mind.aim)).collect();
+            if let (Some(mut t), None) = (group.tracker.take(), group.rest) {
+                let mut none = Default::default();
+                let marks = match q.player().map(|p| q.men[p].id) {
+                    Some(id) => q.pack.track(id),
+                    None => &mut none,
+                };
+                self.tracker_thinks(&mut t, &awake, marks, 0.5);
+                q.watch.trailed += 0.5 * t.on_trail() as u32 as f32;
+                group.tracker = Some(t);
+            }
+            group.checked.retain(|c| now - c.1 < AGAIN);
+            q.watch.groups[g] = group;
+        }
+    }
+
+    fn nerves(&mut self, q: &mut Squad, troops: &[usize], dt: f32) {
+        let now = self.time;
+        let dead: Vec<(u32, f32, f32)> = q.men.iter().filter(|m| m.player.is_none() && !q.watch.buried.contains(&m.id)).filter_map(|m| m.body.as_ref().filter(|s| s.end.is_some()).map(|s| (m.id, s.x, s.y))).collect();
+        for &(id, x, y) in &dead {
+            q.watch.buried.push(id);
+            let near: Vec<usize> = troops.iter().copied().filter(|&i| self.get(q.men[i].id).map_or(false, |c| dist(c.x, c.y, x, y) < NEARBY)).collect();
+            for &i in &near {
+                let v = &mut q.men[i].nerve;
+                v.panic = (v.panic + v.takes * (DEATH.0 + DEATH.1 / near.len() as f32)).min(1.0);
+            }
+        }
+        for &i in troops {
+            let knows = q.men[i].mind.foes.iter().any(|f| q.men[i].mind.t - f.at < CALM);
+            let v = &mut q.men[i].nerve;
+            v.nade_t -= dt;
+            if v.runs {
+                continue;
+            }
+            if v.panic >= 1.0 {
+                v.runs = true;
+                v.house = None;
+                q.watch.ran += 1;
+                let name = q.name(i);
+                q.told.push((now - q.began, format!("{name} has lost his nerve and runs")));
+                self.finds_refuge(q, i);
+            } else if !knows {
+                v.panic = (v.panic - GETS_OVER * dt / AN_HOUR).max(0.0);
+            }
+        }
+        // those that ran: together again
+        let Some(((x, y), _, group)) = q.watch.refuge else { return };
+        let there: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].nerve.runs && self.get(q.men[i].id).map_or(false, |c| dist(c.x, c.y, x, y) < 260.0)).collect();
+        let still_run = troops.iter().filter(|&&i| q.men[i].nerve.runs).count();
+        let safe = there.iter().all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CATCHES_BREATH));
+        if there.is_empty() {
+            if still_run == 0 {
+                q.watch.refuge = None;
+            }
+            return;
+        }
+        if !safe {
+            // (found there as well: on to another place)
+            if there.iter().any(|&i| q.men[i].mind.foes.iter().any(|f| q.men[i].mind.t - f.at < 1.0)) {
+                q.watch.refuge = None;
+                self.finds_refuge(q, there[0]);
+            }
+            return;
+        }
+        let g = group.unwrap_or_else(|| {
+            let mut fresh = self.a_group(q);
+            fresh.again = true;
+            q.watch.groups.push(fresh);
+            q.watch.formed += 1;
+            q.told.push((now - q.began, "Those who ran have formed up again, far off".into()));
+            q.watch.groups.len() - 1
+        });
+        for i in there {
+            let m = &mut q.men[i];
+            (m.nerve.runs, m.nerve.panic, m.team) = (false, SHAKEN, g);
+        }
+        q.watch.refuge = Some(((x, y), now, Some(g)));
+    }
+
+    /// Somewhere far from all that is after them.
+    fn finds_refuge(&mut self, q: &mut Squad, i: usize) {
+        let Some(me) = self.get(q.men[i].id).map(|c| (c.x, c.y)) else { return };
+        let danger: Vec<(f32, f32)> = q.men.iter().flat_map(|m| m.mind.foes.iter().filter(|f| m.mind.t - f.at < 60.0).map(|f| (f.x, f.y))).chain([me]).collect();
+        let safe = |p: (f32, f32)| danger.iter().map(|d| dist(d.0, d.1, p.0, p.1)).fold(f32::MAX, f32::min);
+        if q.watch.refuge.map_or(false, |r| safe(r.0) > 1200.0 && dist(r.0 .0, r.0 .1, me.0, me.1) < RUNS.1 * 1.5) {
+            return;
+        }
+        let mut best = (f32::MIN, None);
+        for _ in 0..80 {
+            let (a, r) = (q.rng.range(0.0, std::f32::consts::TAU), q.rng.range(RUNS.0, RUNS.1));
+            let p = (me.0 + a.cos() * r, me.1 + a.sin() * r);
+            if self.roomy(p.0, p.1, 40.0) {
+                let v = safe(p) - 0.4 * r;
+                if v > best.0 && self.long_way(me, p).is_some() {
+                    best = (v, Some(p));
+                }
+            }
+        }
+        if let Some(p) = best.1 {
+            q.watch.refuge = Some((p, self.time, None));
+        }
+    }
+
+    /// A group that knows nothing yet.
+    pub(super) fn a_group(&mut self, q: &mut Squad) -> Group {
+        let dice = q.rng.below(1 << 30) as u64 + 1;
+        let tracker = self.hunt.as_ref().and_then(|h| Tracker::new(h, dice)).or_else(|| q.watch.groups.iter().find_map(|g| g.tracker.clone()));
+        Group { tracker, ..Default::default() }
+    }
+
+    /// When they lie down, and who.
+    fn rests(&mut self, q: &mut Squad, g: &mut Group, mates: &[usize]) {
+        let now = self.time;
+        let calm = mates.iter().all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM)) && g.tracker.as_ref().map_or(true, |t| !t.on_trail() && t.news(now) > NO_NEWS);
+        let owed = mates.iter().map(|&i| q.men[i].nerve.owed).sum::<f32>() / mates.len() as f32;
+        let night = sleep::night_depth(self.time_of_day()) > 0.4;
+        match g.rest {
+            None if calm && owed > if night { TIRED.1 } else { TIRED.0 } => g.rest = Some(now),
+            Some(_) if !calm => {
+                g.rest = None;
+                for &i in mates {
+                    wakes(&mut q.men[i]);
+                }
+            }
+            Some(_) => {
+                let abed = mates.iter().filter(|&&i| asleep(&q.men[i])).count();
+                let mut tired: Vec<usize> = mates.iter().copied().filter(|&i| q.men[i].nerve.owed > 0.5 && !asleep(&q.men[i])).collect();
+                if tired.is_empty() && abed == 0 {
+                    g.rest = None;
+                    return;
+                }
+                // (never all of them)
+                tired.sort_by(|&a, &b| q.men[b].nerve.owed.total_cmp(&q.men[a].nerve.owed));
+                for &i in tired.iter().take((mates.len() / 2).max(1).saturating_sub(abed)) {
+                    let (owed, ready) = (q.men[i].nerve.owed, q.men[i].body.as_ref().map_or(false, |s| !s.moving && !s.swimming && s.reload_t <= 0.0 && s.bandage_t <= 0.0));
+                    if let Some(s) = q.men[i].body.as_mut().filter(|_| ready) {
+                        (s.kit.asleep, s.kit.alarm, s.kit.owed) = (true, false, owed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// His sleep and his rations: `m` is in the world.
+    pub(super) fn man_keeps(&mut self, q: &mut Squad, i: usize, dt: f32) {
+        let s = self.spy.as_mut().unwrap();
+        (s.kit.food, s.kit.wet, s.kit.ill) = (1.0, 1.0, 0.0);
+        if q.men[i].player.is_some() {
+            s.kit.owed = 0.0;
+            return;
+        }
+        let v = &mut q.men[i].nerve;
+        let hours = dt / AN_HOUR;
+        if s.kit.asleep {
+            v.owed = (v.owed - hours).max(0.0);
+            q.watch.slept += hours;
+            if q.calls.iter().any(|c| dist(c.1, c.2, s.x, s.y) < COMES) {
+                s.kit.asleep = false;
+            }
+        } else {
+            v.owed += hours * SLEEPS / (24.0 - SLEEPS);
+        }
+        s.kit.owed = v.owed;
+    }
+
+    /// The player's stand-in: about the island, and away from whoever he sees.
+    pub(super) fn runner_wants(&mut self, r: &mut Runner, dt: f32) -> Orders {
+        let s = self.spy.as_ref().unwrap();
+        let (x, y) = (s.x, s.y);
+        let foes: Vec<(f32, f32)> = self.muster.ids.iter().filter(|&&id| id != s.id).chain(&self.killer_ids).chain(&self.muster.beasts).filter_map(|&id| self.get(id)).filter(|c| c.alive && dist(c.x, c.y, x, y) < 480.0 && self.spy_sees(c.x, c.y, 10.0)).map(|c| (c.x, c.y)).collect();
+        let (bleeds, fresh) = (s.bleeding > 0.0 && s.bandages > 0 && s.bandage_t <= 0.0 && foes.is_empty(), s.stamina > 5.0 && !s.winded);
+        if !foes.is_empty() {
+            let (mut ax, mut ay) = (0.0, 0.0);
+            for f in &foes {
+                let d = dist(f.0, f.1, x, y).max(20.0);
+                (ax, ay) = (ax + (x - f.0) / d / d, ay + (y - f.1) / d / d);
+            }
+            if r.runs < 3.5 {
+                r.walk.elsewhere();
+                let a = ay.atan2(ax);
+                r.dir = [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.2, -2.2].into_iter().map(|e| a + e).find(|a| self.walks_clear((x, y), (x + a.cos() * 90.0, y + a.sin() * 90.0))).unwrap_or(a);
+                r.runs = 4.0;
+            }
+        }
+        r.runs -= dt;
+        if r.runs > 0.0 {
+            // (round what is in his way)
+            if !self.walks_clear((x, y), (x + r.dir.cos() * 40.0, y + r.dir.sin() * 40.0)) {
+                r.dir += 0.7;
+            }
+            return Orders { go: (r.dir.cos(), r.dir.sin()), sprint: fresh, look: Some((x + r.dir.cos() * 90.0, y + r.dir.sin() * 90.0)), ..Default::default() };
+        }
+        let mut o = self.decoy_walks(&mut r.walk, dt);
+        o.bandage = bleeds;
+        o
+    }
+
+    /// Man `i` sees or hears the player: his group knows, and the others within reach of the radio.
+    pub(super) fn gives_word(&mut self, q: &mut Squad, i: usize, dt: f32) {
+        let Some(p) = q.player() else { return };
+        let him = q.men[p].id;
+        let m = &q.men[i].mind;
+        let Some(f) = m.foes.iter().find(|f| f.id == him && m.t - f.at < 0.1).copied() else { return };
+        let sees = f.since.is_some();
+        let now = self.time;
+        if sees {
+            q.watch.in_sight += dt;
+            if q.watch.found.is_none() {
+                q.watch.found = Some(now - q.began);
+                let name = q.name(i);
+                q.told.push((now - q.began, format!("{name} has seen the Poacher")));
+            }
+        }
+        let team = q.men[i].team;
+        if now < q.watch.groups[team].word_t {
+            return;
+        }
+        q.watch.groups[team].word_t = now + if sees { 1.0 } else { 3.0 };
+        let head = self.get(him).filter(|c| sees && c.speed_now > 10.0).map(|c| c.vy.atan2(c.vx));
+        let at = |w: &World, q: &Squad, g: usize| q.troops(w).into_iter().find(|&j| q.men[j].team == g).and_then(|j| w.get(q.men[j].id)).map(|c| (c.x, c.y));
+        for g in 0..q.watch.groups.len() {
+            let Some(p) = at(self, q, g) else { continue };
+            let other = g != team;
+            if other && (dist(p.0, p.1, f.x, f.y) > RADIO || now < q.watch.groups[g].word_t) {
+                continue;
+            }
+            let Some(mut t) = q.watch.groups[g].tracker.take() else { continue };
+            if other {
+                q.watch.groups[g].word_t = now + GIVES_WORD;
+                let off = (q.rng.range(-ROUGHLY, ROUGHLY), q.rng.range(-ROUGHLY, ROUGHLY));
+                self.tracker_hears(&mut t, Word::Radio, (f.x + off.0, f.y + off.1), ROUGHLY, None);
+            } else {
+                self.tracker_hears(&mut t, if sees { Word::Seen } else { Word::Radio }, (f.x, f.y), if sees { 8.0 } else { 60.0 }, head);
+            }
+            q.watch.groups[g].tracker = Some(t);
+        }
+    }
+
+    /// The next step on the way to `to`, for him: by the map if it is far.
+    fn man_goes(&mut self, q: &mut Squad, i: usize, m: &mut Mind, rng: &mut Rng, to: (f32, f32), dt: f32) -> (f32, f32) {
+        let at = self.spy.as_ref().map_or(to, |s| (s.x, s.y));
+        let next = self.route_next(&mut q.men[i].nerve.route, at, to, dt);
+        self.commando_way(m, rng, at, next, dt)
+    }
+
+    /// He has lost his nerve: away, to where the others that ran are to meet. Only what stands in his way he shoots at.
+    pub(super) fn man_runs(&mut self, q: &mut Squad, i: usize, m: &mut Mind, rng: &mut Rng, friends: &[(f32, f32)], dt: f32) -> Orders {
+        let s = self.spy.as_ref().unwrap();
+        let (x, y) = (s.x, s.y);
+        let near = m.foes.iter().filter(|f| f.since.is_some()).map(|f| dist(f.x, f.y, x, y)).fold(f32::MAX, f32::min);
+        if near < 95.0 {
+            return self.squad_wants(m, rng, friends, dt);
+        }
+        if q.watch.refuge.is_none() {
+            self.finds_refuge(q, i);
+        }
+        let to = q.watch.refuge.map_or((x, y), |r| r.0);
+        let s = self.spy.as_ref().unwrap();
+        let mut o = Orders { crouch: s.stance == Stance::Crouched, ..Default::default() };
+        let chased = m.foes.iter().any(|f| m.t - f.at < 12.0);
+        let fresh = s.stamina > 4.0 && !s.winded && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
+        o.dodge = s.strikes.iter().any(|q| q.1 < dt * 1.5) && rng.chance(ROLLS_OUT);
+        if !chased && s.bandages > 0 && s.bandage_t <= 0.0 && (s.bleeding > 0.0 || s.health < 60.0 && s.healing <= 0.0) {
+            o.bandage = true;
+        }
+        let mut a = m.aim;
+        if dist(to.0, to.1, x, y) > 70.0 {
+            let next = self.man_goes(q, i, m, rng, to, dt);
+            a = (next.1 - y).atan2(next.0 - x);
+            o.go = (a.cos(), a.sin());
+            o.sprint = fresh && chased;
+        } else {
+            a += dt * 0.7;
+        }
+        m.aim += turn_between(a, m.aim) * (1.0 - (-dt * 6.0f32).exp());
+        o.look = Some((x + m.aim.cos() * 100.0, y + m.aim.sin() * 100.0));
+        o
+    }
+
+    /// A grenade, at one that stands still or has just gone behind something, where none of his friends is; and away from any that lies near him.
+    pub(super) fn man_throws(&mut self, q: &mut Squad, i: usize, m: &Mind, rng: &mut Rng, friends: &[(f32, f32)], o: &mut Orders, dt: f32) {
+        let s = self.spy.as_ref().unwrap();
+        let (x, y) = (s.x, s.y);
+        let blast = killer::fight::BLAST;
+        if let Some(h) = self.hunt.as_ref() {
+            if let Some(n) = h.show.nades.iter().filter(|n| n.t > 0.5 && dist(n.x, n.y, x, y) < blast + 20.0).min_by(|a, b| dist(a.x, a.y, x, y).total_cmp(&dist(b.x, b.y, x, y))) {
+                let a = (y - n.y).atan2(x - n.x);
+                let free = [0.0f32, 0.6, -0.6, 1.2, -1.2].into_iter().map(|e| a + e).find(|a| self.walks_clear((x, y), (x + a.cos() * 50.0, y + a.sin() * 50.0))).unwrap_or(a);
+                (o.go, o.sprint, o.aim, o.fire, o.reload, o.bandage) = ((free.cos(), free.sin()), true, false, false, false, false);
+                return;
+            }
+        }
+        let v = &q.men[i].nerve;
+        if v.grenades == 0 || v.nade_t > 0.0 || q.watch.nade_t > 0.0 || s.reload_t > 0.0 || s.bandage_t > 0.0 || s.dodge_t > 0.0 || s.swimming || self.indoors(x, y) {
+            return;
+        }
+        let Some(f) = m.foes.iter().find(|f| f.id == m.after).copied() else { return };
+        let d = dist(f.x, f.y, x, y);
+        let gone = m.t - f.at;
+        let still = f.since.is_some() && self.get(f.id).map_or(false, |c| c.speed_now < 30.0);
+        if !(THROWS.0..THROWS.1).contains(&d) || !(still || f.since.is_none() && (0.6..4.0).contains(&gone)) || friends.iter().any(|p| dist(p.0, p.1, f.x, f.y) < blast + 30.0) || self.wall_between(x, y, f.x, f.y) || !rng.chance(1.5 * dt) {
+            return;
+        }
+        let off = d * 0.06;
+        let at = (f.x + rng.range(-off, off), f.y + rng.range(-off, off));
+        let me = q.men[i].id;
+        if let Some(h) = self.hunt.as_mut() {
+            h.show.nades.push(Nade::mans((x, y), at, me));
+            self.spy.as_mut().unwrap().cue_at("grenade_throw", 0.9, x, y, 900.0);
+            let v = &mut q.men[i].nerve;
+            (v.grenades, v.nade_t, q.watch.nade_t) = (v.grenades - 1, NEXT.1, NEXT.0);
+            q.watch.thrown += 1;
+            (o.fire, o.aim) = (false, false);
+        }
+    }
+
+    /// Nothing to fight: on after the player, with his group.
+    pub(super) fn squad_seeks(&mut self, q: &mut Squad, i: usize, m: &mut Mind, rng: &mut Rng, dt: f32) -> Orders {
+        let now = self.time;
+        let me = self.get(q.men[i].id).copied().unwrap();
+        let (x, y) = (me.x, me.y);
+        let team = q.men[i].team;
+        // (the first of them still alive leads)
+        let mates: Vec<usize> = (0..q.men.len()).filter(|&j| q.men[j].player.is_none() && q.men[j].team == team && !q.men[j].nerve.runs && (j == i || !asleep(&q.men[j])) && (j == i || q.men[j].body.as_ref().map_or(false, |s| s.end.is_none()))).collect();
+        let leads = mates[0] == i;
+        let waits = team < SPLIT && !q.watch.split;
+        let group = &q.watch.groups[team];
+        let rests = group.rest.is_some();
+        let (goal, stands) = group.tracker.as_ref().map_or((q.from, true), |t| (t.goal(), t.stands()));
+        let k = mates.iter().position(|&j| j == i).unwrap_or(0) as f32;
+        let at = if leads { (x, y) } else { self.get(q.men[mates[0]].id).map_or((x, y), |c| (c.x, c.y)) };
+        let (mut to, mut near) = if waits {
+            // (round about the portal)
+            let a = i as f32 * 2.4;
+            ((q.from.0 + a.cos() * 150.0, q.from.1 + a.sin() * 150.0), 45.0)
+        } else if rests {
+            let a = i as f32 * 2.4;
+            (if leads { (x, y) } else { (at.0 + a.cos() * 70.0, at.1 + a.sin() * 70.0) }, 30.0)
+        } else if leads {
+            (if stands { (x, y) } else { goal }, 20.0)
+        } else {
+            // (behind the leader, to either side)
+            let a = (at.1 - goal.1).atan2(at.0 - goal.0) + if k as u32 % 2 == 0 { 0.8 } else { -0.8 };
+            let r = 60.0 * ((k + 1.0) / 2.0).floor();
+            ((at.0 + a.cos() * r, at.1 + a.sin() * r), 22.0)
+        };
+        // a settlement: each takes a house
+        let far = dist(at.0, at.1, x, y);
+        let town = self.town_at(at.0, at.1).filter(|&t| !waits && !rests && !leads && self.town_at(goal.0, goal.1) == Some(t));
+        if town.is_none() || far > SPREADS * 1.4 {
+            q.men[i].nerve.house = None;
+        } else if let Some(nav) = self.nav.clone() {
+            if q.men[i].nerve.house.is_none() {
+                let taken: Vec<usize> = q.men.iter().filter(|o| o.team == team).filter_map(|o| o.nerve.house.map(|h| h.0)).chain(q.watch.groups[team].checked.iter().map(|c| c.0)).chain(q.watch.groups[team].tracker.as_ref().and_then(|t| t.house())).collect();
+                let next = nav.ruins.buildings.iter().enumerate().filter(|(b, p)| !p.rooms.is_empty() && !taken.contains(b) && dist(p.x, p.y, at.0, at.1) < SPREADS).min_by(|a, b| dist(a.1.x, a.1.y, x, y).total_cmp(&dist(b.1.x, b.1.y, x, y))).map(|p| p.0);
+                q.men[i].nerve.house = next.map(|b| (b, false, now));
+            }
+            if let Some((b, inside, since)) = q.men[i].nerve.house {
+                let p = &nav.ruins.buildings[b];
+                to = if inside { let c = p.rooms[0].mid(); p.to_world(c.0, c.1) } else { self.before_door(&me, b) };
+                near = 18.0;
+                let there = dist(to.0, to.1, x, y) < 30.0;
+                if there && !inside {
+                    q.men[i].nerve.house = Some((b, true, now));
+                } else if there || now - since > A_HOUSE {
+                    q.men[i].nerve.house = None;
+                    q.watch.groups[team].checked.push((b, now));
+                    q.watch.houses += 1;
+                }
+            }
+        }
+        let next = if dist(to.0, to.1, x, y) > near { Some(self.man_goes(q, i, m, rng, to, dt)) } else { None };
+        let s = self.spy.as_ref().unwrap();
+        let mut o = Orders::default();
+        if s.bandages > 0 && s.bandage_t <= 0.0 && (s.bleeding > 0.0 || s.health < 70.0 && s.healing <= 0.0) {
+            o.bandage = true;
+        } else if s.reload_t <= 0.0 && s.bandage_t <= 0.0 {
+            if s.loaded[0] < GUNS[0].holds && s.spare[0] > 0 {
+                if s.tool == Tool::Revolver { o.reload = true } else { o.tool = Some(Tool::Revolver) }
+            } else if s.loaded[1] < 20 && s.spare[1] > 0 {
+                if s.tool == Tool::Rifle { o.reload = true } else { o.tool = Some(Tool::Rifle) }
+            }
+        }
+        if m.opened && s.loaded[0] == GUNS[0].holds {
+            let mut r = rng.clone();
+            m.readies(&mut r);
+            *rng = r;
+        }
+        let mut a = if next.is_none() && (rests || waits) { (y - at.1).atan2(x - at.0) } else { m.aim };
+        if let Some(n) = next {
+            a = (n.1 - y).atan2(n.0 - x);
+            o.go = (a.cos(), a.sin());
+        }
+        // (at a walk, as he does; only one that has been left behind runs)
+        o.sprint = !leads && far > 200.0 && q.men[i].nerve.house.is_none() && s.stamina > 4.0 && !s.winded && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
+        o.crouch = s.stance == Stance::Crouched;
+        // (the last of them looks behind)
+        let back = if !leads && mates.last() == Some(&i) && next.is_some() { std::f32::consts::PI } else { 0.0 };
+        let see = a + back + (m.t * 0.9 + i as f32).sin() * if next.is_none() { 1.3 } else { 0.6 };
+        m.aim += turn_between(see, m.aim) * (1.0 - (-dt * 6.0f32).exp());
+        o.look = Some((x + m.aim.cos() * 100.0, y + m.aim.sin() * 100.0));
+        m.door_t -= dt;
+        if m.door_t <= 0.0 && s.kit.job.is_none() {
+            m.door_t = 0.6;
+            o.interact = self.spy_prompt().map_or(false, |p| p.starts_with("[E] Open the door") || p.starts_with("Made fast"));
+        }
+        o
+    }
+}
+
+pub fn asleep(m: &Man) -> bool {
+    m.body.as_ref().map_or(false, |s| s.kit.asleep)
+}
+
+fn wakes(m: &mut Man) {
+    if let Some(s) = m.body.as_mut() {
+        s.kit.asleep = false;
+    }
+}

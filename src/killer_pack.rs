@@ -36,6 +36,30 @@ const HAD_ENOUGH: f32 = 45.0;
 const MEETS: f32 = 1100.0;
 const WAITS: f32 = 100.0;
 const GOES: f32 = 75.0;
+/// Against several guns it fights in sorties (Jon: "skirmish multiple targets"): in, a blow or a shot, and out of all their sight again, then at another
+/// of them from another side. So long at most in their sight, so much harm at most, and with so little left it goes away to heal.
+const SORTIE: f32 = 4.5;
+const SORTIE_COSTS: f32 = 55.0;
+const LEAVES_AT: f32 = 0.42;
+const FIT_AGAIN: f32 = 0.7;
+/// Among many men it eats for its wounds' sake under this share of its health, once it has got away.
+pub(super) const HEALS_UNDER: f32 = 0.62;
+const HEALS_FOR: f32 = 110.0;
+/// It is up against many when so many others are so near to its quarry, as far as it knows; near the enemy it stays in sight no longer than this
+/// as long as it keeps its distance.
+const MANY: usize = 2;
+const TOGETHER: f32 = 380.0;
+const FAR_SORTIE: f32 = 9.0;
+/// How it fights many from range (Jon: "the hunter needs to engage from range to fight that many people"): it stays between so near and so far of
+/// them, uses its teeth only for one who comes this near, risks a shot from nearer if it has taken no more than this in the last seconds, gets to its
+/// places at this pace, and looks for them afresh when it has seen nothing for so long.
+const KEEPS: (f32, f32) = (520.0, 780.0);
+const UPON: f32 = 80.0;
+const TAKES: f32 = 12.0;
+const GETS_THERE: f32 = 120.0;
+const LOST_AFTER: f32 = 9.0;
+/// How far from the men each takes its own side when they go in.
+const SIDES: f32 = 620.0;
 /// It lies low for no longer than this after a bite.
 const LIES_LOW: f32 = 20.0;
 /// Word of the men is worth going after for so long.
@@ -46,7 +70,7 @@ const THROWS: (f32, f32) = (110.0, 300.0);
 
 /// What a man leaves behind him: `Hunt` has room for one man's only.
 #[derive(Clone, Default)]
-struct Track {
+pub(in crate::sim) struct Track {
     prints: Vec<Print>,
     steps: Vec<Print>,
     next_print: u32,
@@ -54,6 +78,19 @@ struct Track {
     second_t: f32,
     struck: f32,
     noises: Vec<Noise>,
+}
+
+impl Track {
+    /// It is the hunt's for a while; and the same again to have it back.
+    pub(super) fn lends(&mut self, h: &mut Hunt) {
+        std::mem::swap(&mut self.prints, &mut h.prints);
+        std::mem::swap(&mut self.steps, &mut h.steps);
+        std::mem::swap(&mut self.noises, &mut h.noises);
+        std::mem::swap(&mut self.next_print, &mut h.next_print);
+        std::mem::swap(&mut self.last_print, &mut h.last_print);
+        std::mem::swap(&mut self.second_t, &mut h.second_t);
+        std::mem::swap(&mut self.struck, &mut h.struck);
+    }
 }
 
 /// What a hunter knows of one of them.
@@ -77,6 +114,10 @@ struct Eye {
     weigh_t: f32,
     /// The last blow to its quarry that it has taken note of.
     struck: f32,
+    /// How long it has been in their sight in this sortie, its health when it began, and whether it has struck.
+    shown: f32,
+    had: f32,
+    hit: bool,
 }
 
 impl Eye {
@@ -103,6 +144,9 @@ pub struct Pack {
     /// How often one turned from one man to another, and grenades at a huddle.
     pub turns: u32,
     pub huddles: u32,
+    /// Sorties ended by going out of sight, and how often one went off to heal.
+    pub sorties: u32,
+    pub retreats: u32,
     /// They go in together until then; since when the first of them has been waiting for the rest, and where.
     go: f32,
     waits: Option<f32>,
@@ -112,7 +156,7 @@ pub struct Pack {
 }
 
 impl Pack {
-    fn track(&mut self, man: u32) -> &mut Track {
+    pub(in crate::sim) fn track(&mut self, man: u32) -> &mut Track {
         let i = self.tracks.iter().position(|t| t.0 == man).unwrap_or_else(|| {
             self.tracks.push((man, Track::default()));
             self.tracks.len() - 1
@@ -176,7 +220,7 @@ impl World {
         q.pack.eyes.retain(|e| ids.contains(&e.id));
         for id in ids {
             if q.pack.eyes.iter().all(|e| e.id != id) {
-                q.pack.eyes.push(Eye { id, quarry: 0, marks: Vec::new(), look_t: 0.0, weigh_t: 0.0, struck: 0.0 });
+                q.pack.eyes.push(Eye { id, quarry: 0, marks: Vec::new(), look_t: 0.0, weigh_t: 0.0, struck: 0.0, shown: 0.0, had: VIGOUR, hit: false });
             }
         }
         if living.is_empty() {
@@ -194,7 +238,9 @@ impl World {
             // (with one man they lie low for minutes once he is hit; of many men there is always another, and one far off has no need to)
             for k in &mut h.killers {
                 let far = q.pack.eyes.iter().find(|e| e.id == k.id).and_then(|e| self.get(e.quarry)).zip(self.get(k.id)).map_or(true, |(m, c)| dist(m.x, m.y, c.x, c.y) > 1500.0);
-                k.lull = k.lull.min(now + if far { 0.0 } else { LIES_LOW });
+                // (one that is badly hurt stays away until it is better)
+                let hurt = self.get(k.id).map_or(false, |c| c.health < VIGOUR * FIT_AGAIN) && k.arms.grim > 0.0;
+                k.lull = k.lull.min(now + if hurt { HEALS_FOR } else if far { 0.0 } else { LIES_LOW });
             }
         }
         self.pack_gathers(q, &h);
@@ -268,29 +314,23 @@ impl World {
         let man = q.men[i].id;
         self.man_in(q, i);
         let t = q.pack.track(man);
-        let swap = |t: &mut Track, h: &mut Hunt| {
-            std::mem::swap(&mut t.prints, &mut h.prints);
-            std::mem::swap(&mut t.steps, &mut h.steps);
-            std::mem::swap(&mut t.noises, &mut h.noises);
-            std::mem::swap(&mut t.next_print, &mut h.next_print);
-            std::mem::swap(&mut t.last_print, &mut h.last_print);
-            std::mem::swap(&mut t.second_t, &mut h.second_t);
-            std::mem::swap(&mut t.struck, &mut h.struck);
-        };
-        swap(t, h);
+        t.lends(h);
         if let Some(s) = &self.spy {
             h.him_at = (s.x, s.y);
             h.fast.clear();
             h.fast.extend(s.kit.doors.iter().filter(|d| d.strong || d.barricade).map(|d| (d.b, d.k)));
         }
-        self.leave_prints(h, dt);
+        // (the player's steps have been taken note of: patrol.rs)
+        if q.men[i].player.is_none() {
+            self.leave_prints(h, dt);
+        }
         self.hunt_senses(h, dt);
         let him = self.spy.take();
         h.him = man;
         self.hunt_thinks(h, dt);
         self.spy = him;
         self.hunt_acts(h, dt);
-        swap(q.pack.track(man), h);
+        q.pack.track(man).lends(h);
         self.man_out(q, i);
     }
 
@@ -409,6 +449,7 @@ impl World {
         };
         if struck {
             q.pack.eyes[x].struck = q.pack.track(was).struck;
+            q.pack.eyes[x].hit = true;
         }
         // (with no word of anyone: whichever it was, or any)
         let next = next.or(alive.then_some(was)).unwrap_or_else(|| q.men[living[h.rng.below(living.len())]].id);
@@ -470,19 +511,30 @@ impl World {
             return;
         }
         let now = self.time;
-        let fit: Vec<(u32, f32, f32, bool)> = h.killers.iter().filter(|k| now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_) | Plan::Sleep)).filter_map(|k| self.get(k.id).map(|c| (k.id, c.x, c.y, k.sees || k.plan == Plan::Fight))).collect();
+        let fit: Vec<(u32, f32, f32, bool)> = h.killers.iter().filter(|k| now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_) | Plan::Sleep)).filter_map(|k| self.get(k.id).filter(|c| c.health > VIGOUR * LEAVES_AT).map(|c| (k.id, c.x, c.y, k.sees || k.plan == Plan::Fight))).collect();
         // (the first comes upon them alone, and one that is the last has nobody to wait for)
         if fit.len() < 2 && now >= q.pack.go {
             return;
         }
-        let word = q.pack.eyes.iter().flat_map(|e| &e.marks).max_by(|a, b| a.at.total_cmp(&b.at)).map(|m| (m.x, m.y, now - m.at));
+        // (where the fewest are together, of what they know: rather six on their own than twelve)
+        let marks: Vec<Mark> = q.pack.eyes.iter().flat_map(|e| &e.marks).filter(|m| m.at > 0.0).copied().collect();
+        let n = fit.len().max(1) as f32;
+        let mid = (fit.iter().map(|f| f.1).sum::<f32>() / n, fit.iter().map(|f| f.2).sum::<f32>() / n);
+        let many = |m: &Mark| { let mut ids: Vec<u32> = marks.iter().filter(|o| now - o.at < 60.0 && dist(o.x, o.y, m.x, m.y) < 350.0).map(|o| o.man).collect(); ids.sort(); ids.dedup(); ids.len() as f32 };
+        let cost = |m: &Mark| (now - m.at) * 4.0 + many(m) * 60.0 + dist(m.x, m.y, mid.0, mid.1) * 0.08;
+        let word = marks.iter().map(|m| (cost(m), m)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, m)| (m.x, m.y, now - m.at));
         let old = word.map_or(true, |w| w.2 > WORD);
         let at = word.map_or(self.nav.as_ref().and_then(|n| n.ruins.portal).map_or((0.0, 0.0), |p| (p.x, p.y)), |w| (w.0, w.1));
         let far = |f: &(u32, f32, f32, bool)| dist(f.1, f.2, at.0, at.1);
         if now < q.pack.go {
             // (in they go: those that don't see any to where the men are)
             if !old {
-                self.muster.rally = fit.iter().filter(|f| !f.3 && far(f) > 260.0).map(|f| (f.0, at)).collect();
+                // (each from its own side)
+                let mut order: Vec<(f32, &(u32, f32, f32, bool))> = fit.iter().map(|f| ((f.2 - at.1).atan2(f.1 - at.0), f)).collect();
+                order.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let a0 = (mid.1 - at.1).atan2(mid.0 - at.0);
+                let step = (std::f32::consts::TAU / n).min(1.6);
+                self.muster.rally = order.iter().enumerate().filter(|(_, f)| !f.1 .3).map(|(i, f)| { let a = a0 + (i as f32 - (n - 1.0) * 0.5) * step; (f.1 .0, (at.0 + a.cos() * SIDES, at.1 + a.sin() * SIDES)) }).filter(|r| self.get(r.0).map_or(false, |c| dist(c.x, c.y, r.1 .0, r.1 .1) > 70.0)).collect();
             }
             return;
         }
@@ -532,13 +584,104 @@ impl World {
         }
     }
 
+    /// One moment of a fight with many, from range: a shot from as far off as it sees them, then out of the sight of all of them until the rifle is ready
+    /// again, and on to another place to shoot from. When they come near it runs, much faster than they can. `None`: it fights as ever (one is upon it,
+    /// or it isn't up against many).
+    pub(super) fn snipes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse, d: f32, to: f32) -> Option<bool> {
+        if !self.keeps_off(k.id) || k.arms.frenzy > 0.0 || self.indoors(c.x, c.y) {
+            return None;
+        }
+        let (near_far, near_at) = self.muster.eyes.iter().copied().chain([(g.x, g.y)]).map(|p| (dist(p.0, p.1, c.x, c.y), p)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        if near_far < UPON {
+            return None;
+        }
+        (k.arms.stalk, k.arms.duck, k.arms.rush, k.arms.bold) = (None, None, 0.0, 0.0);
+        let ago = self.time - g.at;
+        if ago > LOST_AFTER {
+            (k.plan, k.since, k.pause) = (Plan::Search, 0.0, 0.0);
+            return Some(false);
+        }
+        let ready = k.arms.shoot_t <= 0.0 && k.arms.truce <= 0.0;
+        let off = near_far >= KEEPS.0;
+        if ready && k.sees && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < TAKES) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+            self.starts_charge(k, c, None, to);
+            return Some(true);
+        }
+        let away = (c.y - near_at.1).atan2(c.x - near_at.0);
+        let there = dist(c.x, c.y, k.goal.0, k.goal.1) < 24.0;
+        if !off {
+            // (they come: out of there)
+            if k.arms.spot_t <= 0.0 || there || !k.arms.off {
+                k.arms.off = true;
+                k.arms.spot_t = 2.5;
+                let hidden = self.cover_within(h, c, near_at, away, (200.0, 520.0)).filter(|p| dist(p.0, p.1, near_at.0, near_at.1) > near_far + 90.0);
+                k.goal = hidden.unwrap_or_else(|| self.steps_back(h, c, away));
+            }
+            k.pace = fight::stalk::FLEES;
+            return Some(false);
+        }
+        k.arms.off = false;
+        if !ready {
+            // (behind something until the rifle is ready)
+            let shown = self.others_see((c.x, c.y), c.radius()) || d < 640.0 && self.shows_at((g.x, g.y), (c.x, c.y), c.radius());
+            if !shown {
+                k.pace = 0.0;
+                return Some(true);
+            }
+            if k.arms.spot_t <= 0.0 || there {
+                k.arms.spot_t = 2.5;
+                k.goal = self.cover_within(h, c, (g.x, g.y), away, (30.0, 420.0)).unwrap_or_else(|| self.steps_back(h, c, away));
+            }
+            k.pace = fight::stalk::FLEES;
+            return Some(false);
+        }
+        // to where it sees him from afar
+        if k.arms.spot_t <= 0.0 || there {
+            k.arms.spot_t = 3.0;
+            let mut best = (f32::MIN, None);
+            for _ in 0..30 {
+                let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(KEEPS.0 + 40.0, KEEPS.1));
+                let p = (g.x + a.cos() * r, g.y + a.sin() * r);
+                if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) || self.muster.eyes.iter().any(|e| dist(e.0, e.1, p.0, p.1) < KEEPS.0) {
+                    continue;
+                }
+                let open = self.view_share(p.0, p.1, g.x, g.y) > 0.0 && self.line_of_sight(p.0, p.1, g.x, g.y) && !self.view_blocked(p.0, p.1, g.x, g.y, 8.0);
+                let v = -dist(p.0, p.1, c.x, c.y) + if open { 700.0 } else { 0.0 } + h.rng.range(0.0, 120.0);
+                if v > best.0 {
+                    best = (v, Some(p));
+                }
+            }
+            if let Some(p) = best.1 {
+                k.goal = p;
+            }
+        }
+        k.pace = GETS_THERE;
+        Some(false)
+    }
+
+    /// Away from them, over ground it can run on.
+    fn steps_back(&self, h: &mut Hunt, c: &Creature, away: f32) -> (f32, f32) {
+        let turn = h.rng.range(-0.5, 0.5);
+        [0.0f32, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5].into_iter().map(|e| away + turn + e).map(|a| (c.x + a.cos() * 340.0, c.y + a.sin() * 340.0)).find(|p| self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 && !self.indoors(p.0, p.1)).unwrap_or((c.x + away.cos() * 200.0, c.y + away.sin() * 200.0))
+    }
+
     /// Before the hunters' step: a grenade where men stand close together, and out from among too many guns.
-    pub(in crate::sim) fn pack_schemes(&mut self, q: &mut Squad) {
+    pub(in crate::sim) fn pack_schemes(&mut self, q: &mut Squad, dt: f32) {
         if !q.pack.smart {
             return;
         }
         let now = self.time;
         let Some(mut h) = self.hunt.take() else { return };
+        self.muster.ranged = q.pack.eyes.iter().filter(|e| e.marks.iter().find(|m| m.man == e.quarry).map_or(false, |a| e.marks.iter().filter(|m| m.man != e.quarry && now - m.at < 15.0 && dist(m.x, m.y, a.x, a.y) < TOGETHER).count() >= MANY)).map(|e| e.id).collect();
+        self.muster.guns.clear();
+        for e in &q.pack.eyes {
+            let Some(c) = self.get(e.id).copied() else { continue };
+            let on_it = e.marks.iter().filter(|m| m.seen.map_or(false, |g| now - g.at < 1.5) || m.man == e.quarry).filter_map(|m| q.men.iter().find(|o| o.id == m.man)).filter_map(|o| o.body.as_ref()).filter(|s| s.gun().is_some() && s.reload_t <= 0.0 && s.bandage_t <= 0.0 && !s.kit.asleep);
+            let near = on_it.map(|s| (dist(s.x, s.y, c.x, c.y), s)).filter(|(d, s)| *d < 720.0 && turn_between((c.y - s.y).atan2(c.x - s.x), s.aim).abs() < 0.2).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, s)) = near {
+                self.muster.guns.push((e.id, s.x, s.y));
+            }
+        }
         for n in 0..h.killers.len() {
             let mut k = h.killers[n].clone_out();
             let c = self.get(k.id).copied();
@@ -551,9 +694,33 @@ impl World {
                     }
                 }
                 let guns = near.iter().filter(|m| m.seen.map_or(false, |g| turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < 0.4)).count();
-                if guns >= TOO_MANY && k.arms.smart > HAD_ENOUGH && k.arms.stalk.is_none() && k.arms.frenzy <= 0.0 {
+                let e = q.pack.eyes.iter_mut().find(|e| e.id == k.id).unwrap();
+                if k.arms.stalk.is_some() || near.len() < 2 && k.seen.map_or(true, |g| now - g.at > 1.0) {
+                    (e.shown, e.had, e.hit) = (0.0, c.health, false);
+                } else {
+                    e.shown += dt;
+                }
+                let several = near.iter().filter(|m| m.man != e.quarry).count() >= 1;
+                let busy = k.arms.beam.is_some() || k.arms.gathers.is_some() || k.arms.frenzy > 0.0;
+                let enough = e.hit || e.shown > if self.keeps_off(k.id) { FAR_SORTIE } else { SORTIE } || e.had - c.health > SORTIE_COSTS || guns >= TOO_MANY && k.arms.smart > HAD_ENOUGH;
+                let done = c.health < VIGOUR * LEAVES_AT;
+                // (from range it sees to that itself)
+                let enough = enough && !self.muster.ranged.contains(&k.id);
+                if several && k.arms.stalk.is_none() && (done && k.arms.frenzy <= 0.0 || enough && !busy) {
                     if let Some(g) = k.seen {
-                        self.vanishes(&mut h, &mut k, &c, &g);
+                        // (out of the sight of all of them)
+                        self.muster.eyes = near.iter().filter(|m| m.man != e.quarry).map(|m| (m.x, m.y)).collect();
+                        if done {
+                            q.pack.retreats += 1;
+                            if self.keeps_off(k.id) { self.steals_away(&mut h, &mut k, &c) } else { self.leaves(&mut h, &mut k, &c) }
+                        } else {
+                            q.pack.sorties += 1;
+                            // (and next somebody else)
+                            e.weigh_t = 0.0;
+                            self.vanishes(&mut h, &mut k, &c, &g);
+                        }
+                        self.muster.eyes.clear();
+                        (e.shown, e.had, e.hit) = (0.0, c.health, false);
                     }
                 }
             }

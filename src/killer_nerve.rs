@@ -11,6 +11,9 @@ const LEAPS: f32 = 270.0;
 const LEAP_SECS: f32 = 0.28;
 const LEAP_AGAIN: (f32, f32) = (0.9, 1.9);
 const LEAP_SEES: f32 = 0.18;
+/// Among many men it minds every gun on it, and leaps nearly all the time (Jon, 30 Dec 2026, of the version of 27 Dec: "really good at range and dodged
+/// bullets all the time and skirmished").
+const LEAP_ON: (f32, f32) = (0.35, 0.95);
 /// How nearly his gun must point at it (radians).
 const ON_IT: f32 = 0.2;
 /// What it takes in a few seconds before it ducks, how soon it does so again, how long it may take to get behind something, how long it
@@ -54,10 +57,14 @@ impl World {
             return;
         }
         let Some(g) = k.seen else { return };
+        // (killer_pack.rs)
+        let many = self.keeps_off(c.id);
+        let gun = self.muster.guns.iter().find(|q| q.0 == c.id).filter(|_| many);
+        let g = gun.map_or(g, |q| Glimpse { x: q.1, y: q.2, ..g });
         let d = dist(g.x, g.y, c.x, c.y);
         // (one that runs has its back to him: it goes by the shots that strike about it)
         let armed = self.spy.as_ref().map_or(false, |s| s.gun().is_some() || s.tool == Tool::Bow);
-        let aimed = armed && (60.0..600.0).contains(&d) && if runs { a.smart > 1.0 } else { k.sees && turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < ON_IT };
+        let aimed = gun.is_some() || armed && (60.0..600.0).contains(&d) && if runs { a.smart > 1.0 } else { k.sees && turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < ON_IT };
         a.aimed_t = if aimed { a.aimed_t + dt } else { 0.0 };
         if a.leap_t > 0.0 || a.aimed_t < LEAP_SEES {
             return;
@@ -72,7 +79,7 @@ impl World {
             let p = (c.x + a.cos() * far, c.y + a.sin() * far);
             self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.2 && !self.wall_between(c.x, c.y, p.0, p.1) && !self.rock_grid.any(p.0, p.1, 70.0, |i| dist(p.0, p.1, self.rocks[i].x, self.rocks[i].y) < self.rocks[i].r + 12.0)
         });
-        k.arms.leap_t = h.rng.range(LEAP_AGAIN.0, LEAP_AGAIN.1) * (1.0 + 0.5 * k.tired());
+        k.arms.leap_t = { let q = if many { LEAP_ON } else { LEAP_AGAIN }; h.rng.range(q.0, q.1) } * (1.0 + 0.5 * k.tired());
         if let Some(a) = way {
             k.arms.leap = Some((LEAP_SECS, a));
             h.tally.leaps += 1;

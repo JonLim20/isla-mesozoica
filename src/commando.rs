@@ -394,7 +394,7 @@ impl World {
         if HUNTS_HUNTERS || him.is_none() {
             ids.extend(&self.killer_ids);
         }
-        if him.is_none() {
+        if him.is_none() || !self.muster.ids.is_empty() {
             ids.extend(self.threats(s.x, s.y));
         }
         m.foes.retain(|f| ids.contains(&f.id) && self.get(f.id).map_or(false, |c| c.alive));

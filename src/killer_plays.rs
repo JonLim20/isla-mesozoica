@@ -171,6 +171,10 @@ impl World {
 
     /// Its pattern goes on, or it takes up another.
     pub(super) fn plays(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
+        if self.keeps_off(k.id) {
+            k.arms.play = Play::default();
+            return;
+        }
         if !on() || k.arms.melee_only || self.indoors(g.x, g.y) || self.indoors(c.x, c.y) {
             return;
         }

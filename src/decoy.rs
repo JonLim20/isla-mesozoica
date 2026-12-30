@@ -30,6 +30,12 @@ pub struct Decoy {
 }
 
 impl Decoy {
+    /// He makes for some other place.
+    pub fn elsewhere(&mut self) {
+        self.way.clear();
+        self.rest = 0.0;
+    }
+
     /// What is left of his way, from where he is.
     pub fn route(&self, w: &World) -> Vec<(f32, f32)> {
         w.spy.iter().map(|s| (s.x, s.y)).chain(self.way.iter().copied()).collect()
@@ -162,7 +168,7 @@ impl World {
     }
 
     /// One step of his walk: a long way to some far place, mostly between settlements, with a stop here and there.
-    fn decoy_walks(&mut self, d: &mut Decoy, dt: f32) -> Orders {
+    pub(super) fn decoy_walks(&mut self, d: &mut Decoy, dt: f32) -> Orders {
         if d.sleep > 0.0 {
             d.sleep -= dt;
             return Orders::default();
