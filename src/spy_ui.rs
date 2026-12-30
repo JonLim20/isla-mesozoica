@@ -58,6 +58,8 @@ const HEARD_SLOT: u32 = 6;
 const PACK_SLOT: u32 = 9;
 /// Whom he fights in the testing room.
 const FOES_SLOT: u32 = 10;
+/// Whether the hunter's pulses are the stronger ones there.
+const PULSES_SLOT: u32 = 11;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 /// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
@@ -414,6 +416,7 @@ pub struct Front {
     /// What he takes into the testing room, and whether he is choosing it now.
     pack: [u32; 4],
     foes: crate::sim::spy::test_room::Foes,
+    stronger: bool,
     packing: bool,
 }
 
@@ -442,7 +445,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), packing: false }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -509,6 +512,11 @@ impl Front {
             game.world.room_clock(r.night);
             game.cues.push("ui_click");
         }
+        if self.key(KeyCode::U) && !game.world.killer_ids.is_empty() {
+            self.stronger = !self.stronger;
+            self.sets_pulses(game);
+            game.cues.push("ui_click");
+        }
         if self.key(KeyCode::J) {
             r.music = match r.music {
                 None => Some(0),
@@ -517,6 +525,13 @@ impl Front {
             };
         }
         self.room = Some(r);
+    }
+
+    /// The hunter's pulses as chosen, kept for the next time.
+    fn sets_pulses(&self, game: &mut Game) {
+        write_slot(PULSES_SLOT, if self.stronger { b"on" } else { b"off" });
+        crate::sim::spy::test_room::pulses(self.stronger);
+        game.world.room_pulses();
     }
 
     fn draw_room(&self) {
@@ -528,7 +543,10 @@ impl Front {
             Foes::Commando => "[H]  commando back, unhurt",
             Foes::Both => "[H]  both back, unhurt",
         };
-        let rows = ["TESTING ROOM".to_string(), back.into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
+        let mut rows = vec!["TESTING ROOM".to_string(), back.into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
+        if test_room::foes() != Foes::Commando {
+            rows.insert(2, format!("[U]  its pulses: {}", if self.stronger { "faster, 2 m burst" } else { "as in missions" }));
+        }
         panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
         for (k, s) in rows.iter().enumerate() {
             text(s, 28.0, 40.0 + 22.0 * k as f32, 18.0, if k == 0 { GOLD } else { CREAM });
@@ -1104,7 +1122,7 @@ impl Front {
         let (sw, sh) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.88));
         let (w, x) = (560.0f32.min(sw - 24.0), (sw - 560.0f32.min(sw - 24.0)) * 0.5);
-        let mut y = (sh * 0.5 - 285.0).max(8.0);
+        let mut y = (sh * 0.5 - 308.0).max(4.0);
         mid_text("Testing room: whom do you fight?", sw * 0.5, y + 28.0, 30.0, GOLD);
         y += 44.0;
         // (Jon, 28 Dec 2026: "give the option in the test to spawn a hunter, or the commando, or both")
@@ -1127,6 +1145,21 @@ impl Front {
             Foes::Both => "The hunter is after you alone. The commando attacks you and the hunter.",
         }, sw * 0.5, y + 14.0, 18.0, CREAM);
         y += 30.0;
+        if self.foes != Foes::Commando {
+            let half = (w - 10.0) * 0.5;
+            for (k, name) in ["Pulses as in missions", "Faster, with a 2 m burst"].into_iter().enumerate() {
+                let r = Rect::new(x + k as f32 * (half + 10.0), y, half, 36.0);
+                self.button(r, name, GOLD);
+                if self.stronger == (k == 1) {
+                    draw_rectangle_lines(r.x, r.y, r.w, r.h, 5.0, GOLD);
+                }
+                if over(r) && self.click() {
+                    self.stronger = k == 1;
+                    game.cues.push("ui_click");
+                }
+            }
+        }
+        y += 44.0;
         mid_text("What do you carry?", sw * 0.5, y + 14.0, 24.0, GOLD);
         y += 26.0;
         // (as after a hard fight, as the room had it at first, and all he can carry)
@@ -1176,6 +1209,7 @@ impl Front {
             write_slot(FOES_SLOT, serde_json::to_string(&self.foes).unwrap_or_default().as_bytes());
             stock(self.pack);
             against(self.foes);
+            self.sets_pulses(game);
             return Next::Room;
         }
         Next::Stay
@@ -1761,7 +1795,7 @@ impl Front {
                 text(l, 26.0, 76.0 + k as f32 * 19.0, 17.0, CREAM);
             }
         } else {
-            self.keys_now(w, s, if game.wire.is_some() { top } else { if self.room.is_some() { 178.0 } else { 54.0 } }, y - ph - 8.0);
+            self.keys_now(w, s, if game.wire.is_some() { top } else { if self.room.is_some() { 200.0 } else { 54.0 } }, y - ph - 8.0);
         }
         // the sights
         if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
@@ -2521,6 +2555,7 @@ impl Front {
                 use crate::sim::spy::test_room::{self, Foes};
                 f.foes = match std::env::var("ISLA_FOES").as_deref() { Ok("commando") => Foes::Commando, Ok("both") => Foes::Both, _ => Foes::Hunter };
                 test_room::against(f.foes);
+                test_room::pulses(f.stronger);
                 f.open_room(game);
                 // (ISLA_SECS seconds of the commando's fight against a player who stands and looks at him)
                 for _ in 0..std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).map_or(0, |s| (s * 60.0) as u32) {

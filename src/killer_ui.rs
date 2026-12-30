@@ -390,6 +390,12 @@ pub fn draw_lights(world: &World, cam: &Cam, t: f32) {
         draw_line(p.x, p.y, q.x, q.y, 4.0 * a * z.max(0.4), Color::new(1.0, 0.85, 0.85, a));
         draw_circle(q.x, q.y, 20.0 * z * (1.0 - a * 0.5), with(PULSE, 0.5 * a));
     }
+    // (where they burst: as wide as it hurts)
+    for &(x, y, age) in &h.show.rings {
+        let (p, k) = (at(x, y), age / BURST_SHOWS);
+        draw_circle(p.x, p.y, BURST * z * (0.5 + 0.5 * k.sqrt()), with(PULSE, 0.30 * (1.0 - k)));
+        draw_circle_lines(p.x, p.y, BURST * z * (0.5 + 0.5 * k.sqrt()), 2.5, with(PULSE, 0.9 * (1.0 - k)));
+    }
     draw_greens(world, h, cam, t);
     for &(a, b, age) in &h.show.lasers {
         let (Some(p), Some(q)) = (world.get(a), world.get(b)) else { continue };

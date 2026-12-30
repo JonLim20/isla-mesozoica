@@ -23,6 +23,8 @@ pub enum Foes {
 
 thread_local! {
     static FOES: std::cell::Cell<Foes> = const { std::cell::Cell::new(Foes::Hunter) };
+    /// Whether the hunter's pulses burst and come sooner (Jon, 30 Dec 2026: "let me test it with the spy in the testing room").
+    static STRONGER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CHOSEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new(PACK) };
     /// What the hunters of the last fight in here had learned of him: the next one knows it, until the game is closed. (None: not wanted.)
     static LEARNED: std::cell::RefCell<Option<killer::fight::plays::Book>> = const { std::cell::RefCell::new(None) };
@@ -35,6 +37,14 @@ pub fn stock(pack: [u32; 4]) {
 
 pub fn against(foes: Foes) {
     FOES.set(foes);
+}
+
+pub fn pulses(stronger: bool) {
+    STRONGER.set(stronger);
+}
+
+pub fn stronger() -> bool {
+    STRONGER.get()
 }
 
 pub fn foes() -> Foes {
@@ -213,6 +223,7 @@ impl World {
             (c.wound_minor, c.wound_serious, c.broken_leg, c.bleed_t) = (0.0, 0.0, 0.0, 0.0);
             (c.lame, c.lost_limb, c.eyes_lost) = (false, false, 0);
         }
+        self.room_pulses();
         if let Some(h) = self.hunt.as_mut() {
             h.first.get_or_insert(now - 10.0);
             if let Some(k) = h.killers.iter_mut().find(|k| k.id == id) {
@@ -223,6 +234,13 @@ impl World {
                 k.wits.gaze = to;
                 (k.noted, k.wits.nap_at) = (h.struck, now + 900.0);
             }
+        }
+    }
+
+    /// The hunter's pulses as he has chosen them.
+    pub fn room_pulses(&mut self) {
+        if let Some(h) = self.hunt.as_mut() {
+            h.stronger = STRONGER.get();
         }
     }
 

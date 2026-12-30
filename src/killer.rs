@@ -464,6 +464,9 @@ pub struct Tally {
     pub frenzies: u32,
     #[serde(skip)]
     pub greens: u32,
+    /// Pulses that burst near enough to hurt him.
+    #[serde(default)]
+    pub near_hits: u32,
     #[serde(skip)]
     pub green_hits: u32,
     /// Those that died: when, and of what.
@@ -533,6 +536,9 @@ pub struct Hunt {
     /// Rivals it has just measured up: which animal, and when, so that each makes up its mind once in a while.
     rivals: Vec<(u32, f32)>,
     pub show: Show,
+    /// Their pulses burst and come sooner: on trial in the testing room. (killer_fight.rs, `BURST`)
+    #[serde(skip)]
+    pub stronger: bool,
     /// What they have learned of how he fights. (killer_plays.rs)
     #[serde(skip)]
     pub book: fight::plays::Book,
@@ -720,7 +726,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), sights: Vec::new(), let_go: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), stronger: false, rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), sights: Vec::new(), let_go: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.
@@ -2293,7 +2299,7 @@ impl World {
                     self.carcasses.push(Carcass { x: at.0 + x, y: at.1 + y, meat: 60.0, max: 60.0, sp, age: 5.0, heading: 0.6, scale: 1.0, charred: false });
                 }
             }
-            "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false }),
+            "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false, far: 0.0 }),
             // (half noticed as he creeps by, and one that has found him)
             "hunter-sneak" | "hunter-found" | "hunter-far" => {
                 let sure = what == "hunter-found";
