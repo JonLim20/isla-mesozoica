@@ -57,6 +57,15 @@ const BREATH: f32 = 7.0;
 pub(super) const CORNERED: f32 = 90.0;
 /// How near it comes to him to shoot.
 const STANDS_OFF: (f32, f32) = (210.0, 330.0);
+/// Among many men it keeps its distance and uses the rifle (Jon, 30 Dec 2026: "the hunter needs to engage from range to fight that many people"):
+/// from so far off, to the end of the rifle's reach, and its teeth only for one who comes this near. (`Muster::ranged`: battles only.)
+/// (Among them it opens the rifle up: it carries farther than the men can see to shoot back well.*)
+const FAR_REACH: f32 = 900.0;
+const FAR_OFF: (f32, f32) = (560.0, 720.0);
+/// How much farther than usual it makes them out, and how much sooner it fires again.
+pub(super) const FAR_EYES: f32 = 1.5;
+const FAR_GAP: f32 = 0.7;
+const FAR_BITES: f32 = 85.0;
 /// Against one who rolls out of its pulses it now and then only makes as if to fire. It always breaks that off before the aim is set
 /// (`LOCKED`), so one who waits for the line to turn bright is never taken in; and the next is always in earnest, with its full charge.
 const FEINT: f32 = 0.95;
@@ -330,7 +339,7 @@ pub struct Arms {
     #[serde(skip)]
     pub melee_only: bool,
     /// He has just hit it hard enough to spoil its aim, and which animal has hurt it last.
-    flinch: bool,
+    pub(super) flinch: bool,
     /// Whether the last harm it came to was his doing.
     #[serde(skip)]
     pub his: bool,
@@ -345,6 +354,9 @@ pub struct Arms {
     eaten: Vec<(f32, f32)>,
     #[serde(skip)]
     pub mend_at: f32,
+    /// It is running from men who came near it. (killer_pack.rs)
+    #[serde(skip)]
+    pub(super) off: bool,
     pub foe: Option<(usize, f32)>,
     /// How long it has been running from animals.
     #[serde(skip)]
@@ -372,7 +384,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, off: false, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -396,6 +408,9 @@ pub struct Nade {
     pub y: f32,
     pub t: f32,
     beeped: u8,
+    /// The commando who threw it (squad.rs); 0: a hunter's.
+    #[serde(skip)]
+    pub by: u32,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -408,7 +423,10 @@ pub struct Trap {
 impl Nade {
     /// One on its way. (For pictures.)
     pub fn at(from: (f32, f32), to: (f32, f32), t: f32) -> Nade {
-        Nade { from, x: to.0, y: to.1, t, beeped: 9 }
+        Nade { from, x: to.0, y: to.1, t, beeped: 9, by: 0 }
+    }
+    pub fn mans(from: (f32, f32), to: (f32, f32), by: u32) -> Nade {
+        Nade { from, x: to.0, y: to.1, t: 0.0, beeped: 0, by }
     }
 }
 
@@ -712,7 +730,7 @@ impl World {
     }
 
     /// It is off for good, and he doesn't see it go. (killer_stalk.rs)
-    pub(super) fn steals_away(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
+    pub(in crate::sim) fn steals_away(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature) {
         h.tally.broke_off += 1;
         h.file(c.id).fled[0] += 1;
         (k.arms.beam, k.arms.gathers, k.arms.duck, k.arms.stalk) = (None, None, None, None);
@@ -980,7 +998,7 @@ impl World {
     }
 
     /// The same, so far off.
-    fn cover_within(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32, far: (f32, f32)) -> Option<(f32, f32)> {
+    pub(super) fn cover_within(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32, far: (f32, f32)) -> Option<(f32, f32)> {
         let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius()) || self.others_see((x, y), c.radius());
         let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0 && self.muster.eyes.is_empty();
         let mut best: Option<(f32, (f32, f32))> = None;
@@ -1269,7 +1287,7 @@ impl World {
 
     /// No Deinonychus in the line of fire.*
     fn clear_shot(&self, c: &Creature, q: &Creature) -> bool {
-        let (_, _, struck) = self.ray(c, (q.y - c.y).atan2(q.x - c.x), PULSE_FAR);
+        let (_, _, struck) = self.ray(c, (q.y - c.y).atan2(q.x - c.x), self.reach(c.id));
         struck.map_or(true, |j| self.creatures[j].id == q.id)
     }
 
@@ -1370,7 +1388,7 @@ impl World {
 
     // ---------------------------------------------------------------- the pulse rifle
 
-    fn starts_charge(&mut self, k: &mut Killer, c: &Creature, at: Option<u32>, a: f32) {
+    pub(super) fn starts_charge(&mut self, k: &mut Killer, c: &Creature, at: Option<u32>, a: f32) {
         if k.arms.melee_only || k.arms.truce > 0.0 {
             return;
         }
@@ -1419,7 +1437,7 @@ impl World {
             let r = &mut k.wits.habits.rolls;
             *r += if rolled { 0.35 * (1.0 - *r) } else { -0.15 * *r };
         }
-        let (end, _, struck) = self.ray(c, a, PULSE_FAR);
+        let (end, _, struck) = self.ray(c, a, self.reach(c.id));
         if struck.map_or(false, |j| self.creatures[j].sp == DEINO) {
             k.arms.shoot_t = 1.0;
             return false;
@@ -1461,7 +1479,7 @@ impl World {
         }
         if b.at.is_none() {
             k.arms.feinted = false;
-            k.arms.shoot_t = if hit { h.rng.range(DRAWS_OFF.0, DRAWS_OFF.1) } else { h.rng.range(MOVES_ON.0, MOVES_ON.1) } * (1.0 + 0.4 * k.tired());
+            k.arms.shoot_t = if hit { h.rng.range(DRAWS_OFF.0, DRAWS_OFF.1) } else { h.rng.range(MOVES_ON.0, MOVES_ON.1) } * (1.0 + 0.4 * k.tired()) * if self.keeps_off(k.id) { FAR_GAP } else { 1.0 };
             k.arms.hide_t = HIDES;
             k.arms.side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
             k.arms.spot_t = 0.0;
@@ -1494,6 +1512,15 @@ impl World {
         nerve::on() && silent && k.arms.suspects >= 1.0
     }
 
+    /// Whether it faces many men, and so keeps its distance. (killer_pack.rs)
+    pub(super) fn keeps_off(&self, id: u32) -> bool {
+        self.muster.ranged.contains(&id)
+    }
+
+    pub(super) fn reach(&self, id: u32) -> f32 {
+        if self.keeps_off(id) { FAR_REACH } else { PULSE_FAR }
+    }
+
     /// One moment of the fight with him. True if it stands still for it.
     fn fights(&mut self, h: &mut Hunt, k: &mut Killer, c: &mut Creature, dt: f32) -> bool {
         k.arms.joined = self.time;
@@ -1505,6 +1532,10 @@ impl World {
         let ago = self.time - g.at;
         let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
         let fit = c.health / VIGOUR;
+        // (many men: killer_pack.rs)
+        if let Some(still) = self.snipes(h, k, c, &g, d, to) {
+            return still;
+        }
         let night = sleep::night_depth(self.time_of_day());
         let quiet = self.counts_shots(k, d, dt);
         // (its last charge, or a stalk: killer_stalk.rs)
@@ -1601,7 +1632,8 @@ impl World {
         if up {
             (k.arms.rush, k.arms.bold) = (0.0, 0.0);
         }
-        let dares = !up && k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
+        let ranged = self.keeps_off(k.id);
+        let dares = !up && k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && (!ranged || d < FAR_BITES) && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
         if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
             k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
@@ -1654,7 +1686,7 @@ impl World {
         // (never both at once: two pulses kill him, so the second waits until the first has fired)
         let other = !h.show.greens.is_empty() || k.arms.gathers.is_some() || h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
         let hot = nerve::on() && k.arms.smart > TOO_HOT && k.arms.aimed_t > 0.0;
-        if k.sees && !other && !hot && k.arms.shoot_t <= 0.0 && d > 70.0 && d < PULSE_FAR * 0.8 && k.arms.spot_t < 1.0 && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        if k.sees && !other && !hot && k.arms.shoot_t <= 0.0 && d > 70.0 && d < if ranged { self.reach(k.id) * 0.97 } else { PULSE_FAR * 0.8 } && (ranged || k.arms.spot_t < 1.0) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             let feint = !k.arms.feinted && k.wits.habits.rolls > FEINTS_AT && h.rng.chance(k.wits.habits.rolls * 0.6);
             if let Some(b) = k.arms.beam.as_mut() {
@@ -1669,7 +1701,8 @@ impl World {
             let mut best = (f32::MIN, k.goal);
             for _ in 0..12 {
                 let a = g.aim + k.arms.side * h.rng.range(0.9, 2.9);
-                let r = h.rng.range(STANDS_OFF.0, STANDS_OFF.1);
+                let off = if ranged { FAR_OFF } else { STANDS_OFF };
+                let r = h.rng.range(off.0, off.1);
                 let p = (g.x + a.cos() * r, g.y + a.sin() * r);
                 if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) {
                     continue;
@@ -1691,8 +1724,8 @@ impl World {
     }
 
     /// Nothing stands before him in the line of fire: no animal takes a pulse meant for him, if it can help it.
-    fn nothing_between(&self, c: &Creature, a: f32, d: f32) -> bool {
-        let (end, _, struck) = self.ray(c, a, PULSE_FAR);
+    pub(super) fn nothing_between(&self, c: &Creature, a: f32, d: f32) -> bool {
+        let (end, _, struck) = self.ray(c, a, self.reach(c.id));
         struck.map_or(true, |j| self.is_spy(self.creatures[j].id) || (end > d + 40.0 && self.creatures[j].sp != DEINO))
     }
 
@@ -1725,7 +1758,7 @@ impl World {
         h.file(c.id).grenades += 1;
         h.jot(self.time, c, "grenade", "", at);
         h.tell(self.time, c.id, "Threw a grenade into a house where it thought you were.".into());
-        h.show.nades.push(Nade { from: (c.x, c.y), x: at.0, y: at.1, t: 0.0, beeped: 0 });
+        h.show.nades.push(Nade { from: (c.x, c.y), x: at.0, y: at.1, t: 0.0, beeped: 0, by: 0 });
         self.says("grenade_throw", 0.9, c.x, c.y, 900.0);
         true
     }
@@ -1893,7 +1926,7 @@ impl World {
         show.nades = left;
         for n in gone {
             show.blasts.push((n.x, n.y, 0.0));
-            self.bursts(h, n.x, n.y);
+            if n.by != 0 { self.mans_grenade(h, n.x, n.y, n.by) } else { self.bursts(h, n.x, n.y) }
         }
         // traps
         let him = self.spy.as_ref().map(|s| (s.x, s.y, s.id));

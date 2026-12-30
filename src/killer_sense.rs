@@ -278,7 +278,7 @@ impl World {
         if off > EDGE + KEEN_ROUND * keen {
             return None;
         }
-        let far = self.reach_to(k, s, him, dark, lit) * share.min(1.0) * self.noticed(c, him) * self.vantage(c.x, c.y, him.x, him.y) * if ahead { 1.0 } else { ASIDE };
+        let far = if self.keeps_off(k.id) { fight::FAR_EYES } else { 1.0 } * self.reach_to(k, s, him, dark, lit) * share.min(1.0) * self.noticed(c, him) * self.vantage(c.x, c.y, him.x, him.y) * if ahead { 1.0 } else { ASIDE };
         if d > far || !self.line_of_sight(c.x, c.y, him.x, him.y) || self.view_blocked(c.x, c.y, him.x, him.y, him.radius()) {
             return None;
         }

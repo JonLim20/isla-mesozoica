@@ -20,6 +20,8 @@ use std::collections::BinaryHeap;
 pub mod file;
 #[path = "killer_fight.rs"]
 pub mod fight;
+#[path = "killer_tracks.rs"]
+pub mod tracks;
 #[path = "killer_pack.rs"]
 pub mod pack;
 #[path = "killer_fire.rs"]
@@ -1562,8 +1564,10 @@ impl World {
             k.pace = CHARGE;
             return;
         }
+        // (of many men there is always another: it comes back whole)
+        let feeds_at = if self.muster.packs { pack::HEALS_UNDER } else { fight::stalk::feeds_at() };
         // (hurt by him, it first gets well away and out of his sight)
-        let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < fight::stalk::feeds_at() && k.hunger >= STARVED);
+        let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < feeds_at && k.hunger >= STARVED);
         let flees = (since < 5.0 || matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_))) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
         if flees {
             if k.plan != Plan::Break || dist(c.x, c.y, k.goal.0, k.goal.1) < 60.0 || k.stuck > 1.0 {
@@ -1573,13 +1577,13 @@ impl World {
             (k.pace, k.pause) = (CHARGE, 0.0);
             return;
         }
-        let wants = fit < fight::stalk::feeds_at() || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
+        let wants = fit < feeds_at || k.hunger < HUNGRY || (k.plan == Plan::Feed && (fit < 0.999 || k.hunger < 97.0));
         // (or only to be rid of a wound*)
         let mend = !wants && self.eats_to_mend(k, c, news);
-        if (wants && (news > OVER_FOOD || fit < fight::stalk::feeds_at() || k.hunger < STARVED)) || mend {
+        if (wants && (news > OVER_FOOD || fit < feeds_at || k.hunger < STARVED)) || mend {
             if let Some(m) = self.meat_for(c, k, mend) {
                 k.goal = m;
-                k.pace = if fit < fight::stalk::feeds_at() { HASTE } else { CRUISE };
+                k.pace = if fit < feeds_at { HASTE } else { CRUISE };
                 set(k, Plan::Feed);
                 return;
             }
@@ -1589,7 +1593,7 @@ impl World {
                 }
             }
             // (it doesn't hunt only to top up what it has had)
-            if let Some(id) = (fit < fight::stalk::feeds_at() || k.hunger < HUNGRY || mend).then(|| self.quarry_for(h, k, c)).flatten() {
+            if let Some(id) = (fit < feeds_at || k.hunger < HUNGRY || mend).then(|| self.quarry_for(h, k, c)).flatten() {
                 h.tally.beasts.hunts += 1;
                 k.plan = Plan::Prey(id);
                 k.since = 0.0;
