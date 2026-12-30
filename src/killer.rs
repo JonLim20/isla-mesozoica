@@ -1558,7 +1558,7 @@ impl World {
             self.begins_press(k);
         }
         // (a pack gathers, or goes where one of them has found them: killer_pack.rs)
-        if let Some(r) = self.muster.rally.iter().find(|r| r.0 == k.id).filter(|_| now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_)) && k.hunger > STARVED) {
+        if let Some(r) = self.muster.rally.iter().find(|r| r.0 == k.id).filter(|_| !self.muster.alone.contains(&k.id) && now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_)) && k.hunger > STARVED) {
             set(k, Plan::Search);
             (k.goal, k.pause, k.pace) = (r.1, 0.0, CHARGE);
             return;
@@ -1571,7 +1571,7 @@ impl World {
             return;
         }
         // (of many men there is always another: it comes back whole)
-        let feeds_at = if self.muster.fierce.contains(&k.id) { pack::FIERCE_LEAVES } else if self.muster.packs { pack::HEALS_UNDER } else { fight::stalk::feeds_at() };
+        let feeds_at = if self.muster.alone.contains(&k.id) { fight::stalk::feeds_at() } else if self.muster.fierce.contains(&k.id) { pack::FIERCE_LEAVES } else if self.muster.packs { pack::HEALS_UNDER } else { fight::stalk::feeds_at() };
         // (hurt by him, it first gets well away and out of his sight)
         let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < feeds_at && k.hunger >= STARVED);
         let flees = (since < 5.0 || matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_))) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);
@@ -2299,7 +2299,7 @@ impl World {
                     self.carcasses.push(Carcass { x: at.0 + x, y: at.1 + y, meat: 60.0, max: 60.0, sp, age: 5.0, heading: 0.6, scale: 1.0, charred: false });
                 }
             }
-            "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false, far: 0.0 }),
+            "hunter" | "hunter-night" => k.arms.beam = Some(Beam { t: 0.1, at: None, a: std::f32::consts::PI - 0.23, feint: false }),
             // (half noticed as he creeps by, and one that has found him)
             "hunter-sneak" | "hunter-found" | "hunter-far" => {
                 let sure = what == "hunter-found";

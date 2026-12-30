@@ -28,20 +28,16 @@ const STUNS: f32 = 2.0;
 const PULSE_FAR: f32 = 640.0;
 const PULSE_DRAWS: f32 = 2600.0;
 const PULSE_SCARES: f32 = 420.0;
-/// Pulses that burst (Jon, 30 Dec 2026: "have it do 2m area of effect damage and fires more frequently"): on trial, so only where
-/// `pulses_burst` says so. One goes off where it strikes, or at the place it was aimed at, and does this share of its harm to everything within 2 m
-/// (30 units to the metre) with no wall between; whatever it strikes itself takes all of it. Then the seconds to its next pulse, whether that one hit
-/// or not; how long it leaves him be after hurting him; and the seconds between its green salvos.
+/// The hunters' stronger weapons, on trial, so only where `pulses_burst` says so (Jon, 30 Dec 2026: "have it do 2m area of effect damage and fires more
+/// frequently"; and then: "the green 3 projectile homing bursts, that should be the one that is omnidirectional and does aoe. The straight laser should
+/// only be forward firing"). The green pulses burst: whatever is within 2 m (30 units to the metre) with no wall between is hurt; see killer_green.rs.
+/// The rifle doesn't, and it turns to face him and stands to fire it, as ever. The seconds to its next pulse, whether that one hit or not; how long it
+/// leaves him be after hurting him; the seconds between its green salvos; and how much faster the rifle charges.
 pub const BURST: f32 = 60.0;
-const BURST_SHARE: f32 = 0.5;
 const SOON: (f32, f32) = (2.0, 3.2);
 const SOON_AFTER: f32 = 2.0;
-pub(super) const SOON_GREEN: (f32, f32) = (4.0, 6.0);
-/// The rifle charges so many times faster, too; and with a clear line from so near to so far it comes before everything but a rush that has begun, a
-/// dash out of his sight, and wounds of this much in the last few seconds. (It was ready far oftener than it got to fire: less than once a fight.)
+pub(super) const SOON_GREEN: (f32, f32) = (5.0, 7.0);
 const QUICK: f32 = 1.4;
-const FIRST: (f32, f32) = (110.0, 600.0);
-const FIRST_HOT: f32 = 90.0;
 /// How long the ring of one shows.
 pub const BURST_SHOWS: f32 = 0.45;
 /// How far its aim strays (radians).
@@ -248,9 +244,6 @@ pub struct Beam {
     pub at: Option<u32>,
     pub a: f32,
     pub feint: bool,
-    /// How far off he will be when it fires, as it reckons.
-    #[serde(default)]
-    pub far: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -558,15 +551,13 @@ impl World {
                 } else {
                     self.leaps(h, &mut k, &c, dt);
                 }
-                // (a rifle that fires to any side needn't be stood still for)
-                let moves = self.aims_as_it_goes(h, &k);
-                let mut held = !flames && self.charges(h, &mut k, &mut c, dt) && !moves;
+                let mut held = !flames && self.charges(h, &mut k, &mut c, dt);
                 let clear = flames || !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
                     if k.plan == Plan::Break && self.pulses_burst(h) {
+                        // (over its shoulder)
                         if let Some(g) = k.seen.filter(|g| self.time - g.at < 1.0) {
-                            let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
-                            self.fires_first(h, &mut k, &c, &g, d, to, true);
+                            self.fires_green(h, &mut k, &c, &g);
                         }
                     }
                     held = match k.plan {
@@ -1422,7 +1413,7 @@ impl World {
         if k.arms.melee_only || k.arms.truce > 0.0 {
             return;
         }
-        k.arms.beam = Some(Beam { t: 0.0, at, a, feint: false, far: 0.0 });
+        k.arms.beam = Some(Beam { t: 0.0, at, a, feint: false });
         self.says("killer_charge", 1.0, c.x, c.y, 1300.0);
     }
 
@@ -1434,7 +1425,6 @@ impl World {
         if b.t < LOCKED {
             // (it follows him, and leads him by what he is doing now; after that he can step out of it)
             let to = match b.at {
-                None if self.keeps_off(k.id) && !k.sees && k.seen.map_or(false, |g| self.time - g.at >= 0.6) => k.seen.filter(|g| self.time - g.at < pack::GOOD_FOR + 2.0).map(|g| (g.x, g.y)),
                 None => k.seen.filter(|g| self.time - g.at < 1.2).map(|g| {
                     let ahead = (CHARGING - b.t) / quick + (self.time - g.at);
                     (g.x + g.vx * ahead, g.y + g.vy * ahead)
@@ -1449,13 +1439,8 @@ impl World {
             };
             let off = turn_between((to.1 - c.y).atan2(to.0 - c.x), b.a);
             b.a += off.clamp(-3.2 * dt, 3.2 * dt);
-            b.far = dist(to.0, to.1, c.x, c.y);
         }
-        if self.aims_as_it_goes(h, k) {
-            k.wits.gaze = b.a;
-        } else {
-            c.heading = b.a;
-        }
+        c.heading = b.a;
         if b.feint && b.t > FEINT {
             // (it has only seen what he does)
             k.arms.beam = None;
@@ -1475,11 +1460,7 @@ impl World {
             *r += if rolled { 0.35 * (1.0 - *r) } else { -0.15 * *r };
         }
         let burst = self.pulses_burst(h);
-        let (mut end, _, mut struck) = self.ray(c, a, self.reach(c.id));
-        if burst && b.at.is_none() && b.far > 0.0 && end > b.far + 40.0 {
-            // (it goes off where he was to be)
-            (end, struck) = (b.far, None);
-        }
+        let (end, _, struck) = self.ray(c, a, self.reach(c.id));
         if struck.map_or(false, |j| self.creatures[j].sp == DEINO) {
             k.arms.shoot_t = 1.0;
             return false;
@@ -1514,12 +1495,6 @@ impl World {
                 self.killer_hurts(h, j, PULSE, c, STUNS);
             }
         }
-        if burst && self.pulse_bursts(h, c, (hx, hy), (PULSE_HIM, PULSE), id, "hunter killer's pulse rifle") {
-            h.file(c.id).hits += 1;
-            h.tally.near_hits += 1;
-            h.tell(self.time, c.id, "Its pulse burst beside you.".into());
-            hit = true;
-        }
         // loud enough to bring others*
         if let Some(mut s) = self.spy.take() {
             self.gunshot(&mut s, c.x, c.y, PULSE_SCARES, PULSE_DRAWS, id, false);
@@ -1546,73 +1521,13 @@ impl World {
     }
 
     /// Whether their pulses burst, and come sooner: only where that is being tried.
-    pub(super) fn pulses_burst(&self, h: &Hunt) -> bool {
+    pub(in crate::sim) fn pulses_burst(&self, h: &Hunt) -> bool {
         // (and in the battles of many men: squad.rs)
         h.stronger || !self.muster.after.is_empty()
     }
 
-    /// It charges the rifle at him as it runs, circles or draws off, whichever way its body points* (Jon, 30 Dec 2026: "the hunter should be able to
-    /// fire pulses from any direction"). Only where the pulses burst.
-    pub(super) fn aims_as_it_goes(&self, h: &Hunt, k: &Killer) -> bool {
-        self.pulses_burst(h) && k.arms.beam.map_or(false, |b| b.at.is_none())
-    }
-
-    /// Round him at a run while the rifle charges, where it keeps its line to him. False if it has something else to do as it charges.
-    pub(super) fn strafes(&mut self, k: &mut Killer, c: &Creature, him: (f32, f32), h: &Hunt) -> bool {
-        let dashes = k.arms.stalk.map_or(false, |s| s.way == stalk::Way::Away) || k.arms.duck.is_some();
-        if !self.aims_as_it_goes(h, k) || dashes || k.arms.rush > 0.0 || k.arms.bold > 0.0 || k.arms.frenzy > 0.0 {
-            return false;
-        }
-        let (d, from) = (dist(c.x, c.y, him.0, him.1).max(120.0), (c.y - him.1).atan2(c.x - him.0));
-        let step = 70.0 / d;
-        let to = |side: f32| (him.0 + (from + side * step).cos() * d, him.1 + (from + side * step).sin() * d);
-        let open = |p: (f32, f32)| self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 && !self.indoors(p.0, p.1) && !self.wall_between(c.x, c.y, p.0, p.1) && self.view_share(p.0, p.1, him.0, him.1) > 0.0 && self.line_of_sight(p.0, p.1, him.0, him.1);
-        if k.arms.side == 0.0 {
-            k.arms.side = 1.0;
-        }
-        let side = [k.arms.side, -k.arms.side].into_iter().find(|s| open(to(*s)));
-        match side {
-            Some(s) => {
-                k.arms.side = s;
-                (k.goal, k.pace) = (to(s), CHARGE);
-            }
-            None => k.pace = 0.0,
-        }
-        true
-    }
-
-    /// The rifle is ready and has a clear line to him: it fires, whatever else it was about. (See `FIRST`.)
-    pub(super) fn fires_first(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse, d: f32, to: f32, raves: bool) -> bool {
-        // (to any side, so whatever it is doing goes on)
-        let go = self.pulses_burst(h)
-            && k.arms.beam.is_none()
-            && (k.sees || self.time - g.at < 1.0)
-            && k.arms.shoot_t <= 0.0
-            // (never sooner than that, whatever has hurried it: he is to have his moment)
-            && k.since > SIZES_UP
-            && self.time - k.arms.fired.max(h.struck) > SOON_AFTER
-            && k.arms.truce <= 0.0
-            && (k.arms.rush <= 0.0 || d > 160.0)
-            && k.arms.frenzy <= 0.0
-            && k.arms.smart < FIRST_HOT
-            && (FIRST.0..FIRST.1).contains(&d)
-            && c.health > VIGOUR * ENOUGH
-            && !k.arms.melee_only
-            && h.killers.iter().all(|q| q.id == k.id || q.arms.beam.map_or(true, |b| b.at.is_some()))
-            && self.view_share(c.x, c.y, g.x, g.y) > 0.0
-            && self.nothing_between(c, to, d);
-        if go {
-            k.arms.gathers = None;
-            self.starts_charge(k, c, None, to);
-        } else if self.pulses_burst(h) && k.sees && !raves && k.arms.shoot_t > 0.0 && k.arms.truce <= 0.0 {
-            // (and the green ones while it recovers, wherever it is going)
-            self.fires_green(h, k, c, g);
-        }
-        go
-    }
-
-    /// A pulse goes off at `p`: a share of its harm (`(to him, to anything else)`) to all near it but `but`, which it struck. True if he was hurt.
-    pub(super) fn pulse_bursts(&mut self, h: &mut Hunt, c: &Creature, p: (f32, f32), harm: (f32, f32), but: Option<u32>, by: &'static str) -> bool {
+    /// A pulse goes off at `p`: its harm to all near it but `but`, which it struck. True if he was hurt.
+    pub(super) fn pulse_bursts(&mut self, h: &mut Hunt, c: &Creature, p: (f32, f32), harm: f32, but: Option<u32>, by: &'static str) -> bool {
         h.show.rings.push((p.0, p.1, 0.0));
         let mut near = Vec::new();
         self.creature_grid.query(p.0, p.1, BURST + 40.0, &mut near);
@@ -1620,9 +1535,9 @@ impl World {
         let mut hurt = false;
         for id in near {
             if self.spy.as_ref().map_or(false, |s| s.id == id) {
-                hurt = !self.spy.as_ref().map_or(false, |s| s.treed()) && self.hurts_him(h, harm.0 * BURST_SHARE, by);
-            } else if let Some(&j) = self.index.get(&id) {
-                self.killer_hurts(h, j, harm.1 * BURST_SHARE, c, 0.0);
+                hurt = !self.spy.as_ref().map_or(false, |s| s.treed()) && self.hurts_him(h, harm, by);
+            } else if let Some(&j) = self.index.get(&id).filter(|_| !self.muster.rolls.contains(&id)) {
+                self.killer_hurts(h, j, harm, c, 0.0);
             }
         }
         hurt
@@ -1676,9 +1591,9 @@ impl World {
         }
         let night = sleep::night_depth(self.time_of_day());
         let quiet = self.counts_shots(k, d, dt);
-        self.fires_first(h, k, c, &g, d, to, k.arms.frenzy > 0.0);
-        if self.strafes(k, c, (g.x, g.y), h) {
-            return k.pace <= 0.0;
+        if self.pulses_burst(h) && k.arms.frenzy <= 0.0 {
+            // (to any side, whatever else it is about)
+            self.fires_green(h, k, c, &g);
         }
         // (its last charge, or a stalk: killer_stalk.rs)
         let raves = self.raves(h, k, c, &g, dt);
@@ -1775,8 +1690,10 @@ impl World {
             (k.arms.rush, k.arms.bold) = (0.0, 0.0);
         }
         let ranged = self.keeps_off(k.id);
-        let dares = !up && k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && (!ranged || d < FAR_BITES) && ((quiet && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
-        if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || k.arms.spot_t < 1.5) {
+        // (one or two of many men, off by themselves: killer_pack.rs)
+        let upper = self.has_the_upper_hand(k, c, &g);
+        let dares = !up && k.arms.truce <= 0.0 && fit > ENOUGH + 0.05 && (!ranged || d < FAR_BITES) && ((quiet && d < CLOSES) || (upper && d < CLOSES) || (g.open && d < 260.0) || (g.weak && d < 240.0 && !covered) || d < 95.0);
+        if dares && !self.holds_bite(h, k, &g, d) && k.arms.rush <= 0.0 && k.arms.bite_t <= 0.0 && (quiet || upper || k.arms.spot_t < 1.5) {
             k.arms.rush = (d / 75.0).max(3.0);
             self.says("killer_rush", 1.0, c.x, c.y, 1200.0);
             if k.arms.roar.is_none() && self.time - k.arms.roared > ROARS_COMING {
@@ -1785,7 +1702,7 @@ impl World {
             }
         }
         // (he fires after all, and it isn't upon him yet: it goes back to leaping about)
-        if k.arms.rush > 0.0 && k.arms.bold <= 0.0 && !quiet && !g.open && !g.weak && d > 140.0 {
+        if k.arms.rush > 0.0 && k.arms.bold <= 0.0 && !quiet && !upper && !g.open && !g.weak && d > 140.0 {
             k.arms.rush = 0.0;
         }
         if k.arms.rush > 0.0 {

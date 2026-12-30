@@ -49,7 +49,8 @@ pub(super) const FIERCE_LEAVES: f32 = 0.12;
 const FIERCE_KEEPS: (f32, f32) = (230.0, 420.0);
 const FIERCE_TAKES: f32 = 60.0;
 /// Among many men the rifle that bursts rests so many times as long as against one (`fight::SOON`): 12 men are to win at the portal, but to lose 3 to 5 (Jon).
-pub(super) const MANY_REST: f32 = 0.7;
+pub(super) const MANY_REST: f32 = 1.5;
+const BETWEEN: f32 = 1.0;
 const HEALS_FOR: f32 = 110.0;
 /// It is up against many when so many others are so near to its quarry, as far as it knows; near the enemy it stays in sight no longer than this
 /// as long as it keeps its distance.
@@ -64,10 +65,14 @@ const UPON: f32 = 80.0;
 const TAKES: f32 = 12.0;
 const GETS_THERE: f32 = 120.0;
 const LOST_AFTER: f32 = 9.0;
-/// For so long the word of a man is good enough to go by, if he is no further off than this; and for so long good enough to put a burst there, unseen.
+/// For so long the word of a man is good enough to go by, if he is no further off than this.
+/// It is after a man it knows to be alone, or with one other, for so long after the last sign of him; and it takes itself for the stronger with this
+/// share of its health, or when he is badly hurt. His gun is on it within this angle (radians).
+const STAYS_ON: f32 = 60.0;
+const STRONGER: f32 = 0.5;
+const FACED: f32 = 0.6;
 const REMEMBERS_PLACE: f32 = 25.0;
 const NEAR_ENOUGH: f32 = 1500.0;
-pub(super) const GOOD_FOR: f32 = 3.0;
 /// How far from the men each takes its own side when they go in.
 const SIDES: f32 = 620.0;
 /// It lies low for no longer than this after a bite.
@@ -204,6 +209,11 @@ impl Pack {
 }
 
 /// `ISLA_CIRCLE=off`: they don't circle, to compare.
+fn alone_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("ISLA_ALONE").map_or(false, |v| v == "off"))
+}
+
 pub(super) fn circles_off() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var("ISLA_CIRCLE").map_or(false, |v| v == "off"))
@@ -489,7 +499,7 @@ impl World {
         let taken = |man: u32| q.pack.eyes.iter().filter(|e| e.id != k.id && e.quarry == man).count() as f32;
         let mine = marks.iter().find(|m| m.man == was).copied();
         // (round a group it stays on the man it has begun on: the nearest changes all the time)
-        let finishes = self.keeps_off(k.id) && !circles_off();
+        let finishes = self.keeps_off(k.id) && !circles_off() || self.muster.alone.contains(&k.id);
         let next = if let Some(on) = trail {
             let Some(man) = on else { return };
             Some(man)
@@ -710,6 +720,18 @@ impl World {
         }
     }
 
+    /// It faces one or two of them only, thinks itself the stronger, and nobody can shoot at it now: his gun isn't on it, or he has none ready, and nor
+    /// is another's (Jon, 30 Dec 2026: "the hunter goes into melee when it feels it has an advantage and the player does not pose a ranged threat").
+    pub(super) fn has_the_upper_hand(&self, k: &Killer, c: &Creature, g: &Glimpse) -> bool {
+        if !k.sees || !self.muster.alone.contains(&k.id) {
+            return false;
+        }
+        let others = self.muster.guns.iter().any(|q| q.0 == k.id && dist(q.1, q.2, g.x, g.y) > 30.0);
+        let armed = self.spy.as_ref().map_or(false, |s| (s.gun().is_some() || s.tool == Tool::Bow) && s.stunned <= 0.0);
+        let faced = turn_between((c.y - g.y).atan2(c.x - g.x), g.aim).abs() < FACED;
+        (g.weak || c.health > VIGOUR * STRONGER) && !others && (g.open || !armed || !faced)
+    }
+
     /// One moment of a fight with many, from range: a shot from as far off as it sees them, then out of the sight of all of them until the rifle is ready
     /// again, and on to another place to shoot from. When they come near it runs, much faster than they can. `None`: it fights as ever (one is upon it,
     /// or it isn't up against many).
@@ -739,18 +761,11 @@ impl World {
         let fierce = self.muster.fierce.contains(&k.id);
         let keeps = if fierce { FIERCE_KEEPS } else { KEEPS };
         let circles = !circles_off() && k.arms.smart < TOO_HOT;
-        if self.aims_as_it_goes(h, k) {
-            if !(circles && self.circles(k, c, g, keeps)) {
-                self.strafes(k, c, (g.x, g.y), h);
-            }
-            return Some(k.pace <= 0.0);
-        }
         let off = near_far >= keeps.0;
-        if !ready {
-            self.fires_green(h, k, c, g);
-        }
-        // (a burst needn't see whom it hurts)
-        if ready && (k.sees || ago < GOOD_FOR) && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < if fierce { FIERCE_TAKES } else { TAKES }) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        // (its main weapon here: to any side, as it runs)
+        self.fires_green(h, k, c, g);
+        // the rifle between two salvos: for that it has to stop and face him
+        if ready && k.sees && k.arms.gathers.is_none() && k.arms.green_t > BETWEEN && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < if fierce { FIERCE_TAKES } else { TAKES }) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             return Some(false);
         }
@@ -850,6 +865,8 @@ impl World {
         let now = self.time;
         let Some(mut h) = self.hunt.take() else { return };
         self.muster.ranged = q.pack.eyes.iter().filter(|e| e.marks.iter().find(|m| m.man == e.quarry).map_or(false, |a| e.marks.iter().filter(|m| m.man != e.quarry && now - m.at < 15.0 && dist(m.x, m.y, a.x, a.y) < TOGETHER).count() >= MANY)).map(|e| e.id).collect();
+        // (one or two men by themselves: it hunts them as it does the one man of a mission)
+        self.muster.alone = q.pack.eyes.iter().filter(|e| !alone_off() && !self.muster.ranged.contains(&e.id) && e.marks.iter().any(|m| m.man == e.quarry && now - m.at < STAYS_ON)).map(|e| e.id).collect();
         self.muster.word.clear();
         for e in &q.pack.eyes {
             let Some(c) = self.get(e.id) else { continue };
@@ -865,7 +882,7 @@ impl World {
         }
         // (they know where the men are: no searching for them then)
         for k in h.killers.iter_mut().filter(|k| matches!(k.plan, Plan::Search | Plan::Trail(..)) && now >= k.lull && k.arms.truce <= 0.0) {
-            if self.muster.rally.iter().any(|r| r.0 == k.id) && !self.muster.fierce.contains(&k.id) {
+            if self.muster.alone.contains(&k.id) || self.muster.rally.iter().any(|r| r.0 == k.id) && !self.muster.fierce.contains(&k.id) {
                 continue;
             }
             if let Some(w) = self.muster.word.iter().find(|w| w.0 == k.id) {
@@ -883,6 +900,10 @@ impl World {
             }
         }
         for n in 0..h.killers.len() {
+            if self.muster.alone.contains(&h.killers[n].id) {
+                // (it fights as ever, to its last charge)
+                continue;
+            }
             let mut k = h.killers[n].clone_out();
             let c = self.get(k.id).copied();
             if let (Some(c), Some(e)) = (c.filter(|_| k.plan == Plan::Fight), q.pack.eyes.iter().find(|e| e.id == k.id)) {

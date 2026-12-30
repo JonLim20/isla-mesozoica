@@ -42,6 +42,11 @@ const BREATHES: (f32, f32) = (0.5, 1.1);
 const ROLLS_FIRST: f32 = 0.55;
 const ROLLS: f32 = 0.15;
 const ROLLS_CLEAR: f32 = 0.15;
+/// How often he tries to roll out of the way of green pulses (Jon, 30 Dec 2026: "a medium chance to try to dodge these"), once one is so near and
+/// will pass so close.
+const ROLLS_CLEAR_OF_GREEN: f32 = 0.5;
+const GREEN_NEAR: f32 = 70.0;
+const GREEN_WIDE: f32 = 26.0;
 /// Which way he walks with an enemy in sight, by how far off it is: towards, away, across, still†.
 const WALKS: [(f32, [f32; 4]); 4] = [(100.0, [0.16, 0.44, 0.20, 0.19]), (200.0, [0.24, 0.31, 0.23, 0.21]), (350.0, [0.24, 0.28, 0.30, 0.18]), (f32::MAX, [0.41, 0.25, 0.21, 0.13])];
 /// He goes after one that turns its back†.
@@ -108,6 +113,8 @@ struct Mind {
     radio: Option<Vec<(u32, f32, f32, f32)>>,
     /// The charge he has made up his mind about, and whether he saw through it in time.
     dares: (u32, bool),
+    /// The last salvo of green pulses that came at him, and whether he rolls clear of it.
+    greens: (u32, bool),
 }
 
 #[derive(Clone)]
@@ -124,7 +131,7 @@ pub struct Commando {
 impl Mind {
     fn new(seed: u64, foes: &[(u32, f32, f32)]) -> Mind {
         let mut rng = Rng::new(seed ^ 0xc0_4a4d0);
-        let mut m = Mind { t: 0.0, foes: foes.iter().map(|f| Memo { id: f.0, x: f.1, y: f.2, since: None, at: 0.0, runs: false }).collect(), after: foes.first().map_or(0, |f| f.0), err: 0.0, aim: 0.0, walk: (Walk::To, 0.0), began: None, opens: true, fans: 0.0, opened: false, swap_at: 0.0, burst: 0, shot_at: 0.0, aims_from: 0.0, roll_at: f32::MAX, hurt_at: -100.0, health: HEALTH, patch_t: 0.0, way: Vec::new(), way_t: 0.0, to: (0.0, 0.0), look_for: None, stuck: (0.0, 0.0, 0.0), door_t: 0.0, radio: None, dares: (0, false), rng: Rng::new(0) };
+        let mut m = Mind { t: 0.0, foes: foes.iter().map(|f| Memo { id: f.0, x: f.1, y: f.2, since: None, at: 0.0, runs: false }).collect(), after: foes.first().map_or(0, |f| f.0), err: 0.0, aim: 0.0, walk: (Walk::To, 0.0), began: None, opens: true, fans: 0.0, opened: false, swap_at: 0.0, burst: 0, shot_at: 0.0, aims_from: 0.0, roll_at: f32::MAX, hurt_at: -100.0, health: HEALTH, patch_t: 0.0, way: Vec::new(), way_t: 0.0, to: (0.0, 0.0), look_for: None, stuck: (0.0, 0.0, 0.0), door_t: 0.0, radio: None, dares: (0, false), greens: (0, false), rng: Rng::new(0) };
         m.readies(&mut rng);
         m.rng = rng;
         m
@@ -382,9 +389,31 @@ impl World {
         let mut rng = m.rng.clone();
         m.t += dt;
         self.commando_looks(m, &mut rng, him, dt);
-        let o = self.commando_wants(m, &mut rng, dt);
+        let mut o = self.commando_wants(m, &mut rng, dt);
+        self.rolls_clear(m, &mut rng, &mut o);
         m.rng = rng;
         o
+    }
+
+    /// Green pulses that burst: he has an even chance to see in time that one will strike him, and rolls out of its way.
+    pub(super) fn rolls_clear(&self, m: &mut Mind, rng: &mut Rng, o: &mut Orders) {
+        let Some(h) = self.hunt.as_ref().filter(|h| self.pulses_burst(h)) else { return };
+        let s = self.spy.as_ref().unwrap();
+        let coming = h.show.greens.iter().find_map(|g| {
+            let (dx, dy) = (s.x - g.x, s.y - g.y);
+            let (along, off) = (dx * g.a.cos() + dy * g.a.sin(), dy * g.a.cos() - dx * g.a.sin());
+            ((0.0..GREEN_NEAR).contains(&along) && off.abs() < GREEN_WIDE).then_some((g.salvo, g.a, off))
+        });
+        let Some((salvo, a, off)) = coming else { return };
+        if m.greens.0 != salvo {
+            m.greens = (salvo, rng.chance(ROLLS_CLEAR_OF_GREEN));
+        }
+        if m.greens.1 && s.dodge_t <= 0.0 {
+            let side = if off < 0.0 { -1.0 } else { 1.0 };
+            let ways = [side, -side].map(|q| a + q * std::f32::consts::FRAC_PI_2);
+            let go = ways.into_iter().find(|w| self.walks_clear((s.x, s.y), (s.x + w.cos() * 60.0, s.y + w.sin() * 60.0))).unwrap_or(ways[0]);
+            *o = Orders { go: (go.cos(), go.sin()), dodge: true, ..Default::default() };
+        }
     }
 
     /// What he sees and hears.
