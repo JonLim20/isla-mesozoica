@@ -38,6 +38,10 @@ pub struct Muster {
     pub ranged: Vec<u32>,
     /// Which hunters see a gun on them, and where the nearest such man stands.
     pub guns: Vec<(u32, f32, f32)>,
+    /// Those in the middle of a roll: what flies by or bursts beside them does them no harm.
+    pub rolls: Vec<u32>,
+    /// The hunters that have found one man or two by themselves, and go after them as after the one man of a mission. (killer_pack.rs)
+    pub alone: Vec<u32>,
     /// The big carnivores drawn in by the shooting.
     pub beasts: Vec<u32>,
 }
@@ -263,6 +267,7 @@ impl World {
         q.calls.retain(|c| now - c.3 < 3.0);
         self.patrols_think(q, dt);
         let mut first = true;
+        self.muster.rolls.clear();
         for &i in &living {
             // (shot by a friend a moment ago)
             if self.get(q.men[i].id).map_or(true, |c| !c.alive) {
@@ -285,6 +290,7 @@ impl World {
                 self.gives_word(q, i, dt);
             }
             self.move_spy(&o, dt);
+            self.muster.rolls.extend(self.spy.as_ref().filter(|s| s.dodge_t > 0.0).map(|s| s.id));
             if runs {
                 self.marks_steps(q.pack.track(q.men[i].id), dt);
                 let id = q.men[i].id;
@@ -350,6 +356,7 @@ impl World {
             self.squad_seeks(q, i, m, &mut rng, dt)
         };
         self.man_throws(q, i, m, &mut rng, friends, &mut o, dt);
+        self.rolls_clear(m, &mut rng, &mut o);
         m.rng = rng;
         o
     }
@@ -749,8 +756,8 @@ pub fn main(seed: u32) {
         let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"houses\":{},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.houses, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
-            "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
-            q.troops(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.troops(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.trails, q.pack.cold, q.pack.charges, q.pack.huddles, q.pack.sorties, q.pack.retreats, y.pulse_hits, y.pulses, y.bites, y.vanished,
+            "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"greens\":[{},{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
+            q.troops(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.troops(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.trails, q.pack.cold, q.pack.charges, q.pack.huddles, q.pack.sorties, q.pack.retreats, y.pulse_hits, y.pulses, y.green_hits, y.near_hits, y.greens, y.bites, y.vanished,
             w.muster.beasts.iter().map(|&id| w.get(id).map_or("0".into(), |c| format!("{:.2}", c.health / c.max_health()))).collect::<Vec<String>>().join(",")
         );
     }

@@ -26,8 +26,13 @@ const GREEN_AGAIN: (f32, f32) = (9.0, 13.0);
 /// Only while the rifle has so long to go yet. As a fight begins it opens with them this often, and so soon: they take 2 s from there
 /// to reach him, so it still never strikes in the moment it finds him.
 const RIFLE_RESTS: f32 = 1.6;
-/// (Where the pulses come sooner: see `SOON`.)
-const SOON_RESTS: f32 = 0.5;
+/// Those that burst: what one does to whatever it strikes and to all else within `fight::BURST` of it; from so near to so far; they fly on for so much
+/// more than the way it was to him, and go off there; and among many men each hunter waits so many times as long between them.
+const BURST_HURTS: (f32, f32) = (24.0, 14.0);
+const BURST_FROM: (f32, f32) = (75.0, 760.0);
+const FLIES_ON: f32 = 1.3;
+const GOOD_FOR: f32 = 3.0;
+const MANY_AGAIN: f32 = 0.6;
 const OPENS: (f32, f32) = (0.75, 0.4);
 /// How long the splash of one shows.
 pub const SPLASH: f32 = 0.45;
@@ -47,12 +52,14 @@ pub struct Green {
     pub by: u32,
     /// Which of the three.
     pub n: u8,
+    /// Which salvo.
+    pub salvo: u32,
 }
 
 impl Green {
     /// One on its way. (For checks and pictures.)
     pub fn at(p: (f32, f32), a: f32, far: f32) -> Green {
-        Green { x: p.0, y: p.1, a, t: 0.0, far, went: 0.0, set: false, past: false, by: 0, n: 0 }
+        Green { x: p.0, y: p.1, a, t: 0.0, far, went: 0.0, set: false, past: false, by: 0, n: 0, salvo: 0 }
     }
 }
 
@@ -66,21 +73,30 @@ impl World {
     /// rifle is about to fire.
     fn wants_green(&self, h: &Hunt, k: &Killer, c: &Creature, g: &Glimpse, d: f32) -> bool {
         let (ux, uy) = ((g.x - c.x) / d.max(1.0), (g.y - c.y) / d.max(1.0));
+        let (bursts, many) = (self.pulses_burst(h), self.keeps_off(k.id));
+        let from = if bursts { BURST_FROM } else { GREEN_FROM };
         !green_off()
-            && k.sees
+            && self.knows_well(h, k, g)
             && k.since > OPENS.1
             && !k.arms.melee_only
             && k.arms.truce <= 0.0
             && k.arms.green_t <= 0.0
-            // (under fire they come first: it needn't stand still for them)
-            && (nerve::on() && k.arms.smart > TOO_HOT || k.arms.shoot_t > if k.since < SIZES_UP { 0.0 } else { if self.pulses_burst(h) { SOON_RESTS } else { RIFLE_RESTS } })
-            && (GREEN_FROM.0..GREEN_FROM.1).contains(&d)
-            && h.show.greens.is_empty()
-            && h.killers.iter().all(|q| q.arms.beam.map_or(true, |b| b.at.is_some()))
+            // (under fire they come first: it needn't stand still for them; and so they do where they burst)
+            && (bursts || nerve::on() && k.arms.smart > TOO_HOT || k.arms.shoot_t > if k.since < SIZES_UP { 0.0 } else { RIFLE_RESTS })
+            && (from.0..from.1).contains(&d)
+            && (many || h.show.greens.is_empty())
+            && h.killers.iter().filter(|q| !many || q.id == k.id).all(|q| q.arms.beam.map_or(true, |b| b.at.is_some()))
             && !self.indoors(g.x, g.y)
             && !self.indoors(c.x, c.y)
-            && [-26.0, 0.0, 26.0].iter().all(|s| !self.blocks_green((c.x, c.y), (g.x - uy * s, g.y + ux * s)))
-            && self.nothing_between(c, uy.atan2(ux), d)
+            // (one that bursts does its harm at a corner too: it is enough that the middle one gets by)
+            && [-26.0, 0.0, 26.0].iter().all(|s| bursts && *s != 0.0 || !self.blocks_green((c.x, c.y), (g.x - uy * s, g.y + ux * s)))
+            // (among many men whoever is in the way will do)
+            && (many || self.nothing_between(c, uy.atan2(ux), d))
+    }
+
+    /// It sees him; or, where they burst, it knew a moment ago where he was (of many men, by what it heard as well): they find the rest of the way.
+    fn knows_well(&self, h: &Hunt, k: &Killer, g: &Glimpse) -> bool {
+        k.sees || self.pulses_burst(h) && self.time - g.at < if self.keeps_off(k.id) { GOOD_FOR } else { 1.0 }
     }
 
     /// A wall or a rock between two places.
@@ -114,7 +130,7 @@ impl World {
             return;
         };
         // (he may have gone in, or behind something, meanwhile)
-        if !k.sees || self.indoors(g.x, g.y) {
+        if !self.knows_well(h, k, g) || self.indoors(g.x, g.y) {
             (k.arms.gathers, k.arms.green_t) = (None, 1.5);
             return;
         }
@@ -122,11 +138,12 @@ impl World {
             return;
         }
         k.arms.gathers = None;
-        k.arms.green_t = { let again = if self.pulses_burst(h) { SOON_GREEN } else { GREEN_AGAIN }; h.rng.range(again.0, again.1) };
+        k.arms.green_t = { let again = if self.pulses_burst(h) { SOON_GREEN } else { GREEN_AGAIN }; h.rng.range(again.0, again.1) * if self.keeps_off(k.id) { MANY_AGAIN } else { 1.0 } };
         k.arms.spot_t = 0.0;
+        let salvo = h.tally.greens + 1;
         for n in 0..HOW_MANY_GREEN {
             let a = to + (n as f32 - (HOW_MANY_GREEN as f32 - 1.0) * 0.5) * FAN;
-            h.show.greens.push(Green { x: c.x + a.cos() * 16.0, y: c.y + a.sin() * 16.0, a, t: 0.0, far: d, went: 16.0, set: false, past: false, by: c.id, n: n as u8 });
+            h.show.greens.push(Green { x: c.x + a.cos() * 16.0, y: c.y + a.sin() * 16.0, a, t: 0.0, far: d, went: 16.0, set: false, past: false, by: c.id, n: n as u8, salvo });
         }
         h.tally.greens += HOW_MANY_GREEN as u32;
         h.jot(self.time, c, "green pulses", format!("three at him, {d:.0} away"), (g.x, g.y));
@@ -138,14 +155,14 @@ impl World {
         self.greens_fly(h, show, dt);
     }
 
-    /// One has struck something at `p`: where they burst, all about it is hurt too. (`GREEN_HURTS`, but the half of it: see `pulse_bursts`.)
+    /// One has struck something at `p`: where they burst, all about it is hurt too.
     fn green_bursts(&mut self, h: &mut Hunt, show: &mut Show, by: u32, p: (f32, f32), but: Option<u32>) {
         if !self.pulses_burst(h) {
             return;
         }
         let Some(c) = self.get(by).copied() else { return };
         h.show = std::mem::take(show);
-        if self.pulse_bursts(h, &c, p, (GREEN_HURTS, GREEN_HURTS), but, "hunter killer's green pulse") {
+        if self.pulse_bursts(h, &c, p, BURST_HURTS.1, but, "hunter killer's green pulse") {
             h.tally.near_hits += 1;
         }
         *show = std::mem::take(&mut h.show);
@@ -157,6 +174,8 @@ impl World {
             q.2 += dt;
         }
         show.splashes.retain(|q| q.2 < SPLASH);
+        let bursts = self.pulses_burst(h);
+        let hurts = if bursts { BURST_HURTS.0 } else { GREEN_HURTS };
         let mut left = Vec::new();
         for mut p in std::mem::take(&mut show.greens) {
             let him = self.spy.as_ref().and_then(|s| self.get(s.id)).copied();
@@ -183,7 +202,7 @@ impl World {
             }
             // (never through a wall: one on the other side of it isn't touched)
             if let Some(m) = him.filter(|m| !p.past && dist(m.x, m.y, p.x, p.y) < m.radius() + GREEN_R && !self.wall_between(m.x, m.y, p.x, p.y)) {
-                if self.hurts_him(h, GREEN_HURTS, "hunter killer's green pulse") {
+                if self.hurts_him(h, hurts, "hunter killer's green pulse") {
                     h.tally.green_hits += 1;
                     h.file(p.by).hits += 1;
                     h.tell(self.time, p.by, "Hit you with a green pulse.".into());
@@ -199,11 +218,11 @@ impl World {
             self.creature_grid.query(p.x, p.y, 60.0, &mut near);
             let who = near.iter().map(|&j| j as usize).find(|&j| {
                 let q = &self.creatures[j];
-                q.alive && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
+                q.alive && !self.muster.rolls.contains(&q.id) && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
             });
             if let Some(j) = who {
                 if let Some(c) = self.get(p.by).copied() {
-                    self.killer_hurts(h, j, GREEN_HURTS, &c, 0.0);
+                    self.killer_hurts(h, j, hurts, &c, 0.0);
                 }
                 show.splashes.push((p.x, p.y, 0.0));
                 self.says("killer_green_hit", 0.6, p.x, p.y, 900.0);
@@ -211,7 +230,11 @@ impl World {
                 self.green_bursts(h, show, p.by, (p.x, p.y), struck);
                 continue;
             }
-            if p.t < GREEN_SECS {
+            if bursts && p.went > p.far * FLIES_ON + 40.0 {
+                show.splashes.push((p.x, p.y, 0.0));
+                self.says("killer_green_hit", 0.5, p.x, p.y, 900.0);
+                self.green_bursts(h, show, p.by, (p.x, p.y), None);
+            } else if bursts || p.t < GREEN_SECS {
                 left.push(p);
             } else {
                 show.splashes.push((p.x, p.y, SPLASH * 0.3));

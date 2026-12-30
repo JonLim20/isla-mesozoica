@@ -183,8 +183,9 @@ impl World {
     pub(super) fn slips_off(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
         let away = (c.y - g.y).atan2(c.x - g.x);
         let at = self.cover_within(h, c, (g.x, g.y), away, DASHES).or_else(|| self.to_cover(h, c, (g.x, g.y), away)).unwrap_or_else(|| self.way_off(h, k, c));
-        let beam = k.arms.beam.filter(|_| self.aims_as_it_goes(h, k));
-        (k.arms.beam, k.arms.gathers, k.arms.duck) = (beam, None, None);
+        // (the green pulses it can go on gathering as it runs, where they burst)
+        let gathers = k.arms.gathers.filter(|_| self.pulses_burst(h));
+        (k.arms.beam, k.arms.gathers, k.arms.duck) = (None, gathers, None);
         (k.arms.rush, k.arms.bold, k.arms.smart) = (0.0, 0.0, 0.0);
         k.arms.stalk = Some(Stalk { way: Way::Away, at, since: self.time, began: self.time, leaves: false, door: None });
         h.tally.vanished += 1;
