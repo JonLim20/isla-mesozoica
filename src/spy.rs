@@ -1993,7 +1993,7 @@ impl World {
     }
 
     /// Whether `id` is standing dazed.
-    pub(super) fn is_dazed(&self, id: u32) -> bool {
+    pub fn is_dazed(&self, id: u32) -> bool {
         self.spy.as_ref().map_or(false, |s| s.dazed.iter().any(|d| d.0 == id)) || self.stunned.iter().any(|d| d.0 == id)
     }
 

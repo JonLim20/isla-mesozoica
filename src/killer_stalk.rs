@@ -159,7 +159,7 @@ impl World {
     }
 
     /// Out of his sight, and then it stalks him.
-    pub(super) fn vanishes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
+    pub(in super::super) fn vanishes(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
         self.slips_off(h, k, c, g);
         // (never without a threat: a grenade into the room he is in, or a trap where it stood; and green pulses as it goes, see `stalks`)
         if self.indoors(g.x, g.y) {
@@ -423,7 +423,7 @@ impl World {
         for _ in 0..28 {
             let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(ROUND.0, ROUND.1));
             let p = (him.0 + a.cos() * r, him.1 + a.sin() * r);
-            if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) || self.shows_at(him, p, c.radius()) {
+            if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.3 || self.indoors(p.0, p.1) || self.shows_at(him, p, c.radius()) || self.others_see(p, c.radius()) {
                 continue;
             }
             let walled = self.view_share(him.0, him.1, p.0, p.1) <= 0.0;

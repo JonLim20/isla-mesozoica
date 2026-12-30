@@ -6,6 +6,8 @@
 // He goes by what he sees, hears and remembers, as the player does; his own dice keep the rest of the game's as they were.
 
 use super::*;
+#[path = "squad.rs"]
+pub mod squad;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -102,6 +104,10 @@ struct Mind {
     look_for: Option<(f32, f32)>,
     stuck: (f32, f32, f32),
     door_t: f32,
+    /// In a squad: what the others call out over the radio (which hunter, where, how many seconds ago). None: he is alone, and picks up tracks.
+    radio: Option<Vec<(u32, f32, f32, f32)>>,
+    /// The charge he has made up his mind about, and whether he saw through it in time.
+    dares: (u32, bool),
 }
 
 #[derive(Clone)]
@@ -118,7 +124,7 @@ pub struct Commando {
 impl Mind {
     fn new(seed: u64, foes: &[(u32, f32, f32)]) -> Mind {
         let mut rng = Rng::new(seed ^ 0xc0_4a4d0);
-        let mut m = Mind { t: 0.0, foes: foes.iter().map(|f| Memo { id: f.0, x: f.1, y: f.2, since: None, at: 0.0, runs: false }).collect(), after: foes.first().map_or(0, |f| f.0), err: 0.0, aim: 0.0, walk: (Walk::To, 0.0), began: None, opens: true, fans: 0.0, opened: false, swap_at: 0.0, burst: 0, shot_at: 0.0, aims_from: 0.0, roll_at: f32::MAX, hurt_at: -100.0, health: HEALTH, patch_t: 0.0, way: Vec::new(), way_t: 0.0, to: (0.0, 0.0), look_for: None, stuck: (0.0, 0.0, 0.0), door_t: 0.0, rng: Rng::new(0) };
+        let mut m = Mind { t: 0.0, foes: foes.iter().map(|f| Memo { id: f.0, x: f.1, y: f.2, since: None, at: 0.0, runs: false }).collect(), after: foes.first().map_or(0, |f| f.0), err: 0.0, aim: 0.0, walk: (Walk::To, 0.0), began: None, opens: true, fans: 0.0, opened: false, swap_at: 0.0, burst: 0, shot_at: 0.0, aims_from: 0.0, roll_at: f32::MAX, hurt_at: -100.0, health: HEALTH, patch_t: 0.0, way: Vec::new(), way_t: 0.0, to: (0.0, 0.0), look_for: None, stuck: (0.0, 0.0, 0.0), door_t: 0.0, radio: None, dares: (0, false), rng: Rng::new(0) };
         m.readies(&mut rng);
         m.rng = rng;
         m
@@ -129,6 +135,43 @@ impl Mind {
         (self.began, self.opened, self.roll_at) = (None, false, f32::MAX);
         self.opens = rng.chance(OPENS_REVOLVER);
         self.fans = rng.range(FANS_FROM.0, FANS_FROM.1);
+    }
+}
+
+impl Spy {
+    /// Another man with the same pack: number `id`, at `at`, looking `aim`, with nothing in hand and nothing on his mind.
+    fn copy_of_him(&self, id: u32, at: (f32, f32), aim: f32) -> Box<Spy> {
+        let mut s = Box::new(self.clone());
+        (s.id, s.x, s.y, s.aim) = (id, at.0, at.1, aim);
+        s.stance = Stance::Standing;
+        (s.sprinting, s.moving, s.aiming, s.fanning, s.swimming, s.winded) = (false, false, false, false, false, false);
+        (s.aimed, s.fan_t, s.burst, s.up_t, s.dodge_t, s.dodge_cd, s.dodged, s.hurt) = (0.0, 0.0, 0, 0.0, 0.0, 0.0, 100.0, 100.0);
+        (s.shot_cd, s.reload_t, s.bandage_t, s.scan_t, s.search_t, s.stunned, s.shocked, s.clean_bleed) = Default::default();
+        (s.shots, s.clicks, s.kills, s.crit) = (0, 0, 0, (0.0, 0.0, 100.0));
+        s.tool = Tool::Revolver;
+        s.boat = None;
+        s.dazed.clear();
+        s.tracers.clear();
+        s.spotted.clear();
+        s.sensed.clear();
+        s.notes.clear();
+        s.cues.clear();
+        s.strikes.clear();
+        s.watches.clear();
+        s.slain.clear();
+        s.struck.clear();
+        // (what lies about, and the doors, are the player's to keep: they change hands with him)
+        s.ammo.clear();
+        let k = &mut s.kit;
+        (k.asleep, k.up, k.job, k.glasses, k.winding, k.burn, k.reek, k.swung, k.bow_cd) = (false, None, None, false, false, 0.0, 0.0, 100.0, 0.0);
+        k.loot.clear();
+        k.fires.clear();
+        k.clouds.clear();
+        k.flights.clear();
+        k.doors.clear();
+        k.before.clear();
+        k.batters.clear();
+        s
     }
 }
 
@@ -159,36 +202,7 @@ impl World {
         self.creatures.push(c);
         self.names.insert(id, "The commando".into());
         self.rebuild_index();
-        let mut s = me.clone();
-        (s.id, s.x, s.y, s.aim) = (id, at.0, at.1, (me.y - at.1).atan2(me.x - at.0));
-        s.stance = Stance::Standing;
-        (s.sprinting, s.moving, s.aiming, s.fanning, s.swimming, s.winded) = (false, false, false, false, false, false);
-        (s.aimed, s.fan_t, s.burst, s.up_t, s.dodge_t, s.dodge_cd, s.dodged, s.hurt) = (0.0, 0.0, 0, 0.0, 0.0, 0.0, 100.0, 100.0);
-        (s.shot_cd, s.reload_t, s.bandage_t, s.scan_t, s.search_t, s.stunned, s.shocked, s.clean_bleed) = Default::default();
-        (s.shots, s.clicks, s.kills, s.crit) = (0, 0, 0, (0.0, 0.0, 100.0));
-        s.tool = Tool::Revolver;
-        s.boat = None;
-        s.dazed.clear();
-        s.tracers.clear();
-        s.spotted.clear();
-        s.sensed.clear();
-        s.notes.clear();
-        s.cues.clear();
-        s.strikes.clear();
-        s.watches.clear();
-        s.slain.clear();
-        s.struck.clear();
-        // (what lies about, and the doors, are the player's to keep: they change hands with him)
-        s.ammo.clear();
-        let k = &mut s.kit;
-        (k.asleep, k.up, k.job, k.glasses, k.winding, k.burn, k.reek, k.swung, k.bow_cd) = (false, None, None, false, false, 0.0, 0.0, 100.0, 0.0);
-        k.loot.clear();
-        k.fires.clear();
-        k.clouds.clear();
-        k.flights.clear();
-        k.doors.clear();
-        k.before.clear();
-        k.batters.clear();
+        let s = me.copy_of_him(id, at, (me.y - at.1).atan2(me.x - at.0));
         let mut foes = vec![(me.id, me.x, me.y)];
         if HUNTS_HUNTERS {
             foes.extend(hunters);
@@ -260,6 +274,14 @@ impl World {
 
     /// The commando's part of a step, and the hunters' after it.
     pub(in crate::sim) fn men_step(&mut self, dt: f32) {
+        // (a test battle: squad.rs)
+        if let Some(mut q) = self.squad.take() {
+            self.squad_acts(&mut q, dt);
+            self.pack_step(&mut q, dt);
+            self.battle_tells(&mut q);
+            self.squad = Some(q);
+            return;
+        }
         if self.commando.is_some() {
             let heard = self.hunt.as_ref().map_or(0, |h| h.noises.len());
             self.commando_acts(dt);
@@ -289,6 +311,7 @@ impl World {
 
     /// He is taken off the island as the player is when he dies: he is no animal's death to count.
     pub(in crate::sim) fn bury_commando(&mut self) {
+        self.bury_men();
         let Some(k) = self.commando.as_ref() else { return };
         if self.rival().map_or(true, |s| s.end.is_some()) || self.index.get(&k.id).map_or(true, |&i| self.creatures[i].alive) {
             return;
@@ -311,6 +334,7 @@ impl World {
             Hit::Blade => MAN_LOSES.2,
         };
         let mine = self.is_commando(s.id);
+        self.muster.friendly += 1;
         self.man_loses(j, base * if crit { MAN_CRIT } else { 1.0 }, angle, how.cause(), if mine { "commando" } else { "shot of yours" });
         if let Some(k) = self.commando.as_mut() {
             if mine { k.hits.1 += 1 } else { k.hits.0 += 1 }
@@ -338,7 +362,7 @@ impl World {
 
     /// Either of the two men, whichever is in the world.
     pub(super) fn is_a_man(&self, id: u32) -> bool {
-        self.commando.as_ref().map_or(false, |k| k.id == id || k.him == id)
+        self.commando.as_ref().map_or(false, |k| k.id == id || k.him == id) || self.muster.ids.contains(&id)
     }
 
     // ---------------------------------------------------------------- his mind (he is in the world's place for a man)
@@ -369,6 +393,9 @@ impl World {
         let mut ids: Vec<u32> = him.iter().map(|h| h.0).collect();
         if HUNTS_HUNTERS || him.is_none() {
             ids.extend(&self.killer_ids);
+        }
+        if him.is_none() {
+            ids.extend(self.threats(s.x, s.y));
         }
         m.foes.retain(|f| ids.contains(&f.id) && self.get(f.id).map_or(false, |c| c.alive));
         for id in ids {
@@ -402,6 +429,11 @@ impl World {
                 let off = d * 0.1;
                 (f.x, f.y, f.at) = (c.x + rng.range(-off, off), c.y + rng.range(-off, off), m.t - FOLLOWS);
                 m.look_for = None;
+            } else if let Some(calls) = &m.radio {
+                if let Some(q) = calls.iter().find(|q| q.0 == id && q.3 < 2.0 && m.t - f.at > FOLLOWS + 0.5) {
+                    (f.x, f.y, f.at) = (q.1 + rng.range(-25.0, 25.0), q.2 + rng.range(-25.0, 25.0), m.t - FOLLOWS);
+                    m.look_for = None;
+                }
             } else if m.t - f.at > TRACKS_AFTER {
                 // (his tracks, a door left open: he takes up the search somewhere near)
                 (f.x, f.y, f.at) = (c.x + rng.range(-160.0, 160.0), c.y + rng.range(-160.0, 160.0), m.t - FOLLOWS);

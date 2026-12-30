@@ -2134,6 +2134,11 @@ pub struct World {
     /// The commando of the testing room (see commando.rs). None anywhere else.
     #[serde(skip)]
     pub commando: Option<Box<spy::commando::Commando>>,
+    /// Many commandos at once, in the test battles only (see squad.rs), and what the rest of the game must know of them. Empty anywhere else.
+    #[serde(skip)]
+    pub squad: Option<Box<spy::commando::squad::Squad>>,
+    #[serde(skip)]
+    pub muster: spy::commando::squad::Muster,
     /// The hunter killers after him (see killer.rs), which animals they are, and the animals their weapons have stunned.
     #[serde(skip)]
     pub hunt: Option<Box<spy::killer::Hunt>>,
@@ -2271,6 +2276,8 @@ impl World {
             stories: Default::default(),
             spy: None,
             commando: None,
+            squad: None,
+            muster: Default::default(),
             hunt: None,
             killer_ids: Vec::new(),
             killers_wanted: spy::killer::HOW_MANY,
@@ -3118,13 +3125,13 @@ impl World {
     }
 
     pub fn count(&self, sp: usize) -> usize {
-        self.creatures.iter().filter(|c| c.alive && c.sp == sp).count()
+        self.creatures.iter().filter(|c| c.alive && c.sp == sp && !self.muster.ids.contains(&c.id)).count()
     }
 
     /// Living animals of each species.
     pub fn head_counts(&self) -> [u32; NSP] {
         let mut n = [0u32; NSP];
-        for c in self.creatures.iter().filter(|c| c.alive && !self.killer_ids.contains(&c.id)) {
+        for c in self.creatures.iter().filter(|c| c.alive && !self.killer_ids.contains(&c.id) && !self.muster.ids.contains(&c.id)) {
             n[c.sp] += 1;
         }
         n
@@ -3638,7 +3645,11 @@ impl World {
         let t2 = crate::clock::Instant::lap();
 
         for i in 0..self.creatures.len() {
-            self.update_creature(i, dt);
+            if self.squad.is_some() {
+                self.beast_acts(i, dt);
+            } else {
+                self.update_creature(i, dt);
+            }
         }
         self.men_step(dt);
         let t3 = crate::clock::Instant::lap();

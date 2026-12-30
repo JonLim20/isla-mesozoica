@@ -929,6 +929,9 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
+    if world.squad.is_some() {
+        crate::killer_ui::draw_ground(world, cam, t);
+    }
     if world.spy.is_some() {
         crate::spy_ui::draw_slopes(world, cam);
         crate::killer_ui::draw_ground(world, cam, t);
@@ -949,6 +952,9 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             let c = &world.creatures[i];
             !world.is_spy(c.id) && !world.lies_hidden(c) && on_foot.map_or(true, |s| s.recalls(c.id, world.time) || world.spy_sees(c.x, c.y, c.radius() * c.draw_scale()))
         });
+    }
+    if world.squad.is_some() {
+        order.retain(|&i| !world.is_spy(world.creatures[i].id));
     }
     order.sort_by(|&a, &b| world.creatures[a].radius().partial_cmp(&world.creatures[b].radius()).unwrap());
     let pointed = hurt::pointed(order.iter().map(|&i| &world.creatures[i]), cam);
@@ -978,12 +984,13 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         let selected = view.selected == Some(c.id);
         draw_creature(c, cam, t, selected, selected || pointed == Some(c.id), turn, world.sunk_share(c));
     }
-    if world.spy.is_some() {
+    if world.spy.is_some() || world.squad.is_some() {
         crate::killer_ui::draw_metal(world, cam, t);
     }
     if order.len() == arch_at {
         arch(spy_behind);
     }
+    crate::spy_ui::draw_squad(world, cam, t);
     if world.spy.is_some() && !spy_behind {
         crate::spy_ui::draw_spy(world, cam, t);
     }
@@ -3172,7 +3179,7 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
         world.season().name(),
         world.weather.name(),
         clock,
-        world.creatures.len()
+        world.creatures.len() - world.muster.ids.iter().filter(|&&id| world.get(id).is_some()).count()
     );
     text(&info, 210.0, 22.0, 20.0, cream);
     // wind arrow

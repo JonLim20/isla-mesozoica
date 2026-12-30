@@ -249,6 +249,8 @@ const FRAMES: usize = 16;
 
 thread_local! {
     static GAIT_OTHER: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
+    /// Those of the battle room, by their numbers.
+    static GAITS: std::cell::RefCell<std::collections::HashMap<u32, Gait>> = Default::default();
     static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
@@ -334,6 +336,8 @@ pub enum Next {
     Track,
     /// To the testing room, on the island at hand.
     Room,
+    /// To the battle room, on the island at hand.
+    Battle,
 }
 
 /// Something that would lose the mission left off earlier.
@@ -903,7 +907,7 @@ impl Front {
         {
             let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
             // (the testing room is for a mouse and a keyboard, like the mission)
-            let n = if self.phone { 2.0 } else { 3.0 };
+            let n = if self.phone { 2.0 } else { 4.0 };
             let w = ((sw - 32.0 - 12.0 * (n - 1.0)) / n).min(280.0);
             let x = sw * 0.5 - (w * n + 12.0 * (n - 1.0)) * 0.5;
             let left = Rect::new(x, y, w, 36.0);
@@ -916,6 +920,13 @@ impl Front {
                     self.packing = true;
                     return Next::Stay;
                 }
+            }
+            // (the battle room is only looked on, so it is there on a phone too, above the others)
+            let fight = if self.phone { Rect::new(x, y - 42.0, w * n + 12.0 * (n - 1.0), 36.0) } else { Rect::new(x + (w + 12.0) * 2.0, y, w, 36.0) };
+            self.button(fight, "Battle room", GOLD);
+            if free && self.t > 0.25 && ((over(fight) && self.click()) || self.key(KeyCode::Key6)) {
+                game.cues.push("ui_click");
+                return Next::Battle;
             }
             self.button(left, "Tracking Test", GOLD);
             let n = game.world.killers_wanted;
@@ -1495,13 +1506,7 @@ impl Front {
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
         }
-        for &(x0, y0, x1, y1, age) in s.tracers.iter().chain(g.world.rival().into_iter().flat_map(|r| &r.tracers)) {
-            let (a, b) = (g.cam.to_screen(x0, y0), g.cam.to_screen(x1, y1));
-            draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(1.0, 0.92, 0.6, 0.8 * (1.0 - age / 0.12)));
-            if age < 0.05 {
-                draw_circle(a.x, a.y, 7.0 * g.cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
-            }
-        }
+        draw_tracers(s.tracers.iter().chain(g.world.rival().into_iter().flat_map(|r| &r.tracers)), &g.cam);
         self.commando_circles(&g.world, &g.cam);
         self.focus(g);
         self.first_shard(g);
@@ -2955,12 +2960,48 @@ pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
     }
 }
 
+/// The commandos of the battle room (called by `draw_world`, under the trees): those that lie dead first.
+pub fn draw_squad(world: &World, cam: &Cam, t: f32) {
+    let Some(q) = &world.squad else { return };
+    let seen = |s: &&Spy| { let p = cam.to_screen(s.x, s.y); p.x > -80.0 && p.y > -80.0 && p.x < screen_width() + 80.0 && p.y < screen_height() + 80.0 };
+    let mut men: Vec<&Spy> = q.men.iter().filter_map(|m| m.body.as_deref()).filter(seen).collect();
+    men.sort_by(|a, b| b.end.is_some().cmp(&a.end.is_some()).then(a.y.total_cmp(&b.y)));
+    for s in men {
+        draw_man(world, s, cam, t);
+        draw_flights(s, cam);
+    }
+}
+
+/// Over everything in the battle room: smoke, and the bullets' paths.
+pub fn draw_shots(world: &World, cam: &Cam, t: f32) {
+    let Some(q) = &world.squad else { return };
+    // (thin, for a dozen men throw a great deal of it, and one wants to see what goes on inside)
+    draw_clouds(q.smoke(), cam, t, 0.3);
+    for s in q.men.iter().filter_map(|m| m.body.as_deref()) {
+        draw_tracers(s.tracers.iter(), cam);
+    }
+}
+
+fn draw_tracers<'a>(all: impl Iterator<Item = &'a crate::sim::spy::Tracer>, cam: &Cam) {
+    for &(x0, y0, x1, y1, age) in all {
+        let (a, b) = (cam.to_screen(x0, y0), cam.to_screen(x1, y1));
+        draw_line(a.x, a.y, b.x, b.y, 2.0, Color::new(1.0, 0.92, 0.6, (0.8 * (1.0 - age / 0.12)).max(0.0)));
+        if age < 0.05 {
+            draw_circle(a.x, a.y, 7.0 * cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
+        }
+    }
+}
+
 /// The commando of the testing room, where the player sees him or saw him a moment ago, with his arrows on their way.
 fn draw_commando(world: &World, me: &Spy, cam: &Cam, t: f32) {
     let Some(s) = world.rival() else { return };
     if me.end.is_some() || world.spy_sees(s.x, s.y, 8.0) || s.end.is_none() && me.recalls(s.id, world.time) {
         draw_man(world, s, cam, t);
     }
+    draw_flights(s, cam);
+}
+
+fn draw_flights(s: &Spy, cam: &Cam) {
     for f in &s.kit.flights {
         let u = (f.t / f.secs.max(0.01)).min(1.0);
         let p = cam.to_screen(f.from.0 + (f.to.0 - f.from.0) * u, f.from.1 + (f.to.1 - f.from.1) * u);
@@ -2983,7 +3024,12 @@ fn draw_bed(x: f32, y: f32, z: f32, t: f32) {
 fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     // (the commando of the testing room, in darker clothes)
     let other = world.is_commando(s.id);
+    let many = world.squad.is_some();
+    let other = other || many;
     let gait = if other { &GAIT_OTHER } else { &GAIT };
+    if many {
+        gait.set(GAITS.with(|g| g.borrow().get(&s.id).copied().unwrap_or(STANDS)));
+    }
     if s.end == Some(End::Extracted) {
         return;
     }
@@ -3062,6 +3108,9 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     }
     g.fade = (g.fade + dt / 0.12).min(1.0);
     gait.set(g);
+    if many {
+        GAITS.with(|m| m.borrow_mut().insert(s.id, g));
+    }
     let going = g.pace > 5.0;
     // (standing he breathes; crawling and swimming he pulls himself along)
     let pull = if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
@@ -3336,13 +3385,18 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
             draw_helicopter(cam.to_screen(s.hilltop.0 + 50.0 + out * 2400.0, s.hilltop.1 - 26.0 - out * 1500.0), z, t, out);
         }
     }
-    for q in &k.clouds {
+    draw_clouds(&k.clouds, cam, t, 1.0);
+}
+
+fn draw_clouds(clouds: &[kit::Cloud], cam: &Cam, t: f32, much: f32) {
+    let z = cam.zoom;
+    for q in clouds {
         let p = cam.to_screen(q.x, q.y);
         let grow = (q.age / 0.7).min(1.0).sqrt();
         let a = ((kit::SMOKE_SECS - q.age) / 3.0).clamp(0.0, 1.0);
         for j in 0..18 {
             let (b, r) = (j as f32 * 2.4 + t * 0.12, ((j * 41 % 100) as f32 / 100.0).sqrt() * kit::SMOKE_R * 0.8 * grow);
-            draw_circle(p.x + b.cos() * r * z, p.y + b.sin() * r * z, kit::SMOKE_R * 0.34 * grow * z, Color::new(0.80, 0.82, 0.82, 0.34 * a));
+            draw_circle(p.x + b.cos() * r * z, p.y + b.sin() * r * z, kit::SMOKE_R * 0.34 * grow * z, Color::new(0.80, 0.82, 0.82, 0.34 * a * much));
         }
     }
 }

@@ -219,7 +219,8 @@ impl World {
 
     /// Whether the player looks on from above, and sees everything.
     pub fn watching(&self) -> bool {
-        self.decoy.is_some()
+        // (during a step of a battle there is always a man in the world, and he sees only what he sees)
+        self.decoy.is_some() || self.squad.is_some() && self.spy.is_none()
     }
 
     /// The decoy's hunt, for the screen.
