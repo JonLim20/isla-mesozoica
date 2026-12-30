@@ -558,9 +558,17 @@ impl World {
                 } else {
                     self.leaps(h, &mut k, &c, dt);
                 }
-                let mut held = !flames && self.charges(h, &mut k, &mut c, dt);
+                // (a rifle that fires to any side needn't be stood still for)
+                let moves = self.aims_as_it_goes(h, &k);
+                let mut held = !flames && self.charges(h, &mut k, &mut c, dt) && !moves;
                 let clear = flames || !held && self.gives_room(&mut k, &c);
                 if !held && !clear {
+                    if k.plan == Plan::Break && self.pulses_burst(h) {
+                        if let Some(g) = k.seen.filter(|g| self.time - g.at < 1.0) {
+                            let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
+                            self.fires_first(h, &mut k, &c, &g, d, to, true);
+                        }
+                    }
                     held = match k.plan {
                         Plan::Fight => self.fights(h, &mut k, &mut c, dt),
                         Plan::Feed => self.feeds(h, &mut k, &mut c, dt),
@@ -1426,6 +1434,7 @@ impl World {
         if b.t < LOCKED {
             // (it follows him, and leads him by what he is doing now; after that he can step out of it)
             let to = match b.at {
+                None if self.keeps_off(k.id) && !k.sees && k.seen.map_or(false, |g| self.time - g.at >= 0.6) => k.seen.filter(|g| self.time - g.at < pack::GOOD_FOR + 2.0).map(|g| (g.x, g.y)),
                 None => k.seen.filter(|g| self.time - g.at < 1.2).map(|g| {
                     let ahead = (CHARGING - b.t) / quick + (self.time - g.at);
                     (g.x + g.vx * ahead, g.y + g.vy * ahead)
@@ -1442,7 +1451,11 @@ impl World {
             b.a += off.clamp(-3.2 * dt, 3.2 * dt);
             b.far = dist(to.0, to.1, c.x, c.y);
         }
-        c.heading = b.a;
+        if self.aims_as_it_goes(h, k) {
+            k.wits.gaze = b.a;
+        } else {
+            c.heading = b.a;
+        }
         if b.feint && b.t > FEINT {
             // (it has only seen what he does)
             k.arms.beam = None;
@@ -1516,7 +1529,7 @@ impl World {
             k.arms.feinted = false;
             k.arms.shoot_t = if hit { h.rng.range(DRAWS_OFF.0, DRAWS_OFF.1) } else { h.rng.range(MOVES_ON.0, MOVES_ON.1) } * (1.0 + 0.4 * k.tired()) * if self.keeps_off(k.id) { FAR_GAP } else { 1.0 };
             if burst {
-                k.arms.shoot_t = h.rng.range(SOON.0, SOON.1);
+                k.arms.shoot_t = h.rng.range(SOON.0, SOON.1) * if self.keeps_off(k.id) { pack::MANY_REST } else { 1.0 };
             }
             k.arms.hide_t = HIDES;
             k.arms.side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
@@ -1530,21 +1543,52 @@ impl World {
 
     /// Whether their pulses burst, and come sooner: only where that is being tried.
     pub(super) fn pulses_burst(&self, h: &Hunt) -> bool {
-        h.stronger
+        // (and in the battles of many men: squad.rs)
+        h.stronger || !self.muster.after.is_empty()
+    }
+
+    /// It charges the rifle at him as it runs, circles or draws off, whichever way its body points* (Jon, 30 Dec 2026: "the hunter should be able to
+    /// fire pulses from any direction"). Only where the pulses burst.
+    pub(super) fn aims_as_it_goes(&self, h: &Hunt, k: &Killer) -> bool {
+        self.pulses_burst(h) && k.arms.beam.map_or(false, |b| b.at.is_none())
+    }
+
+    /// Round him at a run while the rifle charges, where it keeps its line to him. False if it has something else to do as it charges.
+    pub(super) fn strafes(&mut self, k: &mut Killer, c: &Creature, him: (f32, f32), h: &Hunt) -> bool {
+        let dashes = k.arms.stalk.map_or(false, |s| s.way == stalk::Way::Away) || k.arms.duck.is_some();
+        if !self.aims_as_it_goes(h, k) || dashes || k.arms.rush > 0.0 || k.arms.bold > 0.0 || k.arms.frenzy > 0.0 {
+            return false;
+        }
+        let (d, from) = (dist(c.x, c.y, him.0, him.1).max(120.0), (c.y - him.1).atan2(c.x - him.0));
+        let step = 70.0 / d;
+        let to = |side: f32| (him.0 + (from + side * step).cos() * d, him.1 + (from + side * step).sin() * d);
+        let open = |p: (f32, f32)| self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 && !self.indoors(p.0, p.1) && !self.wall_between(c.x, c.y, p.0, p.1) && self.view_share(p.0, p.1, him.0, him.1) > 0.0 && self.line_of_sight(p.0, p.1, him.0, him.1);
+        if k.arms.side == 0.0 {
+            k.arms.side = 1.0;
+        }
+        let side = [k.arms.side, -k.arms.side].into_iter().find(|s| open(to(*s)));
+        match side {
+            Some(s) => {
+                k.arms.side = s;
+                (k.goal, k.pace) = (to(s), CHARGE);
+            }
+            None => k.pace = 0.0,
+        }
+        true
     }
 
     /// The rifle is ready and has a clear line to him: it fires, whatever else it was about. (See `FIRST`.)
     pub(super) fn fires_first(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse, d: f32, to: f32, raves: bool) -> bool {
-        let dashes = k.arms.stalk.map_or(false, |s| s.way == stalk::Way::Away) || matches!(k.arms.duck, Some(nerve::Duck::To(..)));
+        // (to any side, so whatever it is doing goes on)
         let go = self.pulses_burst(h)
-            && k.sees
-            && !dashes
+            && k.arms.beam.is_none()
+            && (k.sees || self.time - g.at < 1.0)
             && k.arms.shoot_t <= 0.0
             // (never sooner than that, whatever has hurried it: he is to have his moment)
             && k.since > SIZES_UP
             && self.time - k.arms.fired.max(h.struck) > SOON_AFTER
             && k.arms.truce <= 0.0
-            && (k.arms.rush <= 0.0 || d > 260.0)
+            && (k.arms.rush <= 0.0 || d > 160.0)
             && k.arms.frenzy <= 0.0
             && k.arms.smart < FIRST_HOT
             && (FIRST.0..FIRST.1).contains(&d)
@@ -1554,7 +1598,7 @@ impl World {
             && self.view_share(c.x, c.y, g.x, g.y) > 0.0
             && self.nothing_between(c, to, d);
         if go {
-            (k.arms.stalk, k.arms.duck, k.arms.rush, k.arms.bold, k.arms.gathers) = (None, None, 0.0, 0.0, None);
+            k.arms.gathers = None;
             self.starts_charge(k, c, None, to);
         } else if self.pulses_burst(h) && k.sees && !raves && k.arms.shoot_t > 0.0 && k.arms.truce <= 0.0 {
             // (and the green ones while it recovers, wherever it is going)
@@ -1628,8 +1672,9 @@ impl World {
         }
         let night = sleep::night_depth(self.time_of_day());
         let quiet = self.counts_shots(k, d, dt);
-        if self.fires_first(h, k, c, &g, d, to, k.arms.frenzy > 0.0) {
-            return true;
+        self.fires_first(h, k, c, &g, d, to, k.arms.frenzy > 0.0);
+        if self.strafes(k, c, (g.x, g.y), h) {
+            return k.pace <= 0.0;
         }
         // (its last charge, or a stalk: killer_stalk.rs)
         let raves = self.raves(h, k, c, &g, dt);
@@ -1779,7 +1824,7 @@ impl World {
         // (never both at once: two pulses kill him, so the second waits until the first has fired)
         let other = !h.show.greens.is_empty() || k.arms.gathers.is_some() || h.killers.iter().any(|q| q.id != k.id && q.arms.beam.map_or(false, |b| b.at.is_none()));
         let hot = nerve::on() && k.arms.smart > TOO_HOT && k.arms.aimed_t > 0.0;
-        if k.sees && !other && !hot && k.arms.shoot_t <= 0.0 && d > 70.0 && d < if ranged { self.reach(k.id) * 0.97 } else { PULSE_FAR * 0.8 } && (ranged || k.arms.spot_t < 1.0) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        if k.sees && !other && !hot && k.arms.beam.is_none() && k.arms.shoot_t <= 0.0 && d > 70.0 && d < if ranged { self.reach(k.id) * 0.97 } else { PULSE_FAR * 0.8 } && (ranged || k.arms.spot_t < 1.0) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             let feint = !k.arms.feinted && k.wits.habits.rolls > FEINTS_AT && h.rng.chance(k.wits.habits.rolls * 0.6);
             if let Some(b) = k.arms.beam.as_mut() {

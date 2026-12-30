@@ -99,7 +99,7 @@ impl World {
     }
 
     /// They gather as it goes, and it lets all three go at once.
-    pub(super) fn fires_green(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
+    pub(in super::super) fn fires_green(&mut self, h: &mut Hunt, k: &mut Killer, c: &Creature, g: &Glimpse) {
         let (d, to) = (dist(c.x, c.y, g.x, g.y), (g.y - c.y).atan2(g.x - c.x));
         let Some(began) = k.arms.gathers.filter(|t| self.time - t < GATHERS + 0.2) else {
             k.arms.gathers = None;

@@ -92,10 +92,15 @@ pub fn draw_marks(world: &World, cam: &Cam) {
             draw_circle_lines(p.x, p.y, 7.0, 1.5, col);
         }
     }
+    // where a group holds its ground
+    for d in q.watch.groups.iter().filter_map(|g| g.stand) {
+        let p = cam.to_screen(d.at.0, d.at.1);
+        draw_circle_lines(p.x, p.y, d.wide * cam.zoom, 1.2, Color { a: 0.4, ..BLUE });
+    }
     // where each group is going, and where those that ran are to meet
     let troops = q.troops(world);
     for (g, group) in q.watch.groups.iter().enumerate() {
-        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && (q.watch.split || g >= patrol::SPLIT)) else { continue };
+        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && group.stand.is_none() && (q.watch.split || g >= patrol::SPLIT)) else { continue };
         let Some(c) = troops.iter().find(|&&i| q.men[i].team == g && !q.men[i].nerve.runs).and_then(|&i| world.get(q.men[i].id)) else { continue };
         line(cam, (c.x, c.y), t.goal(), if t.on_trail() { GREEN } else { BLUE });
     }
@@ -174,7 +179,7 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
         };
         pair(y, ("12 commandos", s.men == 12, Setup { men: 12, ..s }), ("24 commandos", s.men == 24, Setup { men: 24, ..s }));
         y += 32.0;
-        pair(y, ("1 hunter", s.late == 0, Setup { late: 0, ..s }), ("and 4 from far off", s.late > 0, Setup { late: 4, ..s }));
+        pair(y, ("2 hunters at portal", s.near == 2, Setup { near: 3 - s.near, ..s }), ("and 3 from far off", s.late > 0, Setup { late: if s.late > 0 { 0 } else { 3 }, ..s }));
         y += 32.0;
         pair(y, ("T. rex and Carnotaurus", s.beasts, Setup { beasts: true, ..s }), ("No dinosaurs", !s.beasts, Setup { beasts: false, ..s }));
         y += 32.0;
@@ -222,6 +227,8 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
                 "running for their lives".into()
             } else if of.iter().any(|&i| q.men[i].fights()) {
                 "fighting".into()
+            } else if let Some(d) = group.stand {
+                if d.bounds > 0 { "going forward together" } else { "holding their ground" }.into()
             } else if group.rest.is_some() {
                 format!("resting, {asleep} asleep")
             } else if g < patrol::SPLIT && !q.watch.split {
