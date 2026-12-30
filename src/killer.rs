@@ -1446,6 +1446,9 @@ impl World {
     /// where it likes. That is the one on his heels, or else nearer to the last sign of him; one that eats, sleeps or lies low has none.
     /// Neither gives way while one of them has him, or had him just now: then both close in.*
     fn other_one(&self, h: &Hunt, k: &Killer, c: &Creature) -> Option<Other> {
+        if self.muster.packs {
+            return None;
+        }
         let now = self.time;
         let q = h.killers.iter().find(|q| q.id != k.id)?;
         let o = self.get(q.id)?;
@@ -1545,6 +1548,12 @@ impl World {
             k.arms.beam = None;
             set(k, Plan::Search);
             self.begins_press(k);
+        }
+        // (a pack gathers, or goes where one of them has found them: killer_pack.rs)
+        if let Some(r) = self.muster.rally.iter().find(|r| r.0 == k.id).filter(|_| now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_)) && k.hunger > STARVED) {
+            set(k, Plan::Search);
+            (k.goal, k.pause, k.pace) = (r.1, 0.0, CHARGE);
+            return;
         }
         // it leaves him be for now: at the sight of him, or the sound of him coming, it is off again, whatever it was about
         if now < k.lull && k.plan != Plan::Sleep && (k.sees || self.comes_near(k, c)) {
