@@ -49,6 +49,9 @@ const BLADE_HURTS: f32 = 40.0;
 const BLADE_GAP: f32 = 0.7;
 /// The same swimming, when every swing is slower.
 const BLADE_GAP_WET: f32 = 1.0;
+/// It breaks off a bite from an animal no bigger than this, the biggest a Utahraptor grows*, which can't bite again for so many seconds.
+const JOLTS: f32 = 13.0;
+const JOLTED: f32 = 0.92;
 /// An arrow that lands: how far it startles prey, and how far hunters hear it.
 const ARROW_STARTLES: f32 = 70.0;
 const ARROW_HEARD: f32 = 220.0;
@@ -59,7 +62,7 @@ pub const SMOKE_THINKS: f32 = 320.0;
 pub const SMOKE_SECS: f32 = 14.0;
 const SMOKE_STUNS: f32 = 2.0;
 /// A dodge lets one off where he stands, and then not again for so long.*
-pub const SMOKE_AGAIN: f32 = 9.0 * HOUR;
+pub const SMOKE_AGAIN: f32 = 4.0 * HOUR;
 const SCENT_THROUGH_SMOKE: f32 = 260.0;
 /// Fires: how long one lasts*, what a twig adds, how near he must be to cook, how long that takes, how far a fire keeps the
 /// smaller plant- and egg-eaters off, and how far it draws the bigger hunters by day and by night.
@@ -133,7 +136,7 @@ const CLIMB_COSTS: (f32, f32) = (0.15, 0.25);
 /// The scent he leaves: how long it lasts, how near a hunter must come to it, and how far it carries down the wind.
 const TRAIL_LASTS: f32 = 150.0;
 const TRAIL_NEAR: f32 = 90.0;
-const REEK_REACH: f32 = 420.0;
+const REEK_REACH: f32 = 210.0;
 /// Swimming this long washes it all off.*
 const WASH_SECS: f32 = 10.0;
 
@@ -1126,7 +1129,7 @@ impl World {
     pub(in crate::sim) fn smoke_dodge(&mut self, s: &mut Spy, c: &Creature) {
         if s.kit.smoke_ready() {
             s.kit.smoke_t = SMOKE_AGAIN;
-            s.note("Smoke! Ready again in 9 hours.");
+            s.note("Smoke! Ready again in 4 hours.");
             self.smoke_burst(s, c.x, c.y);
         }
     }
@@ -1435,6 +1438,7 @@ impl World {
                 s.cue("machete_hit", 0.8);
                 let a = s.aim;
                 self.shoot(s, c, j, BLADE_HURTS, a, false, Hit::Blade);
+                self.jolts(s, j);
                 self.hunt_shot(j);
                 s.kit.reek = s.kit.reek.max(30.0);
             } else if self.meat_at(c.x, c.y).is_some() && !s.moving && !s.swimming {
@@ -1448,6 +1452,18 @@ impl World {
                 s.cue("machete_swing", 0.6);
             }
         }
+    }
+
+    /// A stroke of the blade that lands breaks off the bite or blow that animal is winding up for*, unless it is bigger than a grown
+    /// Utahraptor* (or a hunter killer, which is). The bite is spent: it has to wait as long as after any other before the next.
+    fn jolts(&mut self, s: &mut Spy, j: usize) {
+        let q = self.creatures[j];
+        if !q.alive || self.is_killer(q.id) || self.is_a_man(q.id) || q.radius() > JOLTS || !s.strikes.iter().any(|k| k.0 == q.id) {
+            return;
+        }
+        s.strikes.retain(|k| k.0 != q.id);
+        self.creatures[j].attack_cd = q.attack_cd.max(JOLTED);
+        s.jolted = Some((q.x, q.y, 0.0));
     }
 
     /// While he is at a nest: its mother goes for him if she is near and sees him, and so does any other grown one of a kind that

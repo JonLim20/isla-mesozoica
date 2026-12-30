@@ -1632,6 +1632,50 @@ impl World {
         w.tick(Orders { machete: true, ..none });
         w.ticks(3.3, none);
         check("machete", cut && w.me().kit.raw == 1, format!("wounds {cut}, {} raw meat", w.me().kit.raw));
+        // a stroke that lands breaks off a bite on its way, but not one of anything bigger than a Utahraptor
+        let mut told = Vec::new();
+        let mut right = true;
+        for (sp, stops) in [(VELO, true), (DEINO, true), (UTAH, true), (CARN, false), (BARY, false), (TREX, false)] {
+            // (how many bites were broken off, and how many of those not struck at landed)
+            let (mut n, mut broke, mut bitten, mut unstruck) = (0, 0, 0, 0);
+            for k in 0..32 {
+                let struck = k % 2 == 0;
+                let mut w = World::alone(seed);
+                w.rng = Rng::new(k as u64 / 2 * 57 + 11);
+                let Some(q) = w.put_near(sp, (k / 2) as f32 * 0.39, 60.0) else { continue };
+                let id = w.me().id;
+                let i = w.index[&q];
+                let c = &mut w.creatures[i];
+                (c.hunger, c.target_id, c.committed_to, c.state) = (10.0, Some(id), Some(id), State::Hunting);
+                // (only the blow counts here, not what it costs: a Velociraptor would die of it)
+                c.health = 1e4;
+                let mut begun = None;
+                for t in 0..600 {
+                    let look = w.get(q).map(|c| (c.x, c.y));
+                    if begun.is_none() && w.me().strikes.iter().any(|b| b.0 == q && b.1 > 0.2) {
+                        begun = Some(t);
+                    }
+                    w.tick(Orders { look, machete: struck && begun == Some(t), ..none });
+                    if begun.map_or(false, |b| t > b + 24) {
+                        break;
+                    }
+                }
+                if begun.is_none() {
+                    continue;
+                }
+                let hurt = w.me().hurt < 1.0;
+                if struck {
+                    n += 1;
+                    broke += w.me().jolted.is_some() as i32;
+                    bitten += hurt as i32;
+                } else {
+                    unstruck += hurt as i32;
+                }
+            }
+            right &= n >= 8 && if stops { broke == n && bitten == 0 && unstruck * 10 >= n * 7 } else { broke == 0 && bitten * 10 >= n * 7 };
+            told.push(format!("{} {broke} of {n} broken off, {bitten} landed ({unstruck} when not struck)", SPECIES[sp].name));
+        }
+        check("a stroke breaks off a bite", right, told.join("; "));
         let (ok, found) = World::arrow_lands(seed);
         check("an arrow landing", ok, found);
         // the noise meter: what each gait and the crank come to, and nothing standing still
@@ -1744,7 +1788,7 @@ impl World {
             w.tick(none);
             stun += w.is_dazed(q) as i32 as f32 * STEP;
         }
-        // (a dodge while it isn't ready is only a dodge; nine hours later it goes off again)
+        // (a dodge while it isn't ready is only a dodge; four hours later it goes off again)
         let mut dodge = |w: &mut World| { w.ticks(5.0, none); let (n, t) = (w.me().kit.clouds.len(), w.me().kit.smoke_t); w.tick(Orders { dodge: true, ..none }); (w.me().dodge_t > 0.0, w.me().kit.clouds.len() > n, t / 75.0) };
         let early = dodge(&mut w);
         w.me().kit.smoke_t -= early.2 * 75.0 - 5.5;
@@ -1757,7 +1801,7 @@ impl World {
         w.me().kit.clouds = vec![kit::Cloud { x: me.x, y: me.y, age: 0.0 }];
         w.wind_now = (1.0, 0.0);
         let hid = (w.smoke_hides(&up, &me), w.smoke_hides(&down, &me));
-        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (8.4..9.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
+        check("smoke", (1.8..2.2).contains(&stun) && hid == (true, false) && (early.0, early.1) == (true, false) && (nearly.0, nearly.1) == (true, false) && (again.0, again.1) == (true, true) && (3.4..4.0).contains(&early.2), format!("a T. rex stunned {stun:.1} s; dodged and smoked {early:?}, {nearly:?}, {again:?} (hours to go); hides him upwind {}, downwind {}", hid.0, hid.1));
         // a T. rex's own roar for him: not as it creeps, at once as it charges, and again every 6.5 s for as long as it does
         let mut w = World::alone(seed);
         let q = (0..24).find_map(|a| w.put_near(TREX, a as f32 * 0.26, 260.0)).unwrap();
@@ -1873,7 +1917,7 @@ impl World {
             let mut w = World::alone(seed);
             w.rng = Rng::new(k as u64 * 91 + 3);
             let a = (k / 2) as f32 * 0.31;
-            let Some(q) = w.put_near(CARN, a, 480.0) else { continue };
+            let Some(q) = w.put_near(CARN, a, 240.0) else { continue };
             let i = w.index[&q];
             w.creatures[i].hunger = 60.0;
             w.me().stance = Stance::Prone;

@@ -451,6 +451,9 @@ pub struct Spy {
     shunned: Vec<tree::Shun>,
     /// Blows on their way to him: whose, how long since it began, and whether he has rolled since.
     pub strikes: Vec<(u32, f32, bool)>,
+    /// The last bite or blow a stroke of his blade broke off: where, and how long ago.
+    #[serde(skip)]
+    pub jolted: Option<(f32, f32, f32)>,
     /// Each T. rex that has just roared at him, and when (see `rex_roars`).
     #[serde(skip)]
     roared: Vec<(u32, f32)>,
@@ -972,6 +975,7 @@ impl World {
             watches: Vec::new(),
             shunned: Vec::new(),
             strikes: Vec::new(),
+            jolted: None,
             roared: Vec::new(),
             aware: false,
             used_to: HashMap::new(),
@@ -1320,6 +1324,7 @@ impl World {
         }
         s.tracers.retain(|t| t.4 < 0.12);
         s.dodged += dt;
+        s.jolted = s.jolted.map(|j| (j.0, j.1, j.2 + dt)).filter(|j| j.2 < 0.9);
         s.hurt += dt;
         s.pinged += dt;
         s.crit.2 += dt;
