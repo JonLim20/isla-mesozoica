@@ -1532,7 +1532,11 @@ impl World {
                 k.arms.shoot_t = h.rng.range(SOON.0, SOON.1) * if self.keeps_off(k.id) { pack::MANY_REST } else { 1.0 };
             }
             k.arms.hide_t = HIDES;
-            k.arms.side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
+            let side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
+            // (round many men it keeps to its way: `circles`)
+            if k.arms.side == 0.0 || !self.keeps_off(k.id) || pack::circles_off() {
+                k.arms.side = side;
+            }
             k.arms.spot_t = 0.0;
         } else {
             k.arms.shoot_t = 0.05;

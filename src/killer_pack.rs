@@ -48,8 +48,8 @@ pub(super) const HEALS_UNDER: f32 = 0.62;
 pub(super) const FIERCE_LEAVES: f32 = 0.12;
 const FIERCE_KEEPS: (f32, f32) = (230.0, 420.0);
 const FIERCE_TAKES: f32 = 60.0;
-/// Among many men the rifle that bursts rests so much longer than against one (`fight::SOON`): 12 men are to win at the portal, but to lose 3 to 5 (Jon).
-pub(super) const MANY_REST: f32 = 1.3;
+/// Among many men the rifle that bursts rests so many times as long as against one (`fight::SOON`): 12 men are to win at the portal, but to lose 3 to 5 (Jon).
+pub(super) const MANY_REST: f32 = 0.7;
 const HEALS_FOR: f32 = 110.0;
 /// It is up against many when so many others are so near to its quarry, as far as it knows; near the enemy it stays in sight no longer than this
 /// as long as it keeps its distance.
@@ -83,6 +83,16 @@ const TRAIL_COLD: f32 = 25.0;
 const TRAIL_NEAR: f32 = 160.0;
 const HEADS: (f32, f32) = (15.0, 60.0);
 const LONE_UNDER: f32 = 0.6;
+/// It runs round a group of men (Jon, 30 Dec 2026: "try to make the hunters circle the group of commandos more, when faced with multiple enemies"): so far
+/// outside the distance it keeps from them, this far ahead at a time, at this pace, and slower with another hunter this close before it on the ring
+/// (radians), so that they come from different sides. Only when it has taken this much in the last seconds does it go behind something instead.
+const RING: f32 = 160.0;
+const AHEAD: f32 = 120.0;
+const ROUND_PACE: f32 = 150.0;
+const BEHIND_IT: f32 = 1.3;
+const TOO_HOT: f32 = 40.0;
+/// And there it would rather finish the man it has hit than turn to one this much nearer.
+const FINISHES: f32 = 400.0;
 /// A man's print hides another's this near to it.
 const TREADS: f32 = 26.0;
 const THROWS: (f32, f32) = (110.0, 300.0);
@@ -191,6 +201,12 @@ impl Pack {
     pub fn quarry(&self, id: u32) -> Option<u32> {
         self.eyes.iter().find(|e| e.id == id).map(|e| e.quarry)
     }
+}
+
+/// `ISLA_CIRCLE=off`: they don't circle, to compare.
+pub(super) fn circles_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("ISLA_CIRCLE").map_or(false, |v| v == "off"))
 }
 
 impl World {
@@ -472,6 +488,8 @@ impl World {
         let trail = if smart && nobody { self.keeps_to_trail(q, k, &c, living, x, alive.then_some(was)) } else { None };
         let taken = |man: u32| q.pack.eyes.iter().filter(|e| e.id != k.id && e.quarry == man).count() as f32;
         let mine = marks.iter().find(|m| m.man == was).copied();
+        // (round a group it stays on the man it has begun on: the nearest changes all the time)
+        let finishes = self.keeps_off(k.id) && !circles_off();
         let next = if let Some(on) = trail {
             let Some(man) = on else { return };
             Some(man)
@@ -481,7 +499,7 @@ impl World {
                 let friends = marks.iter().filter(|o| o.man != m.man && now - o.at < 8.0 && dist(o.x, o.y, m.x, m.y) < FRIENDS_NEAR).count() as f32;
                 let g = m.seen.filter(|g| now - g.at < 1.0);
                 dist(m.x, m.y, c.x, c.y) + FRIENDS * friends.min(4.0) + TAKEN * taken(m.man) + if sees(m) { 0.0 } else { UNSEEN + 25.0 * (now - m.at) } - if g.map_or(false, |g| g.open) { OPEN } else { 0.0 } - if g.map_or(false, |g| g.weak) { WEAK } else { 0.0 }
-                    - if m.man == was { if struck { -STICKS } else { STICKS } } else { 0.0 }
+                    - if m.man == was { if finishes { FINISHES } else if struck { -STICKS } else { STICKS } } else { 0.0 }
             };
             marks.iter().filter(|m| now - m.at < REMEMBERS).min_by(|a, b| v(a).total_cmp(&v(b))).map(|m| m.man)
         } else if mine.map_or(false, |m| m.seen.map_or(false, |g| now - g.at < KEEPS_TO)) {
@@ -718,11 +736,15 @@ impl World {
             return Some(false);
         }
         let ready = k.arms.shoot_t <= 0.0 && k.arms.truce <= 0.0;
-        if self.strafes(k, c, (g.x, g.y), h) {
-            return Some(k.pace <= 0.0);
-        }
         let fierce = self.muster.fierce.contains(&k.id);
         let keeps = if fierce { FIERCE_KEEPS } else { KEEPS };
+        let circles = !circles_off() && k.arms.smart < TOO_HOT;
+        if self.aims_as_it_goes(h, k) {
+            if !(circles && self.circles(k, c, g, keeps)) {
+                self.strafes(k, c, (g.x, g.y), h);
+            }
+            return Some(k.pace <= 0.0);
+        }
         let off = near_far >= keeps.0;
         if !ready {
             self.fires_green(h, k, c, g);
@@ -730,6 +752,9 @@ impl World {
         // (a burst needn't see whom it hurts)
         if ready && (k.sees || ago < GOOD_FOR) && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < if fierce { FIERCE_TAKES } else { TAKES }) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
+            return Some(false);
+        }
+        if circles && self.circles(k, c, g, keeps) {
             return Some(false);
         }
         let away = (c.y - near_at.1).atan2(c.x - near_at.0);
@@ -782,6 +807,33 @@ impl World {
         }
         k.pace = GETS_THERE;
         Some(false)
+    }
+
+    /// Round the men it knows of about its quarry, at a distance, always the same way as long as the ground lets it. False: it can't go on either way.
+    fn circles(&mut self, k: &mut Killer, c: &Creature, g: &Glimpse, keeps: (f32, f32)) -> bool {
+        let men: Vec<(f32, f32)> = self.muster.eyes.iter().copied().filter(|e| dist(e.0, e.1, g.x, g.y) < TOGETHER).chain([(g.x, g.y)]).collect();
+        let n = men.len() as f32;
+        let mid = (men.iter().map(|m| m.0).sum::<f32>() / n, men.iter().map(|m| m.1).sum::<f32>() / n);
+        let wide = men.iter().map(|m| dist(m.0, m.1, mid.0, mid.1)).fold(0.0, f32::max);
+        let r = wide + keeps.0 + RING;
+        let (now_r, at) = (dist(c.x, c.y, mid.0, mid.1), (c.y - mid.1).atan2(c.x - mid.0));
+        if now_r > r + 500.0 {
+            return false; // (it has to get there first)
+        }
+        if k.arms.side == 0.0 {
+            k.arms.side = if k.id % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let step = AHEAD / now_r.max(150.0);
+        let to = now_r + (r - now_r).clamp(-90.0, 90.0);
+        let fits = |p: (f32, f32)| self.terrain.is_land(p.0, p.1) && self.terrain.depth_at(p.0, p.1) < 0.3 && !self.indoors(p.0, p.1) && !self.wall_between(c.x, c.y, p.0, p.1) && men.iter().all(|m| dist(m.0, m.1, p.0, p.1) > (keeps.0 * 0.8).min(now_r * 0.8));
+        let next = [k.arms.side, -k.arms.side].into_iter().find_map(|side| {
+            [0.0f32, 90.0, -70.0, 180.0, 270.0].into_iter().map(|e| { let (a, q) = (at + side * step, to + e); (mid.0 + a.cos() * q, mid.1 + a.sin() * q) }).find(|p| fits(*p)).map(|p| (side, p))
+        });
+        let Some((side, p)) = next else { return false };
+        let follows = self.killer_ids.iter().filter(|&&id| id != k.id).filter_map(|id| self.get(*id)).filter(|o| dist(o.x, o.y, mid.0, mid.1) < r + 300.0).any(|o| (0.0..BEHIND_IT).contains(&(side * turn_between((o.y - mid.1).atan2(o.x - mid.0), at))));
+        (k.arms.side, k.goal, k.pace) = (side, p, ROUND_PACE * if follows { 0.65 } else { 1.0 });
+        k.arms.off = false;
+        true
     }
 
     /// Away from them, over ground it can run on.
