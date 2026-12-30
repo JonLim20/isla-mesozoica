@@ -434,7 +434,22 @@ pub struct Show {
     pub(super) blows: Vec<(usize, usize, u32)>,
 }
 
+impl Arms {
+    /// It turns to another man: what it had begun against the last one is off, and it counts this one's shots afresh. (killer_pack.rs)
+    pub(super) fn turns_to(&mut self, shots: u32, clicks: u32, now: f32) {
+        (self.beam, self.gathers, self.duck, self.stalk, self.press, self.leap) = (None, None, None, None, None, None);
+        (self.rush, self.bold, self.suspects, self.spot_t, self.hide_t) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        (self.shots, self.clicks, self.shot_at) = (shots, clicks, now);
+        (self.out_at, self.saw_in, self.trail_end) = (-1e9, -1e9, 0);
+    }
+}
+
 impl World {
+    /// Whether one of the other men it knows of would see it there. (Test battles only: elsewhere there are none.)
+    pub(super) fn others_see(&self, p: (f32, f32), r: f32) -> bool {
+        self.muster.eyes.iter().any(|e| dist(e.0, e.1, p.0, p.1) < 600.0 && self.shows_at(*e, p, r))
+    }
+
     /// Hands and teeth: everything they do that touches the island.
     pub(super) fn hunt_acts(&mut self, h: &mut Hunt, dt: f32) {
         for q in &mut self.stunned {
@@ -966,8 +981,8 @@ impl World {
 
     /// The same, so far off.
     fn cover_within(&self, h: &mut Hunt, c: &Creature, from: (f32, f32), away: f32, far: (f32, f32)) -> Option<(f32, f32)> {
-        let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius());
-        let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0;
+        let shows = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) > 0.0 && self.line_of_sight(from.0, from.1, x, y) && !self.view_blocked(from.0, from.1, x, y, c.radius()) || self.others_see((x, y), c.radius());
+        let walled = |x: f32, y: f32| self.view_share(from.0, from.1, x, y) <= 0.0 && self.muster.eyes.is_empty();
         let mut best: Option<(f32, (f32, f32))> = None;
         for n in 0..COVERS {
             // (never back past him)
@@ -2046,6 +2061,19 @@ impl World {
             injure(&mut self.rng, &mut q, 6.0, dmg);
         }
         self.creatures[j] = q;
+        if self.muster.ids.contains(&s.id) {
+            // (many men: whoever did it, it feels it, and killer_pack.rs weighs it)
+            self.muster.shots.push((q.id, s.id, c.x, c.y, dmg));
+            if !self.muster.after.contains(&(q.id, s.id)) {
+                if let Some(k) = self.hunt.as_mut().and_then(|h| h.killers.iter_mut().find(|k| k.id == q.id)) {
+                    k.arms.flinch |= dmg >= FLINCHES;
+                    k.arms.his = true;
+                    (k.arms.keen_t, k.arms.hit_t) = (KEEN_GONE, KEEN_GONE);
+                    k.nap = 0.0;
+                }
+                return;
+            }
+        }
         if self.is_commando(s.id) {
             return; // (it has eyes for the player only: commando.rs)
         }

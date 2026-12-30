@@ -154,7 +154,7 @@ impl World {
         best.map(|b| b.1)
     }
 
-    fn stock_larder(&mut self, at: (f32, f32)) {
+    pub(super) fn stock_larder(&mut self, at: (f32, f32)) {
         let mut rng = Rng::new(self.terrain.seed as u64 ^ 0xf00d);
         for n in 0..PREY + BODIES {
             let spot = (0..400).map(|_| { let (a, r) = (rng.range(0.0, 6.28), rng.range(LARDER.0, LARDER.1)); (at.0 + a.cos() * r, at.1 + a.sin() * r) }).find(|p| self.roomy(p.0, p.1, 20.0));

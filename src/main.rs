@@ -14,6 +14,7 @@ mod species;
 mod spy_tips;
 mod killer_music;
 mod killer_ui;
+mod battle_ui;
 mod spy_ui;
 mod track;
 mod audio;
@@ -21,6 +22,7 @@ mod clock;
 mod sprites;
 mod terrain;
 
+use sim::spy::commando::squad::Setup;
 use macroquad::prelude::*;
 use render::*;
 use sim::*;
@@ -508,6 +510,9 @@ struct Game {
     /// The Tracking Test: whether what the hunters know is drawn, and whom the view stays with.
     minds: bool,
     with: Option<u32>,
+    /// The battle room: how its screen is set, and which battle comes next.
+    looks: battle_ui::Looks,
+    battles: u64,
     /// Sounds of the controls to play this frame, by name (`Audio::cue`).
     cues: Vec<&'static str>,
     /// Mission Control's word of the hunter killers, while it runs across the top.
@@ -556,6 +561,8 @@ impl Game {
             view: View { show_scent: false, show_resources: false, show_herds: false, show_territories: false, selected: None, follow: false, hud_drawn: [false; 4], window: Window::None, renaming: None, scroll: 0, hist_tab: 0, hist_hide: [false; NSP], hist_log: false, ui_hidden: UI_HIDDEN_AT_START, ui_all_hidden: false, ui_menu: false, ui_hint_at: -100.0, phone: false, phone_list: false, phone_stats: false, confirm_new: false, night_panel: false, night_light: NIGHT_LIGHT, night_hold: false, night_slider: None, night_drag: false, life: None, page: 0.0, page_max: 0.0, notice: None },
             minds: true,
             with: None,
+            looks: Default::default(),
+            battles: 1,
             paused: false,
             speed: 0,
             acc: 0.0,
@@ -798,6 +805,10 @@ impl Game {
     /// Save the whole island (every animal, plant, nest, carcass, name, bookmark, the log, time and
     /// weather) plus the camera and selection to SAVE_FILE.
     fn save_game(&mut self) {
+        if self.world.squad.is_some() {
+            self.world.push_log("The battle room isn't saved".to_string(), (230, 200, 140));
+            return;
+        }
         if self.world.decoy.is_some() {
             self.world.push_log("The Tracking Test isn't saved".to_string(), (230, 200, 140));
             return;
@@ -973,6 +984,7 @@ impl Game {
         if inp.pan.length() > 0.0 || (inp.drag.length() > 0.0 && !window_open) {
             self.view.follow = false;
             self.with = None;
+            self.looks.follows = false;
         }
         if !window_open {
             cam.x -= inp.drag.x / cam.zoom;
@@ -1090,6 +1102,11 @@ impl Game {
         }
         self.art.update(&self.world, dt);
 
+        if let Some(p) = Some(()).filter(|_| self.looks.follows && self.with.is_none() && !self.view.follow).and_then(|_| self.world.battle_heart()) {
+            let k = (2.5 * dt).min(1.0);
+            self.cam.x += (p.0 - self.cam.x) * k;
+            self.cam.y += (p.1 - self.cam.y) * k;
+        }
         if let Some(c) = self.with.filter(|_| self.world.watching() && !self.view.follow).and_then(|id| self.world.get(id)) {
             let k = (5.0 * dt).min(1.0);
             self.cam.x += (c.x - self.cam.x) * k;
@@ -1125,7 +1142,7 @@ impl Game {
 
     fn draw(&mut self, click: Option<Vec2>) -> HudOut {
         draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
-        let click = if self.world.watching() { self.draw_track_test(click) } else { click };
+        let click = if self.world.squad.is_some() { self.draw_battle(click) } else if self.world.watching() { self.draw_track_test(click) } else { click };
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
         let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_to)) } else { None };
         let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * 24 * forecast_runs() as u32));
@@ -1145,6 +1162,57 @@ impl Game {
         self.minds = true;
         self.wire = None;
         self.look_at(self.world.spy.as_ref().map_or(0, |s| s.id));
+    }
+
+    /// The battle room: a battle on the island at hand.
+    fn battle_room(&mut self, setup: Setup) {
+        self.battles += 1;
+        self.wire = None;
+        if !self.world.open_battle(setup, self.battles ^ (self.t * 1000.0) as u64) {
+            self.world.push_log("There is no room for a battle on this island: try a new one (F5)".to_string(), (230, 200, 140));
+            return;
+        }
+        let q = self.world.squad.as_mut().unwrap();
+        q.heard = Some(Vec::new());
+        self.view.selected = None;
+        self.view.follow = false;
+        self.with = None;
+        self.looks.follows = true;
+        if let Some(p) = self.world.battle_heart() {
+            (self.cam.x, self.cam.y) = p;
+        }
+    }
+
+    /// The battle room's own drawing over the island. What is left of the click is for the rest of the screen.
+    fn draw_battle(&mut self, click: Option<Vec2>) -> Option<Vec2> {
+        spy_ui::draw_shots(&self.world, &self.cam, self.t);
+        killer_ui::draw_lights(&self.world, &self.cam, self.t);
+        if self.looks.marks {
+            battle_ui::draw_marks(&self.world, &self.cam);
+        }
+        if self.view.ui_all_hidden {
+            return click;
+        }
+        let press = battle_ui::draw_panel(&self.world, &self.looks, click);
+        let busy = self.ff_left > 0;
+        match press {
+            None => return click,
+            Some(battle_ui::Press::Look(id)) => {
+                self.look_at(id);
+                self.looks.follows = false;
+            }
+            Some(battle_ui::Press::Follow) => {
+                self.looks.follows = !self.looks.follows;
+                self.with = None;
+                self.view.follow = false;
+            }
+            Some(battle_ui::Press::Marks) => self.looks.marks = !self.looks.marks,
+            Some(battle_ui::Press::Small) => self.looks.small = !self.looks.small,
+            Some(battle_ui::Press::Leave) => self.view.confirm_new = true,
+            Some(battle_ui::Press::Begin(s)) if !busy => self.battle_room(s),
+            Some(_) => {}
+        }
+        None
     }
 
     fn look_at(&mut self, id: u32) {
@@ -2387,6 +2455,19 @@ async fn run(mode: Mode, out: String, prev: isize) {
             }
             _ => {}
         }
+        // ISLA_BATTLE=<seconds> is the battle room after so long (ISLA_MEN, ISLA_HUNTERS, ISLA_BEASTS=0 as for --spy-test battle)
+        if let Some(secs) = std::env::var("ISLA_BATTLE").ok().and_then(|v| v.parse::<f32>().ok()) {
+            let n = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+            game.battle_room(Setup { men: n("ISLA_MEN", 12), late: n("ISLA_HUNTERS", 1).max(1) - 1, beasts: n("ISLA_BEASTS", 1) == 1, ..Default::default() });
+            for _ in 0..(secs / DT) as usize {
+                game.world.go_on(DT);
+            }
+            if let Some(p) = game.world.battle_heart() {
+                (game.cam.x, game.cam.y) = p;
+            }
+            let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.9);
+            (game.cam.zoom, game.cam.target_zoom) = (z, z);
+        }
         // ISLA_TRACK=<minutes> is the Tracking Test after so long, with a shard taken half way
         if let Some(m) = std::env::var("ISLA_TRACK").ok().and_then(|v| v.parse::<f32>().ok()) {
             game.track_test();
@@ -2572,6 +2653,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 spy_ui::Next::Track => {
                     show_mouse(true);
                     game.track_test();
+                    front = None;
+                }
+                spy_ui::Next::Battle => {
+                    show_mouse(true);
+                    game.looks.small = game.view.phone;
+                    game.view.phone_list &= !game.view.phone;
+                    (game.cam.zoom, game.cam.target_zoom) = (0.9, 0.9);
+                    game.battle_room(Setup::default());
                     front = None;
                 }
                 spy_ui::Next::Room => f.open_room(&mut game),
@@ -2773,6 +2862,12 @@ async fn run(mode: Mode, out: String, prev: isize) {
                     Some((x, y, reach)) if c.name.starts_with("killer_") => au.cue_at(c.name, &game.world, x, y, reach, c.volume),
                     None if c.name.starts_with("radio_") => au.cue(c.name, c.volume),
                     _ => {}
+                }
+            }
+            // (the battle room likewise)
+            for c in game.world.squad.as_mut().and_then(|q| q.heard.as_mut()).map_or(Vec::new(), std::mem::take) {
+                if let Some((x, y, reach)) = c.at.filter(|_| live) {
+                    au.cue_at(c.name, &game.world, x, y, reach, c.volume);
                 }
             }
             au.hunt_sounds(&game.world, dt, live);

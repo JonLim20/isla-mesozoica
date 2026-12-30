@@ -1,0 +1,188 @@
+// The battle room's screen (Jon, 30 Dec 2026: "make me a test room where i can see for myself how they fight"): the commandos of the Company
+// against hunter killers, a T. rex and a Carnotaurus, looked on from above like the Tracking Test. The battle is in squad.rs. It only watches,
+// and sets up new battles. Nothing here is saved.
+use crate::render::Cam;
+use crate::sim::spy::commando::squad::{Setup, Squad};
+use crate::sim::spy::killer::{Plan, VIGOUR};
+use crate::sim::World;
+use macroquad::prelude::*;
+
+const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
+const CREAM: Color = Color::new(0.95, 0.91, 0.80, 1.0);
+const GREY: Color = Color::new(0.7, 0.71, 0.66, 1.0);
+const RED: Color = Color::new(1.0, 0.45, 0.35, 1.0);
+const BLUE: Color = Color::new(0.55, 0.80, 1.0, 1.0);
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Press {
+    /// Begin again, like this.
+    Begin(Setup),
+    /// Keep the view on the fighting.
+    Follow,
+    Marks,
+    Small,
+    Look(u32),
+    Leave,
+    /// On the panel, but on nothing.
+    Nothing,
+}
+
+/// How the screen is set: whether the marks are drawn, the panel is folded up, and the view goes with the fighting.
+#[derive(Clone, Copy)]
+pub struct Looks {
+    pub marks: bool,
+    pub small: bool,
+    pub follows: bool,
+}
+
+impl Default for Looks {
+    fn default() -> Looks {
+        Looks { marks: true, small: false, follows: true }
+    }
+}
+
+/// Health, and whom each hunter and dinosaur is after. (Over the animals.)
+pub fn draw_marks(world: &World, cam: &Cam) {
+    let Some(q) = &world.squad else { return };
+    let bar = |x: f32, y: f32, share: f32, col: Color| {
+        let s = cam.to_screen(x, y);
+        draw_rectangle(s.x - 15.0, s.y, 30.0, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
+        draw_rectangle(s.x - 14.0, s.y + 1.0, 28.0 * share.clamp(0.0, 1.0), 2.0, col);
+    };
+    let at = |id: u32| world.get(id).filter(|c| c.alive).map(|c| (c.x, c.y));
+    for &(hunter, man) in &world.muster.after {
+        if let (Some(a), Some(b)) = (at(hunter), at(man)) {
+            line(cam, a, b, RED);
+        }
+    }
+    for &id in &world.muster.beasts {
+        let Some(c) = world.get(id).filter(|c| c.alive) else { continue };
+        bar(c.x, c.y - c.radius() * 1.9, c.health / c.max_health(), GOLD);
+        if let Some(b) = c.target_id.or(c.irate_at).and_then(at) {
+            line(cam, (c.x, c.y), b, GOLD);
+        }
+    }
+    for &id in &world.killer_ids {
+        if let Some(c) = world.get(id).filter(|c| c.alive) {
+            bar(c.x, c.y - 34.0, c.health / VIGOUR, RED);
+        }
+    }
+    for i in q.living(world) {
+        let s = q.men[i].body.as_ref().unwrap();
+        bar(s.x, s.y - 30.0, s.health / 100.0, BLUE);
+        if cam.zoom < 0.45 {
+            // (from high up a man is hardly to be seen)
+            let p = cam.to_screen(s.x, s.y);
+            draw_circle_lines(p.x, p.y, 7.0, 1.5, BLUE);
+        }
+    }
+}
+
+fn line(cam: &Cam, a: (f32, f32), b: (f32, f32), col: Color) {
+    let (p, q) = (cam.to_screen(a.0, a.1), cam.to_screen(b.0, b.1));
+    draw_line(p.x, p.y, q.x, q.y, 1.2, Color { a: 0.35, ..col });
+}
+
+fn clock(secs: f32) -> String {
+    format!("{}:{:02}", secs as i32 / 60, secs as i32 % 60)
+}
+
+/// How it stands, in a few words.
+fn verdict(w: &World, q: &Squad) -> (String, Color) {
+    let men = q.living(w).len();
+    let beasts = w.muster.beasts.iter().filter(|&&id| w.get(id).map_or(false, |c| c.alive)).count();
+    match (men, w.killer_ids.len()) {
+        (0, 0) => ("Nobody is left standing".into(), GOLD),
+        (0, _) => ("The hunters have won".into(), RED),
+        (_, 0) if beasts == 0 => ("The commandos have won".into(), BLUE),
+        (_, 0) => ("Dinosaurs about".into(), BLUE),
+        (_, _) => (format!("Fighting for {}", clock(w.time - q.began())), CREAM),
+    }
+}
+
+/// The panel. `click` is this frame's click, if there was one.
+pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<Press> {
+    let q = world.squad.as_ref()?;
+    let (sw, sh) = (screen_width(), screen_height());
+    let w = 372.0f32.min(sw - 16.0);
+    let top = crate::killer_ui::PANEL_TOP;
+    let foes = world.killer_ids.len() + world.muster.beasts.iter().filter(|&&id| world.get(id).is_some()).count();
+    let told: Vec<&(f32, String)> = q.told.iter().rev().take((((sh - top - 330.0 - foes as f32 * 18.0) / 17.0).max(0.0) as usize).min(8)).collect();
+    let high = if looks.small { 66.0 } else { 268.0 + foes as f32 * 18.0 + told.len() as f32 * 17.0 };
+    let x = 8.0;
+    let all = Rect::new(x, top, w, high);
+    draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
+    draw_rectangle_lines(all.x, all.y, all.w, all.h, 2.0, Color { a: 0.5, ..GOLD });
+    let mut press = None;
+    let m = vec2(mouse_position().0, mouse_position().1);
+    let mut button = |r: Rect, label: &str, on: bool, what: Press| {
+        let hot = r.contains(m);
+        draw_rectangle(r.x, r.y, r.w, r.h, if on { Color::new(0.30, 0.26, 0.14, 1.0) } else if hot { Color::new(0.18, 0.24, 0.21, 1.0) } else { Color::new(0.10, 0.14, 0.14, 1.0) });
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.5, if hot || on { GOLD } else { Color { a: 0.4, ..GOLD } });
+        let s = measure_text(label, None, 16, 1.0);
+        draw_text(label, (r.x + (r.w - s.width) * 0.5).round(), r.y + r.h * 0.5 + 5.0, 16.0, CREAM);
+        if click.map_or(false, |c| r.contains(c)) {
+            press = Some(what);
+        }
+    };
+    let mut y = top + 22.0;
+    draw_text("Battle room", x + 12.0, y, 22.0, GOLD);
+    button(Rect::new(x + w - 74.0, top + 6.0, 62.0, 22.0), if looks.small { "More" } else { "Less" }, false, Press::Small);
+    y += 24.0;
+    let men = q.living(world).len();
+    let (say, col) = verdict(world, q);
+    draw_text(&format!("{men} of {} men, {} hunter{}. {say}", q.men.len(), world.killer_ids.len(), if world.killer_ids.len() == 1 { "" } else { "s" }), x + 12.0, y, 16.0, col);
+    if !looks.small {
+        y += 14.0;
+        let s = q.setup;
+        let (g, bw) = (6.0, w - 24.0);
+        let (half, third) = ((bw - g) / 2.0, (bw - 2.0 * g) / 3.0);
+        let mut pair = |y: f32, a: (&str, bool, Setup), b: (&str, bool, Setup)| {
+            button(Rect::new(x + 12.0, y, half, 27.0), a.0, a.1, Press::Begin(a.2));
+            button(Rect::new(x + 12.0 + half + g, y, half, 27.0), b.0, b.1, Press::Begin(b.2));
+        };
+        pair(y, ("12 commandos", s.men == 12, Setup { men: 12, ..s }), ("24 commandos", s.men == 24, Setup { men: 24, ..s }));
+        y += 32.0;
+        pair(y, ("1 hunter", s.late == 0, Setup { late: 0, ..s }), ("and 4 from far off", s.late > 0, Setup { late: 4, ..s }));
+        y += 32.0;
+        pair(y, ("T. rex and Carnotaurus", s.beasts, Setup { beasts: true, ..s }), ("No dinosaurs", !s.beasts, Setup { beasts: false, ..s }));
+        y += 32.0;
+        let new = s.smart == (true, true);
+        pair(y, ("They fight as teams", new, Setup { smart: (true, true), ..s }), ("Each for himself", !new, Setup { smart: (false, false), ..s }));
+        y += 38.0;
+        for (k, (label, on, what)) in [("Fight again", false, Press::Begin(s)), ("Follow fight", looks.follows, Press::Follow), ("Marks", looks.marks, Press::Marks)].into_iter().enumerate() {
+            button(Rect::new(x + 12.0 + k as f32 * (third + g), y, third, 27.0), label, on, what);
+        }
+        y += 48.0;
+        let name = |id: u32| q.men.iter().position(|m| m.id == id).map(|i| format!("Commando {}", i + 1));
+        let mut row = |id: u32, text: String, col: Color| {
+            draw_text(&text, x + 12.0, y, 15.0, col);
+            button(Rect::new(x + w - 62.0, y - 13.0, 50.0, 17.0), "Show", false, Press::Look(id));
+            y += 18.0;
+        };
+        for (n, &id) in world.killer_ids.iter().enumerate() {
+            let hp = world.get(id).map_or(0.0, |c| c.health / VIGOUR);
+            let plan = world.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == id)).map(|k| k.plan);
+            let does = match plan {
+                Some(Plan::Fight) => "fights",
+                Some(Plan::Feed) => "eats to heal, after",
+                _ => "looks for",
+            };
+            let whom = world.muster.after.iter().find(|a| a.0 == id).and_then(|a| name(a.1));
+            row(id, format!("Hunter {}, {:.0}%: {}", n + 1, hp * 100.0, whom.map_or("no trail yet".into(), |m| format!("{does} {m}"))), RED);
+        }
+        for &id in &world.muster.beasts {
+            let Some(c) = world.get(id) else { continue };
+            let whom = c.target_id.or(c.irate_at).and_then(name);
+            let does = if world.is_dazed(id) { "stunned".into() } else if world.comes_to_guns(c) { "coming to the gunfire".into() } else { whom.map_or(c.state.name().to_lowercase(), |m| format!("after {m}")) };
+            row(id, format!("{}, {:.0}%: {does}", if c.def().id == "trex" { "T. rex" } else { c.def().name }, c.health / c.max_health() * 100.0), GOLD);
+        }
+        for (t, s) in told {
+            draw_text(&format!("{} {s}", clock(*t)), x + 12.0, y, 14.0, GREY);
+            y += 17.0;
+        }
+        y += 2.0;
+        button(Rect::new(x + 12.0, y - 8.0, bw, 25.0), "Leave (to a new island)", false, Press::Leave);
+    }
+    press.or_else(|| click.filter(|c| all.contains(*c)).map(|_| Press::Nothing))
+}
