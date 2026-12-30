@@ -24,6 +24,9 @@ pub struct Muster {
     pub eyes: Vec<(f32, f32)>,
     /// How often one man hit another.
     pub friendly: u32,
+    /// The hunters hunt as a pack: they don't keep away from each other. And where some of them are to go for now.
+    pub packs: bool,
+    pub rally: Vec<(u32, (f32, f32))>,
     /// The big carnivores drawn in by the shooting.
     pub beasts: Vec<u32>,
 }
@@ -41,7 +44,7 @@ pub struct Setup {
 
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { men: 12, late: 0, beasts: true, team: 3, smart: (true, true) }
+        Setup { men: 12, late: 4, beasts: true, team: 3, smart: (true, true) }
     }
 }
 
@@ -355,7 +358,7 @@ impl World {
             (m.burst, m.shot_at) = (burst, shot_at);
         }
         // his wounds, while it is busy elsewhere
-        if !on_me && d > 150.0 && near > 1 && s.bandages > 0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && (s.bleeding > 0.0 && s.health < 80.0) {
+        if !on_me && d > 150.0 && near > 1 && s.bandages > 0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && (s.bleeding > 0.0 && s.health < 80.0) || !on_me && d > 110.0 && s.bandages > 0 && s.bandage_t <= 0.0 && s.reload_t <= 0.0 && s.bleeding > 0.0 && s.health < 40.0 {
             (o.bandage, o.fire, o.aim, o.reload, o.tool) = (true, false, false, false, None);
         }
         // out of the pulse, once it is set, and out of a bite
@@ -415,6 +418,13 @@ impl World {
         let s = self.spy.as_ref().unwrap();
         let (x, y, now) = (s.x, s.y, self.time);
         let mut o = Orders::default();
+        // (the last of his team joins whoever is nearest)
+        let others: Vec<(usize, f32)> = (0..q.men.len()).filter(|&j| j != i && q.men[j].body.as_ref().map_or(false, |s| s.end.is_none())).filter_map(|j| self.get(q.men[j].id).map(|c| (q.men[j].team, dist(c.x, c.y, x, y)))).collect();
+        if others.iter().all(|o| o.0 != q.men[i].team) {
+            if let Some(o) = others.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+                q.men[i].team = o.0;
+            }
+        }
         let team = q.men[i].team;
         // (the first of them still alive leads)
         let mates: Vec<usize> = (0..q.men.len()).filter(|&j| q.men[j].team == team && (j == i || q.men[j].body.as_ref().map_or(false, |s| s.end.is_none()))).collect();
@@ -573,6 +583,7 @@ impl World {
         let teams = squad.last().map_or(1, |m| m.team + 1);
         self.squad = Some(Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, heard: None, common, calls: Vec::new(), goals: vec![((p.x, p.y), -1e9); teams], from: (p.x, p.y), began: now, rng }));
         self.muster.friendly = 0;
+        self.muster.packs = setup.smart.1;
         true
     }
 }
@@ -638,7 +649,7 @@ pub fn main(seed: u32) {
                 let q = w.squad.as_ref().unwrap();
                 for k in &w.hunt.as_ref().unwrap().killers {
                     let c = w.get(k.id).unwrap();
-                    println!("  {t:.0} hunter {} ({:.0},{:.0}) hp {:.0} {:?} after {:?} sees {} stalk {:?}", k.id, c.x, c.y, c.health, k.plan, q.pack.quarry(k.id), k.sees, k.arms.stalk.map(|s| s.way));
+                    println!("  {t:.0} hunter {} ({:.0},{:.0}) hp {:.0} {:?} after {:?} sees {} stalk {:?} pause {:.0} lull {:.0} pace {:.0} goal {:.0} off, waits {:?} rally {:?} hunger {:.0} truce {:.0}", k.id, c.x, c.y, c.health, k.plan, q.pack.quarry(k.id), k.sees, k.arms.stalk.map(|s| s.way), k.pause, k.lull - w.time, k.pace, dist(c.x, c.y, k.goal.0, k.goal.1), k.wits.waits, w.muster.rally.iter().find(|r| r.0 == k.id).map(|r| dist(r.1 .0, r.1 .1, c.x, c.y) as i32), k.hunger, k.arms.truce);
                 }
                 let line: Vec<String> = q.men.iter().map(|m| { let s = m.body.as_ref().unwrap(); if s.end.is_some() { "-".into() } else { format!("{:.0}{}", s.health, if m.mind.foes.iter().any(|f| f.since.is_some()) { "*" } else { "" }) } }).collect();
                 println!("     men {}", line.join(" "));
@@ -666,8 +677,8 @@ pub fn main(seed: u32) {
         let felled: Vec<i32> = fell.iter().map(|d| *d as i32).collect();
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
-            "BATTLE {{\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"team\":{team},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"huddles\":{},\"pulses\":[{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},\"causes\":{causes:?}}}",
-            q.living(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.living(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.huddles, y.pulse_hits, y.pulses, y.bites, y.vanished,
+            "BATTLE {{\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"team\":{team},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"charges\":{},\"huddles\":{},\"pulses\":[{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},\"causes\":{causes:?}}}",
+            q.living(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.living(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.charges, q.pack.huddles, y.pulse_hits, y.pulses, y.bites, y.vanished,
             w.muster.beasts.iter().map(|&id| w.get(id).map_or("0".into(), |c| format!("{:.2}", c.health / c.max_health()))).collect::<Vec<String>>().join(",")
         );
     }
