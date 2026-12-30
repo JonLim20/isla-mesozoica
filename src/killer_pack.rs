@@ -295,6 +295,7 @@ impl World {
             shown.thunder.extend(s.thunder);
             shown.greens.extend(s.greens);
             shown.splashes.extend(s.splashes);
+            shown.rings.extend(s.rings);
             shown.lasers.extend(s.lasers);
             shown.blows.extend(s.blows);
         }

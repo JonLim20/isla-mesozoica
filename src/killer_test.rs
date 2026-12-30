@@ -408,6 +408,7 @@ impl World {
     /// Many fights in the testing room, begun as the player finds it: when it first makes off and how hurt, what it dies of, what it gets
     /// to use. ISLA_TRIES, ISLA_PLAYER=ordinary (else one who hardly misses), ISLA_GUN=rifle, ISLA_SECS, ISLA_SHOW.
     fn rooms(seed: u32) {
+        super::spy::test_room::pulses(env_num("ISLA_STRONGER").is_some());
         let mut base = World::new(seed);
         if !base.open_room() {
             println!("no room on island {seed}");
