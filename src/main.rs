@@ -2458,12 +2458,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
         // ISLA_BATTLE=<seconds> is the battle room after so long (ISLA_MEN, ISLA_HUNTERS, ISLA_BEASTS=0 as for --spy-test battle)
         if let Some(secs) = std::env::var("ISLA_BATTLE").ok().and_then(|v| v.parse::<f32>().ok()) {
             let n = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
-            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, ..Default::default() });
+            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, night: n("ISLA_DUSK", 0) == 1, ..Default::default() });
             for _ in 0..(secs / DT) as usize {
                 game.world.go_on(DT);
             }
             if let Some(p) = game.world.battle_heart() {
                 (game.cam.x, game.cam.y) = p;
+            }
+            // (ISLA_CAMP=1: at one of their camps, if there is one; ISLA_DUSK=1 begins the battle as it gets dark)
+            if let Some(c) = game.world.squad.as_ref().filter(|_| n("ISLA_CAMP", 0) == 1).and_then(|q| q.watch.groups.iter().filter_map(|g| g.camp).last()) {
+                (game.cam.x, game.cam.y) = (c.fire.x, c.fire.y);
+                game.looks.follows = false;
             }
             let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.9);
             (game.cam.zoom, game.cam.target_zoom) = (z, z);

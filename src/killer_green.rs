@@ -28,11 +28,11 @@ const GREEN_AGAIN: (f32, f32) = (9.0, 13.0);
 const RIFLE_RESTS: f32 = 1.6;
 /// Those that burst: what one does to whatever it strikes and to all else within `fight::BURST` of it; from so near to so far; they fly on for so much
 /// more than the way it was to him, and go off there; and among many men each hunter waits so many times as long between them.
-const BURST_HURTS: (f32, f32) = (24.0, 14.0);
+const BURST_HURTS: (f32, f32) = (18.0, 10.0);
 const BURST_FROM: (f32, f32) = (75.0, 760.0);
 const FLIES_ON: f32 = 1.3;
 const GOOD_FOR: f32 = 3.0;
-const MANY_AGAIN: f32 = 0.6;
+const MANY_AGAIN: f32 = 0.65;
 const OPENS: (f32, f32) = (0.75, 0.4);
 /// How long the splash of one shows.
 pub const SPLASH: f32 = 0.45;
@@ -138,6 +138,9 @@ impl World {
             return;
         }
         k.arms.gathers = None;
+        if self.pulses_burst(h) {
+            k.arms.choice.rifle = h.rng.chance(choice::RIFLE_FIRST);
+        }
         k.arms.green_t = { let again = if self.pulses_burst(h) { SOON_GREEN } else { GREEN_AGAIN }; h.rng.range(again.0, again.1) * if self.keeps_off(k.id) { MANY_AGAIN } else { 1.0 } };
         k.arms.spot_t = 0.0;
         let salvo = h.tally.greens + 1;

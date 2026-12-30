@@ -430,6 +430,7 @@ impl World {
         // (seconds in which he sees it run from him with its back to him; times it is off for good; seconds from giving ground to its next blow or shot)
         let (mut backs, mut offs_n, mut gaps, mut gap_n) = (0.0f32, 0, 0.0f32, 0);
         let (mut tried, mut dropped) = ([0u32; plays::ALL.len()], 0);
+        let (mut chose, mut turned) = ([0u32; 2], 0u32);
         for n in 0..tries {
             let mut w = base.clone();
             w.rng = Rng::new(n as u64 * 977 + 3);
@@ -535,6 +536,7 @@ impl World {
             let b = &w.hunt.as_ref().unwrap().book;
             tried.iter_mut().zip(b.tried).for_each(|(a, b)| *a += b);
             dropped += b.dropped;
+            (chose[0], chose[1], turned) = (chose[0] + b.chose[0], chose[1] + b.chose[1], turned + b.turned);
             for (u, m) in used.iter_mut().zip([y.pulses, y.greens / 3, y.bites, y.grenades, y.traps, y.thunder, y.leaps, y.ducks, y.vanished, y.strikes, y.frenzies]) {
                 *u += m;
             }
@@ -542,7 +544,7 @@ impl World {
         let m = tries as f32;
         println!("MUSIC seed {seed}: that of the fight plays {:.0} s of a run, leaves off and begins again {:.2} times, away {:.0} s each time; {:.1} roars a run", played / m, cuts as f32 / m, gone / cuts.max(1) as f32, roars as f32 / m);
         println!("FLEES seed {seed}: its back to him in his sight {:.1} s a fight, off for good {:.2} times; at him again {:.1} s after giving ground ({:.2} times a fight)", backs / m, offs_n as f32 / m, gaps / gap_n.max(1) as f32, gap_n as f32 / m);
-        println!("PLAYS seed {seed}: {} a fight; {:.2} dropped as losing", plays::ALL.iter().map(|p| format!("{} {:.2}", p.words(), tried[*p as usize] as f32 / m)).collect::<Vec<_>>().join(", "), dropped as f32 / m);
+        println!("PLAYS seed {seed}: {} a fight; {:.2} dropped as losing; skirmishes/hunts {chose:?}, turns {turned}", plays::ALL.iter().map(|p| format!("{} {:.2}", p.words(), tried[*p as usize] as f32 / m)).collect::<Vec<_>>().join(", "), dropped as f32 / m);
         println!("OPENING seed {seed}: 5 s after his first shot it has {:.0} health; it had used no weapon when it first made off in {idle} of {offs}; shot at its meal {:.2} times a fight, {:.0} lost", after5 / opened.max(1) as f32, meals_hit as f32 / m, at_meals / m);
         println!("ROOM seed {seed}: {tries} fights of up to {secs:.0} s: it first makes off after {:.1} s with {:.0} health ({offs} fights), fights {:.0} s a time, dies in {died} ({fled} as it fled; after {:.0} s), never used a weapon in {unarmed}; he dies in {his}, harm {:.0}; a fight: {:.1} pulses, {:.1} salvos of green, {:.1} bites, {:.1} grenades, {:.1} traps, {:.1} thunderblasts, {:.1} leaps, {:.1} ducks, vanished {:.1}, struck {:.1}, last charges {:.1}", off / offs.max(1) as f32, off_hp / offs.max(1) as f32, fought / m, lasted / died.max(1) as f32, harm / m, used[0] as f32 / m, used[1] as f32 / m, used[2] as f32 / m, used[3] as f32 / m, used[4] as f32 / m, used[5] as f32 / m, used[6] as f32 / m, used[7] as f32 / m, used[8] as f32 / m, used[9] as f32 / m, used[10] as f32 / m);
     }

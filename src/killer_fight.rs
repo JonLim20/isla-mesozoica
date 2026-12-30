@@ -11,6 +11,8 @@ pub mod nerve;
 pub mod stalk;
 #[path = "killer_plays.rs"]
 pub mod plays;
+#[path = "killer_choice.rs"]
+pub mod choice;
 #[path = "killer_learns.rs"]
 pub mod learns;
 #[path = "killer_green.rs"]
@@ -34,9 +36,9 @@ const PULSE_SCARES: f32 = 420.0;
 /// The rifle doesn't, and it turns to face him and stands to fire it, as ever. The seconds to its next pulse, whether that one hit or not; how long it
 /// leaves him be after hurting him; the seconds between its green salvos; and how much faster the rifle charges.
 pub const BURST: f32 = 60.0;
-const SOON: (f32, f32) = (2.0, 3.2);
+const SOON: (f32, f32) = (2.0, 3.0);
 const SOON_AFTER: f32 = 2.0;
-pub(super) const SOON_GREEN: (f32, f32) = (5.0, 7.0);
+pub(super) const SOON_GREEN: (f32, f32) = (3.2, 4.6);
 const QUICK: f32 = 1.4;
 /// How long the ring of one shows.
 pub const BURST_SHOWS: f32 = 0.45;
@@ -294,6 +296,8 @@ pub struct Arms {
     #[serde(skip)]
     pub suspects: f32,
     #[serde(skip)]
+    pub choice: choice::Choice,
+    #[serde(skip)]
     pub leap: Option<(f32, f32)>,
     #[serde(skip)]
     pub leap_t: f32,
@@ -396,7 +400,7 @@ pub struct Arms {
 
 impl Default for Arms {
     fn default() -> Arms {
-        Arms { play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, off: false, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
+        Arms { choice: Default::default(), play: Default::default(), played: Default::default(), stalk: None, in_smoke: false, smoked: None, clear_at: 0.0, trail_end: 0, frenzy: 0.0, spent: false, bold: 0.0, answer_at: 0.0, keen_t: 0.0, hit_t: 0.0, saw_at: -1e9, press: None, out_at: -1e9, saw_in: -1e9, roared: -1e9, fought: 0.0, clicks: 0, suspects: 0.0, shots: 0, shot_at: -1e9, leap: None, leap_t: 0.0, aimed_t: 0.0, duck: None, duck_at: 0.0, green_t: 0.0, gathers: None, his: false, reels: false, grim: 0.0, truce: 0.0, answers: false, meal: ((0.0, 0.0), 0.0), eaten: Vec::new(), mend_at: 0.0, off: false, beam: None, shoot_t: 0.8, bite_t: 0.0, rush: 0.0, side: 1.0, spot_t: 0.0, grenades: GRENADES, grenade_t: 0.0, lob_t: 0.0, traps: TRAPS, trap_t: 0.0, drop_t: 0.0, flare_t: 0.0, yell_t: 20.0, door_cd: 0.0, aside_t: 0.0, last: VIGOUR, smart: 0.0, threat: None, threat_t: 0.0, voice_t: 0.0, melee_only: false, flinch: false, foe: None, run_t: 0.0, fired: -1e9, laser_t: 0.0, hide_t: 0.0, feinted: false, hunted: -1e9, roar: None, roars: 0, roar_t: 60.0, joined: 0.0 }
     }
 }
 
@@ -1507,6 +1511,9 @@ impl World {
                 k.arms.shoot_t = h.rng.range(SOON.0, SOON.1) * if self.keeps_off(k.id) { pack::MANY_REST } else { 1.0 };
             }
             k.arms.hide_t = HIDES;
+            if burst {
+                k.arms.choice.rifle = h.rng.chance(choice::RIFLE_FIRST);
+            }
             let side = if h.rng.chance(0.5) { 1.0 } else { -1.0 };
             // (round many men it keeps to its way: `circles`)
             if k.arms.side == 0.0 || !self.keeps_off(k.id) || pack::circles_off() {
@@ -1591,8 +1598,8 @@ impl World {
         }
         let night = sleep::night_depth(self.time_of_day());
         let quiet = self.counts_shots(k, d, dt);
-        if self.pulses_burst(h) && k.arms.frenzy <= 0.0 {
-            // (to any side, whatever else it is about)
+        if self.pulses_burst(h) && k.arms.frenzy <= 0.0 && !self.has_a_line(h, k, c, &g, d, to) {
+            // (to any side, whatever else it is about; but the rifle first, if it can: killer_choice.rs)
             self.fires_green(h, k, c, &g);
         }
         // (its last charge, or a stalk: killer_stalk.rs)
@@ -1639,6 +1646,12 @@ impl World {
             h.tally.flares += 1;
             h.show.flares.push(Flare { x: g.x + g.vx * ago, y: g.y + g.vy * ago, t: 0.0 });
             self.says("killer_flare", 0.9, c.x, c.y, 2000.0);
+        }
+        // (or it keeps its distance: killer_choice.rs)
+        if !raves {
+            if let Some(still) = self.skirmish_on(h, k, c, &g, d, to, dt) {
+                return still;
+            }
         }
         // in a room, out of its sight: a grenade
         if !k.sees && ago > 0.8 && self.indoors(g.x, g.y) && self.lobs(h, k, c, (g.x, g.y)) {

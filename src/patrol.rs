@@ -1,7 +1,7 @@
 // The commandos after the player (Jon, 30 Dec 2026). When the hunters that came upon them at the portal are dead, those left split up into two
 // groups to look for him, and three more groups of six are about the island. Each group
 //   - tracks him as a hunter killer does (killer_tracks.rs), at a walk, like him;
-//   - sleeps five hours a day, half of it at a time while the others keep watch;
+//   - sleeps five hours a day: by night in a camp round a fire, where they eat and take turns on watch, by day half of them at a time;
 //   - throws grenades;
 //   - holds its ground (Jon: "less chasey, i.e. they consolidate and hold their ground before moving forward"): when one of them sees a hunter or a
 //     dinosaur they close up where they are, each with his own place, half of them behind something, and shoot from there. Nobody runs after it.
@@ -13,6 +13,7 @@
 use super::*;
 use crate::sim::spy::decoy::Decoy;
 use killer::fight::Nade;
+use crate::sim::spy::kit::Fire;
 use killer::tracks::{Route, Tracker, Word};
 
 pub const PATROLS: usize = 3;
@@ -59,6 +60,37 @@ const RUNS: (f32, f32) = (1500.0, 2800.0);
 const CATCHES_BREATH: f32 = 25.0;
 const SHAKEN: f32 = 0.35;
 
+/// The camps (Jon, 30 Dec 2026: "the commando teams camp and eat at night taking shifts to stand watch"). Dark enough to make one, and light enough to
+/// leave it; how long a watch is (two hours of the island) and that one man in so many stands it; how far from the fire they lie and sit, and stand
+/// watch; how long a meal takes; how far off their fire may be seen by hunters, how often one is looked for, and how far they go back to a camp.
+const DARK: (f32, f32) = (0.4, 0.2);
+const A_WATCH: f32 = 2.0 * AN_HOUR;
+const ONE_IN: usize = 3;
+const ROUND_FIRE: f32 = 46.0;
+const OUTPOST: f32 = 135.0;
+const A_MEAL: f32 = 20.0;
+const FIRE_SHOWS: f32 = 900.0;
+const FIRE_AGAIN: f32 = 4.0;
+const GOES_BACK: f32 = 1200.0;
+
+/// A camp for the night.
+#[derive(Clone, Copy)]
+pub struct Camp {
+    pub fire: Fire,
+    since: f32,
+    shows_t: f32,
+}
+
+/// What a man does in camp.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Duty {
+    Eats,
+    Watches,
+    Sleeps,
+    /// By the fire: he has slept enough.
+    Sits,
+}
+
 /// The man they are after: a stand-in for the player, who walks about the island and runs from what he sees.
 #[derive(Clone, Default)]
 pub struct Runner {
@@ -88,6 +120,7 @@ pub struct Group {
     pub tracker: Option<Tracker>,
     /// Since when they have been resting.
     pub rest: Option<f32>,
+    pub camp: Option<Camp>,
     think_t: f32,
     word_t: f32,
     /// The houses they have been through, and when.
@@ -112,11 +145,14 @@ pub struct Nerve {
     /// His own place when they hold, and for which of their places it was chosen.
     post: Option<((f32, f32), (f32, f32))>,
     route: Route,
+    /// How long he has been at tonight's meal, and what he does in camp.
+    meal: f32,
+    pub duty: Option<Duty>,
 }
 
 impl Nerve {
     pub fn new(rng: &mut Rng, owed: f32) -> Nerve {
-        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default() }
+        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None }
     }
 }
 
@@ -136,6 +172,10 @@ pub struct Watch {
     pub ran: u32,
     pub formed: u32,
     pub slept: f32,
+    /// Camps made, meals eaten in them, and the hours men have stood watch.
+    pub camps: u32,
+    pub meals: u32,
+    pub watched: f32,
     pub houses: u32,
     /// When they first had the player in sight, and for how long in all.
     pub found: Option<f32>,
@@ -192,6 +232,7 @@ impl World {
             }
         }
         self.stands(q, &troops);
+        self.fires_burn(q, &troops, dt);
         for g in 0..q.watch.groups.len() {
             let mates: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].team == g && !q.men[i].nerve.runs).collect();
             // (the last of a group joins the nearest)
@@ -210,9 +251,11 @@ impl World {
             }
             q.watch.groups[g].think_t += 0.5;
             let mut group = std::mem::take(&mut q.watch.groups[g]);
+            self.camps(q, g, &mut group, &mates);
             self.rests(q, &mut group, &mates);
             let awake: Vec<(u32, f32)> = mates.iter().filter(|&&i| !asleep(&q.men[i])).map(|&i| (q.men[i].id, q.men[i].mind.aim)).collect();
-            if let (Some(mut t), None) = (group.tracker.take(), group.rest) {
+            // (while they rest it keeps what it knows)
+            if let Some(mut t) = if group.rest.is_none() { group.tracker.take() } else { None } {
                 let mut none = Default::default();
                 let marks = match q.player().map(|p| q.men[p].id) {
                     Some(id) => q.pack.track(id),
@@ -449,10 +492,122 @@ impl World {
         Group { tracker, ..Default::default() }
     }
 
+    /// Nothing seen for a while, and no fresh word of the player.
+    fn is_calm(&self, q: &Squad, g: &Group, mates: &[usize]) -> bool {
+        mates.iter().all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM)) && g.tracker.as_ref().map_or(true, |t| !t.on_trail() && t.news(self.time) > NO_NEWS)
+    }
+
+    /// Dry land out of doors, with room for a man.
+    fn good_ground(&self, p: (f32, f32)) -> bool {
+        self.roomy(p.0, p.1, 10.0) && !self.drinkable_at(p.0, p.1) && self.wet_to(p.0, p.1) <= 0.0
+    }
+
+    /// How many of twelve places round a fire at `c` are good (six by it, six where the watch stands).
+    fn camp_room(&self, c: (f32, f32)) -> u32 {
+        (0..12).filter(|&n| {
+            let (a, r) = ((n % 6) as f32 * std::f32::consts::TAU / 6.0, if n < 6 { ROUND_FIRE } else { OUTPOST });
+            self.good_ground((c.0 + a.cos() * r, c.1 + a.sin() * r))
+        }).count() as u32
+    }
+
+    /// The place of the `k`th of `of` men, `r` from the fire at `c`: as near to it as there is good ground.
+    fn camp_place(&self, k: usize, of: usize, c: (f32, f32), r: f32) -> (f32, f32) {
+        let a = k as f32 / of.max(1) as f32 * std::f32::consts::TAU;
+        let at = |e: f32, r: f32| (c.0 + (a + e).cos() * r, c.1 + (a + e).sin() * r);
+        [(0.0f32, 1.0f32), (0.3, 1.0), (-0.3, 1.0), (0.0, 0.7), (0.0, 1.3), (0.0, 0.5)].into_iter().map(|e| at(e.0, r * e.1)).find(|p| self.good_ground(*p)).unwrap_or(at(0.0, r))
+    }
+
+    /// Night falls, and all is quiet: they light a fire, eat, and sleep in turns until it gets light.
+    fn camps(&mut self, q: &mut Squad, n: usize, g: &mut Group, mates: &[usize]) {
+        let now = self.time;
+        let dark = sleep::night_depth(self.time_of_day());
+        let places: Vec<(f32, f32)> = mates.iter().filter_map(|&i| self.get(q.men[i].id)).map(|c| (c.x, c.y)).collect();
+        let Some(&(x, y)) = places.first() else { return };
+        if let Some(c) = g.camp {
+            if dark < DARK.1 || dist(x, y, c.fire.x, c.fire.y) > GOES_BACK {
+                g.camp = None;
+                g.rest = None;
+                for &i in mates {
+                    wakes(&mut q.men[i]);
+                    q.men[i].nerve.duty = None;
+                }
+                q.told.push((now - q.began, format!("Group {} breaks camp", n + 1)));
+                return;
+            }
+        }
+        if !self.is_calm(q, g, mates) {
+            return;
+        }
+        if g.camp.is_none() && dark > DARK.0 {
+            // (room for all of them, out of doors and on dry land: the best of the places near by)
+            let spots: Vec<(f32, f32)> = (0..90).map(|t| { let (a, r) = (q.rng.range(0.0, std::f32::consts::TAU), t as f32 * 5.0); (x + a.cos() * r, y + a.sin() * r) }).collect();
+            let at = spots.into_iter().filter(|p| self.good_ground(*p)).map(|p| (self.camp_room(p), p)).fold(None, |best: Option<(u32, (f32, f32))>, o| if best.map_or(true, |b| o.0 > b.0) { Some(o) } else { best });
+            let at = at.filter(|b| b.0 >= 9).map(|b| b.1);
+            let Some(at) = at else { return };
+            g.camp = Some(Camp { fire: Fire::lit(at.0, at.1), since: now, shows_t: FIRE_AGAIN });
+            for &i in mates {
+                (q.men[i].nerve.meal, q.men[i].nerve.house) = (0.0, None);
+            }
+            q.watch.camps += 1;
+            q.told.push((now - q.began, format!("Group {} makes camp for the night", n + 1)));
+        }
+        let Some(c) = g.camp else { return };
+        g.rest.get_or_insert(now);
+        // whose watch it is; a pair takes turns
+        let turn = ((now - c.since) / A_WATCH) as usize;
+        let every = ONE_IN.min(mates.len().max(1));
+        for (k, &i) in mates.iter().enumerate() {
+            // (in his own place, or as near as he gets)
+            let place = self.camp_place(k, mates.len(), (c.fire.x, c.fire.y), ROUND_FIRE);
+            let there = self.get(q.men[i].id).map_or(false, |m| dist(m.x, m.y, place.0, place.1) < 18.0 || now - c.since > A_MEAL * 1.5 && dist(m.x, m.y, c.fire.x, c.fire.y) < ROUND_FIRE + 40.0);
+            let man = &mut q.men[i];
+            let duty = if (k + turn) % every == 0 {
+                Duty::Watches
+            } else if man.nerve.meal < A_MEAL {
+                Duty::Eats
+            } else if man.nerve.owed > if asleep(man) { 0.0 } else { 0.5 } {
+                Duty::Sleeps
+            } else {
+                Duty::Sits
+            };
+            man.nerve.duty = Some(duty);
+            let owed = man.nerve.owed;
+            if let Some(s) = man.body.as_mut() {
+                if duty != Duty::Sleeps {
+                    s.kit.asleep = false;
+                } else if there && !s.kit.asleep && !s.moving && !s.swimming && s.reload_t <= 0.0 && s.bandage_t <= 0.0 {
+                    (s.kit.asleep, s.kit.alarm, s.kit.owed) = (true, false, owed);
+                }
+            }
+        }
+    }
+
+    /// Their fires burn, and by night a hunter that knows of nobody sees them from afar. (Rain is left out, as the battles have none.)
+    fn fires_burn(&mut self, q: &mut Squad, troops: &[usize], dt: f32) {
+        for g in 0..q.watch.groups.len() {
+            let Some(mut c) = q.watch.groups[g].camp else { continue };
+            let man = troops.iter().copied().filter(|&i| q.men[i].team == g).filter_map(|i| self.get(q.men[i].id)).map(|m| (dist(m.x, m.y, c.fire.x, c.fire.y), m.id)).min_by(|a, b| a.0.total_cmp(&b.0));
+            // (they keep it going as long as they are there)
+            let Some((_, man)) = man.filter(|m| m.0 < GOES_BACK) else {
+                q.watch.groups[g].camp = None;
+                continue;
+            };
+            c.shows_t -= dt;
+            if c.shows_t <= 0.0 {
+                c.shows_t = FIRE_AGAIN;
+                self.pack_sees_fire(q, man, (c.fire.x, c.fire.y), FIRE_SHOWS);
+            }
+            q.watch.groups[g].camp = Some(c);
+        }
+    }
+
     /// When they lie down, and who.
     fn rests(&mut self, q: &mut Squad, g: &mut Group, mates: &[usize]) {
         let now = self.time;
-        let calm = mates.iter().all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM)) && g.tracker.as_ref().map_or(true, |t| !t.on_trail() && t.news(now) > NO_NEWS);
+        let calm = self.is_calm(q, g, mates);
+        if g.camp.is_some() && calm {
+            return; // (as they do in camp)
+        }
         let owed = mates.iter().map(|&i| q.men[i].nerve.owed).sum::<f32>() / mates.len() as f32;
         let night = sleep::night_depth(self.time_of_day()) > 0.4;
         match g.rest {
@@ -491,6 +646,7 @@ impl World {
             s.kit.owed = 0.0;
             return;
         }
+        let rests = q.watch.groups.get(q.men[i].team).map_or(false, |g| g.rest.is_some());
         let v = &mut q.men[i].nerve;
         let hours = dt / AN_HOUR;
         if s.kit.asleep {
@@ -501,6 +657,9 @@ impl World {
             }
         } else {
             v.owed += hours * SLEEPS / (24.0 - SLEEPS);
+            if v.duty == Some(Duty::Watches) && rests {
+                q.watch.watched += hours;
+            }
         }
         s.kit.owed = v.owed;
     }
@@ -668,6 +827,9 @@ impl World {
         let waits = team < SPLIT && !q.watch.split;
         let group = &q.watch.groups[team];
         let rests = group.rest.is_some();
+        let camp = group.camp.filter(|_| rests).zip(q.men[i].nerve.duty).map(|(c, d)| ((c.fire.x, c.fire.y), d));
+        // (all of his group, asleep or not, so that nobody's place changes)
+        let same: Vec<usize> = (0..q.men.len()).filter(|&j| q.men[j].player.is_none() && q.men[j].team == team && !q.men[j].nerve.runs && (j == i || q.men[j].body.as_ref().map_or(false, |s| s.end.is_none()))).collect();
         let (goal, stands) = group.tracker.as_ref().map_or((q.from, true), |t| (t.goal(), t.stands()));
         let k = mates.iter().position(|&j| j == i).unwrap_or(0) as f32;
         let at = if leads { (x, y) } else { self.get(q.men[mates[0]].id).map_or((x, y), |c| (c.x, c.y)) };
@@ -675,6 +837,10 @@ impl World {
             // (round about the portal)
             let a = i as f32 * 2.4;
             ((q.from.0 + a.cos() * 150.0, q.from.1 + a.sin() * 150.0), 45.0)
+        } else if let Some((c, duty)) = camp {
+            let r = if duty == Duty::Watches { OUTPOST } else { ROUND_FIRE };
+            // (each his own side of the fire; those on watch as far from each other as they can)
+            (self.camp_place(same.iter().position(|&j| j == i).unwrap_or(0), same.len(), c, r), 14.0)
         } else if rests {
             let a = i as f32 * 2.4;
             (if leads { (x, y) } else { (at.0 + a.cos() * 70.0, at.1 + a.sin() * 70.0) }, 30.0)
@@ -720,16 +886,31 @@ impl World {
             *rng = r;
         }
         let mut a = if next.is_none() && (rests || waits) { (y - at.1).atan2(x - at.0) } else { m.aim };
+        if let Some((c, duty)) = camp.filter(|_| next.is_none()) {
+            // (the watch looks out into the dark, the others into the fire)
+            a = if duty == Duty::Watches { (y - c.1).atan2(x - c.0) } else { (c.1 - y).atan2(c.0 - x) };
+        }
         if let Some(n) = next {
             a = (n.1 - y).atan2(n.0 - x);
             o.go = (a.cos(), a.sin());
         }
         // (at a walk, as he does; only one that has been left behind runs)
         o.sprint = !leads && far > 200.0 && q.men[i].nerve.house.is_none() && s.stamina > 4.0 && !s.winded && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
-        o.crouch = s.stance == Stance::Crouched;
+        let sits = camp.map_or(false, |c| c.1 != Duty::Watches) && next.is_none();
+        o.crouch = sits != (s.stance == Stance::Crouched) && s.up_t <= 0.0;
+        if sits && camp.map_or(false, |c| c.1 == Duty::Eats) {
+            let v = &mut q.men[i].nerve;
+            let begins = v.meal <= 0.0;
+            q.watch.meals += (v.meal < A_MEAL && v.meal + dt >= A_MEAL) as u32;
+            v.meal += dt;
+            if begins {
+                self.spy.as_mut().unwrap().cue_at("spy_eat", 0.5, x, y, 300.0);
+            }
+        }
+        let s = self.spy.as_ref().unwrap();
         // (the last of them looks behind)
         let back = if !leads && mates.last() == Some(&i) && next.is_some() { std::f32::consts::PI } else { 0.0 };
-        let see = a + back + (m.t * 0.9 + i as f32).sin() * if next.is_none() { 1.3 } else { 0.6 };
+        let see = a + back + (m.t * 0.9 + i as f32).sin() * if sits { 0.2 } else if next.is_none() { 1.3 } else { 0.6 };
         m.aim += turn_between(see, m.aim) * (1.0 - (-dt * 6.0f32).exp());
         o.look = Some((x + m.aim.cos() * 100.0, y + m.aim.sin() * 100.0));
         m.door_t -= dt;

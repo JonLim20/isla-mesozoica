@@ -59,11 +59,13 @@ pub struct Setup {
     pub player: bool,
     /// Whether the men, and the hunters, fight as many against many (else each as if alone, as in the game itself).
     pub smart: (bool, bool),
+    /// It begins as it gets dark, not at the time of day it is.
+    pub night: bool,
 }
 
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { men: 12, near: 2, late: 3, beasts: true, patrols: true, player: true, smart: (true, true) }
+        Setup { men: 12, near: 2, late: 3, beasts: true, patrols: true, player: true, smart: (true, true), night: false }
     }
 }
 
@@ -557,6 +559,12 @@ impl World {
         self.names.remove(&him);
         self.rebuild_index();
         self.room_clock(false);
+        if setup.night {
+            // (at dusk)
+            let day = |t: f32| (t / DAY_SECONDS).fract();
+            let to = (0..400).map(|n| n as f32 * DAY_SECONDS / 400.0).find(|t| (0.3..0.5).contains(&sleep::night_depth(day(self.time + t))) && day(self.time + t) > 0.5).unwrap_or(0.0);
+            self.time += to;
+        }
         self.stock_larder((p.x, p.y));
         if setup.patrols || setup.late > 0 {
             // (and food all over the island, as there is in the game: a hunter heals by eating)
@@ -653,7 +661,7 @@ pub fn main(seed: u32) {
     let all = std::time::Instant::now();
     for n in from..from + tries {
         let mut w = base.clone();
-        let setup = Setup { men: at_portal, near, late: hunters - near, beasts, patrols, player, smart: (smart == "men" || smart == "both", smart == "hunters" || smart == "both") };
+        let setup = Setup { men: at_portal, near, late: hunters - near, beasts, patrols, player, smart: (smart == "men" || smart == "both", smart == "hunters" || smart == "both"), night: told("ISLA_DUSK", 0u32) == 1 };
         if !w.open_battle(setup, n as u64) {
             println!("no battle on island {seed}");
             return;
@@ -753,7 +761,7 @@ pub fn main(seed: u32) {
         let v = &q.watch;
         let caught = q.men.iter().filter(|m| m.player.is_some()).find_map(|m| m.body.as_ref().filter(|s| s.end.is_some()).map(|s| s.fate.clone()));
         let when = q.told.iter().find(|t| t.1.starts_with("The Poacher:")).map_or("null".into(), |t| format!("{:.0}", t.0));
-        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"houses\":{},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.houses, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
+        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"houses\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.houses, v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
             "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"greens\":[{},{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",

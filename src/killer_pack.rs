@@ -49,8 +49,8 @@ pub(super) const FIERCE_LEAVES: f32 = 0.12;
 const FIERCE_KEEPS: (f32, f32) = (230.0, 420.0);
 const FIERCE_TAKES: f32 = 60.0;
 /// Among many men the rifle that bursts rests so many times as long as against one (`fight::SOON`): 12 men are to win at the portal, but to lose 3 to 5 (Jon).
-pub(super) const MANY_REST: f32 = 1.5;
-const BETWEEN: f32 = 1.0;
+pub(super) const MANY_REST: f32 = 1.0;
+const BETWEEN: f32 = 0.6;
 const HEALS_FOR: f32 = 110.0;
 /// It is up against many when so many others are so near to its quarry, as far as it knows; near the enemy it stays in sight no longer than this
 /// as long as it keeps its distance.
@@ -702,6 +702,17 @@ impl World {
         self.muster.rally = fit.iter().filter(|f| !f.3).enumerate().map(|(i, f)| (f.0, (m.0 + (i as f32 * 2.1).cos() * 70.0, m.1 + (i as f32 * 2.1).sin() * 70.0))).collect();
     }
 
+    /// A camp fire at `at` in the dark, by which `man` sits: a hunter within `far` that has nothing better to go by sees it.
+    pub(in crate::sim) fn pack_sees_fire(&self, q: &mut Squad, man: u32, at: (f32, f32), far: f32) {
+        let now = self.time;
+        for e in &mut q.pack.eyes {
+            let Some(c) = self.get(e.id) else { continue };
+            if dist(c.x, c.y, at.0, at.1) < far && now - e.mark(man).at > 10.0 && self.view_share(c.x, c.y, at.0, at.1) > 0.0 {
+                e.hears(man, at, 70.0, now);
+            }
+        }
+    }
+
     /// They tell each other whom they see.
     fn pack_tells(&mut self, q: &mut Squad, h: &Hunt, now: f32) {
         let mut seen: Vec<(u32, f32, f32)> = Vec::new();
@@ -762,12 +773,17 @@ impl World {
         let keeps = if fierce { FIERCE_KEEPS } else { KEEPS };
         let circles = !circles_off() && k.arms.smart < TOO_HOT;
         let off = near_far >= keeps.0;
-        // (its main weapon here: to any side, as it runs)
-        self.fires_green(h, k, c, g);
-        // the rifle between two salvos: for that it has to stop and face him
-        if ready && k.sees && k.arms.gathers.is_none() && k.arms.green_t > BETWEEN && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < if fierce { FIERCE_TAKES } else { TAKES }) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
+        // the green pulses, to any side as it runs, or the rifle, for which it has to stop and face him: whichever it means to use next (killer_choice.rs)
+        let rifle = ready && k.arms.choice.rifle;
+        if !rifle {
+            self.fires_green(h, k, c, g);
+        }
+        if ready && k.sees && k.arms.gathers.is_none() && (rifle || k.arms.green_t > BETWEEN) && d > UPON && d < self.reach(k.id) * 0.97 && (off || k.arms.smart < if fierce { FIERCE_TAKES } else { TAKES }) && self.view_share(c.x, c.y, g.x, g.y) > 0.0 && self.nothing_between(c, to, d) {
             self.starts_charge(k, c, None, to);
             return Some(false);
+        }
+        if rifle {
+            self.fires_green(h, k, c, g);
         }
         if circles && self.circles(k, c, g, keeps) {
             return Some(false);
@@ -825,7 +841,7 @@ impl World {
     }
 
     /// Round the men it knows of about its quarry, at a distance, always the same way as long as the ground lets it. False: it can't go on either way.
-    fn circles(&mut self, k: &mut Killer, c: &Creature, g: &Glimpse, keeps: (f32, f32)) -> bool {
+    pub(super) fn circles(&mut self, k: &mut Killer, c: &Creature, g: &Glimpse, keeps: (f32, f32)) -> bool {
         let men: Vec<(f32, f32)> = self.muster.eyes.iter().copied().filter(|e| dist(e.0, e.1, g.x, g.y) < TOGETHER).chain([(g.x, g.y)]).collect();
         let n = men.len() as f32;
         let mid = (men.iter().map(|m| m.0).sum::<f32>() / n, men.iter().map(|m| m.1).sum::<f32>() / n);

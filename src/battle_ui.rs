@@ -81,7 +81,7 @@ pub fn draw_marks(world: &World, cam: &Cam) {
             draw_rectangle(p.x - 15.0, p.y + 4.0, 30.0, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_rectangle(p.x - 14.0, p.y + 5.0, 28.0 * v.panic.min(1.0), 2.0, AMBER);
         }
-        let word = if him { "Poacher" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else { "" };
+        let word = if him { "Poacher" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else if q.watch.groups[q.men[i].team].rest.is_some() { match v.duty { Some(patrol::Duty::Eats) => "eating", Some(patrol::Duty::Watches) => "on watch", _ => "" } } else { "" };
         if !word.is_empty() && (him || cam.zoom > 0.3) {
             let w = measure_text(word, None, 15, 1.0).width;
             draw_text(word, p.x - w * 0.5, p.y - 5.0, 15.0, col);
@@ -142,8 +142,8 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
     let foes = world.killer_ids.len() + world.muster.beasts.iter().filter(|&&id| world.get(id).is_some()).count();
     let groups: Vec<usize> = (0..q.watch.groups.len()).filter(|&g| q.men.iter().enumerate().any(|(i, m)| m.team == g && m.player.is_none() && m.body.as_ref().map_or(false, |s| s.end.is_none()) && q.men[i].id != 0)).collect();
     let foes = foes + groups.len() + q.player().is_some() as usize;
-    let told: Vec<&(f32, String)> = q.told.iter().rev().take((((sh - top - 362.0 - foes as f32 * 18.0) / 17.0).max(0.0) as usize).min(8)).collect();
-    let high = if looks.small { 66.0 } else { 300.0 + foes as f32 * 18.0 + told.len() as f32 * 17.0 };
+    let told: Vec<&(f32, String)> = q.told.iter().rev().take((((sh - top - 394.0 - foes as f32 * 18.0) / 17.0).max(0.0) as usize).min(8)).collect();
+    let high = if looks.small { 66.0 } else { 332.0 + foes as f32 * 18.0 + told.len() as f32 * 17.0 };
     let x = 8.0;
     let all = Rect::new(x, top, w, high);
     draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
@@ -187,6 +187,8 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
         y += 32.0;
         let new = s.smart == (true, true);
         pair(y, ("They fight as teams", new, Setup { smart: (true, true), ..s }), ("Each for himself", !new, Setup { smart: (false, false), ..s }));
+        y += 32.0;
+        pair(y, ("By day", !s.night, Setup { night: false, ..s }), ("From nightfall", s.night, Setup { night: true, ..s }));
         y += 38.0;
         for (k, (label, on, what)) in [("Fight again", false, Press::Begin(s)), ("Follow fight", looks.follows, Press::Follow), ("Marks", looks.marks, Press::Marks)].into_iter().enumerate() {
             button(Rect::new(x + 12.0 + k as f32 * (third + g), y, third, 27.0), label, on, what);
@@ -229,6 +231,10 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
                 "fighting".into()
             } else if let Some(d) = group.stand {
                 if d.bounds > 0 { "going forward together" } else { "holding their ground" }.into()
+            } else if group.camp.is_some() && group.rest.is_some() {
+                let on = |d| of.iter().filter(|&&i| q.men[i].nerve.duty == Some(d)).count();
+                let eat = on(patrol::Duty::Eats);
+                format!("in camp, {} on watch, {}", on(patrol::Duty::Watches), if eat > 0 { format!("{eat} eating") } else { format!("{asleep} asleep") })
             } else if group.rest.is_some() {
                 format!("resting, {asleep} asleep")
             } else if g < patrol::SPLIT && !q.watch.split {
