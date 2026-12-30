@@ -7,7 +7,8 @@
 //   - once it has struck one it turns to another, where it would draw off to see what that did;
 //   - it takes cover from all of them, not only from the one it fights;
 //   - it throws a grenade where they stand close together;
-//   - among too many guns it gets out of there sooner.
+//   - among too many guns it gets out of there sooner, and it lies low for seconds, not minutes;
+//   - those that come from afar meet out of the men's sight and go in together.
 // A child of killer.rs. The numbers are mine.
 use super::super::commando::squad::Squad;
 use super::*;
@@ -31,6 +32,14 @@ const NEXT: (f32, f32) = (2.2, 0.9);
 /// With so many guns in sight of it, so much harm in a few seconds is enough.
 const TOO_MANY: usize = 3;
 const HAD_ENOUGH: f32 = 45.0;
+/// They meet so far from where the men were last known to be, wait for the others for so long at most, and go in for so long.
+const MEETS: f32 = 1100.0;
+const WAITS: f32 = 100.0;
+const GOES: f32 = 75.0;
+/// It lies low for no longer than this after a bite.
+const LIES_LOW: f32 = 20.0;
+/// Word of the men is worth going after for so long.
+const WORD: f32 = 240.0;
 /// Men so close together are worth a grenade, from so near to so far.
 const HUDDLE: f32 = 70.0;
 const THROWS: (f32, f32) = (110.0, 300.0);
@@ -94,6 +103,12 @@ pub struct Pack {
     /// How often one turned from one man to another, and grenades at a huddle.
     pub turns: u32,
     pub huddles: u32,
+    /// They go in together until then; since when the first of them has been waiting for the rest, and where.
+    go: f32,
+    waits: Option<f32>,
+    meet: Option<(f32, f32)>,
+    /// How often they went in together.
+    pub charges: u32,
 }
 
 impl Pack {
@@ -175,6 +190,14 @@ impl World {
         for n in 0..h.killers.len() {
             self.pack_picks(q, &mut h, &living, n, dt);
         }
+        if q.pack.smart {
+            // (with one man they lie low for minutes once he is hit; of many men there is always another, and one far off has no need to)
+            for k in &mut h.killers {
+                let far = q.pack.eyes.iter().find(|e| e.id == k.id).and_then(|e| self.get(e.quarry)).zip(self.get(k.id)).map_or(true, |(m, c)| dist(m.x, m.y, c.x, c.y) > 1500.0);
+                k.lull = k.lull.min(now + if far { 0.0 } else { LIES_LOW });
+            }
+        }
+        self.pack_gathers(q, &h);
         // each man that is after by any, with those that are after him
         let all = std::mem::take(&mut h.killers);
         let mut show = std::mem::take(&mut h.show);
@@ -438,6 +461,57 @@ impl World {
             }
         }
         let _ = now;
+    }
+
+    /// One against a dozen is soon dead. So those that are fit for it meet first, out of the men's sight, and go in together.
+    fn pack_gathers(&mut self, q: &mut Squad, h: &Hunt) {
+        self.muster.rally.clear();
+        if !q.pack.smart {
+            return;
+        }
+        let now = self.time;
+        let fit: Vec<(u32, f32, f32, bool)> = h.killers.iter().filter(|k| now >= k.lull && !matches!(k.plan, Plan::Break | Plan::Feed | Plan::Prey(_) | Plan::Sleep)).filter_map(|k| self.get(k.id).map(|c| (k.id, c.x, c.y, k.sees || k.plan == Plan::Fight))).collect();
+        // (the first comes upon them alone, and one that is the last has nobody to wait for)
+        if fit.len() < 2 && now >= q.pack.go {
+            return;
+        }
+        let word = q.pack.eyes.iter().flat_map(|e| &e.marks).max_by(|a, b| a.at.total_cmp(&b.at)).map(|m| (m.x, m.y, now - m.at));
+        let old = word.map_or(true, |w| w.2 > WORD);
+        let at = word.map_or(self.nav.as_ref().and_then(|n| n.ruins.portal).map_or((0.0, 0.0), |p| (p.x, p.y)), |w| (w.0, w.1));
+        let far = |f: &(u32, f32, f32, bool)| dist(f.1, f.2, at.0, at.1);
+        if now < q.pack.go {
+            // (in they go: those that don't see any to where the men are)
+            if !old {
+                self.muster.rally = fit.iter().filter(|f| !f.3 && far(f) > 260.0).map(|f| (f.0, at)).collect();
+            }
+            return;
+        }
+        if old && word.is_some() {
+            // (no trail left: each looks for himself)
+            (q.pack.waits, q.pack.meet) = (None, None);
+            return;
+        }
+        let begin = q.pack.waits.map_or(false, |t| now - t > WAITS);
+        // (the place moves with the men, though not with every step of theirs)
+        if q.pack.meet.map_or(true, |m| !(MEETS * 0.6..MEETS * 1.6).contains(&dist(m.0, m.1, at.0, at.1))) {
+            let n = fit.len().max(1) as f32;
+            let (mx, my) = (fit.iter().map(|f| f.1).sum::<f32>() / n, fit.iter().map(|f| f.2).sum::<f32>() / n);
+            let a0 = (my - at.1).atan2(mx - at.0);
+            q.pack.meet = [0.0f32, 0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 2.0, -2.0, 3.1].into_iter().map(|e| (at.0 + (a0 + e).cos() * MEETS, at.1 + (a0 + e).sin() * MEETS)).find(|p| self.roomy(p.0, p.1, 20.0));
+        }
+        let Some(m) = q.pack.meet else { return };
+        let there = fit.iter().filter(|f| dist(f.1, f.2, m.0, m.1) < 260.0).count();
+        if there > 0 && q.pack.waits.is_none() {
+            q.pack.waits = Some(now);
+        }
+        // (all there, or waited long enough, or one is in a fight and enough are near to help)
+        let near = fit.iter().filter(|f| far(f) < MEETS * 1.4).count();
+        if there == fit.len() || begin && there >= 2 || fit.iter().any(|f| f.3) && near >= 2 {
+            q.pack.charges += 1;
+            (q.pack.go, q.pack.waits, q.pack.meet) = (now + GOES, None, None);
+            return;
+        }
+        self.muster.rally = fit.iter().filter(|f| !f.3).enumerate().map(|(i, f)| (f.0, (m.0 + (i as f32 * 2.1).cos() * 70.0, m.1 + (i as f32 * 2.1).sin() * 70.0))).collect();
     }
 
     /// They tell each other whom they see.
