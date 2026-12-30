@@ -2458,7 +2458,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         // ISLA_BATTLE=<seconds> is the battle room after so long (ISLA_MEN, ISLA_HUNTERS, ISLA_BEASTS=0 as for --spy-test battle)
         if let Some(secs) = std::env::var("ISLA_BATTLE").ok().and_then(|v| v.parse::<f32>().ok()) {
             let n = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
-            game.battle_room(Setup { men: n("ISLA_MEN", 12), late: n("ISLA_HUNTERS", 1).max(1) - 1, beasts: n("ISLA_BEASTS", 1) == 1, ..Default::default() });
+            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, ..Default::default() });
             for _ in 0..(secs / DT) as usize {
                 game.world.go_on(DT);
             }
