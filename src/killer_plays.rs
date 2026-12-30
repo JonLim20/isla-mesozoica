@@ -72,6 +72,10 @@ pub struct Book {
     /// How often each was taken up, and how often one was dropped because it was losing.
     pub tried: [u32; ALL.len()],
     pub dropped: u32,
+    /// How well skirmishing and hunting have worked, how often it chose each, and how often it turned from one to the other. (killer_choice.rs)
+    pub styles: [f32; 2],
+    pub chose: [u32; 2],
+    pub turned: u32,
 }
 
 /// It keeps to a pattern for so long at least, and drops it when it has brought nothing after so long.
@@ -107,7 +111,7 @@ pub fn on() -> bool {
 
 impl World {
     /// Whether there are walls about `p` to fight round.
-    fn has_corners(&self, h: &mut Hunt, p: (f32, f32)) -> bool {
+    pub(super) fn has_corners(&self, h: &mut Hunt, p: (f32, f32)) -> bool {
         let n = (0..10).filter(|_| {
             let (a, r) = (h.rng.range(0.0, std::f32::consts::TAU), h.rng.range(120.0, 300.0));
             self.view_share(p.0, p.1, p.0 + a.cos() * r, p.1 + a.sin() * r) <= 0.0
@@ -130,9 +134,12 @@ impl World {
             return if d < TOO_LATE && !self.holds_off(h, k, g) { (Play::Rush, "it knows his opening burst, and is near") } else { (Play::Corners, "it knows his opening burst") };
         }
         let still = self.time - k.arms.played.spot_at > SPOT.1;
+        let hunts = self.chooses(h);
         let mut best = (f32::MIN, (Play::Skirmish, "")) ;
         for (n, p) in ALL.into_iter().enumerate() {
             let (suits, why) = match p {
+                // (it has chosen to hunt him: that is another matter)
+                Play::Skirmish if hunts => (0.1, "nothing better"),
                 Play::Skirmish => (0.45, "nothing better"),
                 Play::Rush if fit < 0.4 || self.holds_off(h, k, g) => continue,
                 Play::Rush => {
@@ -181,6 +188,23 @@ impl World {
         // (hurt that badly, it is out of his sight first: killer_stalk.rs)
         if k.arms.stalk.is_none() && k.arms.bold <= 0.0 && k.arms.smart > stalk::VANISHES {
             return;
+        }
+        // (which of its two ways: killer_choice.rs)
+        if self.chooses(h) {
+            let turned = self.chooses_style(h, k, c, g);
+            if self.skirmishes(h, k) {
+                if turned || k.arms.play != Play::Skirmish {
+                    self.takes_up(h, k, c, g, Play::Skirmish, "it keeps its distance");
+                }
+                k.arms.played.seen = self.time;
+                return;
+            }
+            if turned {
+                let (p, why) = self.picks_play(h, k, c, g, Some(Play::Skirmish));
+                self.takes_up(h, k, c, g, p, why);
+                k.arms.played.seen = self.time;
+                return;
+            }
         }
         let now = self.time;
         if dist(g.x, g.y, k.arms.played.spot.0, k.arms.played.spot.1) > SPOT.0 {

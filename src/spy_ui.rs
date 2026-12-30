@@ -3002,6 +3002,7 @@ pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
 /// The commandos of the battle room (called by `draw_world`, under the trees): those that lie dead first.
 pub fn draw_squad(world: &World, cam: &Cam, t: f32) {
     let Some(q) = &world.squad else { return };
+    draw_fires(q.watch.groups.iter().filter_map(|g| g.camp.as_ref()).map(|c| &c.fire), cam, t);
     let seen = |s: &&Spy| { let p = cam.to_screen(s.x, s.y); p.x > -80.0 && p.y > -80.0 && p.x < screen_width() + 80.0 && p.y < screen_height() + 80.0 };
     let mut men: Vec<&Spy> = q.men.iter().filter_map(|m| m.body.as_deref()).filter(seen).collect();
     men.sort_by(|a, b| b.end.is_some().cmp(&a.end.is_some()).then(a.y.total_cmp(&b.y)));
@@ -3269,6 +3270,36 @@ fn sparkle(world: &World, cam: &Cam, s: &Spy, t: f32) {
     }
 }
 
+/// Camp fires, his or the commandos'.
+fn draw_fires<'a>(fires: impl Iterator<Item = &'a kit::Fire>, cam: &Cam, t: f32) {
+    let z = cam.zoom;
+    let c = |r: u8, g: u8, b: u8| Color::from_rgba(r, g, b, 255);
+    for f in fires {
+        let p = cam.to_screen(f.x, f.y);
+        let lit = f.left > 0.0;
+        // (it dims in its last hour)
+        let full = (f.left / (DAY_SECONDS / 24.0)).clamp(0.35, 1.0);
+        if lit {
+            let flick = 1.0 + 0.08 * (t * 11.0 + f.x).sin() + 0.05 * (t * 23.0).sin();
+            for (r, a) in [(95.0, 0.06), (60.0, 0.09), (32.0, 0.14)] {
+                draw_circle(p.x, p.y, r * z * flick * (0.6 + 0.4 * full), Color::new(1.0, 0.62, 0.22, a));
+            }
+        }
+        for j in 0..7 {
+            let a = j as f32 * std::f32::consts::TAU / 7.0;
+            draw_circle(p.x + a.cos() * 11.0 * z, p.y + a.sin() * 9.0 * z, 3.6 * z, c(118, 116, 112));
+        }
+        draw_ellipse(p.x, p.y, 8.5 * z, 7.0 * z, 0.0, c(38, 32, 30));
+        if lit {
+            for (j, col, h) in [(0, c(232, 96, 34), 17.0), (1, c(250, 160, 48), 12.0), (2, c(255, 226, 128), 7.0)] {
+                let w = (6.5 - j as f32 * 1.8) * z * full;
+                let sway = (t * (7.0 + j as f32 * 2.0)).sin() * 2.0 * z;
+                draw_triangle(vec2(p.x - w, p.y + 3.0 * z), vec2(p.x + w, p.y + 3.0 * z), vec2(p.x + sway, p.y - h * z * full), col);
+            }
+        }
+    }
+}
+
 /// His fires, smoke, things to gather, things in the air, barricades, and the helicopter.
 fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let z = cam.zoom;
@@ -3306,30 +3337,7 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
             }
         }
     }
-    for f in &k.fires {
-        let p = cam.to_screen(f.x, f.y);
-        let lit = f.left > 0.0;
-        // (it dims in its last hour)
-        let full = (f.left / (DAY_SECONDS / 24.0)).clamp(0.35, 1.0);
-        if lit {
-            let flick = 1.0 + 0.08 * (t * 11.0 + f.x).sin() + 0.05 * (t * 23.0).sin();
-            for (r, a) in [(95.0, 0.06), (60.0, 0.09), (32.0, 0.14)] {
-                draw_circle(p.x, p.y, r * z * flick * (0.6 + 0.4 * full), Color::new(1.0, 0.62, 0.22, a));
-            }
-        }
-        for j in 0..7 {
-            let a = j as f32 * std::f32::consts::TAU / 7.0;
-            draw_circle(p.x + a.cos() * 11.0 * z, p.y + a.sin() * 9.0 * z, 3.6 * z, c(118, 116, 112));
-        }
-        draw_ellipse(p.x, p.y, 8.5 * z, 7.0 * z, 0.0, c(38, 32, 30));
-        if lit {
-            for (j, col, h) in [(0, c(232, 96, 34), 17.0), (1, c(250, 160, 48), 12.0), (2, c(255, 226, 128), 7.0)] {
-                let w = (6.5 - j as f32 * 1.8) * z * full;
-                let sway = (t * (7.0 + j as f32 * 2.0)).sin() * 2.0 * z;
-                draw_triangle(vec2(p.x - w, p.y + 3.0 * z), vec2(p.x + w, p.y + 3.0 * z), vec2(p.x + sway, p.y - h * z * full), col);
-            }
-        }
-    }
+    draw_fires(k.fires.iter(), cam, t);
     // where a barricade would go: a pale one to see through, red if something is in the way, filling in as he builds
     if let (Some((b, k, free, done)), Some(nav)) = (world.barricade_here(), world.nav.as_ref()) {
         let h = &nav.ruins.buildings[b];
