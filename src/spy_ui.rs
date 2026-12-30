@@ -1530,6 +1530,10 @@ impl Front {
         if s.dodged < 0.9 {
             mid_text("DODGED", at.x, at.y - (40.0 + 26.0 * s.dodged) * z, 24.0, Color::new(0.6, 1.0, 0.8, 1.0 - s.dodged / 0.9));
         }
+        if let Some((x, y, t)) = s.jolted {
+            let p = g.cam.to_screen(x, y);
+            mid_text("INTERRUPTED", p.x, p.y - (40.0 + 26.0 * t) * z, 22.0, Color::new(0.6, 1.0, 0.8, 1.0 - t / 0.9));
+        }
         if s.crit.2 < 0.9 {
             let p = g.cam.to_screen(s.crit.0, s.crit.1);
             mid_text("CRITICAL", p.x, p.y - (24.0 + 26.0 * s.crit.2) * z, 24.0, Color::new(1.0, 0.82, 0.35, 1.0 - s.crit.2 / 0.9));
