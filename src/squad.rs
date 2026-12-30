@@ -657,6 +657,8 @@ pub fn main(seed: u32) {
         let mut deaths: Vec<(f32, String)> = Vec::new();
         let mut fell: Vec<f32> = Vec::new();
         let mut last = (men, hunters);
+        // (how far round the men near them the hunters run, in turns, and for how many seconds they are near many)
+        let (mut round, mut near_s, mut was_at) = (0.0f32, 0.0f32, HashMap::<u32, f32>::new());
         while t < secs {
             let clock = std::time::Instant::now();
             w.weather = Weather::Mild;
@@ -666,6 +668,22 @@ pub fn main(seed: u32) {
             let q = w.squad.as_ref().unwrap();
             let alive = q.troops(&w).len();
             let left = w.killer_ids.len();
+            for &id in &w.killer_ids {
+                let Some(c) = w.get(id) else { continue };
+                let by: Vec<(f32, f32)> = q.troops(&w).iter().filter_map(|&i| w.get(q.men[i].id)).filter(|m| dist(m.x, m.y, c.x, c.y) < 900.0).map(|m| (m.x, m.y)).collect();
+                if by.len() < 3 {
+                    was_at.remove(&id);
+                    continue;
+                }
+                let n = by.len() as f32;
+                let a = (c.y - by.iter().map(|m| m.1).sum::<f32>() / n).atan2(c.x - by.iter().map(|m| m.0).sum::<f32>() / n);
+                near_s += STEP;
+                if let Some(b) = was_at.insert(id, a) {
+                    let e = turn_between(a, b).abs();
+                    // (not when a man comes or goes, which shifts the middle)
+                    round += if e < 0.02 { e / std::f32::consts::TAU } else { 0.0 };
+                }
+            }
             if (alive, left) != last {
                 for m in &q.men {
                     let s = m.body.as_ref().unwrap();
@@ -731,7 +749,7 @@ pub fn main(seed: u32) {
         let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"houses\":{},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.houses, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
-            "BATTLE {{\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
+            "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
             q.troops(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.troops(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.trails, q.pack.cold, q.pack.charges, q.pack.huddles, q.pack.sorties, q.pack.retreats, y.pulse_hits, y.pulses, y.bites, y.vanished,
             w.muster.beasts.iter().map(|&id| w.get(id).map_or("0".into(), |c| format!("{:.2}", c.health / c.max_health()))).collect::<Vec<String>>().join(",")
         );
