@@ -18,7 +18,7 @@ use killer::fight::Nade;
 use crate::sim::spy::kit::Fire;
 use killer::tracks::{Route, Tracker, Word};
 
-pub const PATROLS: usize = 3;
+pub const PATROLS: usize = 8;
 pub const PATROL: usize = 6;
 /// No group is larger (Jon, 31 Dec 2026: "the maximum commando group should be 6"): those at the portal are so many groups from the start, and nobody
 /// joins one that is full.
@@ -50,12 +50,36 @@ const PRESS_WITH: usize = 3;
 const REJOINS: f32 = 200.0;
 /// Hours of sleep a day, and in seconds an hour of the island.
 pub const SLEEPS: f32 = 5.0;
+/// The country is swept in places so far apart; they are at each for so long, in a settlement and elsewhere; come so near it to be there; and give up one
+/// they can't get to. With fresh word of him (`NO_NEWS`) they go by that instead.
+const BEATS: f32 = 1700.0;
+const AT_PLACE: (f32, f32) = (40.0, 9.0);
+const IS_THERE: f32 = 150.0;
+const GIVES_UP: f32 = 300.0;
+const LOOKS_ROUND: f32 = 130.0;
+/// Dinosaurs that could turn on them (Jon, 31 Dec 2026: "commandoes try to avoid dinos that could go hostile, but won't hesitate to mow them down in a
+/// hail of fire if its faster than going around"): seen from so far, in their way if they would pass so near. What a man's fire does in a second, and
+/// what the noise is worth, in seconds.
+const SEES_BEAST: f32 = 700.0;
+const BERTH: f32 = 260.0;
+const FIRE: f32 = 45.0;
+const NOISE_COSTS: f32 = 14.0;
+const A_WALK: f32 = 45.0;
+/// The player's stand-in gets away from one nearer than the first, and goes round one nearer than the second.
+const KEEPS_CLEAR: (f32, f32) = (260.0, 520.0);
+/// Commandos heal very slowly (Jon): so much a second, once nothing has been seen for so long. The whole of it in an island day.
+const HEALS: (f32, f32) = (0.055, 20.0);
+/// A patrol carries more than its men have in their pouches: with nothing seen for so long each gets so many rounds a second again, for rifle and revolver.
+const REFILLS: (f32, f32, f32) = (20.0, 0.5, 0.12);
 const AN_HOUR: f32 = DAY_SECONDS / 24.0;
 /// They lie down when they owe so much by day, or by night.
 const TIRED: (f32, f32) = (4.0, 1.5);
 /// Nothing seen of anybody for so long, and no word of him, before they do.
 const CALM: f32 = 45.0;
 const NO_NEWS: f32 = 90.0;
+/// They sweep the country round where he was last seen for so long, and how much that counts against the way there.
+const LAST_SEEN: f32 = 900.0;
+const LIKELY: f32 = 4000.0;
 /// How far word of him carries over the radio to the other groups, how far out it is, and how often it is given.
 const RADIO: f32 = 5000.0;
 const ROUGHLY: f32 = 150.0;
@@ -159,6 +183,12 @@ pub struct Stand {
 pub struct Group {
     pub stand: Option<Stand>,
     pub tracker: Option<Tracker>,
+    /// With no word of him they go from place to place: which they make for (`Watch::beats`), since when, and since when they have been there.
+    pub beat: Option<(usize, f32, Option<f32>)>,
+    /// Round a dinosaur that could turn on them: by way of there, until then.
+    pub skirts: Option<((f32, f32), f32)>,
+    /// How many seconds they have gone out of their way like that since they set out: their patience.
+    detour: f32,
     /// Since when they have been resting.
     pub rest: Option<f32>,
     pub camp: Option<Camp>,
@@ -231,6 +261,14 @@ pub struct Watch {
     pub meals: u32,
     pub watched: f32,
     pub houses: u32,
+    /// The places the groups sweep between them (the settlements, and the country in between), and when any of them was last there.
+    pub beats: Vec<((f32, f32), f32)>,
+    /// Where the player was last seen or heard, and when.
+    pub last: Option<((f32, f32), f32)>,
+    /// How many of them they have been to; dinosaurs they went round, and shot because that was quicker.
+    pub combed: u32,
+    pub skirted: u32,
+    pub mown: u32,
     /// When they first had the player in sight, and for how long in all.
     pub found: Option<f32>,
     pub in_sight: f32,
@@ -239,8 +277,8 @@ pub struct Watch {
 
 impl Man {
     /// He knows of a foe just now.
-    pub fn fights(&self) -> bool {
-        self.mind.foes.iter().any(|f| self.mind.t - f.at < 6.0)
+    pub fn fights(&self, w: &World, dinosaur: bool) -> bool {
+        self.mind.foes.iter().any(|f| self.mind.t - f.at < 6.0 && (w.get(f.id).is_some() && !w.is_killer(f.id)) == dinosaur)
     }
 }
 
@@ -319,6 +357,8 @@ impl World {
                 q.watch.trailed += 0.5 * t.on_trail() as u32 as f32;
                 group.tracker = Some(t);
             }
+            self.beats(q, g, &mut group, &mates);
+            self.skirts(q, &mut group, &mates);
             group.checked.retain(|c| now - c.1 < AGAIN);
             q.watch.groups[g] = group;
         }
@@ -327,7 +367,6 @@ impl World {
     /// Where each group holds its ground, and when it goes forward.
     fn stands(&mut self, q: &mut Squad, troops: &[usize]) {
         let now = self.time;
-        let him = q.player().map(|p| q.men[p].id);
         for g in 0..q.watch.groups.len() {
             let mates: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].team == g && !q.men[i].nerve.runs).collect();
             if mates.is_empty() {
@@ -336,8 +375,8 @@ impl World {
             }
             let places: Vec<(f32, f32)> = mates.iter().filter_map(|&i| self.get(q.men[i].id)).map(|c| (c.x, c.y)).collect();
             // (the player is no reason to stop)
-            let own = mates.iter().flat_map(|&i| q.men[i].mind.foes.iter()).find(|f| f.since.is_some() && Some(f.id) != him).map(|f| (f.x, f.y));
-            let near = || q.calls.iter().filter(|c| Some(c.0) != him).map(|c| (c.1, c.2)).find(|c| places.iter().any(|p| dist(p.0, p.1, c.0, c.1) < THEIRS_TOO));
+            let own = mates.iter().flat_map(|&i| q.men[i].mind.foes.iter()).find(|f| f.since.is_some() && self.is_killer(f.id)).map(|f| (f.x, f.y));
+            let near = || q.calls.iter().filter(|c| self.is_killer(c.0)).map(|c| (c.1, c.2)).find(|c| places.iter().any(|p| dist(p.0, p.1, c.0, c.1) < THEIRS_TOO));
             let foe = own.or_else(near);
             let middle = |w: &World| {
                 // (of those who are together; the place itself must have room for them)
@@ -379,7 +418,8 @@ impl World {
                     let quiet = now - s.seen;
                     let waited = if s.bounds == 0 { quiet > HOLDS.0 } else { now - s.since > STOPS };
                     if s.ahead.is_some() {
-                        // (the first of them are on their way)
+                        // (the first of them are on their way: `shares_out` brings the others up)
+                        self.shares_out(q, g, &mates);
                         continue;
                     }
                     if !(waited && there && fit) && now - s.since.max(s.seen) < HOLDS.1 {
@@ -842,6 +882,129 @@ impl World {
             }
         }
         s.kit.owed = v.owed;
+        let (id, bleeds) = (s.id, s.bleeding > 0.0);
+        let m = &q.men[i].mind;
+        if m.foes.iter().all(|f| m.t - f.at > REFILLS.0) {
+            for (g, rate) in [(1, REFILLS.1), (0, REFILLS.2)] {
+                if s.spare[g] < GUNS[g].most && q.rng.chance(rate * dt) {
+                    s.spare[g] += 1;
+                }
+            }
+        }
+        if !bleeds && m.foes.iter().all(|f| m.t - f.at > HEALS.1) {
+            if let Some(&j) = self.index.get(&id) {
+                let c = &mut self.creatures[j];
+                if c.alive && c.health < HEALTH {
+                    c.health = (c.health + HEALS.0 * dt).min(HEALTH);
+                    self.spy.as_mut().unwrap().health = c.health;
+                }
+            }
+        }
+    }
+
+    /// Where a group goes that has no word of him: to the place nobody has been to for longest, not too far off, where no other group is going.
+    fn beats(&mut self, q: &mut Squad, g: usize, group: &mut Group, mates: &[usize]) {
+        let now = self.time;
+        if q.watch.beats.is_empty() {
+            let mut all: Vec<(f32, f32)> = self.nav.as_ref().map_or(Vec::new(), |n| n.ruins.settlements.iter().map(|s| (s.x, s.y)).collect());
+            let n = (WORLD_W / BEATS) as i32;
+            for k in 0..n * n {
+                let p = (((k % n) as f32 + 0.5) * WORLD_W / n as f32, ((k / n) as f32 + 0.5) * WORLD_H / n as f32);
+                // (a dry place near it)
+                let at = (0..12).map(|t| { let (a, r) = (t as f32 * 2.4, t as f32 * 45.0); (p.0 + a.cos() * r, p.1 + a.sin() * r) }).find(|&p| self.good_ground(p));
+                if let Some(at) = at.filter(|a| all.iter().all(|o| dist(o.0, o.1, a.0, a.1) > BEATS * 0.6)) {
+                    all.push(at);
+                }
+            }
+            q.watch.beats = all.into_iter().map(|p| (p, -1e4)).collect();
+        }
+        let Some(me) = mates.iter().find(|&&i| !asleep(&q.men[i])).and_then(|&i| self.get(q.men[i].id)).map(|c| (c.x, c.y)) else { return };
+        for b in &mut q.watch.beats {
+            if dist(b.0 .0, b.0 .1, me.0, me.1) < IS_THERE * 2.0 && group.beat.map_or(true, |k| k.2.is_some()) {
+                b.1 = now;
+            }
+        }
+        let led = group.tracker.as_ref().map_or(false, |t| t.on_trail() || t.news(now) < NO_NEWS);
+        if group.rest.is_some() || led {
+            group.beat = None;
+            return;
+        }
+        if let Some((b, since, there)) = group.beat {
+            let (p, _) = q.watch.beats[b];
+            let town = self.town_at(p.0, p.1).is_some();
+            match there {
+                None if dist(p.0, p.1, me.0, me.1) < IS_THERE => {
+                    group.beat = Some((b, since, Some(now)));
+                    q.watch.combed += 1;
+                }
+                None if now - since > GIVES_UP => (q.watch.beats[b].1, group.beat) = (now, None),
+                Some(t) if now - t > if town { AT_PLACE.0 } else { AT_PLACE.1 } => (q.watch.beats[b].1, group.beat) = (now, None),
+                _ => return,
+            }
+            if group.beat.is_some() {
+                return;
+            }
+        }
+        let taken: Vec<usize> = q.watch.groups.iter().enumerate().filter(|(o, _)| *o != g).filter_map(|(_, o)| o.beat.map(|b| b.0)).collect();
+        // (the country round where he was last seen first, farther out the longer ago that is: he gets away at a walk)
+        let last = q.watch.last.filter(|l| now - l.1 < LAST_SEEN);
+        let likely = |p: (f32, f32)| last.map_or(0.0, |(l, at)| (LIKELY - (dist(p.0, p.1, l.0, l.1) - (now - at) * 25.0).max(0.0)).max(0.0));
+        let worth = |(n, b): &(usize, &((f32, f32), f32))| (now - b.1).min(1500.0) * 3.0 - dist(b.0 .0, b.0 .1, me.0, me.1) + (*n as f32 * 7.3 + g as f32).sin() * 500.0 + likely(b.0) - taken.iter().map(|&t| (2500.0 - dist(q.watch.beats[t].0 .0, q.watch.beats[t].0 .1, b.0 .0, b.0 .1)).max(0.0)).fold(0.0, f32::max);
+        let next = q.watch.beats.iter().enumerate().filter(|(n, b)| !taken.contains(n) && dist(b.0 .0, b.0 .1, me.0, me.1) > IS_THERE * 2.0).max_by(|a, b| worth(a).total_cmp(&worth(b))).map(|b| b.0);
+        (group.beat, group.detour) = (next.map(|b| (b, now, None)), 0.0);
+    }
+
+    /// A dinosaur in their way that could turn on them: round it, or through it if that is quicker.
+    fn skirts(&mut self, q: &mut Squad, group: &mut Group, mates: &[usize]) {
+        let now = self.time;
+        let mows = std::mem::take(&mut self.muster.mows);
+        self.muster.mows = mows.into_iter().filter(|&id| self.get(id).map_or(false, |c| c.alive)).collect();
+        let Some(me) = mates.iter().find(|&&i| !asleep(&q.men[i])).and_then(|&i| self.get(q.men[i].id)).map(|c| (c.x, c.y)) else { return };
+        if group.skirts.map_or(false, |s| now > s.1 || dist(s.0 .0, s.0 .1, me.0, me.1) < 50.0) {
+            group.skirts = None;
+        }
+        if group.rest.is_some() {
+            return;
+        }
+        let goal = match group.beat { Some((b, _, None)) => q.watch.beats[b].0, Some(_) => return, None => group.tracker.as_ref().map_or(me, |t| t.goal()) };
+        let left = dist(goal.0, goal.1, me.0, me.1);
+        if left < 120.0 {
+            return;
+        }
+        // (it wears off once nothing is in their way)
+        group.detour = if group.skirts.is_some() { group.detour + 0.5 } else { (group.detour - 0.1).max(0.0) };
+        let to = group.skirts.map_or(goal, |s| s.0);
+        let a = (to.1 - me.1).atan2(to.0 - me.0);
+        let ahead = SEES_BEAST.min(dist(to.0, to.1, me.0, me.1));
+        // (how near they would pass it, going on as they are)
+        let passes = |c: &Creature| {
+            let (dx, dy) = (c.x - me.0, c.y - me.1);
+            let along = (dx * a.cos() + dy * a.sin()).clamp(0.0, ahead);
+            dist(c.x, c.y, me.0 + a.cos() * along, me.1 + a.sin() * along)
+        };
+        let known = |id: u32| self.muster.beasts.contains(&id) || self.muster.ids.contains(&id) || self.is_killer(id);
+        let mut way: Vec<Creature> = self.creatures.iter().filter(|c| dist(c.x, c.y, me.0, me.1) < SEES_BEAST && squad::could_turn(c) && !known(c.id) && !self.muster.mows.contains(&c.id) && passes(c) < BERTH && self.line_of_sight(me.0, me.1, c.x, c.y)).copied().collect();
+        way.sort_by(|a, b| dist(a.x, a.y, me.0, me.1).total_cmp(&dist(b.x, b.y, me.0, me.1)));
+        let Some(first) = way.first().copied() else { return };
+        // (to either side, wide of all of them)
+        let b = (first.y - me.1).atan2(first.x - me.0);
+        let side = |s: f32| {
+            let e = b + s * std::f32::consts::FRAC_PI_2;
+            (1..=10).map(|n: i32| BERTH * (0.85 + n as f32 * 0.25)).map(|r| (first.x + e.cos() * r, first.y + e.sin() * r)).find(|p| self.good_ground(*p) && way.iter().all(|c| dist(c.x, c.y, p.0, p.1) > BERTH * 0.95))
+                .map(|p| (dist(me.0, me.1, p.0, p.1) + dist(p.0, p.1, goal.0, goal.1) - left, p))
+        };
+        let round = [side(1.0), side(-1.0)].into_iter().flatten().min_by(|a, b| a.0.total_cmp(&b.0));
+        let kills = way.iter().map(|c| c.health).sum::<f32>() / (FIRE * mates.len() as f32) + NOISE_COSTS - group.detour * 0.6;
+        match round {
+            Some((more, p)) if more / A_WALK <= kills => {
+                q.watch.skirted += group.skirts.is_none() as u32;
+                group.skirts = Some((p, now + 14.0));
+            }
+            _ => {
+                q.watch.mown += way.len() as u32;
+                self.muster.mows.extend(way.iter().map(|c| c.id));
+            }
+        }
     }
 
     /// The player's stand-in: about the island, and away from whoever he sees.
@@ -871,7 +1034,24 @@ impl World {
             }
             return Orders { go: (r.dir.cos(), r.dir.sin()), sprint: fresh, look: Some((x + r.dir.cos() * 90.0, y + r.dir.sin() * 90.0)), ..Default::default() };
         }
+        // (Jon, 31 Dec 2026: "the poacher is no longer fighting dinosaurs to survive, he is actively trying not to get caught": those that could turn on
+        // him he goes round, low, before they notice him)
+        let near = self.creatures.iter().filter(|c| squad::could_turn(c) && !self.is_killer(c.id)).map(|c| (dist(c.x, c.y, x, y), c.x, c.y)).filter(|c| c.0 < KEEPS_CLEAR.1 && self.spy_sees(c.1, c.2, 10.0)).min_by(|a, b| a.0.total_cmp(&b.0));
         let mut o = self.decoy_walks(&mut r.walk, dt);
+        if let Some((d, cx, cy)) = near {
+            let away = (y - cy).atan2(x - cx);
+            let go = o.go.1.atan2(o.go.0);
+            // (straight off if it is near, else past it)
+            let side = if turn_between(go, away) > 0.0 { 1.0 } else { -1.0 };
+            let a = if d < KEEPS_CLEAR.0 { away } else { away + side * 1.35 };
+            if turn_between(go, away).abs() > 1.35 || d < KEEPS_CLEAR.0 {
+                let a = [0.0f32, 0.4, -0.4, 0.9, -0.9, 1.4, -1.4].into_iter().map(|e| a + e).find(|a| self.walks_clear((x, y), (x + a.cos() * 70.0, y + a.sin() * 70.0))).unwrap_or(a);
+                o.go = (a.cos(), a.sin());
+            }
+            o.look = Some((cx, cy));
+        }
+        let s = self.spy.as_ref().unwrap();
+        o.crouch = near.is_some() != (s.stance == Stance::Crouched) && s.up_t <= 0.0;
         o.bandage = bleeds;
         o
     }
@@ -897,6 +1077,7 @@ impl World {
             return;
         }
         q.watch.groups[team].word_t = now + if sees { 1.0 } else { 3.0 };
+        q.watch.last = Some(((f.x, f.y), now));
         let head = self.get(him).filter(|c| sees && c.speed_now > 10.0).map(|c| c.vy.atan2(c.vx));
         let at = |w: &World, q: &Squad, g: usize| q.troops(w).into_iter().find(|&j| q.men[j].team == g).and_then(|j| w.get(q.men[j].id)).map(|c| (c.x, c.y));
         for g in 0..q.watch.groups.len() {
@@ -1014,7 +1195,13 @@ impl World {
         let camp = group.camp.filter(|_| rests).zip(q.men[i].nerve.duty).map(|(c, d)| ((c.fire.x, c.fire.y), d));
         // (all of his group, asleep or not, so that nobody's place changes)
         let same: Vec<usize> = (0..q.men.len()).filter(|&j| q.men[j].player.is_none() && q.men[j].team == team && !q.men[j].nerve.runs && (j == i || q.men[j].body.as_ref().map_or(false, |s| s.end.is_none()))).collect();
-        let (goal, stands) = group.tracker.as_ref().map_or((q.from, true), |t| (t.goal(), t.stands()));
+        let (goal, stands) = match group.beat {
+            // (at a place they stay a while: the leader in the middle, the others through its houses, or round about)
+            Some((b, _, there)) => (q.watch.beats[b].0, there.is_some()),
+            None => group.tracker.as_ref().map_or((q.from, true), |t| (t.goal(), t.stands())),
+        };
+        let round = group.beat.map_or(false, |b| b.2.is_some());
+        let by = group.skirts.map(|s| s.0);
         let k = mates.iter().position(|&j| j == i).unwrap_or(0) as f32;
         let at = if leads { (x, y) } else { self.get(q.men[mates[0]].id).map_or((x, y), |c| (c.x, c.y)) };
         let (mut to, mut near) = if waits {
@@ -1030,7 +1217,11 @@ impl World {
             let a = i as f32 * 2.4;
             (if leads { (x, y) } else { (at.0 + a.cos() * 70.0, at.1 + a.sin() * 70.0) }, 30.0)
         } else if leads {
-            (if stands { (x, y) } else { goal }, 20.0)
+            (if stands { (x, y) } else { by.unwrap_or(goal) }, 20.0)
+        } else if round {
+            // (out to all sides, to look round)
+            let a = i as f32 * 2.4 + (now * 0.02);
+            ((at.0 + a.cos() * LOOKS_ROUND, at.1 + a.sin() * LOOKS_ROUND), 40.0)
         } else {
             // (behind the leader, to either side)
             let a = (at.1 - goal.1).atan2(at.0 - goal.0) + if k as u32 % 2 == 0 { 0.8 } else { -0.8 };

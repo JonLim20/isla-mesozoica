@@ -270,7 +270,7 @@ impl World {
         for q in std::mem::take(&mut s.cues) {
             let reach = match q.name {
                 _ if q.at.is_some() => 0.0,
-                n if n == GUNS[0].fire || n == GUNS[1].fire => 3000.0,
+                n if n == GUNS[0].fire || n == GUNS[1].fire => squad::GUNFIRE,
                 n if n.starts_with("spy_step") => 320.0,
                 "revolver_open" | "revolver_close" | "rifle_reload" | "weapon_switch" | "gun_empty" | "bandage" | "bow_fire" | "spy_dodge" => 420.0,
                 "spy_hurt" | "spy_death" => 700.0,
@@ -459,7 +459,7 @@ impl World {
             // (ears: the player's noises as far as they carry, and anything that moves close by)
             let loud = him.filter(|h| h.0 == id).map_or(0.0, |h| h.1);
             let near = c.speed_now > 4.0 && d < SENSED;
-            if (loud * self.muffled(c.x, c.y, s.x, s.y) > d || near && !self.wall_between(s.x, s.y, c.x, c.y)) && m.t - f.at > FOLLOWS + 0.5 {
+            if m.t - f.at > FOLLOWS + 0.5 && (loud > d && loud * self.muffled(c.x, c.y, s.x, s.y) > d || near && !self.wall_between(s.x, s.y, c.x, c.y)) {
                 let off = d * 0.1;
                 (f.x, f.y, f.at) = (c.x + rng.range(-off, off), c.y + rng.range(-off, off), m.t - FOLLOWS);
                 m.look_for = None;
