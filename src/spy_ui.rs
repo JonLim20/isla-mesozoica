@@ -545,7 +545,7 @@ impl Front {
         };
         let mut rows = vec!["TESTING ROOM".to_string(), back.into(), "[O]  heal and refill me".into(), format!("[N]  {}", if r.night { "to daytime" } else { "to night" }), format!("[J]  music: {music}"), "[Esc]  pause, leave".into()];
         if test_room::foes() != Foes::Commando {
-            rows.insert(2, format!("[U]  its pulses: {}", if self.stronger { "stronger, green ones burst (2 m)" } else { "as in missions" }));
+            rows.insert(2, format!("[U]  its pulses: {}", if self.stronger { "as in missions, green ones burst" } else { "the older, weaker ones" }));
         }
         panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
         for (k, s) in rows.iter().enumerate() {
@@ -1147,7 +1147,7 @@ impl Front {
         y += 30.0;
         if self.foes != Foes::Commando {
             let half = (w - 10.0) * 0.5;
-            for (k, name) in ["Pulses as in missions", "Stronger, green ones burst"].into_iter().enumerate() {
+            for (k, name) in ["The older, weaker pulses", "As in missions: green ones burst"].into_iter().enumerate() {
                 let r = Rect::new(x + k as f32 * (half + 10.0), y, half, 36.0);
                 self.button(r, name, GOLD);
                 if self.stronger == (k == 1) {

@@ -523,7 +523,9 @@ impl World {
             q.pack.eyes[x].hit = true;
         }
         // (with no word of anyone: whichever it was, or any)
-        let next = next.or(alive.then_some(was)).unwrap_or_else(|| q.men[living[h.rng.below(living.len())]].id);
+        // (it is the player they were sent for: Jon, 31 Dec 2026, "individual hunters roam the island looking for the poacher")
+        let him = q.player().map(|p| q.men[p].id).filter(|&id| smart && living.iter().any(|&i| q.men[i].id == id));
+        let next = next.or(him).or(alive.then_some(was)).unwrap_or_else(|| q.men[living[h.rng.below(living.len())]].id);
         if next == was {
             return;
         }
@@ -544,6 +546,11 @@ impl World {
         let fresh = mark.seen.map_or(false, |g| now - g.at < 4.0);
         if matches!(k.plan, Plan::Trail(..) | Plan::House(_)) || k.plan == Plan::Fight && !fresh {
             (k.plan, k.since, k.pause) = (Plan::Search, 0.0, 0.0);
+        }
+        if mark.at < 0.0 && Some(next) == him {
+            // (it has never had word of him: he may be anywhere)
+            let mut rng = Rng::new(h.rng.below(1 << 30) as u64);
+            self.starts_afresh(&mut h.killers[n], &mut rng);
         }
         if now - mark.at < REMEMBERS {
             self.learn(h, n, Clue { what: if fresh { Sign::Seen } else { Sign::Called }, x: mark.x, y: mark.y, err: mark.err, at: mark.at, head: None });

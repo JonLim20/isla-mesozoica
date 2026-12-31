@@ -286,6 +286,7 @@ impl World {
             self.squad_acts(&mut q, dt);
             self.pack_step(&mut q, dt);
             self.battle_tells(&mut q);
+            self.battle_goes_on(&mut q, dt);
             self.squad = Some(q);
             return;
         }

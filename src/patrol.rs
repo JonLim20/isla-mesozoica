@@ -100,6 +100,12 @@ pub struct Runner {
     dir: f32,
 }
 
+impl Runner {
+    pub fn reseed(&mut self, dice: u64) {
+        self.walk.reseed(dice);
+    }
+}
+
 /// Where a group holds its ground.
 #[derive(Clone, Copy)]
 pub struct Stand {
@@ -668,7 +674,7 @@ impl World {
     pub(super) fn runner_wants(&mut self, r: &mut Runner, dt: f32) -> Orders {
         let s = self.spy.as_ref().unwrap();
         let (x, y) = (s.x, s.y);
-        let foes: Vec<(f32, f32)> = self.muster.ids.iter().filter(|&&id| id != s.id).chain(&self.killer_ids).chain(&self.muster.beasts).filter_map(|&id| self.get(id)).filter(|c| c.alive && dist(c.x, c.y, x, y) < 480.0 && self.spy_sees(c.x, c.y, 10.0)).map(|c| (c.x, c.y)).collect();
+        let foes: Vec<(f32, f32)> = self.muster.ids.iter().filter(|&&id| id != s.id).chain(&self.killer_ids).chain(&self.muster.beasts).chain(&self.muster.menaces).filter_map(|&id| self.get(id)).filter(|c| c.alive && dist(c.x, c.y, x, y) < 480.0 && self.spy_sees(c.x, c.y, 10.0)).map(|c| (c.x, c.y)).collect();
         let (bleeds, fresh) = (s.bleeding > 0.0 && s.bandages > 0 && s.bandage_t <= 0.0 && foes.is_empty(), s.stamina > 5.0 && !s.winded);
         if !foes.is_empty() {
             let (mut ax, mut ay) = (0.0, 0.0);
