@@ -444,7 +444,7 @@ impl Journey {
         let end = self.events.iter().rev().find(|e| matches!(e.what, What::Out | What::Died)).map_or(w.time, |e| e.t);
         let passed = self.passed.iter().filter(|id| !self.hunters.contains(id)).count();
         let mut rows = vec![
-            if let Some(t) = s.tale() { ("Glowing eggs", format!("{} of {}, from {} nest{}{}", t.got.min(t.contract), t.contract, t.taken.len(), if t.taken.len() == 1 { "" } else { "s" }, if s.end == Some(End::Extracted) { "" } else { ", lost with you" })) } else { ("Data shards", if s.end == Some(End::Extracted) { format!("all {SHARDS} brought out") } else if s.secured.is_empty() { "none found".into() } else { format!("{} of {SHARDS}, lost with you", s.secured.len()) }) },
+            if let Some(t) = s.tale() { ("Glowing eggs", format!("{} of {}, from {} nest{}{}", t.got.min(t.contract), t.contract, t.taken.len(), if t.taken.len() == 1 { "" } else { "s" }, if s.end == Some(End::Extracted) { "" } else { ", lost" })) } else { ("Data shards", if s.end == Some(End::Extracted) { format!("all {SHARDS} brought out") } else if s.secured.is_empty() { "none found".into() } else { format!("{} of {SHARDS}, lost with you", s.secured.len()) }) },
             ("On the island", hours(end - s.landed)),
             ("Playing time", clock(self.played)),
             ("Ground covered", format!("{:.1} km", self.went / METRE / 1000.0)),

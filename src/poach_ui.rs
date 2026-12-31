@@ -104,7 +104,7 @@ impl Front {
             let at = |t: f32| clock_text((w.time_of_day() + (t - w.time) / DAY_SECONDS).rem_euclid(1.0));
             let said = if w.time >= b.comes { format!("Boat at the dock, {}, until {}", w.dock_square(), at(b.leaves)) } else { format!("Boat to the dock, {}, at {}", w.dock_square(), at(b.comes)) };
             let m = measure_text(&said, None, 20, 1.0);
-            let x = screen_width() - m.width - 34.0;
+            let x = 512.0f32.min(screen_width() - m.width - 34.0); // (right of the recording's note, clear of the tips)
             panel(x, 12.0, m.width + 20.0, 32.0);
             text(&said, x + 10.0, 34.0, 20.0, GOLD);
         }
@@ -150,7 +150,7 @@ impl Front {
             for j in 0..n / 6 {
                 egg(vec2(r.x + 26.0 + j as f32 * 20.0, r.y + 31.0), 26.0, 1.0);
             }
-            text(&format!("[{}]  {n} eggs{}", k + 1, if k == 1 { ", the usual contract" } else { "" }), r.x + 96.0, r.y + 38.0, 24.0, if over(r) { GOLD } else { CREAM });
+            text(&format!("[{}]  {n} eggs{}", k + 1, if k == 1 && w > 560.0 { ", the usual contract" } else { "" }), r.x + 96.0, r.y + 38.0, 24.0, if over(r) { GOLD } else { CREAM });
             let m = measure_text(TAKES[k], None, 20, 1.0);
             text(TAKES[k], r.x + r.w - m.width - 16.0, r.y + 38.0, 20.0, CREAM);
             if self.t > 0.25 && ((over(r) && self.click()) || self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key3][k])) {

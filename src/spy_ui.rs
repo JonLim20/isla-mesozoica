@@ -760,7 +760,7 @@ impl Front {
                 write_slot(FILE_SLOT, &[]);
                 match run {
                     Some(b) if self.stage == Stage::Menu => {
-                        if self.waiting {
+                        if if keep::is_one(&b) { self.waits } else { self.waiting } {
                             self.ask = Some(Ask::File(b));
                         } else {
                             self.open_file(game, &b);
@@ -1019,10 +1019,12 @@ impl Front {
         let top = if narrow { sh * 0.09 } else { sh * 0.15 };
         mid_text("ISLA MESOZOICA", sw * 0.5, top, title, GOLD);
         mid_text("Choose how to visit the island", sw * 0.5, top + title * 0.6, 20.0, CREAM);
-        let (w, h) = if narrow { (sw - 32.0, ((sh - top - 104.0) / 3.0).min(300.0)) } else { (((sw - 108.0) / 3.0).min(400.0), (sh * 0.56).min(430.0)) };
+        // (between cards one under another: room for the buttons under each)
+        let apart = if self.phone { 14.0 } else { 56.0 };
+        let (w, h) = if narrow { (sw - 32.0, ((sh - top - title * 0.6 - 26.0 - 2.0 * apart - 100.0) / 3.0).min(300.0)) } else { (((sw - 108.0) / 3.0).min(400.0), (sh * 0.56).min(430.0)) };
         let y0 = top + title * 0.6 + 26.0;
         let gap = 24.0;
-        let cards: [Rect; 3] = std::array::from_fn(|k| if narrow { Rect::new(16.0, y0 + k as f32 * (h + 14.0), w, h) } else { Rect::new(sw * 0.5 + (k as f32 - 1.5) * (w + gap) + gap * 0.5, y0 + 14.0, w, h) });
+        let cards: [Rect; 3] = std::array::from_fn(|k| if narrow { Rect::new(16.0, y0 + k as f32 * (h + apart), w, h) } else { Rect::new(sw * 0.5 + (k as f32 - 1.5) * (w + gap) + gap * 0.5, y0 + 14.0, w, h) });
         let what = [("The Living Island", "Watch nineteen kinds of dinosaur live their lives. Follow one, name it, and let the years go by."), ("The Spy's Tale", "On foot, among them. Find five data shards, call for extraction, and get out alive."), ("The Poacher's Tale", "Bow and blade. Steal glowing eggs from the predators that guard them, and get off the island.")];
         let mut pick = None;
         for (k, r) in cards.iter().enumerate() {
@@ -1107,7 +1109,7 @@ impl Front {
         }
         // the Tracking Test, and how many hunters there are, for Jon to compare
         {
-            let y = (cards[1].y + cards[1].h + if narrow { 8.0 } else { 58.0 }).min(sh - 44.0);
+            let y = (cards[2].y + cards[2].h + if narrow && self.phone { 50.0 } else { 58.0 }).min(sh - 44.0);
             // (the testing room is for a mouse and a keyboard, like the mission)
             let n = if self.phone { 2.0 } else { 4.0 };
             let w = ((sw - 32.0 - 12.0 * (n - 1.0)) / n).min(280.0);

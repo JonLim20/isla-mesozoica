@@ -57,6 +57,7 @@ pub fn write(w: &World, s: &Spy, marks: &[(f32, f32)], journey: &spy_ui::ending:
     part(o, "marks", marks)?;
     part(o, "journey", journey)?;
     part(o, "hurt", &journey.hurt)?;
+    part(o, "spite", &journey.spite)?;
     // the rest of the island, as in its own save (`island_bytes`)
     part(o, "history", &w.history)?;
     part(o, "pools", &w.pools)?;
@@ -132,6 +133,7 @@ pub fn read(b: &[u8]) -> Option<Run> {
     }
     let mut journey: spy_ui::ending::Journey = p.get("journey").unwrap_or_default();
     journey.hurt = p.get("hurt").unwrap_or_default();
+    journey.spite = p.get("spite").unwrap_or_default();
     let cam = p.get("cam").unwrap_or((spy.x, spy.y, 1.0));
     let meta = SaveMeta { version: SAVE_VERSION, cam, selected: None, speed: 0 };
     Some(Run { spy, marks: p.get("marks").unwrap_or_default(), journey, island: (meta, w) })
@@ -140,6 +142,7 @@ pub fn read(b: &[u8]) -> Option<Run> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::dist;
     use crate::sim::spy::Orders;
 
     fn step(w: &mut World, o: Orders, n: usize) {
@@ -216,5 +219,73 @@ mod tests {
         part(&mut b, "satchel", &Later { snares: 2, traps: vec![1] }).unwrap();
         let r = read(&b).unwrap();
         assert!(r.spy.bag().unwrap().snares == 2 && r.spy.bag().unwrap().laid.is_empty());
+    }
+
+    /// A run as players had them on 31 Dec 2026, but for most of its animals, left out to make it smaller.
+    const OLD: &str = "assets/test/poacher_run_2026_12_31.gz";
+
+    /// Every part of it must still be understood, not only what it takes to open it.
+    #[test]
+    fn an_old_run_still_opens() {
+        use std::io::Read;
+        let mut b = Vec::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(OLD).expect(OLD)).read_to_end(&mut b).unwrap();
+        let p = Parts::of(&b).unwrap();
+        fn sound<T: DeserializeOwned>(p: &Parts, name: &str) {
+            if let Err(e) = rmp_serde::from_slice::<T>(p.0[name.as_bytes()]) {
+                panic!("players' runs can no longer be opened: {name}: {e}. Does something new lack #[serde(default)], or has something been renamed?");
+            }
+        }
+        sound::<World>(&p, "world");
+        sound::<Spy>(&p, "spy");
+        sound::<poach::Satchel>(&p, "satchel");
+        sound::<Rest>(&p, "rest");
+        sound::<spy_ui::ending::Journey>(&p, "journey");
+        sound::<Vec<spy_ui::ending::Hurt>>(&p, "hurt");
+        sound::<Vec<spy_ui::ending::Hurt>>(&p, "spite");
+        sound::<ruins::Ruins>(&p, "ruins");
+        // (the rest, whose types are only named where they are used, by what comes of them)
+        let r = read(&b).unwrap();
+        let w = r.island.1;
+        assert!(!w.pools.is_empty() && !w.history.points.is_empty());
+        assert!(w.nav.as_ref().map_or(false, |n| !n.ruins.piers.is_empty() && n.ruins.portal.is_some()));
+        let t = r.spy.tale().unwrap();
+        assert_eq!((t.contract, t.got, r.spy.kit.twigs, r.spy.kit.raw, r.marks.len()), (12, 4, 17, 3, 2));
+        let mut w = w;
+        w.spy = Some(Box::new(r.spy));
+        step(&mut w, Orders::default(), 40);
+        assert!(w.spy.is_some());
+    }
+
+    /// Wrote that run. It won't write over it, and it mustn't be made to: see THE RULE above.
+    #[test]
+    #[ignore]
+    fn write_the_old_run() {
+        use std::io::Write;
+        assert!(!std::path::Path::new(OLD).exists(), "there is one, and players' runs look like it: leave it");
+        let mut w = run();
+        step(&mut w, Orders { go: (1.0, 0.0), ..Default::default() }, 2400);
+        let mut j = spy_ui::ending::Journey::made_up(&mut w);
+        let s = w.spy.as_ref().unwrap();
+        let (id, x, y) = (s.id, s.x, s.y);
+        (j.hurt.truncate(6), j.spite.truncate(6));
+        // (the nearest hundred animals, and what they belong to)
+        w.creatures.sort_by(|a, b| dist(a.x, a.y, x, y).total_cmp(&dist(b.x, b.y, x, y)));
+        w.creatures.truncate(100);
+        w.rebuild_index();
+        assert!(w.creatures.iter().any(|c| c.id == id));
+        w.pools.push(crate::sim::Pool { x: x + 900.0, y, r: 60.0, age: 0.4, life: 3.0, born: w.time });
+        w.history.begin(w.hour(), [3; NSP]);
+        for v in [&mut w.terrain.elev, &mut w.terrain.moisture, &mut w.terrain.flow, &mut w.terrain.depth] {
+            v.iter_mut().for_each(|f| *f = (*f * 64.0).round() / 64.0);
+        }
+        let s = w.spy.as_mut().unwrap();
+        (s.kit.twigs, s.kit.raw) = (17, 3);
+        s.kit.bag.as_mut().unwrap().tale.as_mut().unwrap().got = 4;
+        let b = write(&w, w.spy.as_ref().unwrap(), &[(5.0, 6.0), (7.0, 8.0)], &j, (x, y, 1.5)).unwrap();
+        std::fs::create_dir_all("assets/test").unwrap();
+        let mut z = flate2::write::GzEncoder::new(std::fs::File::create(OLD).unwrap(), flate2::Compression::best());
+        z.write_all(&b).unwrap();
+        z.finish().unwrap();
     }
 }

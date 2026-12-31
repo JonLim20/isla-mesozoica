@@ -251,6 +251,7 @@ name = "isla_mesozoica"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "flate2",
  "image",
  "macroquad",
  "quad-snd",

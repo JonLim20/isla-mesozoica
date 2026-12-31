@@ -26,6 +26,10 @@ quad-snd = "0.2"
 # decodes the sounds (a browser does that itself)
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 
+# (the test that an old run of the Poacher's Tale still opens reads it from a packed file)
+[dev-dependencies]
+flate2 = "1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
