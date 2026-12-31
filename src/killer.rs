@@ -1578,7 +1578,7 @@ impl World {
             return;
         }
         // (of many men there is always another: it comes back whole)
-        let feeds_at = if self.muster.alone.contains(&k.id) { fight::stalk::feeds_at() } else if self.muster.fierce.contains(&k.id) { pack::FIERCE_LEAVES } else if self.muster.packs { pack::HEALS_UNDER } else { fight::stalk::feeds_at() };
+        let feeds_at = if self.muster.mends.contains(&k.id) { pack::EATS_UNDER } else if self.muster.alone.contains(&k.id) { fight::stalk::feeds_at() } else if self.muster.fierce.contains(&k.id) { pack::FIERCE_LEAVES } else if self.muster.packs { pack::HEALS_UNDER } else { fight::stalk::feeds_at() };
         // (hurt by him, it first gets well away and out of his sight)
         let him = word_of(k).filter(|w| now - w.2 < SHY_FOR && fit < feeds_at && k.hunger >= STARVED);
         let flees = (since < 5.0 || matches!(k.plan, Plan::Search | Plan::Break | Plan::Feed | Plan::Prey(_))) && him.map_or(false, |w| dist(w.0, w.1, c.x, c.y) < EATS_AWAY);

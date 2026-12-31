@@ -336,7 +336,15 @@ impl World {
         let here = nav.room_at(c.x, c.y);
         let mut blows: Vec<(usize, usize, usize, (f32, f32))> = Vec::new();
         let mut now: Vec<Batter> = Vec::new();
-        for (j, q) in self.creatures.iter().enumerate() {
+        // (among many men, of whom each comes here: only those near by, which is all that counts but for smoke)
+        let mut close = Vec::new();
+        if !self.muster.ids.is_empty() {
+            self.creature_grid.query(c.x, c.y, 1200.0, &mut close);
+            close.sort_unstable();
+        }
+        let all = if self.muster.ids.is_empty() { self.creatures.len() } else { close.len() };
+        for j in (0..all).map(|n| close.get(n).map_or(n, |&j| j as usize)) {
+            let q = &self.creatures[j];
             if !q.alive || q.id == s.id || (((q.x - c.x).abs() > 1200.0 || (q.y - c.y).abs() > 1200.0) && !(q.state == State::Fleeing && s.kit.air.fill(nav.room_at(q.x, q.y).unwrap_or((usize::MAX, 0))) >= smoke::CHOKES)) {
                 continue;
             }

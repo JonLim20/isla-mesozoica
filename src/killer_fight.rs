@@ -1478,7 +1478,7 @@ impl World {
         h.tally.pulses += b.at.is_none() as u32;
         h.file(c.id).pulses += b.at.is_none() as u32;
         h.jot(self.time, c, "fires", if b.at.is_none() { "at him" } else { "at an animal" }, (hx, hy));
-        self.says("killer_pulse", 1.0, c.x, c.y, 4000.0);
+        self.says("killer_pulse", 1.0, c.x, c.y, 8000.0);
         k.arms.fired = self.time;
         if let Some(id) = b.at {
             h.tally.beasts.shots[(k.plan != Plan::Prey(id)) as usize] += 1;

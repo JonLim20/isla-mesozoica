@@ -44,6 +44,10 @@ pub struct Muster {
     pub low: Vec<(u32, f32)>,
     /// The hunters that have found one man or two by themselves, and go after them as after the one man of a mission. (killer_pack.rs)
     pub alone: Vec<u32>,
+    /// The hunters that have left to heal.
+    pub mends: Vec<u32>,
+    /// The dinosaurs the groups have made up their minds to shoot, being in their way. (patrol.rs)
+    pub mows: Vec<u32>,
     /// The big carnivores drawn in by the shooting.
     pub beasts: Vec<u32>,
     /// The island's own dinosaurs that a man has to reckon with just now: gone for one, or a big hunter close by.
@@ -62,7 +66,7 @@ pub struct Setup {
     pub beasts: bool,
     /// The island has its dinosaurs, some 1,100 (Jon, 31 Dec 2026), and not only food here and there.
     pub wild: bool,
-    /// Three groups of six more, elsewhere on the island; and a stand-in for the player, for them all to look for.
+    /// Eight groups of six more, elsewhere on the island; and a stand-in for the player, for them all to look for.
     pub patrols: bool,
     pub player: bool,
     /// Whether the men, and the hunters, fight as many against many (else each as if alone, as in the game itself).
@@ -73,7 +77,7 @@ pub struct Setup {
 
 impl Default for Setup {
     fn default() -> Setup {
-        Setup { men: 12, near: 2, late: 3, beasts: true, wild: true, patrols: true, player: true, smart: (true, true), night: false }
+        Setup { men: 12, near: 2, late: LATE, beasts: true, wild: true, patrols: true, player: true, smart: (true, true), night: false }
     }
 }
 
@@ -119,6 +123,11 @@ pub struct Squad {
     pub heard: Option<Vec<Cue>>,
 }
 
+/// A dinosaur that could turn on a man: every hunter of some size, and the big ones that stand their ground.
+pub fn could_turn(c: &Creature) -> bool {
+    c.alive && (c.is_carn() && c.def().base_radius > 6.2 || c.def().fearsome >= 6.5 && c.stat(AGG) >= 6.0)
+}
+
 /// Whose way it is that is drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Whose {
@@ -140,12 +149,17 @@ const NEXT_PLACE: f32 = 70.0;
 const PLACES: usize = 260;
 /// A new player starts so far from everybody, if there is such a place; and comes by himself so long after the last one's death.
 const FAR_FROM_ALL: f32 = 3500.0;
+/// How many hunters come from the far sides of the island.
+pub const LATE: usize = 6;
 /// How many dinosaurs live on the island (Jon), none of them so near the portal when it begins; and how big a hunter is that the men shoot at before
 /// it has gone for anybody (radius), and so near.
 const DINOSAURS: usize = 1100;
 const ROUND_PORTAL: f32 = 1300.0;
+const ROUND_HIM: f32 = 700.0;
 const BIG: f32 = 12.0;
-const CLOSE_BY: f32 = 260.0;
+const CLOSE_BY: f32 = 130.0;
+/// One that has gone for a man, or that they mean to shoot, is a foe from so near.
+const GOES_FOR: f32 = 560.0;
 const COMES_AFTER: f32 = 8.0;
 
 /// How near an animal must be to a man for him to shoot at it before it has gone for anybody.
@@ -191,10 +205,14 @@ fn hand_over(a: &mut Spy, b: &mut Spy) {
     std::mem::swap(&mut a.kit.clouds, &mut b.kit.clouds);
 }
 
+/// How far gunfire is heard, by the player's ears (Jon, 31 Dec 2026: "make gunfire hearable from a considerable distance"): some 330 m. What the
+/// hunters, the men and the animals make of a shot is as before (`Gun::draws`).
+pub const GUNFIRE: f32 = 10_000.0;
+
 /// How far each of a man's own sounds carries; None for those that are only for the player's ear.
 fn carries(name: &str) -> Option<f32> {
     match name {
-        n if n == GUNS[0].fire || n == GUNS[1].fire => Some(3000.0),
+        n if n == GUNS[0].fire || n == GUNS[1].fire => Some(GUNFIRE),
         n if n.starts_with("spy_step") => Some(320.0),
         "revolver_open" | "revolver_close" | "rifle_reload" | "weapon_switch" | "gun_empty" | "bandage" | "bow_fire" | "spy_dodge" => Some(420.0),
         "spy_hurt" | "spy_death" => Some(700.0),
@@ -255,7 +273,7 @@ impl World {
     /// The dinosaurs a man has to reckon with: those that have gone for one of them, and those that have come too near.
     pub(super) fn threats(&self, x: f32, y: f32) -> Vec<u32> {
         let a_man = |id: Option<u32>| id.map_or(false, |id| self.muster.ids.contains(&id));
-        self.muster.beasts.iter().copied().filter(|&id| self.get(id).map_or(false, |c| c.alive && (dist(c.x, c.y, x, y) < TOO_NEAR || (a_man(c.target_id) || a_man(c.irate_at)) && dist(c.x, c.y, x, y) < COMES))).chain(self.muster.menaces.iter().copied().filter(|&id| self.get(id).map_or(false, |c| c.alive && (dist(c.x, c.y, x, y) < CLOSE_BY || a_man(c.target_id) || a_man(c.irate_at)) && dist(c.x, c.y, x, y) < COMES))).collect()
+        self.muster.beasts.iter().copied().filter(|&id| self.get(id).map_or(false, |c| c.alive && (dist(c.x, c.y, x, y) < TOO_NEAR || (a_man(c.target_id) || a_man(c.irate_at)) && dist(c.x, c.y, x, y) < COMES))).chain(self.muster.menaces.iter().copied().filter(|&id| self.get(id).map_or(false, |c| c.alive && (dist(c.x, c.y, x, y) < CLOSE_BY || a_man(c.target_id) || a_man(c.irate_at) || self.muster.mows.contains(&id)) && dist(c.x, c.y, x, y) < GOES_FOR))).collect()
     }
 
     /// Which of the island's own dinosaurs the men have to reckon with.
@@ -268,7 +286,7 @@ impl World {
         let a_man = |id: Option<u32>| id.map_or(false, |id| ids.contains(&id));
         let near = |c: &Creature, r: f32| places.iter().any(|p| dist(p.0, p.1, c.x, c.y) < r);
         let all: Vec<u32> = self.creatures.iter().filter(|c| c.alive && !self.killer_ids.contains(&c.id) && !ids.contains(&c.id) && !self.muster.beasts.contains(&c.id))
-            .filter(|c| (a_man(c.target_id) || a_man(c.irate_at)) && near(c, COMES) || c.is_carn() && c.radius() > BIG && near(c, CLOSE_BY)).map(|c| c.id).collect();
+            .filter(|c| (a_man(c.target_id) || a_man(c.irate_at)) && near(c, GOES_FOR) || self.muster.mows.contains(&c.id) && near(c, GOES_FOR) || c.is_carn() && c.radius() > BIG && near(c, CLOSE_BY)).map(|c| c.id).collect();
         self.muster.menaces = all;
     }
 
@@ -357,6 +375,13 @@ impl World {
         }
     }
 
+    /// No dangerous dinosaur stands right where he lands.
+    fn clears_ground(&mut self, at: (f32, f32)) {
+        let known: Vec<u32> = self.muster.ids.iter().chain(&self.muster.beasts).chain(&self.killer_ids).copied().collect();
+        self.creatures.retain(|c| known.contains(&c.id) || !could_turn(c) || dist(c.x, c.y, at.0, at.1) > ROUND_HIM);
+        self.rebuild_index();
+    }
+
     /// A new player on the island (Jon, 31 Dec 2026: "give me the option to respawn the poacher who moves randomly in the landscape"): somewhere far from
     /// everybody, who don't know where. One who is still alive is taken away. False if there is no place for him.
     pub fn poacher_again(&mut self) -> bool {
@@ -384,6 +409,7 @@ impl World {
             }
         }
         let Some((_, at)) = best else { return false };
+        self.clears_ground(at);
         let was = old.map(|p| q.men[p].id);
         if let Some(id) = was {
             // (a dead one's body stays where it fell)
@@ -431,6 +457,7 @@ impl World {
             self.pack_afresh(was, &mut rng);
         }
         q.watch.found = None;
+        q.watch.last = None;
         q.setup.player = true;
         q.poachers += 1;
         q.told.push((self.time - q.began, if q.poachers > 1 { format!("Poacher number {} is on the island", q.poachers) } else { "The Poacher is on the island".into() }));
@@ -559,7 +586,9 @@ impl World {
         let mut o = if q.men[i].nerve.runs {
             self.man_runs(q, i, m, &mut rng, friends, dt)
         } else if m.foes.iter().any(|f| m.t - f.at < FOLLOWS) {
-            let post = self.man_post(q, i);
+            // (a dinosaur is no reason to hold their ground, nor to go after it: he shoots from where he is)
+            let dino = m.foes.iter().filter(|f| m.t - f.at < FOLLOWS).all(|f| !self.is_killer(f.id) && him.map_or(true, |h| h.0 != f.id));
+            let post = self.man_post(q, i).or(dino.then_some((x, y)));
             self.squad_wants(m, &mut rng, friends, post, dt)
         } else if let Some(o) = self.man_holds(q, i, m, &mut rng, dt) {
             o
@@ -752,6 +781,9 @@ impl World {
         // (the player has a start on them)
         if setup.player {
             let at = (0..400).map(|_| { let (a, r) = (gone + rng.range(-0.8, 0.8), rng.range(1300.0, 1700.0)); (p.x + a.cos() * r, p.y + a.sin() * r) }).find(|q| self.roomy(q.0, q.1, 14.0));
+            if let Some(at) = at {
+                self.clears_ground(at);
+            }
             places.extend(at.map(|q| (q, usize::MAX)));
         }
         let teams = places.iter().map(|p| p.1).filter(|&t| t != usize::MAX).max().unwrap_or(0) + 1;
@@ -825,9 +857,9 @@ impl World {
         squad[0].body = self.spy.take();
         self.pack_lands(hunters, (p.x, p.y), &first, dice * 7 + 1);
         if setup.beasts {
-            // (a T. rex and a Carnotaurus, within earshot of the guns but out of sight; neither starving nor full)
+            // (a T. rex and a Carnotaurus, within earshot of the guns but out of sight, and not on the side the Poacher runs to; neither starving nor full)
             for sp in [TREX, CARN] {
-                let at = (0..400).map(|_| { let (a, r) = (rng.range(0.0, std::f32::consts::TAU), rng.range(750.0, 1150.0)); (p.x + a.cos() * r, p.y + a.sin() * r) }).find(|q| self.roomy(q.0, q.1, 30.0));
+                let at = (0..400).map(|_| { let (a, r) = (rng.range(0.0, std::f32::consts::TAU), rng.range(750.0, 1150.0)); (p.x + a.cos() * r, p.y + a.sin() * r) }).find(|q| self.roomy(q.0, q.1, 30.0) && (!setup.player || turn_between((q.1 - p.y).atan2(q.0 - p.x), gone).abs() > 1.3));
                 if let Some(at) = at {
                     let id = self.spawn(sp, at.0, at.1, 1.0, rng.chance(0.5), None);
                     let c = self.creatures.last_mut().unwrap();
@@ -844,9 +876,15 @@ impl World {
             self.creatures.retain(|c| keep.contains(&c.id) || !near(c.x, c.y));
             self.rebuild_index();
         }
+        if let Some(at) = squad.iter().find(|m| m.player.is_some()).and_then(|m| self.get(m.id)).map(|c| (c.x, c.y)).filter(|_| setup.wild) {
+            // (nor any other in his way at the start)
+            for ahead in [0.0, 600.0, 1200.0] {
+                self.clears_ground((at.0 + gone.cos() * ahead, at.1 + gone.sin() * ahead));
+            }
+        }
         let known = (Vec::new(), self.killer_ids.clone(), self.muster.beasts.clone());
         let first = self.killer_ids[..first.len().min(self.killer_ids.len())].to_vec();
-        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w }, first, from: (p.x, p.y), began: now, rng });
+        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w.last = Some(((p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), now)); w }, first, from: (p.x, p.y), began: now, rng });
         for g in 0..teams {
             let mut group = self.a_group(&mut q);
             // (those at the portal have seen which way he went; the rest have only heard that he is to be looked for)
@@ -894,10 +932,16 @@ pub fn main(seed: u32) {
         let wild0 = w.creatures.iter().filter(|c| c.alive).count();
         let first = w.killer_ids[0];
         let t0 = w.time;
+        let mut close = [0.0f32; 7];
         let (mut t, mut first_dead, mut men_then, mut quiet, mut slow) = (0.0f32, None::<f32>, 0usize, 0.0f32, 0.0f32);
         let mut deaths: Vec<(f32, String)> = Vec::new();
         let mut fell: Vec<f32> = Vec::new();
         let mut last = (men, hunters);
+        // (what the groups away from the portal do with their time, in group-seconds: hold their ground, rest, look about, walk; how far they come; and the squares of 500 the groups and hunters see)
+        let (mut does, mut went, mut wanted) = ([0.0f32; 4], 0.0f32, HashMap::<usize, (f32, f32)>::new());
+        let mut trod: std::collections::HashSet<(i32, i32)> = Default::default();
+        // (seconds that hunters below half their health are within 900 of a man, and at less than 90% after having left)
+        let mut unhealed = 0.0f32;
         // (how far round the men near them the hunters run, in turns, and for how many seconds they are near many)
         let (mut round, mut near_s, mut was_at) = (0.0f32, 0.0f32, HashMap::<u32, f32>::new());
         while t < secs {
@@ -924,6 +968,42 @@ pub fn main(seed: u32) {
                     // (not when a man comes or goes, which shifts the middle)
                     round += if e < 0.02 { e / std::f32::consts::TAU } else { 0.0 };
                 }
+            }
+            if (t / STEP) as u32 % 60 == 0 {
+                for (g, of) in q.watch.groups.iter().enumerate() {
+                    let Some(&i) = q.troops(&w).iter().find(|&&i| q.men[i].team == g && !q.men[i].nerve.runs) else { continue };
+                    let c = w.get(q.men[i].id).unwrap();
+                    trod.insert(((c.x / 500.0) as i32, (c.y / 500.0) as i32));
+                    if t < 60.0 && g < q.watch.portal { continue }
+                    does[if of.stand.is_some() { 0 } else if of.rest.is_some() { 1 } else if of.tracker.as_ref().map_or(true, |t| t.stands()) { 2 } else { 3 }] += 1.0;
+                    if let Some(p) = wanted.insert(g, (c.x, c.y)) { went += dist(p.0, p.1, c.x, c.y).min(200.0) }
+                }
+                for &id in &w.killer_ids {
+                    let Some(c) = w.get(id) else { continue };
+                    trod.insert(((c.x / 500.0) as i32, (c.y / 500.0) as i32));
+                    if c.health < c.max_health() * 0.5 && q.troops(&w).iter().filter_map(|&i| w.get(q.men[i].id)).any(|m| dist(m.x, m.y, c.x, c.y) < 700.0) { unhealed += 1.0 }
+                }
+            }
+            if std::env::var("ISLA_GROUP").is_ok() && (t / STEP) as u32 % 600 == 0 {
+                let q = w.squad.as_ref().unwrap();
+                for g in 4..8 {
+                    let of: Vec<usize> = q.troops(&w).into_iter().filter(|&i| q.men[i].team == g && !q.men[i].nerve.runs).collect();
+                    let Some(&i) = of.first() else { continue };
+                    let c = w.get(q.men[i].id).unwrap();
+                    let m = &q.watch.groups[g];
+                    let foes: Vec<String> = of.iter().flat_map(|&i| q.men[i].mind.foes.iter().filter(move |f| q.men[i].mind.t - f.at < 6.0).map(|f| f.id)).collect::<std::collections::BTreeSet<u32>>().into_iter().filter_map(|id| w.get(id)).map(|o| format!("{}{} {:.0}/{:.0} at {:.0}", if w.muster.mows.contains(&o.id) { "MOW " } else { "" }, o.def().name, o.health, o.max_health(), dist(o.x, o.y, c.x, c.y))).collect();
+                    println!("  {t:.0} group {} ({:.0},{:.0}) speed {:.0} beat {:?} goal {:.0} off, stand {}, skirts {}, rest {}, foes {foes:?}", g + 1, c.x, c.y, c.speed_now, m.beat.map(|b| (b.0, b.2.is_some())), m.beat.map_or(0.0, |b| dist(q.watch.beats[b.0].0 .0, q.watch.beats[b.0].0 .1, c.x, c.y)), m.stand.is_some(), m.skirts.is_some(), m.rest.is_some());
+                }
+            }
+            if let Some(p) = w.squad.as_ref().and_then(|q| q.player().filter(|&p| q.men[p].body.as_ref().map_or(false, |s| s.end.is_none())).and_then(|p| w.get(q.men[p].id))) {
+                let q = w.squad.as_ref().unwrap();
+                let of = |ids: Vec<u32>| ids.into_iter().filter_map(|id| w.get(id)).filter(|c| c.alive).map(|c| dist(c.x, c.y, p.x, p.y)).fold(f32::MAX, f32::min);
+                let (m, h) = (of(q.troops(&w).iter().map(|&i| q.men[i].id).collect()), of(w.killer_ids.clone()));
+                for (k, r) in [600.0, 1200.0, 2500.0].into_iter().enumerate() {
+                    close[k] += (m < r) as u32 as f32 * STEP;
+                    close[k + 3] += (h < r) as u32 as f32 * STEP;
+                }
+                close[6] += STEP;
             }
             if (alive, left) != last {
                 for m in &q.men {
@@ -992,12 +1072,14 @@ pub fn main(seed: u32) {
             let of: Vec<String> = q.told.iter().filter(|t| t.1.contains("oacher") && !t.1.starts_with("They split")).map(|t| format!("{:.0} {}", t.0, t.1)).collect();
             println!("POACHERS {of:?}");
         }
+        println!("CLOSE to the Poacher for {:.0} s of his {:.0}: men within 600 / 1200 / 2500 {:.0} / {:.0} / {:.0}, hunters {:.0} / {:.0} / {:.0}", close[..6].iter().copied().fold(0.0, f32::max), close[6], close[0], close[1], close[2], close[3], close[4], close[5]);
+        println!("GROUPS hold {:.0} rest {:.0} look about {:.0} walk {:.0} (group-seconds); {:.0} a minute; {} squares of 500 trodden; hunters under half health near men {unhealed:.0} s", does[0], does[1], does[2], does[3], went * 60.0 / does.iter().sum::<f32>().max(1.0), trod.len());
         let when = q.told.iter().find(|t| t.1.starts_with("The Poacher:")).map_or("null".into(), |t| format!("{:.0}", t.0));
-        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"pressed\":{},\"lain\":{:.0},\"back\":{},\"houses\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.pressed, v.lain, v.back, v.houses, v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
+        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"pressed\":{},\"lain\":{:.0},\"back\":{},\"houses\":{},\"combed\":{},\"skirted\":{},\"mown\":{},\"rounds_left\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.pressed, v.lain, v.back, v.houses, v.combed, v.skirted, v.mown, q.troops(&w).iter().filter_map(|&i| q.men[i].body.as_ref()).map(|s| (s.loaded[1] + s.spare[1]) as usize).sum::<usize>() / q.troops(&w).len().max(1), v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
-            "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"greens\":[{},{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"wild\":[{wild0},{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
-            q.troops(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.troops(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.trails, q.pack.cold, q.pack.charges, q.pack.huddles, q.pack.sorties, q.pack.retreats, y.pulse_hits, y.pulses, y.green_hits, y.near_hits, y.greens, y.bites, y.vanished,
+            "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"mends\":{},\"pulses\":[{},{}],\"greens\":[{},{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"wild\":[{wild0},{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",
+            q.troops(&w).len(), w.killer_ids.len(), first_dead.map_or("null".into(), |v| format!("{v:.0}")), if first_dead.is_some() { men_then } else { q.troops(&w).len() }, w.muster.friendly, q.pack.turns, q.pack.trails, q.pack.cold, q.pack.charges, q.pack.huddles, q.pack.sorties, q.pack.retreats, q.pack.mends, y.pulse_hits, y.pulses, y.green_hits, y.near_hits, y.greens, y.bites, y.vanished,
             w.muster.beasts.iter().map(|&id| w.get(id).map_or("0".into(), |c| format!("{:.2}", c.health / c.max_health()))).collect::<Vec<String>>().join(","),
             w.creatures.iter().filter(|c| c.alive).count()
         );
