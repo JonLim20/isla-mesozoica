@@ -829,7 +829,9 @@ impl World {
         if what == "camp" {
             return steps(self, 0.3);
         }
-        self.spy.as_mut().unwrap().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().got = 6;
+        let t = self.spy.as_mut().unwrap().kit.bag.as_mut().unwrap().tale.as_mut().unwrap();
+        t.got = 6;
+        t.blood = t.wants.iter().flat_map(|w| (0..w.1).map(|_| crate::sim::spy::poach::Blood { sp: w.0, ..Default::default() })).collect();
         steps(self, 0.2);
         set(self, Scene::Handover);
         if what == "eggs" {

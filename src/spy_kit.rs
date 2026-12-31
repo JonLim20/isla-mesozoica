@@ -299,6 +299,8 @@ pub enum Work {
     Bash(usize, usize),
     /// Taking a glowing egg.
     Egg(u32),
+    /// Drawing blood from a body for the Company.
+    Blood,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -320,6 +322,7 @@ impl Job {
             Work::Den(_) => "Taking the lair apart",
             Work::Eggs(_) => "Taking the nest apart",
             Work::Butcher => "Butchering",
+            Work::Blood => "Taking a blood sample",
             Work::Eat => "Eating",
             Work::Drink => "Drinking",
             Work::Fill => "Filling the flask",
@@ -1371,6 +1374,7 @@ impl World {
             }
             Work::Cam(i) => self.cam_done(s, i),
             Work::Egg(id) => self.egg_taken(s, id),
+            Work::Blood => self.blood_taken(s),
             Work::Butcher => {
                 if let Some(k) = self.meat_at(c.x, c.y) {
                     self.carcasses[k].meat -= 12.0;

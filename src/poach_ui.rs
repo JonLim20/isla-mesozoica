@@ -2,6 +2,7 @@
 // eggs on the ground. The egg, the snare and the meat are stand-ins until Jon has drawn them. Only draws, but for the choice itself.
 
 use super::*;
+use crate::sim::spy::commando::squad::betrayal::Act;
 use crate::sim::spy::poach::{self, CONTRACTS};
 
 /// His toolbar.
@@ -64,6 +65,28 @@ pub(super) fn draw_laid(world: &World, s: &Spy, cam: &Cam) {
     }
 }
 
+/// A drop of blood*.
+fn drop(p: Vec2, r: f32) {
+    let red = Color::new(0.80, 0.08, 0.10, 1.0);
+    draw_circle(p.x, p.y + r * 0.35, r * 0.75, red);
+    draw_triangle(vec2(p.x, p.y - r * 1.25), vec2(p.x - r * 0.68, p.y + r * 0.08), vec2(p.x + r * 0.68, p.y + r * 0.08), red);
+    draw_circle(p.x - r * 0.25, p.y + r * 0.4, r * 0.2, Color::new(1.0, 0.65, 0.62, 0.9));
+}
+
+/// The F key, beating, over the body he can take blood from now.
+fn f_key(p: Vec2, t: f32) {
+    let beat = 0.5 + 0.5 * (t * 6.0).sin();
+    let h = 19.0 + 2.5 * beat;
+    for k in 1..4 {
+        let w = h + k as f32 * (3.0 + 3.0 * beat);
+        draw_rectangle(p.x - w, p.y - w, w * 2.0, w * 2.0, Color::new(1.0, 0.78, 0.25, 0.13));
+    }
+    draw_rectangle(p.x - h, p.y - h, h * 2.0, h * 2.0, GOLD);
+    draw_rectangle(p.x - h + 3.0, p.y - h + 3.0, h * 2.0 - 6.0, h * 2.0 - 6.0, Color::new(0.10, 0.07, 0.06, 1.0));
+    mid_text("F", p.x - 5.0, p.y + 9.0, 32.0, WHITE);
+    drop(p + vec2(9.0, 0.0), 6.0);
+}
+
 /// The glowing eggs he can see: over the dark, for they shine through it from far off. And the snare that has just gone off.
 pub(super) fn draw_eggs(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let z = cam.zoom;
@@ -72,6 +95,21 @@ pub(super) fn draw_eggs(world: &World, cam: &Cam, s: &Spy, t: f32) {
         mid_text(if held { "SNARED" } else { "SNARE BROKEN" }, p.x, p.y - (34.0 + 22.0 * age) * z, 22.0, Color::new(if held { 0.6 } else { 1.0 }, if held { 1.0 } else { 0.7 }, if held { 0.8 } else { 0.4 }, 1.0 - age / 1.2));
     }
     let Some(tale) = s.tale() else { return };
+    // a drop of blood over the bodies the Company wants some from, and the key itself once he stands over one
+    if tale.plot.act == Act::Eggs {
+        let here = world.blood_at(s);
+        for (i, k) in world.carcasses.iter().enumerate().filter(|(_, k)| tale.wants_of(k, world.time) && world.spy_sees(k.x, k.y, 10.0)) {
+            let top = cam.to_screen(k.x, k.y - 16.0 - SPECIES[k.sp].base_radius * k.scale * 0.8);
+            if here == Some(i) {
+                f_key(top - vec2(0.0, 12.0), t);
+            } else {
+                let p = top + vec2(0.0, (t * 2.4 + k.x).sin() * 2.0 * z);
+                draw_circle(p.x, p.y, 10.0 * z, Color::new(0.05, 0.08, 0.08, 0.75));
+                draw_circle_lines(p.x, p.y, 10.0 * z, 1.5 * z, GOLD);
+                drop(p, 5.0 * z);
+            }
+        }
+    }
     let night = night_depth(world.time_of_day());
     let room = |x: f32, y: f32| world.nav.as_ref().and_then(|n| n.room_at(x, y));
     for e in &tale.eggs {
@@ -99,7 +137,16 @@ impl Front {
         let m = measure_text(&said, None, 20, 1.0);
         panel(x, 12.0, m.width + 48.0, 32.0);
         egg(vec2(x + 18.0, 28.0), 20.0, 1.0);
-        text(&said, x + 34.0, 34.0, 20.0, if t.filled() { GOLD } else { CREAM });
+        text(&said, x + 34.0, 34.0, 20.0, if t.eggs_done() { GOLD } else { CREAM });
+        let x = x + m.width + 54.0;
+        let (have, all) = t.blood_count();
+        if t.counts_blood() {
+            let said = format!("{have} of {all}");
+            let m = measure_text(&said, None, 20, 1.0);
+            panel(x, 12.0, m.width + 48.0, 32.0);
+            drop(vec2(x + 20.0, 28.0), 8.0);
+            text(&said, x + 36.0, 34.0, 20.0, if t.blood_done() { GOLD } else { CREAM });
+        }
         let said = match s.boat {
             Some(b) => {
                 let at = |t: f32| clock_text((w.time_of_day() + (t - w.time) / DAY_SECONDS).rem_euclid(1.0));
@@ -112,6 +159,31 @@ impl Front {
             let x = 512.0f32.min(screen_width() - m.width - 34.0); // (right of the recording's note, clear of the tips)
             panel(x, 12.0, m.width + 20.0, 32.0);
             text(&said, x + 10.0, 34.0, 20.0, GOLD);
+        }
+    }
+
+    /// What the Company wants, on his map: the eggs, and whose blood, ticked off as he gets it.
+    pub(super) fn wanted(&self, s: &Spy) {
+        let Some(t) = s.tale().filter(|t| t.counts_blood()) else { return };
+        // (right of the map, in the space its square leaves)
+        let (w, line) = (152.0, 21.0);
+        let h = 74.0 + (t.wants.len() + 1) as f32 * line;
+        let (x, y) = (screen_width() - w - 6.0, (screen_height() - h) * 0.5);
+        panel(x, y, w, h);
+        text("Wanted", x + 10.0, y + 25.0, 20.0, GOLD);
+        text("No animal twice", x + 10.0, y + 43.0, 14.0, DIM);
+        let named = |sp: usize| if sp == TREX { "T. rex" } else { SPECIES[sp].name };
+        let rows = std::iter::once(("Glowing eggs", t.got.min(t.contract), t.contract)).chain(t.wants.iter().map(|q| (named(q.0), t.blood_of(q.0).min(q.1), q.1)));
+        for (j, (name, have, of)) in rows.enumerate() {
+            // (the eggs, a gap, and then whose blood)
+            let y = y + 66.0 + j as f32 * line + if j > 0 { 8.0 } else { 0.0 };
+            let col = if have >= of { GOLD } else { CREAM };
+            text(name, x + 10.0, y, 16.0, col);
+            let said = format!("{have}/{of}");
+            text(&said, x + w - 10.0 - measure_text(&said, None, 16, 1.0).width, y, 16.0, col);
+            if j == 0 {
+                draw_line(x + 10.0, y + 9.0, x + w - 10.0, y + 9.0, 1.0, DIM);
+            }
         }
     }
 
@@ -144,9 +216,9 @@ impl Front {
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.9));
         let w = 620.0f32.min(sw - 24.0);
         let x = (sw - w) * 0.5;
-        let mut y = (sh * 0.5 - 250.0).max(8.0);
+        let mut y = (sh * 0.5 - 300.0).max(8.0);
         mid_text("The Poacher's Tale", sw * 0.5, y + 32.0, 38.0, GOLD);
-        mid_text("Bring the Company glowing predator eggs. How many?", sw * 0.5, y + 64.0, 21.0, CREAM);
+        mid_text("Bring the Company glowing predator eggs, and blood samples. How many eggs?", sw * 0.5, y + 64.0, 21.0, CREAM);
         y += 88.0;
         let mut pick = None;
         for (k, n) in CONTRACTS.iter().enumerate() {
@@ -164,7 +236,7 @@ impl Front {
             y += 72.0;
         }
         y += 14.0;
-        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "When you have them all, take them to the Company's men at the portal."].iter().enumerate() {
+        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "Whatever you choose, take blood [F] from the bodies of two of each carnivore, and of one Brachiosaurus, Ankylosaurus, Triceratops and Stegosaurus. All different animals.", "The hours above are for the eggs alone: the blood takes as long as your hunting does.", "When you have it all, take it to the Company's men at the portal."].iter().enumerate() {
             for q in wrap_px(l, w, 19) {
                 mid_text(&q, sw * 0.5, y + 6.0, 19.0, if k == 0 { GOLD } else { CREAM });
                 y += 24.0;

@@ -2233,7 +2233,7 @@ impl Front {
         let mut keys = vec![
             ("E", "Use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
-            ("F", "Take apart", prompt.contains("[F]")),
+            ("F", if w.blood_at(s).is_some() { "Take a blood sample" } else { "Take apart" }, prompt.contains("[F]")),
             ("L", if k.lamp < kit::FADES { "Lamp (hold: wind it)" } else if k.lamp_on { "Lamp off" } else { "Lamp on" }, if k.lamp < kit::FADES { night > 0.1 && !near } else { night > 0.4 && !k.lamp_on }),
             ("B", "Sleep", k.owed > kit::OWES * 0.6 && !near),
             ("C", "Crouch", inside && near),
@@ -2748,6 +2748,9 @@ impl Front {
         }
         if inside {
             label(&square(here.0, here.1), mx + 24.0, my - 10.0, 18.0, GOLD);
+        }
+        if let Some(s) = &game.world.spy {
+            self.wanted(s);
         }
         mid_text("Click to mark a place or rub a mark out. The map doesn't show where you are; the stars can (T, at night). M closes it; the island doesn't wait.", sw * 0.5, sh - 16.0, 18.0, CREAM);
     }

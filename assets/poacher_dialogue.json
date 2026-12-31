@@ -2,10 +2,10 @@
   "early": [
     ["commando", "That's close enough. The fence bites."],
     ["poacher", "The Company sent me."],
-    ["commando", "Then you know what we need. Come back when you have the eggs."]
+    ["commando", "Then you know what we need. Come back when you have everything."]
   ],
   "again": [
-    ["commando", "Come back when you have the eggs."]
+    ["commando", "Come back when you have everything."]
   ],
   "handover": [
     ["commando", "You got them?"],

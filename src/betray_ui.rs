@@ -153,7 +153,7 @@ impl Front {
         let p = s.plot()?;
         Some(match p.act {
             Act::Eggs | Act::Drawn | Act::Run => return None,
-            Act::Deliver => { let q = w.nav.as_ref()?.ruins.portal?; format!("Show them the eggs at the portal, {}", square(q.x, q.y)) }
+            Act::Deliver => { let q = w.nav.as_ref()?.ruins.portal?; format!("Show them {} at the portal, {}", if s.tale().map_or(true, |t| t.wants.is_empty()) { "the eggs" } else { "the eggs and the blood" }, square(q.x, q.y)) }
             Act::Hunted if !p.told => "Get out of their sight".into(),
             Act::Hunted if !p.port_told => "Lie low until Sarah calls".into(),
             Act::Hunted => format!("{}: signal from the pier, {}, after dark", if p.missed > 0 { "Last boat" } else { "The boat" }, w.dock_square()),

@@ -2432,6 +2432,17 @@ impl World {
         if let Some(p) = self.tale_prompt(s) {
             return Some(p);
         }
+        let said = self.place_prompt(s);
+        let Some(k) = self.blood_at(s) else { return said };
+        // (a tap of F is for the blood, whatever else it would do here; F held still sets the brush alight)
+        let rest: Vec<&str> = said.iter().flat_map(|p| p.split("   ")).map(str::trim).filter(|p| !p.is_empty() && !p.starts_with("[F]")).collect();
+        let blood = format!("[F] Take a {} blood sample", SPECIES[self.carcasses[k].sp].name);
+        let (e, others): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|p| p.contains("[E]"));
+        Some(e.into_iter().chain([blood.as_str()]).chain(others).collect::<Vec<_>>().join("    "))
+    }
+
+    /// What E and F would do at a door, a window, or with whatever else is at hand.
+    fn place_prompt(&self, s: &Spy) -> Option<String> {
         match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
             // (at a door or window too he can put out a fire in reach)
             Some(p) if self.can_douse(s, s.x, s.y) => Some(match p.contains("[F]") {

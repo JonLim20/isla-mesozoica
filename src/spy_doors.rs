@@ -164,6 +164,13 @@ impl World {
     /// E, held E and F at a door, and whatever is battering one.
     pub(super) fn spy_doors(&mut self, s: &mut Spy, c: &Creature, o: &mut Orders, dt: f32) {
         self.battered(s, c, dt);
+        if o.take_apart && self.blood_at(s).is_some() {
+            // (Jon, 31 Dec 2026: over a body the Company wants blood from, that is what F is for, at a door or a fire too)
+            o.take_apart = false;
+            s.kit.start(Work::Blood, super::poach::BLOOD_SECS);
+            s.cue("bandage", 0.5);
+            return;
+        }
         if !(o.interact || o.hold || o.take_apart) || s.kit.job.is_some() || s.kit.asleep || s.bandage_t > 0.0 {
             return;
         }
