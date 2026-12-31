@@ -345,6 +345,8 @@ impl World {
             "kit" => World::kit_test(seed),
             "poacher" => World::poacher_test(seed),
             "eggs" => World::eggs_test(seed),
+            "manhunt" => World::manhunt_test(seed),
+            "betrayal" => World::betrayal_test(seed),
             "egg-days" => World::egg_days(seed),
             "fire" => World::torch_test(seed),
             "arrow" => println!("{:?}", World::arrow_lands(seed)),

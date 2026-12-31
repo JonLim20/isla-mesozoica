@@ -9,6 +9,7 @@
 // What this can't bridge: a change to the size of the map, or to the number of species.
 
 use super::*;
+use crate::sim::spy::commando::squad::betrayal::Manhunt;
 use crate::sim::spy::{poach, smoke, Spy};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -28,6 +29,8 @@ pub struct Run {
     pub spy: Spy,
     pub marks: Vec<(f32, f32)>,
     pub journey: spy_ui::ending::Journey,
+    /// Who is after him, at the end of the tale: `World::manhunt_in` once he is on the island.
+    pub manhunt: Option<Manhunt>,
     pub island: (SaveMeta, World),
 }
 
@@ -68,6 +71,9 @@ pub fn write(w: &World, s: &Spy, marks: &[(f32, f32)], journey: &spy_ui::ending:
     part(o, "dens", &w.dens_out())?;
     part(o, "stories", &w.stories)?;
     part(o, "fires", &w.fires_out())?;
+    if let Some(m) = w.manhunt_out() {
+        part(o, "manhunt", &m)?;
+    }
     if let Some(n) = &w.nav {
         part(o, "ruins", &n.ruins)?;
         part(o, "piers", &n.ruins.piers)?;
@@ -136,7 +142,7 @@ pub fn read(b: &[u8]) -> Option<Run> {
     journey.spite = p.get("spite").unwrap_or_default();
     let cam = p.get("cam").unwrap_or((spy.x, spy.y, 1.0));
     let meta = SaveMeta { version: SAVE_VERSION, cam, selected: None, speed: 0 };
-    Some(Run { spy, marks: p.get("marks").unwrap_or_default(), journey, island: (meta, w) })
+    Some(Run { spy, marks: p.get("marks").unwrap_or_default(), journey, manhunt: p.get("manhunt"), island: (meta, w) })
 }
 
 #[cfg(test)]

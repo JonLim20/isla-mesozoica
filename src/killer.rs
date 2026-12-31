@@ -764,6 +764,14 @@ impl World {
         c.group = None;
         self.names.insert(c.id, format!("Hunter killer {}", n + 1));
         self.killer_ids.push(c.id);
+        let k = self.a_mind(&c, n, rng);
+        self.creatures.push(c);
+        k
+    }
+
+    /// What a hunter that has just come has in mind.
+    fn a_mind(&self, c: &Creature, n: usize, rng: &mut Rng) -> Killer {
+        let at = (c.x, c.y);
         let mut k = Killer {
             id: c.id,
             hunger: rng.range(65.0, 95.0),
@@ -802,8 +810,24 @@ impl World {
         // (rested, and up and about for the first few minutes)
         k.wits.nap_at = self.time + 120.0 * (n + 1) as f32;
         k.guesses = (0..GUESSES).map(|_| self.anywhere(rng)).collect();
-        self.creatures.push(c);
         k
+    }
+
+    /// Those of a saved manhunt, on the island already, take up looking for him afresh. (betrayal.rs)
+    pub(in crate::sim) fn minds_again(&mut self, ids: &[u32]) {
+        let mut rng = Rng::new(self.time.to_bits() as u64 + 11);
+        let there: Vec<Creature> = ids.iter().filter_map(|&i| self.get(i)).filter(|c| c.alive).copied().collect();
+        self.killer_ids = there.iter().map(|c| c.id).collect();
+        let killers: Vec<Killer> = there.iter().enumerate().map(|(n, c)| {
+            let mut k = self.a_mind(c, n, &mut rng);
+            pack::knows_many(&mut k, self.time);
+            k
+        }).collect();
+        let now = self.time;
+        if let Some(h) = self.hunt.as_mut() {
+            // (long since: their music has played)
+            (h.killers, h.first) = (killers, Some(now - 1000.0));
+        }
     }
 
     /// The same, with him at `him` (he is off the world for a moment while he picks a shard up).
@@ -955,7 +979,10 @@ impl World {
             Plan::Break => now < k.lull && k.seen.map_or(false, |g| now - g.at < DRAWS_OFF),
             _ => false,
         };
-        h.killers.iter().any(|k| has_him(k) && self.get(k.id).map_or(false, |c| c.alive)) || h.pressed.map_or(false, |t| (0.0..PRESSES).contains(&(now - t)))
+        // (among many men, only one that is after him)
+        let me = self.spy.as_ref().map(|s| s.id).filter(|_| self.squad.as_ref().map_or(false, |q| q.tale.is_some()));
+        let his = |k: &Killer| me.map_or(true, |id| self.muster.after.contains(&(k.id, id)));
+        h.killers.iter().any(|k| his(k) && has_him(k) && self.get(k.id).map_or(false, |c| c.alive)) || h.pressed.map_or(false, |t| (0.0..PRESSES).contains(&(now - t)))
     }
 
     /// Whether a fight that has begun is still alive: one of them has him in sight, or he has it, or he has just hit it. (Only the music
@@ -963,7 +990,8 @@ impl World {
     pub fn killer_in_touch(&self) -> bool {
         let (Some(h), Some(s)) = (&self.hunt, &self.spy) else { return false };
         let now = self.time;
-        h.killers.iter().any(|k| !matches!(k.plan, Plan::Sleep | Plan::Feed | Plan::Prey(_)) && (k.seen.map_or(false, |g| now - g.at < 1.0) || s.recalls(k.id, now)) && self.get(k.id).map_or(false, |c| c.alive))
+        let many = self.squad.as_ref().map_or(false, |q| q.tale.is_some());
+        h.killers.iter().any(|k| !matches!(k.plan, Plan::Sleep | Plan::Feed | Plan::Prey(_)) && (!many || self.muster.after.contains(&(k.id, s.id))) && (k.seen.map_or(false, |g| now - g.at < 1.0) || s.recalls(k.id, now)) && self.get(k.id).map_or(false, |c| c.alive))
     }
 
     /// How far off the nearest living one is. (For the music.)

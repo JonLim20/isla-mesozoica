@@ -231,6 +231,12 @@ pub struct Nerve {
 }
 
 impl Nerve {
+    pub(super) fn grenades(&self) -> u32 {
+        self.grenades
+    }
+    pub(super) fn set_grenades(&mut self, n: u32) {
+        self.grenades = n.min(GRENADES);
+    }
     pub fn new(rng: &mut Rng, owed: f32) -> Nerve {
         Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None, van: false, covers: 0.0, lies: false, calm: false, ran_at: -1e9, falls: 0.0 }
     }
@@ -292,6 +298,10 @@ impl Squad {
     /// The commandos still on their feet.
     pub fn troops(&self, w: &World) -> Vec<usize> {
         self.living(w).into_iter().filter(|&i| self.men[i].player.is_none()).collect()
+    }
+    /// How many commandos are alive, between steps too.
+    pub fn troops_all(&self, w: &World) -> usize {
+        self.men.iter().filter(|m| m.player.is_none() && m.body.as_ref().map_or(false, |s| s.end.is_none()) && w.get(m.id).map_or(false, |c| c.alive)).count()
     }
     pub fn name(&self, i: usize) -> String {
         if self.men[i].player.is_some() { "The Poacher".into() } else { format!("Commando {}", i + 1) }
@@ -931,6 +941,13 @@ impl World {
             group.beat = None;
             return;
         }
+        if let Some(b) = self.port_beat(q, g) {
+            // (they hold the port: betrayal.rs)
+            let p = q.watch.beats[b].0;
+            let there = group.beat.filter(|k| k.0 == b).and_then(|k| k.2).or((dist(p.0, p.1, me.0, me.1) < IS_THERE).then_some(now));
+            group.beat = Some((b, now, there));
+            return;
+        }
         if let Some((b, since, there)) = group.beat {
             let (p, _) = q.watch.beats[b];
             let town = self.town_at(p.0, p.1).is_some();
@@ -1060,7 +1077,7 @@ impl World {
 
     /// Man `i` sees or hears the player: his group knows, and the others within reach of the radio.
     pub(super) fn gives_word(&mut self, q: &mut Squad, i: usize, dt: f32) {
-        let Some(p) = q.player() else { return };
+        let Some(p) = q.player().filter(|_| !q.truce()) else { return };
         let him = q.men[p].id;
         let m = &q.men[i].mind;
         let Some(f) = m.foes.iter().find(|f| f.id == him && m.t - f.at < 0.1).copied() else { return };

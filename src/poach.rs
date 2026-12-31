@@ -1,9 +1,9 @@
 // The Poacher's Tale (Jon, 31 Dec 2026), its first two steps: the Poacher's own body and pack (quicker, quieter, more of everything),
 // snares, meat thrown for predators, and the egg hunt. All of it hangs on `Kit::bag`: without it (the Spy's Tale, The Living Island, the
-// Poacher of the battle room) nothing here does anything. The betrayal, the portal camp and the escape come later: for now a boat
-// comes to the dock once the contract is filled. Numbers with a * are guesses to be tuned in play. How it looks is in poach_ui.rs; how it
+// Poacher of the battle room) nothing here does anything. What comes after the last egg is in betrayal.rs. Numbers with a * are guesses to be tuned in play. How it looks is in poach_ui.rs; how it
 // is saved in keep.rs.
 
+use super::commando::squad::betrayal::{Act, Plot};
 use super::*;
 
 /// A new thing kept here must be given a value for runs saved before it: `#[serde(default)]` on the struct sees to that.
@@ -78,6 +78,9 @@ pub struct Tale {
     /// How many have been laid in all, for the tests.
     #[serde(default)]
     pub laid: u32,
+    /// How far the rest of the tale has come. (betrayal.rs)
+    #[serde(default)]
+    pub plot: Plot,
 }
 
 /// The three contracts (Jon).
@@ -135,7 +138,7 @@ pub fn worth(sp: usize) -> u32 {
 
 impl Tale {
     fn new(contract: u32, seed: u64, next: u32) -> Tale {
-        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0 }
+        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0, plot: Plot::default() }
     }
 
     pub fn filled(&self) -> bool {
@@ -438,22 +441,15 @@ impl World {
         if t.filled() && self.portal_since.is_none() {
             self.portal_since = Some(t.taken.last().map_or(self.time, |e| e.t));
         }
-        if t.filled() && !t.called {
-            t.called = true;
-            let comes = self.time + BOAT_COMES;
-            s.boat = Some(Boat { air: false, comes, leaves: comes + BOAT_STAYS, told: 0 });
-            s.note(format!("That is all of them. A boat comes to the dock, map square {}, in 6 hours.", self.dock_square()));
+        if t.filled() && t.plot.act == Act::Eggs {
+            (t.called, t.plot.act, t.plot.since) = (true, Act::Deliver, self.time);
+            // (until 31 Dec 2026 a boat came as soon as he had them)
+            s.boat = None;
             if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
-                s.note(format!("The old portal, map square {}, has come to life.", square(p.x, p.y)));
+                s.note("That is all of them.");
+                s.note(format!("Coordinates from the Company: map square {}. Show the eggs at the portal there. It is on your map.", square(p.x, p.y)));
             }
         }
-    }
-
-    /// The boat has gone without him: it tries again.
-    pub(super) fn boat_again(&mut self, s: &mut Spy) {
-        let comes = self.time + BOAT_COMES_AGAIN;
-        s.boat = Some(Boat { air: false, comes, leaves: comes + BOAT_STAYS, told: 0 });
-        s.note(format!("The boat has left. It comes back to the dock, map square {}, in 12 hours.", self.dock_square()));
     }
 
     /// The glowing egg within reach.
@@ -495,7 +491,7 @@ impl World {
         self.portal_since.map(|t| self.time - t)
     }
 
-    /// For pictures: the Poacher by a glowing egg with its mother near (`egg`), in a fix (`egg-play`), or with the boat on its way (`egg-boat`).
+    /// For pictures: the Poacher by a glowing egg with its mother near (`egg`), in a fix (`egg-play`). The rest of his tale: `stage_tale`.
     pub fn stage_poacher(&mut self, what: &str) {
         let mut rng = Rng::new(self.terrain.seed as u64 ^ 11);
         for _ in 0..20000 {
@@ -528,9 +524,6 @@ impl World {
                     g.laid.push(Snare { x: x + 95.0, y: y - 45.0, age: 9.0 });
                     g.bait.push(Bait { x: x + 130.0, y: y + 55.0, raw: true, eaten: 0.0 });
                     s.kit.flights.push(kit::Flight { from: (x, y), to: (x + 170.0, y + 20.0), t: 0.25, secs: 0.5, what: kit::Thrown::Meat(true) });
-                } else if what == "egg-boat" {
-                    (t.got, t.called) = (6, true);
-                    s.boat = Some(Boat { air: false, comes: self.time + BOAT_COMES, leaves: self.time + BOAT_COMES + BOAT_STAYS, told: 0 });
                 }
                 return;
             }

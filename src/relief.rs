@@ -62,10 +62,15 @@ impl World {
         ids.iter().filter_map(|&id| self.get(id)).filter(|c| c.alive).map(|c| (c.x, c.y)).collect()
     }
 
-    fn patrol_drops(&mut self, q: &mut Squad) -> bool {
+    pub(super) fn patrol_drops(&mut self, q: &mut Squad) -> bool {
         let men: Vec<u32> = q.troops(self).iter().map(|&i| q.men[i].id).collect();
         let (foes, friends) = (self.places_of(&self.killer_ids), self.places_of(&men));
         let Some(at) = self.far_place(q, &foes, &friends, 60.0) else { return false };
+        self.patrol_lands(q, at)
+    }
+
+    /// A new patrol comes down about `at`.
+    pub(super) fn patrol_lands(&mut self, q: &mut Squad, at: (f32, f32)) -> bool {
         let g = q.watch.groups.len();
         let mut spots: Vec<(f32, f32)> = Vec::new();
         for _ in 0..600 {

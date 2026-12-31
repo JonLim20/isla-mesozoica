@@ -16,6 +16,9 @@ use std::collections::HashMap;
 
 #[path = "poach_ui.rs"]
 mod poach_ui;
+#[path = "betray_ui.rs"]
+mod betray_ui;
+pub use betray_ui::draw_tale;
 #[path = "spy_end.rs"]
 pub mod ending;
 #[path = "spy_mail.rs"]
@@ -570,6 +573,8 @@ pub struct Front {
     tale: Option<u32>,
     waits: bool,
     signing: bool,
+    /// Something is being said in the Poacher's Tale.
+    talk: Option<betray_ui::Talk>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -597,7 +602,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false, talk: None }
     }
 
     fn go(&mut self, to: Stage) {
@@ -843,6 +848,7 @@ impl Front {
             }
             FALL.set(None);
             game.world.spy = Some(Box::new(run.spy));
+            game.world.manhunt_in(run.manhunt);
             self.tale = Some(contract);
             self.marks = run.marks;
             self.journey = run.journey;
@@ -1485,6 +1491,7 @@ impl Front {
             self.paused = !self.paused;
             game.cues.push(if self.paused { "ui_pause" } else { "ui_resume" });
         }
+        self.talk_begins(&game.world);
         let in_air = game.world.spy.as_ref().and_then(|s| falling(s)).is_some_and(|f| f.t < FALLS);
         if self.key(KeyCode::M) && !self.stopped() && !in_air {
             self.map = !self.map;
@@ -1582,6 +1589,9 @@ impl Front {
             self.draw_map(game);
         } else {
             self.draw_hud(game);
+            if !self.stopped() {
+                self.draw_run(&game.world);
+            }
             self.draw_room();
             self.draw_heard(game);
             if self.craft && !self.stopped() {
@@ -1611,6 +1621,9 @@ impl Front {
             self.calling = Some(t + dt);
             self.ask_extract(game, t);
             return Next::Stay;
+        }
+        if !over_now {
+            self.draw_talk(game, dt);
         }
         if self.paused && !over_now {
             return self.pause_menu(game);
@@ -1651,7 +1664,7 @@ impl Front {
 
     /// The game stands still: paused, while he reads a transmission, or while he is asked whether to call for the lift.
     fn stopped(&self) -> bool {
-        self.paused || self.mail.reading() || self.calling.is_some()
+        self.paused || self.mail.reading() || self.calling.is_some() || self.talk.is_some()
     }
 
     /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
@@ -1747,6 +1760,14 @@ impl Front {
                 Slot::Lamp => o.lamp = true,
             }
         }
+        // (the guns of dead commandos have their own two places)
+        if let Some(p) = game.world.spy.as_ref().and_then(|s| s.plot()) {
+            for (k, t) in [(KeyCode::Key9, Tool::Revolver), (KeyCode::Key0, Tool::Rifle)].into_iter().enumerate().filter(|q| p.owns[q.0]).map(|q| q.1) {
+                if is_key_pressed(k) {
+                    o.tool = game.world.spy.as_ref().map(|s| s.tool.press(t));
+                }
+            }
+        }
         if self.craft || self.sextant.is_some() {
             return o; // (the mouse is busy)
         }
@@ -1835,6 +1856,7 @@ impl Front {
             crate::render::draw_portal_light(&g.world, &g.art, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
             poach_ui::draw_eggs(&g.world, &g.cam, s, g.t);
+            betray_ui::draw_fence_light(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
             draw_fall(&g.world, s, &g.cam);
@@ -2045,6 +2067,7 @@ impl Front {
             text(&(j + 1).to_string(), r.x + 5.0, r.y + 14.0, 16.0, DIM);
             mid_text(&label, r.x + r.w * 0.5, r.y + r.h - 7.0, 15.0, if on { GOLD } else { CREAM });
         }
+        self.taken_guns(s);
         // busy hands
         let mid = slots[3].x + slots[3].w + 3.0;
         let cooking = k.fires.iter().find(|f| f.cook > 0.0 && dist(f.x, f.y, s.x, s.y) < kit::FIRE_NEAR);
@@ -2117,6 +2140,9 @@ impl Front {
                         l => l,
                     };
                 }
+            }
+            if s.plot().map_or(false, |p| p.owns != [false; 2]) {
+                help.push("9 and 0  taken guns   R  reload");
             }
             if self.mail.any() {
                 help.push("I  transmissions (pauses)");
@@ -2221,7 +2247,7 @@ impl Front {
             ("K", "All keys", false),
         ];
         if k.bag.is_some() {
-            keys.retain(|q| !matches!(q.0, "Q" | "R"));
+            keys.retain(|q| q.0 != "Q" && (q.0 != "R" || s.gun().is_some()));
             let g = k.bag.as_ref().map_or(0, |g| g.snares);
             keys.insert(1, ("Q", "Throw meat to the mouse", k.raw + k.rations > 0 && near));
             keys.insert(2, ("G", "Set a snare", g > 0 && near));
@@ -2669,6 +2695,13 @@ impl Front {
             draw_circle(p.x, p.y, 5.0, CYAN);
             label("Portal", p.x, p.y + 26.0, 17.0, CYAN);
         }
+        // (and the port, once Sarah has named it)
+        if let Some(q) = game.world.berth().map(|b| b.0).filter(|_| game.world.spy.as_ref().and_then(|s| s.plot()).map_or(false, |p| p.port_told)) {
+            let p = at(q.0, q.1);
+            draw_circle(p.x, p.y, 7.0, Color::new(0.05, 0.08, 0.1, 1.0));
+            draw_circle(p.x, p.y, 5.0, GOLD);
+            label("The boat", p.x, p.y + 26.0, 17.0, GOLD);
+        }
         if let Some(s) = &game.world.spy {
             if s.boat.map_or(false, |b| b.air) {
                 let p = at(s.hilltop.0, s.hilltop.1);
@@ -2955,13 +2988,19 @@ impl Front {
             f.signing = true;
             return f;
         }
-        // (the Poacher's Tale: ISLA_SPY=egg|egg-play|egg-boat, and tips with ISLA_WHO=poacher)
-        if what.starts_with("egg") || std::env::var("ISLA_WHO").as_deref() == Ok("poacher") {
+        // (the Poacher's Tale: ISLA_SPY=egg|egg-play|tale-camp|tale-run|..., see `stage_tale`, and tips with ISLA_WHO=poacher)
+        if what.starts_with("egg") || what.starts_with("tale-") || std::env::var("ISLA_WHO").as_deref() == Ok("poacher") {
             f.tale = Some(6);
         }
         f.land(game);
         if what.starts_with("egg") {
             game.world.stage_poacher(what);
+        }
+        if let Some(q) = what.strip_prefix("tale-") {
+            game.world.stage_tale(q);
+            if let Some(n) = std::env::var("ISLA_LINE").ok().and_then(|v| v.parse().ok()) {
+                f.stage_talk(&game.world, n);
+            }
         }
         // (ISLA_SPY=fall, ISLA_SECS seconds after the jump)
         FALL.set(FALL.get().filter(|_| what == "fall").map(|q| Fall { t: std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5), ..q }));
@@ -3019,10 +3058,10 @@ impl Front {
         }
         game.world.meter_sight();
         // (ISLA_ZOOM for the portal)
-        if let Some(z) = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).filter(|_| what.starts_with("portal")) {
+        if let Some(z) = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).filter(|_| what.starts_with("portal") || what.starts_with("tale-")) {
             (game.cam.zoom, game.cam.target_zoom) = (z, z);
         }
-        f.map = what == "map" || what == "fixes" || what == "portal-map";
+        f.map = what == "map" || what == "tale-map" || what == "fixes" || what == "portal-map";
         f.craft = what == "craft";
         f.calling = (what == "extract").then_some(0.0);
         if what == "sextant" {
@@ -3394,7 +3433,10 @@ pub fn draw_climber(world: &World, cam: &Cam, t: f32) {
 pub fn draw_squad(world: &World, cam: &Cam, t: f32) {
     let Some(q) = &world.squad else { return };
     draw_fires(q.watch.groups.iter().filter_map(|g| g.camp.as_ref()).map(|c| &c.fire), cam, t);
-    let seen = |s: &&Spy| { let p = cam.to_screen(s.x, s.y); p.x > -80.0 && p.y > -80.0 && p.x < screen_width() + 80.0 && p.y < screen_height() + 80.0 };
+    // (in the Poacher's Tale only those he sees, or saw a moment ago; he himself is drawn by `draw_spy`)
+    let me = world.spy.as_ref().filter(|s| q.tale.is_some() && s.end.is_none());
+    let known = |s: &Spy| me.map_or(true, |m| world.spy_sees(s.x, s.y, 8.0) || s.end.is_none() && m.recalls(s.id, world.time));
+    let seen = |s: &&Spy| { let p = cam.to_screen(s.x, s.y); known(s) && p.x > -80.0 && p.y > -80.0 && p.x < screen_width() + 80.0 && p.y < screen_height() + 80.0 };
     // (one still under his parachute is drawn over everything: `draw_shots`)
     let mut men: Vec<&Spy> = q.men.iter().filter(|m| m.nerve.falls <= 0.0 || m.body.as_ref().map_or(false, |s| s.end.is_some())).filter_map(|m| m.body.as_deref()).filter(seen).collect();
     men.sort_by(|a, b| b.end.is_some().cmp(&a.end.is_some()).then(a.y.total_cmp(&b.y)));
@@ -3525,15 +3567,15 @@ fn poses(s: &Spy) -> Vec<Spy> {
 
 fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     // (the commandos have pictures of their own)
-    let many = world.squad.is_some();
+    let many = world.squad.is_some() || betray_ui::of_the_camp(s.id);
     // (and so has the Poacher, as the player in the testing room or his stand-in in the battle room)
     let him = s.kit.blades.is_some();
-    let other = !him && ( world.is_commando(s.id) || world.squad.as_ref().map_or(false, |q| !q.men.iter().any(|m| m.id == s.id && m.player.is_some())));
+    let other = !him && (betray_ui::of_the_camp(s.id) || world.is_commando(s.id) || world.squad.as_ref().map_or(false, |q| !q.men.iter().any(|m| m.id == s.id && m.player.is_some())));
     let gait = if other { &GAIT_OTHER } else { &GAIT };
     if many {
         gait.set(GAITS.with(|g| g.borrow().get(&s.id).copied().unwrap_or(STANDS)));
     }
-    if s.end == Some(End::Extracted) {
+    if matches!(s.end, Some(End::Extracted | End::Left)) {
         return;
     }
     let z = cam.zoom;

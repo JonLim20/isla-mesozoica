@@ -220,7 +220,11 @@ impl Journey {
             self.event(t, s.x, s.y, What::Shard(s.secured.len() as u8), format!("Shard {} of {SHARDS}", s.secured.len()));
         }
         if s.boat.is_some() && !l.called {
-            self.event(t, s.x, s.y, What::Called, if s.tale().is_some() { "The contract filled, and a boat on its way" } else { "You called for extraction" }.into());
+            self.event(t, s.x, s.y, What::Called, if s.tale().is_some() { "You signalled the boat" } else { "You called for extraction" }.into());
+        }
+        const BETRAYED: &str = "The Company turned on you";
+        if s.plot().map_or(false, |p| p.betrayed > 0.0) && !self.events.iter().any(|e| e.say == BETRAYED) {
+            self.event(t, s.x, s.y, What::Called, BETRAYED.into());
         }
         match (l.asleep, s.kit.asleep) {
             (None, true) => l.asleep = Some(t),

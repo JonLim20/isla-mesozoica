@@ -949,6 +949,11 @@ impl Game {
     /// The Living Island takes over the island the spy died on, just as he left it.
     fn outlive_spy(&mut self) {
         let his = self.world.spy.as_ref().map_or(false, |s| s.tale().is_some());
+        if his {
+            // (his hunters go with him, and the camp with the tale)
+            self.world.end_battle();
+            self.world.camp = None;
+        }
         self.world.spy = None;
         self.spys = true;
         self.speed = 0;
@@ -1144,7 +1149,7 @@ impl Game {
 
     fn draw(&mut self, click: Option<Vec2>) -> HudOut {
         draw_world(&self.world, &self.art, &self.cam, &self.view, self.t);
-        let click = if self.world.squad.is_some() { self.draw_battle(click) } else if self.world.watching() { self.draw_track_test(click) } else { click };
+        let click = if self.world.battle_room() { self.draw_battle(click) } else if self.world.watching() { self.draw_track_test(click) } else { click };
         let speed = format!("Speed x{}", SPEEDS[self.speed]);
         let ff = if self.ff_left > 0 { Some((1.0 - self.ff_left as f32 / self.ff_total as f32, self.ff_to)) } else { None };
         let running = self.job.as_ref().map(|j| (j.progress.load(Ordering::Relaxed), j.days * 24 * forecast_runs() as u32));

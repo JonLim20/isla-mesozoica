@@ -288,9 +288,11 @@ impl World {
         if let Some(mut q) = self.squad.take() {
             self.squad_acts(&mut q, dt);
             self.pack_step(&mut q, dt);
+            self.player_resented(&mut q, dt);
             self.battle_tells(&mut q);
             self.battle_goes_on(&mut q, dt);
             self.squad = Some(q);
+            self.player_out();
             return;
         }
         if self.commando.is_some() {
@@ -331,6 +333,9 @@ impl World {
         self.bury_spy();
         self.swap_men();
         self.passes_sounds();
+        if let Some((x, y)) = self.rival().map(|s| (s.x, s.y)) {
+            self.drops_guns(x, y);
+        }
         let fate = self.rival().map_or(String::new(), |s| s.fate.to_lowercase());
         if let Some(s) = self.spy.as_mut().filter(|s| s.end.is_none()) {
             s.note(format!("Testing room: the commando is dead ({fate})."));
@@ -357,6 +362,9 @@ impl World {
 
     /// Harm to the man who isn't in the world just now.
     pub(super) fn man_loses(&mut self, j: usize, dmg: f32, angle: f32, cause: &'static str, by: &'static str) {
+        if self.muster.spared == Some(self.creatures[j].id) {
+            return;
+        }
         let q = &mut self.creatures[j];
         q.health -= dmg;
         q.hurt_t = 0.45;
