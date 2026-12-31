@@ -15,6 +15,9 @@ pub mod kit;
 /// Doors, barricades, and what batters them.
 #[path = "poacher.rs"]
 pub mod poacher;
+/// The Poacher's Tale: his own body and pack, snares, bait and the glowing eggs.
+#[path = "poach.rs"]
+pub mod poach;
 #[path = "spy_doors.rs"]
 pub mod doors;
 /// Windows, and smoke in rooms.
@@ -322,6 +325,9 @@ pub struct Orders {
     pub machete: bool,
     /// The Poacher's flourish (V held).
     pub kata: bool,
+    /// The Poacher throws meat to where he looks, and sets a snare at his feet.
+    pub throw: bool,
+    pub snare: bool,
     pub eat: bool,
     pub drink: bool,
     pub lamp: bool,
@@ -527,6 +533,14 @@ impl Spy {
     }
 
     fn gait(&self) -> Gait {
+        if self.kit.bag.is_some() {
+            return match self.stance {
+                _ if self.sprinting => poach::RUNS,
+                Stance::Standing => poach::STANDS,
+                Stance::Crouched => poach::CROUCHES,
+                Stance::Prone => poach::LIES_FLAT,
+            };
+        }
         match self.stance {
             _ if self.sprinting => SPRINT,
             Stance::Standing => UPRIGHT,
@@ -551,7 +565,7 @@ impl Spy {
 
     /// The same to a hunter killer: up a tree he is as hard to see as lying flat, however he sits there (Jon, 29 Dec 2026).
     pub fn seen_by_killers(&self) -> f32 {
-        if self.treed() { PRONE.seen * self.kit.shows_flat() } else { self.seen() }
+        if self.treed() { if self.kit.bag.is_some() { poach::LIES_FLAT } else { PRONE }.seen * self.kit.shows_flat() } else { self.seen() }
     }
 
     /// Whether he keeps low: crouched, flat, or up a tree. (For the hunter killers' eyes.)
@@ -571,7 +585,11 @@ impl Spy {
     }
 
     pub fn note(&mut self, s: impl Into<String>) {
-        let s = s.into();
+        let mut s = s.into();
+        // (the Poacher carries a flashlight)
+        if self.kit.bag.is_some() {
+            s = s.replace("headlamp", "flashlight");
+        }
         self.notes.retain(|n| n.0 != s);
         self.notes.push((s, 0.0));
         if self.notes.len() > 4 {
@@ -1431,6 +1449,7 @@ impl World {
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
         self.spy_air(&mut s, &mut c, dt);
+        self.poach(&mut s, &c, o, dt);
         // (he keeps still: he goes nowhere, nor up or down, fires nothing, swaps nothing and has no work in hand)
         let kept = dist(c.x, c.y, was.0, was.1) < 3.0 * dt && !s.moving && s.dodge_t <= 0.0 && s.up_t <= 0.0 && (s.stance, s.tool, s.shots) == (was.2, was.3, was.4);
         s.kit.still = if kept && s.kit.job.is_none() && s.kit.swung > dt && s.kit.bow_cd <= 0.0 { s.kit.still + dt } else { 0.0 };
@@ -1501,7 +1520,7 @@ impl World {
                 s.cue("spy_tired", 0.5);
             }
         } else {
-            s.stamina = (s.stamina + dt * s.kit.snug.lifts(kit::FRESH_WIND) * if s.moving { 0.45 } else { 0.9 }).min(STAMINA * s.kit.wind());
+            s.stamina = (s.stamina + dt * s.kit.snug.lifts(kit::FRESH_WIND) * if s.moving { 0.45 } else { 0.9 }).min(s.breath() * s.kit.wind());
             if s.stamina > 3.0 {
                 s.winded = false;
             }
@@ -1516,13 +1535,15 @@ impl World {
                 Some(b) => b.kata = None,
                 None => self.smoke_dodge(s, c),
             }
+            // (and in his tale a snare instead)
+            self.dodge_snare(s, c);
             // (standing still, he springs back from what he faces)
             s.dodge_to = if s.moving { go } else { (-s.aim.cos(), -s.aim.sin()) };
         }
         let (h0, ahead) = (self.terrain.height_at(c.x, c.y), self.terrain.height_at(c.x + go.0 * 30.0, c.y + go.1 * 30.0));
         let grade = (ahead - h0) / 30.0;
         let slope = if grade > 0.0 { 1.0 / (1.0 + CLIMBS * grade) } else { 1.0 };
-        let mut v = WALK * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * (1.0 - 0.75 * self.terrain.sea_depth(c.x, c.y)) * self.paving(c);
+        let mut v = WALK * if s.kit.bag.is_some() { poach::PACE } else { 1.0 } * s.kit.legs() * s.gait().speed * slope * self.water_factor(c).max(0.35) * (1.0 - 0.75 * self.terrain.sea_depth(c.x, c.y)) * self.paving(c);
         if c.fracture_t > 0.0 {
             v *= 0.5; // held down
         }
@@ -1538,7 +1559,8 @@ impl World {
         }
         let (mut vx, mut vy) = (go.0 * v, go.1 * v);
         if s.dodge_t > 0.0 {
-            (vx, vy) = (s.dodge_to.0 * DODGE_SPEED, s.dodge_to.1 * DODGE_SPEED);
+            let fast = if s.kit.bag.is_some() { poach::ROLLS } else { DODGE_SPEED };
+            (vx, vy) = (s.dodge_to.0 * fast, s.dodge_to.1 * fast);
         } else if let Some((b, v)) = s.kit.blades.and_then(|b| b.speed().map(|v| (b, v))) {
             (vx, vy) = (b.way.cos() * v, b.way.sin() * v);
         }
@@ -2329,7 +2351,9 @@ impl World {
                 s.kit.asleep = false;
                 s.cue("sleep_wake", 0.6);
             }
-            s.cue("radio_arrived", 0.7);
+            if s.kit.bag.is_none() {
+                s.cue("radio_arrived", 0.7);
+            }
             if !b.air {
                 s.cue_at("boat_horn", 1.0, lies.0, lies.1, 9000.0);
             }
@@ -2338,7 +2362,9 @@ impl World {
         if now >= b.leaves - 60.0 && b.told == 1 {
             b.told = 2;
             s.cue("pickup_warning", 0.6);
-            s.cue("radio_leaving", 0.7);
+            if s.kit.bag.is_none() {
+                s.cue("radio_leaving", 0.7);
+            }
             s.note(format!("The {} leaves in one minute.", b.name()));
         }
         s.boat = Some(b);
@@ -2346,6 +2372,9 @@ impl World {
             s.boat = None;
             s.missed += 1;
             s.cue_at(if b.air { "heli_leave" } else { "boat_leave" }, 0.9, lies.0, lies.1, 6000.0);
+            if s.tale().is_some() {
+                return self.boat_again(s);
+            }
             s.cue("radio_missed", 0.7);
             s.note(format!("The {} has left. Radio for another.", b.name()));
             // (the next may come to the other place)
@@ -2353,7 +2382,10 @@ impl World {
         } else if o.interact && now >= b.comes && dist(c.x, c.y, step.0, step.1) < 60.0 {
             o.interact = false;
             s.end = Some(End::Extracted);
-            s.fate = format!("Extracted by {}", b.name());
+            s.fate = match s.tale() {
+                Some(t) => format!("Off the island by boat with {} glowing eggs", t.taken.len()),
+                None => format!("Extracted by {}", b.name()),
+            };
         }
     }
 

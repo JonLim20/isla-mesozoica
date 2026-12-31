@@ -236,7 +236,7 @@ impl Recorder {
         self.put(w.time, "start", json!({
             "v": 1, "seed": w.terrain.seed, "day": w.day(), "hour": r1(w.time_of_day() * 24.0), "since_landing": r1(w.time - s.landed),
             "at": [r1(s.x), r1(s.y)], "island": [WORLD_W, WORLD_H], "day_seconds": DAY_SECONDS, "browser": cfg!(target_arch = "wasm32"), "room": room, "foes": room.then(|| format!("{:?}", crate::sim::spy::test_room::foes())),
-            "shard": [r1(s.shard.x), r1(s.shard.y)], "shard_taken": s.shard.taken, "shards": s.secured.len(),
+            "shard": [r1(s.shard.x), r1(s.shard.y)], "shard_taken": s.shard.taken, "shards": s.secured.len(), "contract": s.tale().map(|t| t.contract),
             "dock": place(w.pickup_at(s, false)), "hilltop": place(w.pickup_at(s, true)), "sites": sites,
         }));
     }
@@ -465,7 +465,7 @@ impl Recorder {
                     "harm": r1(y.harm), "broke_off": y.broke_off, "lost_him": y.lost, "grenades": y.grenades, "flares": y.flares, "traps": y.traps, "zapped": y.zapped, "cams": y.cams, "cams_off": y.cams_off, "died": y.died,
                 }));
             }
-            self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len() }));
+            self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len(), "eggs": s.tale().map(|t| t.got) }));
         }
         self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep, stirs: s.kit.stir.on() });
     }

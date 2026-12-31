@@ -199,7 +199,7 @@ impl Journey {
         if self.fates_t > FATES {
             self.follow(w);
         }
-        let mut l = self.last.take().unwrap_or(Last { t, x: s.x, y: s.y, look_t: 0.0, health: s.health, hurt: s.hurt, dodged: s.dodged, shards: s.secured.len(), asleep: s.kit.asleep.then_some(t), called: s.boat.is_some(), ended: false });
+        let mut l = self.last.take().unwrap_or(Last { t, x: s.x, y: s.y, look_t: 0.0, health: s.health, hurt: s.hurt, dodged: s.dodged, shards: finds(s), asleep: s.kit.asleep.then_some(t), called: s.boat.is_some(), ended: false });
         if l.ended {
             self.last = Some(l);
             return;
@@ -214,11 +214,13 @@ impl Journey {
             }
         }
         self.rolled += (s.dodged < l.dodged) as u32;
-        if s.secured.len() > l.shards {
+        if let Some(e) = s.tale().and_then(|q| q.taken.last()).filter(|_| finds(s) > l.shards) {
+            self.event(t, e.x, e.y, What::Shard(finds(s) as u8), format!("A glowing {} egg", SPECIES[e.sp].name));
+        } else if s.secured.len() > l.shards {
             self.event(t, s.x, s.y, What::Shard(s.secured.len() as u8), format!("Shard {} of {SHARDS}", s.secured.len()));
         }
         if s.boat.is_some() && !l.called {
-            self.event(t, s.x, s.y, What::Called, "You called for extraction".into());
+            self.event(t, s.x, s.y, What::Called, if s.tale().is_some() { "The contract filled, and a boat on its way" } else { "You called for extraction" }.into());
         }
         match (l.asleep, s.kit.asleep) {
             (None, true) => l.asleep = Some(t),
@@ -253,7 +255,7 @@ impl Journey {
             l.ended = true;
             self.event(t, s.x, s.y, if end == End::Extracted { What::Out } else { What::Died }, s.fate.clone());
         }
-        (l.health, l.hurt, l.dodged, l.shards, l.called) = (s.health, s.hurt, s.dodged, s.secured.len(), s.boat.is_some());
+        (l.health, l.hurt, l.dodged, l.shards, l.called) = (s.health, s.hurt, s.dodged, finds(s), s.boat.is_some());
         self.last = Some(l);
     }
 
@@ -442,7 +444,7 @@ impl Journey {
         let end = self.events.iter().rev().find(|e| matches!(e.what, What::Out | What::Died)).map_or(w.time, |e| e.t);
         let passed = self.passed.iter().filter(|id| !self.hunters.contains(id)).count();
         let mut rows = vec![
-            ("Data shards", if s.end == Some(End::Extracted) { format!("all {SHARDS} brought out") } else if s.secured.is_empty() { "none found".into() } else { format!("{} of {SHARDS}, lost with you", s.secured.len()) }),
+            if let Some(t) = s.tale() { ("Glowing eggs", format!("{} of {}, from {} nest{}{}", t.got.min(t.contract), t.contract, t.taken.len(), if t.taken.len() == 1 { "" } else { "s" }, if s.end == Some(End::Extracted) { "" } else { ", lost" })) } else { ("Data shards", if s.end == Some(End::Extracted) { format!("all {SHARDS} brought out") } else if s.secured.is_empty() { "none found".into() } else { format!("{} of {SHARDS}, lost with you", s.secured.len()) }) },
             ("On the island", hours(end - s.landed)),
             ("Playing time", clock(self.played)),
             ("Ground covered", format!("{:.1} km", self.went / METRE / 1000.0)),
@@ -464,6 +466,11 @@ impl Journey {
         rows.splice(7..7, w.killer_sums());
         rows
     }
+}
+
+/// How many shards or eggs he has.
+fn finds(s: &Spy) -> usize {
+    s.secured.len() + s.tale().map_or(0, |t| t.taken.len())
 }
 
 /// Puts what he did to an animal among the moments of its life.

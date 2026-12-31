@@ -13,6 +13,8 @@ use super::spy::*;
 use super::*;
 #[path = "killer_test.rs"]
 mod killer_test;
+#[path = "poach_test.rs"]
+mod poach_test;
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -342,6 +344,8 @@ impl World {
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
             "poacher" => World::poacher_test(seed),
+            "eggs" => World::eggs_test(seed),
+            "egg-days" => World::egg_days(seed),
             "fire" => World::torch_test(seed),
             "arrow" => println!("{:?}", World::arrow_lands(seed)),
             "smoke" => World::smoke_test(seed),

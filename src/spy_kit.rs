@@ -148,9 +148,12 @@ pub enum Craft {
     Bandage,
     /// The solar charger he had before 26 Dec 2026: only here so that older runs load.
     Charger,
+    /// The Poacher's.
+    Snare,
 }
 
 pub const CRAFTS: [Craft; 4] = [Craft::Fire, Craft::Bow, Craft::Arrow, Craft::Bandage];
+const HIS: [Craft; 4] = [Craft::Fire, Craft::Snare, Craft::Arrow, Craft::Bandage];
 
 impl Craft {
     /// Its name, and the twigs, stones and River Reeds it takes.
@@ -161,6 +164,7 @@ impl Craft {
             Craft::Arrow => ("Arrow", [1, 1, 0]),
             Craft::Bandage => ("Bandage", [0, 0, 3]),
             Craft::Charger => ("", [0, 0, 0]),
+            Craft::Snare => ("Snare", [0, 0, 3]),
         }
     }
 }
@@ -194,9 +198,9 @@ impl Spy {
     /// What a nest taken apart gives: twigs, and from a dinosaur's (`eggs`) food too.
     fn nest_gives(&mut self, eggs: bool) {
         let k = &mut self.kit;
-        let room = MOST_FOOD.saturating_sub(k.raw + k.rations).min(if eggs { NEST_FOOD } else { 0 });
+        let room = k.food_room().min(if eggs { NEST_FOOD } else { 0 });
         k.rations += room;
-        k.twigs = (k.twigs + NEST_TWIGS).min(MOST_TWIGS);
+        k.twigs = (k.twigs + NEST_TWIGS).min(k.most(Find::Twig));
         self.cue("nest_dismantle", 0.7);
         self.note(if room > 0 {
             "The nest is gone: 1 food and 3 sticks from it."
@@ -253,6 +257,8 @@ pub enum Thrown {
     Arrow(Option<u32>, bool),
     /// The same, to be critical where it strikes. (Last, so that older runs can still be read.)
     Keen(Option<u32>, bool),
+    /// The Poacher's meat, raw or cooked.
+    Meat(bool),
 }
 
 /// Something in the air: from, to, how long it has been going and how long it takes.
@@ -291,6 +297,8 @@ pub enum Work {
     Cam(usize),
     /// Bashing in a door that somebody else made fast.
     Bash(usize, usize),
+    /// Taking a glowing egg.
+    Egg(u32),
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -317,6 +325,7 @@ impl Job {
             Work::Fill => "Filling the flask",
             Work::Cam(_) => "Disabling the trail cam",
             Work::Bash(..) => "Bashing the door in",
+            Work::Egg(_) => "Taking the egg",
         }
     }
 }
@@ -422,6 +431,9 @@ pub struct Kit {
     /// He is the Poacher (poacher.rs), and what his machete is doing.
     #[serde(skip)]
     pub blades: Option<super::poacher::Blades>,
+    /// His own body, snares, bait and eggs (poach.rs): in his tale and the testing room. (Saved apart: keep.rs.)
+    #[serde(skip)]
+    pub bag: Option<Box<super::poach::Satchel>>,
 }
 
 impl Kit {
@@ -479,6 +491,7 @@ impl Kit {
             blade_cd: 0.0,
             swung: 100.0,
             blades: None,
+            bag: None,
             bow_cd: 0.0,
             air: smoke::Air::default(),
             stir: Default::default(),
@@ -584,12 +597,38 @@ impl Kit {
         (1.0 + LAMP_SHOWS * self.glare) * if self.asleep { 0.3 } else { 1.0 }
     }
 
-    fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {
+    /// The most he can carry of a thing.
+    pub fn most(&self, what: Find) -> u32 {
+        let his = self.bag.is_some();
         match what {
-            Find::Twig => (&mut self.twigs, MOST_TWIGS, "stick", "pickup_twig"),
-            Find::Stone => (&mut self.stones, MOST_STONES, "flint", "pickup_stone"),
-            Find::Herb => (&mut self.herbs, MOST_HERBS, "River Reed", "pickup_herb"),
-            Find::Arrow => (&mut self.arrows, MOST_ARROWS, "arrow", "pickup_twig"),
+            Find::Twig => if his { super::poach::MOST[0] } else { MOST_TWIGS },
+            Find::Stone => if his { super::poach::MOST[1] } else { MOST_STONES },
+            Find::Herb => if his { super::poach::MOST[2] } else { MOST_HERBS },
+            Find::Arrow => if his { super::poach::MOST[3] } else { MOST_ARROWS },
+        }
+    }
+
+    /// How many more pieces of raw meat, and of food ready to eat, he has room for. (The Poacher carries the raw ones apart.)
+    pub fn raw_room(&self) -> u32 {
+        if self.bag.is_some() { super::poach::MOST_RAW.saturating_sub(self.raw) } else { MOST_FOOD.saturating_sub(self.raw + self.rations) }
+    }
+
+    pub fn food_room(&self) -> u32 {
+        if self.bag.is_some() { MOST_FOOD.saturating_sub(self.rations) } else { self.raw_room() }
+    }
+
+    /// What there is to make.
+    pub fn crafts(&self) -> &'static [Craft; 4] {
+        if self.bag.is_some() { &HIS } else { &CRAFTS }
+    }
+
+    fn store(&mut self, what: Find) -> (&mut u32, u32, &'static str, &'static str) {
+        let most = self.most(what);
+        match what {
+            Find::Twig => (&mut self.twigs, most, "stick", "pickup_twig"),
+            Find::Stone => (&mut self.stones, most, "flint", "pickup_stone"),
+            Find::Herb => (&mut self.herbs, most, "River Reed", "pickup_herb"),
+            Find::Arrow => (&mut self.arrows, most, "arrow", "pickup_twig"),
         }
     }
 
@@ -601,9 +640,10 @@ impl Kit {
     pub fn can_make(&self, c: Craft, bandages: u32) -> Result<(), &'static str> {
         match c {
             Craft::Bow if self.bow => Err("You have a bow."),
-            Craft::Arrow if self.arrows >= MOST_ARROWS => Err("You can't carry more arrows."),
+            Craft::Arrow if self.arrows >= self.most(Find::Arrow) => Err("You can't carry more arrows."),
             Craft::Bandage if bandages >= MOST_BANDAGES => Err("You can't carry more bandages."),
             Craft::Charger => Err("Not enough to make that."),
+            Craft::Snare if self.bag.as_ref().map_or(true, |g| g.snares >= super::poach::MOST_SNARES) => Err("You can't carry more snares."),
             _ if !self.can_pay(c.what().1) => Err("Not enough to make that."),
             _ => Ok(()),
         }
@@ -623,6 +663,7 @@ enum Hand {
     Fill,
     Climb(usize),
     Cam(usize),
+    Egg(u32),
 }
 
 /// And F.
@@ -633,6 +674,7 @@ enum Undo {
     Den(usize),
     /// A dinosaur's nest, by its number.
     Eggs(u32),
+    Snare(usize),
 }
 
 impl World {
@@ -855,12 +897,19 @@ impl World {
                 }
                 Some(Undo::Stones(i)) => {
                     s.kit.fires.remove(i);
-                    s.kit.stones = (s.kit.stones + 3).min(MOST_STONES);
+                    s.kit.stones = (s.kit.stones + 3).min(s.kit.most(Find::Stone));
                     s.cue("pickup_stone", 0.6);
                 }
                 Some(Undo::Eggs(id)) => {
                     s.kit.start(Work::Eggs(id), NEST_SECS);
                     s.cue("nest_dismantle", 0.7);
+                }
+                Some(Undo::Snare(i)) => {
+                    if let Some(g) = s.kit.bag.as_mut() {
+                        g.laid.remove(i);
+                        g.snares += 1;
+                    }
+                    s.cue("pickup_herb", 0.6);
                 }
                 Some(Undo::Den(i)) => {
                     s.kit.start(Work::Den(i), NEST_SECS);
@@ -1065,8 +1114,10 @@ impl World {
                 if f.cook <= 0.0 {
                     f.cook = 0.0;
                     let (meat, water) = (s.kit.raw, s.kit.dirty && s.kit.flask > 0);
-                    s.kit.rations = (s.kit.rations + meat).min(MOST_FOOD);
-                    s.kit.raw = 0;
+                    // (what the Poacher has no room for once cooked he keeps raw)
+                    let done = if s.kit.bag.is_some() { meat.min(s.kit.food_room()) } else { meat };
+                    s.kit.rations = (s.kit.rations + done).min(MOST_FOOD);
+                    s.kit.raw = if s.kit.bag.is_some() { meat - done } else { 0 };
                     s.kit.dirty = false;
                     s.cue("craft_item", 0.6);
                     s.note(match (meat > 0, water) {
@@ -1134,6 +1185,7 @@ impl World {
                     }
                 }
                 Thrown::Smoke => self.smoke_burst(s, x, y),
+                Thrown::Meat(raw) => self.meat_lands(s, x, y, raw),
             }
         }
     }
@@ -1204,7 +1256,7 @@ impl World {
             t.2 += dt;
         }
         k.trail.retain(|t| t.2 < TRAIL_LASTS);
-        let strong = if s.bleeding > 0.0 || k.reek > 0.0 { 1.0 } else if k.raw > 0 { 0.7 } else { 0.0 };
+        let strong = if s.bleeding > 0.0 || k.reek > 0.0 { 1.0 } else if k.raw > 0 { if k.bag.is_some() { 0.7 * (1.0 + (k.raw - 1) as f32 / 3.0) } else { 0.7 } } else { 0.0 };
         if strong > 0.0 && !s.swimming && k.trail.last().map_or(true, |t| dist(t.0, t.1, c.x, c.y) > 25.0) {
             k.trail.push((c.x, c.y, 0.0));
         }
@@ -1270,7 +1322,7 @@ impl World {
         let loud = match j.work {
             Work::Barricade(..) | Work::Reinforce(..) => 300.0,
             Work::Bash(..) => doors::BASH_HEARD,
-            Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) => 220.0,
+            Work::Dismantle(..) | Work::Den(_) | Work::Eggs(_) | Work::Egg(_) => 220.0,
             Work::Butcher => 120.0,
             _ => 0.0,
         };
@@ -1285,6 +1337,11 @@ impl World {
             }
             if let Work::Eggs(id) = j.work {
                 self.robbed(s, c, id);
+            }
+            if let Work::Egg(id) = j.work {
+                if let Some(e) = s.tale().and_then(|t| t.eggs.iter().find(|e| e.id == id)).copied() {
+                    self.robs(s, c, e.sp, e.mother);
+                }
             }
         }
         if j.left > 0.0 {
@@ -1313,6 +1370,7 @@ impl World {
                 s.note("Flask full. Boil it at a fire before you drink.");
             }
             Work::Cam(i) => self.cam_done(s, i),
+            Work::Egg(id) => self.egg_taken(s, id),
             Work::Butcher => {
                 if let Some(k) = self.meat_at(c.x, c.y) {
                     self.carcasses[k].meat -= 12.0;
@@ -1368,7 +1426,7 @@ impl World {
                 return;
             }
         }
-        s.kit.start(Work::Make(k), if k == Craft::Bow { 4.0 } else { 2.0 });
+        s.kit.start(Work::Make(k), if k == Craft::Bow { 4.0 } else { 2.0 } * if s.kit.bag.is_some() { super::poach::DEFT } else { 1.0 });
         s.cue("craft_item", 0.6);
     }
 
@@ -1395,7 +1453,9 @@ impl World {
                 s.kit.bow = true;
                 s.note("A bow. It is silent, and good only for small game.");
             }
-            Craft::Arrow => s.kit.arrows += 1,
+            // (the Poacher makes two at a time)
+            Craft::Arrow => s.kit.arrows = (s.kit.arrows + if s.kit.bag.is_some() { 2 } else { 1 }).min(s.kit.most(Find::Arrow)),
+            Craft::Snare => s.kit.bag.iter_mut().for_each(|g| g.snares += 1),
             Craft::Bandage => s.bandages += 1,
             Craft::Charger => {}
         }
@@ -1459,7 +1519,7 @@ impl World {
                 self.hunt_shot(j);
                 s.kit.reek = s.kit.reek.max(30.0);
             } else if self.meat_at(c.x, c.y).is_some() && !s.moving && !s.swimming {
-                if s.kit.raw + s.kit.rations >= MOST_FOOD {
+                if s.kit.raw_room() == 0 {
                     s.note("You can't carry more food.");
                 } else {
                     s.kit.start(Work::Butcher, 3.0);
@@ -1486,7 +1546,12 @@ impl World {
     /// While he is at a nest: its mother goes for him if she is near and sees him, and so does any other grown one of a kind that
     /// can hurt him. Asleep she may wake.
     fn robbed(&mut self, s: &Spy, c: &Creature, id: u32) {
-        let Some((sp, mother)) = self.nests.iter().find(|n| n.id == id).map(|n| (n.sp, n.mother)) else { return };
+        if let Some((sp, mother)) = self.nests.iter().find(|n| n.id == id).map(|n| (n.sp, n.mother)) {
+            self.robs(s, c, sp, mother);
+        }
+    }
+
+    fn robs(&mut self, s: &Spy, c: &Creature, sp: usize, mother: u32) {
         for j in 0..self.creatures.len() {
             let mut q = self.creatures[j];
             let hers = q.id == mother;
@@ -1516,6 +1581,9 @@ impl World {
         let near = |a: f32, b: f32, r: f32| dist(a, b, x, y) < r && !self.wall_between(a, b, x, y);
         if let Some(i) = self.cam_at_hand(s).filter(|_| dist(x, y, s.x, s.y) < 1.0) {
             return Some(Hand::Cam(i));
+        }
+        if let Some(e) = self.egg_at(s, x, y) {
+            return Some(Hand::Egg(e.id));
         }
         if let Some(i) = k.fires.iter().position(|f| near(f.x, f.y, FIRE_NEAR)) {
             let f = &k.fires[i];
@@ -1555,6 +1623,7 @@ impl World {
             Hand::Cook(i) | Hand::Feed(i) | Hand::Relight(i) => (k.fires[i].x, k.fires[i].y),
             Hand::Climb(i) => (self.trees[i].x, self.trees[i].y),
             Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (q.x, q.y) }
+            Hand::Egg(_) => self.egg_at(s, x, y).map(|e| (e.x, e.y))?,
             Hand::Fill => return None,
         })
     }
@@ -1609,6 +1678,10 @@ impl World {
                 s.cue("fire_light", 0.8);
             }
             Hand::Fill => s.kit.start(Work::Fill, 2.0),
+            Hand::Egg(id) => {
+                s.kit.start(Work::Egg(id), super::poach::EGG_SECS);
+                s.cue("nest_dismantle", 0.7);
+            }
             Hand::Cam(i) => s.kit.start(Work::Cam(i), killer::CAM_SECS),
             Hand::Climb(i) => {
                 (c.x, c.y) = (self.trees[i].x, self.trees[i].y);
@@ -1668,6 +1741,9 @@ impl World {
     }
 
     fn to_undo(&self, s: &Spy, x: f32, y: f32) -> Option<Undo> {
+        if let Some(i) = s.bag().filter(|g| g.snares < super::poach::MOST_SNARES).and_then(|g| g.laid.iter().position(|t| dist(t.x, t.y, x, y) < REACH && !self.wall_between(t.x, t.y, x, y))) {
+            return Some(Undo::Snare(i));
+        }
         if let Some(i) = s.kit.fires.iter().position(|f| dist(f.x, f.y, x, y) < FIRE_NEAR && !self.wall_between(f.x, f.y, x, y)) {
             return Some(if s.kit.fires[i].left > 0.0 { Undo::Douse(i) } else { Undo::Stones(i) });
         }
@@ -1688,6 +1764,7 @@ impl World {
             Hand::Feed(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Add a stick"),
             Hand::Relight(i) => (vec![(k.fires[i].x, k.fires[i].y, 18.0)], "Relight"),
             Hand::Fill => return None,
+            Hand::Egg(_) => { let e = self.egg_at(s, s.x, s.y)?; (vec![(e.x, e.y, 13.0)], "Glowing egg") }
             Hand::Cam(i) => { let q = self.hunt.as_ref()?.cams.get(i)?; (vec![(q.x, q.y, 12.0)], "Trail cam") }
             Hand::Climb(i) => (vec![(self.trees[i].x, self.trees[i].y, self.trees[i].r * 0.75)], "Climb"),
         })
@@ -1710,12 +1787,14 @@ impl World {
             Hand::Feed(_) => "[E] Add a stick".into(),
             Hand::Relight(_) => "[E] Relight it (3 sticks)".into(),
             Hand::Fill => "[E] Fill the flask".into(),
+            Hand::Egg(_) => "[E] Take the glowing egg".into(),
             Hand::Cam(_) => "[E] Disable the trail cam (2 seconds)".into(),
             Hand::Climb(_) => "[E] Climb the tree (takes food and water)".into(),
         });
         let f = self.to_undo(s, s.x, s.y).map(|u| match u {
             Undo::Douse(_) if self.wild.off || self.indoors(s.x, s.y) => DOUSES,
             Undo::Douse(_) => DOUSES_OR_LIGHTS,
+            Undo::Snare(_) => "[F] Take the snare up",
             Undo::Stones(_) => "[F] Take the flint back",
             Undo::Den(_) => "[F] Take the lair apart (sticks)",
             Undo::Eggs(_) => "[F] Take the nest apart (eggs and sticks)",

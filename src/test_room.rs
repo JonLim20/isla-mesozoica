@@ -103,9 +103,13 @@ impl World {
         if let Some(s) = self.spy.as_mut() {
             s.notes.clear();
             // ("in the game he should start with the bow", Jon)
-            s.kit.blades = POACHER.get().then(Default::default);
-            s.tool = if POACHER.get() { Tool::Bow } else { Tool::Revolver };
+            s.tool = Tool::Revolver;
+            if POACHER.get() {
+                s.be_poacher();
+            }
         }
+        // (with snares and meat to try)
+        self.room_snares();
         if FOES.get() == Foes::Commando {
             self.send_commando();
             return self.commando.is_some();
@@ -283,7 +287,7 @@ impl World {
             self.creatures[i].health = HEALTH;
         }
         let Some(s) = self.spy.as_mut() else { return };
-        (s.health, s.bleeding, s.stamina) = (HEALTH, 0.0, STAMINA);
+        (s.health, s.bleeding, s.stamina) = (HEALTH, 0.0, s.breath());
         for g in 0..GUNS.len() {
             s.loaded[g] = pack[g].min(GUNS[g].holds);
             s.spare[g] = pack[g] - s.loaded[g];
@@ -292,6 +296,15 @@ impl World {
         let k = &mut s.kit;
         (k.bow, k.arrows, k.rations, k.food, k.wet, k.owed, k.ill, k.lamp) = (true, pack[2], kit::MOST_FOOD, 1.0, 1.0, 0.0, 0.0, 1.0);
         k.smoke_t = 0.0;
+        self.room_snares();
+    }
+
+    fn room_snares(&mut self) {
+        let Some(s) = self.spy.as_mut() else { return };
+        if let Some(g) = s.kit.bag.as_mut() {
+            g.snares = poach::MOST_SNARES;
+            s.kit.raw = poach::MOST_RAW;
+        }
     }
 
     /// The middle of the day, or the night.
