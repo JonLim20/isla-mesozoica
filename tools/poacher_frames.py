@@ -1,272 +1,18 @@
-# Builds every picture of the Poacher out of Dr. Lim's sheet and painting of him (31 Dec 2026), with the same movements as the spy.
+# Builds the pictures of the Poacher, but for walking and lying (tools/poacher_moves.py: run that first), out of Dr. Lim's sheet and painting of him (31 Dec 2026), with the same movements as the spy.
 #   python3 tools/poacher_frames.py [folder for pictures and a clip to look at]
 # Reads assets/sprites/source/poacher.png and poacher_concept.png, and the spy's own rifle, revolver and scanner from assets/sprites/spy_ui.png:
 # the guns on the Poacher's sheet are other ones, and Jon wants them to be the spy's. Writes in assets/sprites:
-#   poacher_walk.png   as spy_walk.png: 9 rows (walk, run, crouch, each facing down, right, up) of 16 frames of two steps, legs only, the legs
-#                      standing still, and the body with the rifle that goes on them; cells 84 x 68, his hip at y 40
 #   poacher_arms.png   his other bodies, 144 x 136 with his hip at (72, 84), 11 to a row and two rows to each way he faces: revolver, the same
 #                      kicking, scanner, revolver with scanner, the same kicking, bow lowered, crouched shot, aim, full draw, strafing shot, then
 #                      (second row) none; six of a stroke of the machete, and five of the heavy blow
-#   poacher.png        3 columns (down, right, up) of stills: prone, reloading, swimming, climbing; then the ways he lies when he has fallen
-#   poacher_prone.png  as spy_prone.png: 7 columns by 3 rows, 112 x 104
+#   poacher.png        3 columns (down, right, up) of stills: (empty), reloading, swimming, climbing; then the ways he lies when he has fallen
 #   poacher_kata.png   his kata, whole figures, 144 x 136 with his hip at (72, 84): see KATA below
 #   poacher_bed.png    asleep under his hides, 48 x 72; poacher_ui.png: his portrait, 170 x 170
 #   poacher_whole.png  the whole painting of him, for the front screen, 440 high
-import math
 import sys
-import numpy as np
-from PIL import Image, ImageDraw
+from poacher_cut import *
 
-CW, CH, K, N = 84, 68, 4, 16
-AW, AH = 144, 136
-HX, HY = 72, 84
-A = (AW, AH)
-# The large drawings of the sheet, and the painting, at the size he has in the game.
-BIG, SHOWN = 0.225, 0.073
-D = 'assets/sprites/'
-
-
-def solid(im, lo, gain=1.0):
-    a = np.array(im.convert('RGBA')).astype(np.float32)
-    a[a[..., 3] < lo] = 0
-    a[..., 3] = np.where(a[..., 3] > 0, 255, 0)
-    a[..., :3] = (a[..., :3] * gain).clip(0, 255)
-    return a
-
-
-# (the soft halo round the drawings goes)
-SHEET = solid(Image.open(D + 'source/poacher.png'), 200, 1.22)
-SMALL = solid(Image.open(D + 'source/poacher.png'), 200, 1.25)
-ART = solid(Image.open(D + 'source/poacher_concept.png'), 200, 1.2)
-UI = np.array(Image.open(D + 'spy_ui.png').convert('RGBA')).astype(np.float32)
-
-
-def crumbs(a, least):
-    """Without the loose bits of fewer than `least` pixels."""
-    m = a[..., 3] > 0
-    seen = np.zeros(m.shape, bool)
-    for sy, sx in zip(*np.nonzero(m)):
-        if seen[sy, sx]:
-            continue
-        seen[sy, sx] = True
-        todo, got = [(sy, sx)], []
-        while todo:
-            y, x = todo.pop()
-            got.append((y, x))
-            for v in (y - 1, y, y + 1):
-                for u in (x - 1, x, x + 1):
-                    if 0 <= v < m.shape[0] and 0 <= u < m.shape[1] and m[v, u] and not seen[v, u]:
-                        seen[v, u] = True
-                        todo.append((v, u))
-        if len(got) < least:
-            for y, x in got:
-                a[y, x] = 0
-    return a
-
-
-class Cut:
-    """A part of a sheet: what is in the box and inside one of the outlines (if any), and outside those dropped."""
-
-    def __init__(self, sheet, box, keep=(), drop=(), least=0, scale=None):
-        x0, y0, x1, y1 = box
-        a = sheet[y0:y1, x0:x1].copy()
-        for shapes, inside in ((keep, True), (drop, False)):
-            if shapes:
-                mask = Image.new('L', (x1 - x0, y1 - y0))
-                d = ImageDraw.Draw(mask)
-                for s in shapes:
-                    d.polygon([(x - x0, y - y0) for x, y in s], fill=255)
-                a[(np.array(mask) == 0) == inside] = 0
-        if least:
-            a = crumbs(a, least)
-        self.a, self.x0, self.y0 = a, x0, y0
-        self.scale = scale or (BIG if sheet is SHEET else SHOWN if sheet is ART else 1.0)
-
-    def dyed(self, r, g, b):
-        self.a[..., :3] = (self.a[..., :3] * (r, g, b)).clip(0, 255)
-        return self
-
-
-def spread(a):
-    """Its colours carried on beyond its edge, so that no light or dark line comes round it."""
-    a = a.copy()
-    for _ in range(3):
-        m = a[..., 3:] > 0
-        n, c = np.zeros_like(a[..., :1]), np.zeros_like(a[..., :3])
-        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            k = np.roll(m, (dy, dx), (0, 1))
-            n += k
-            c += np.roll(a[..., :3], (dy, dx), (0, 1)) * k
-        new = ~m & (n > 0)
-        a[..., :3] = np.where(new, c / np.maximum(n, 1), a[..., :3])
-        a[..., 3:] = np.where(new, 1, a[..., 3:])
-    return a
-
-
-def put(cut, pivot, to, angle=0.0, sx=1.0, sy=1.0, dim=1.0, size=(CW, CH)):
-    """`cut` with its point `pivot` (on its sheet) at `to` in a cell, turned by `angle` (clockwise) and stretched before that."""
-    edge = 6
-    a = np.pad(cut.a, ((edge, edge), (edge, edge), (0, 0)))
-    rgb, alpha = Image.fromarray(spread(a)[..., :3].round().astype(np.uint8)), Image.fromarray(a[..., 3].astype(np.uint8))
-    sx, sy = sx * cut.scale * K, sy * cut.scale * K
-    px, py, tx, ty = pivot[0] - cut.x0 + edge, pivot[1] - cut.y0 + edge, to[0] * K, to[1] * K
-    f = max(abs(sx), abs(sy))
-    if f < 0.9:
-        # (made small before it is turned, or its lines break up)
-        w, h = round(rgb.width * f), round(rgb.height * f)
-        px, py, sx, sy = px * w / rgb.width, py * h / rgb.height, sx * rgb.width / w, sy * rgb.height / h
-        rgb, alpha = rgb.resize((w, h), Image.Resampling.BOX), alpha.resize((w, h), Image.Resampling.BOX)
-    c, s = math.cos(angle), math.sin(angle)
-    m = (c / sx, s / sx, px - (c * tx + s * ty) / sx, -s / sy, c / sy, py - (-s * tx + c * ty) / sy)
-    rgb, alpha = (np.array(i.transform((size[0] * K, size[1] * K), Image.Transform.AFFINE, m, Image.Resampling.BICUBIC)).astype(np.float32) for i in (rgb, alpha))
-    return Image.fromarray(np.dstack([rgb * dim * alpha[..., None] / 255, alpha]).round().astype(np.uint8))
-
-
-def stack(layers, size=(CW, CH)):
-    out = np.zeros((size[1] * K, size[0] * K, 4), np.float32)
-    for im in layers:
-        a = np.array(im).astype(np.float32)
-        out = a + out * (1 - a[..., 3:] / 255)
-    im = Image.fromarray(out.clip(0, 255).round().astype(np.uint8)).resize(size, Image.Resampling.BOX)
-    a = np.array(im).astype(np.float32)
-    a[..., :3] = np.where(a[..., 3:] > 0, a[..., :3] * 255 / np.maximum(a[..., 3:], 1), 0)
-    return Image.fromarray(a.clip(0, 255).round().astype(np.uint8))
-
-
-def rect(x0, y0, x1, y1):
-    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-
-
-R = math.radians
-WAYS = ('down', 'side', 'up')
-
-# ---- pieces
-
-# the painting without arms, bow and blade: his own body, for whatever his arms do
-TORSO = Cut(ART, (280, 85, 660, 640), [
-    [(380, 85), (600, 85), (665, 150), (650, 250), (630, 262), (630, 318), (596, 322), (592, 445), (588, 470), (622, 482), (624, 540), (606, 548), (634, 590), (630, 628), (560, 612), (440, 572),
-     (400, 552), (384, 530), (386, 470), (404, 440), (406, 390), (424, 330), (400, 316), (372, 300), (356, 280), (366, 252), (380, 232), (432, 212), (380, 195)],
-    [(284, 180), (366, 180), (384, 240), (356, 280), (344, 296), (322, 262)]], least=400)
-TORSO_HIP = (505, 556)
-FLAP = Cut(SHEET, (396, 655, 445, 718), [[(402, 657), (440, 657), (438, 692), (420, 717), (403, 692)]])
-HEAD = Cut(ART, (370, 85, 670, 262), [[(380, 85), (600, 85), (665, 150), (648, 262), (480, 262), (470, 215), (420, 215), (376, 190)]], least=400)
-# from behind, arms off and the bow off his pack: what it covered is mended with the other half, mirrored
-BACK_KEEP = [[(686, 145), (742, 145), (742, 184), (757, 184), (757, 206), (750, 250), (760, 262), (762, 280), (752, 304), (722, 332), (700, 312), (680, 306), (682, 262), (682, 236), (690, 226), (690, 196), (678, 192), (696, 186)]]
-BACK = Cut(SHEET, (640, 140, 800, 335), BACK_KEEP, least=60)
-BACK_BARE = Cut(SHEET, (640, 140, 800, 335), BACK_KEEP, [[(764, 145), (742, 160), (742, 205), (728, 222), (716, 240), (700, 262), (686, 284), (664, 300), (682, 306), (700, 296), (716, 272), (738, 236), (752, 205), (764, 160)]], least=60)
-BACK_HALF = Cut(SHEET, (680, 186, 719, 300), [[(690, 200), (719, 188), (719, 256), (704, 256), (690, 268), (684, 262), (684, 236)]])
-BACK_HIP = (719, 296)
-# an arm from elbow to fist, held out: whatever he holds goes in it
-ARM = Cut(SHEET, (688, 592, 788, 632), [[(697, 598), (712, 597), (728, 603), (750, 601), (765, 597), (776, 600), (784, 606), (783, 616), (778, 625), (766, 628), (752, 620), (738, 624), (715, 627), (697, 616), (692, 608)]])
-ARM_A, ARM_B = (700, 608), (774, 612)
-HANGS = Cut(ART, (585, 320, 690, 565), [[(596, 322), (632, 318), (640, 390), (668, 400), (690, 480), (686, 540), (662, 563), (632, 545), (634, 500), (596, 440), (586, 390)]], least=60)
-HANGS_A = (612, 335)
-UP_ARM = Cut(SHEET, (640, 160, 700, 236), [[(642, 162), (674, 162), (672, 205), (692, 196), (690, 226), (676, 236), (642, 236)]], least=20)
-# what he holds. The guns and the scanner are the spy's own
-RIFLE = Cut(UI, (336, 252, 496, 324), scale=0.235)
-RIFLE_GRIP, RIFLE_FORE = (386, 300), (462, 281)
-GUN = Cut(UI, (336, 176, 464, 248), scale=0.125)
-RADIO = Cut(UI, (336, 328, 408, 436), scale=0.115)
-BLADE = Cut(SHEET, (985, 680, 1132, 755), [[(988, 740), (1080, 694), (1096, 696), (1116, 682), (1132, 690), (1126, 712), (1100, 706), (1099, 718), (1090, 714), (1030, 748), (1000, 754), (988, 750)]], least=60, scale=0.225)
-BLADE_GRIP, BLADE_TIP = (1104, 698), (992, 745)
-STAVE = Cut(SHEET, (184, 506, 248, 722), [[(188, 508), (200, 508), (240, 575), (246, 612), (242, 642), (239, 660), (207, 694), (196, 720), (184, 720), (186, 694), (215, 664), (221, 642), (218, 615), (225, 600), (223, 575), (189, 535)]], least=30, scale=0.2)
-STAVE_GRIP = (232, 622)
-POINT = Cut(SHEET, (236, 610, 272, 628), [[(242, 612), (272, 612), (272, 628), (242, 622)]])
-
-
-def limb(cut, a, b, frm, to, thick=1.0, dim=1.0, size=A):
-    """A piece whose ends on its sheet are `a` and `b`, laid from `frm` to `to`."""
-    want, has = math.hypot(to[0] - frm[0], to[1] - frm[1]), math.hypot(b[0] - a[0], b[1] - a[1]) * cut.scale
-    turn = math.atan2(to[1] - frm[1], to[0] - frm[0])
-    # (turned past the upright it would be upside down)
-    flip = -1.0 if math.cos(turn) < -0.05 else 1.0
-    rest = math.atan2((b[1] - a[1]) * flip, b[0] - a[0])
-    return put(cut, a, frm, turn - rest, want / has, thick * flip, dim, size)
-
-
-def arm(frm, to, dim=1.0, size=A):
-    return limb(ARM, ARM_A, ARM_B, frm, to, 1.0, dim, size)
-
-
-def ray(at, angle, far):
-    return at[0] + math.cos(angle) * far, at[1] + math.sin(angle) * far
-
-
-def rifle(at, angle, size=A, flip=1.0):
-    return put(RIFLE, RIFLE_GRIP, at, angle, 1.0, flip, 1.0, size)
-
-
-def gun(at, angle, size=A):
-    # (it points left in the picture)
-    return put(GUN, (447, 226), at, angle, -1.0, 1.0, 1.0, size)
-
-
-def blade(at, angle, long=1.0, size=A):
-    """The machete pointing along `angle`, the edge leading when it turns clockwise."""
-    rest = math.atan2(BLADE_TIP[1] - BLADE_GRIP[1], -(BLADE_TIP[0] - BLADE_GRIP[0]))
-    return put(BLADE, BLADE_GRIP, at, angle - rest, -long, 1.0, 1.0, size)
-
-
-def line(points, col, wide, size=A):
-    im = Image.new('RGBA', (size[0] * K, size[1] * K))
-    ImageDraw.Draw(im).line([(x * K, y * K) for x, y in points], fill=col, width=round(wide * K), joint='curve')
-    return im
-
-
-def bow(at, angle, pull=0.0, arrow=True, tall=1.0, size=A):
-    """The bow held at `at` and pointing along `angle`; the string drawn back by `pull`."""
-    c, s = math.cos(angle), math.sin(angle)
-    spot = lambda x, y: (at[0] + x * c - y * s, at[1] + x * s + y * c)
-    ends = [spot((192 - 232) * 0.2, (528 - 622) * 0.2 * tall), spot((190 - 232) * 0.2, (700 - 622) * 0.2 * tall)]
-    out = [line([ends[0], spot(-max(pull, 8.4), 0), ends[1]], (196, 186, 160, 255), 0.45, size), put(STAVE, STAVE_GRIP, at, angle, 1.0, tall, 1.0, size)]
-    if arrow:
-        out += [line([spot(-max(pull, 8.4), 0), spot(4, 0)], (104, 80, 58, 255), 1.0, size), put(POINT, (244, 617), spot(3, 0), angle - 0.2, 1.1, 1.1, 1.0, size)]
-    return out
-
-
-def torso(hip=(HX, HY), lean=0.0, sx=1.0, sy=1.0, size=A):
-    return [put(FLAP, (420, 660), ray(hip, lean + R(-90), 1.5), lean * 0.5, sx, sy, 1.0, size), put(TORSO, TORSO_HIP, hip, lean, sx, sy, 1.0, size)]
-
-
-def behind(hip=(HX, HY), bare=False, size=A):
-    half = [put(BACK_BARE, BACK_HIP, hip, 0, -1.0, 1.0, 1.0, size)] + [put(BACK_HALF, (719, 296), hip, 0, m, 1.0, 1.0, size) for m in (-1.0, 1.0)] if bare else []
-    return half + [put(BACK_BARE if bare else BACK, BACK_HIP, hip, size=size)]
-
-
-def hangs(frm, angle, flip=1.0, dim=1.0, size=A):
-    return put(HANGS, HANGS_A, frm, angle, flip, 1.0, dim, size)
-
-
-# where his shoulders are, from his hip, seen from the front, the side and behind
-LEFT, RIGHT = (7.2, -15.5), (-7.4, -15.5)
-
-
-def off(hip, d):
-    return hip[0] + d[0], hip[1] + d[1]
-
-
-# ---- with the rifle: on the legs of poacher_walk.png
-
-RF_FLAPS = [rect(335, 510, 560, 658), [(400, 655), (441, 655), (440, 690), (420, 716), (402, 692)], [(372, 655), (402, 655), (398, 674), (372, 684)], [(438, 655), (470, 655), (472, 684), (440, 672)]]
-RF = Cut(SHEET, (335, 510, 560, 720), RF_FLAPS, [[(383, 573), (392, 573), (420, 584), (432, 576), (466, 590), (520, 604), (520, 622), (552, 633), (552, 645), (498, 636), (490, 616), (468, 611), (462, 612), (459, 648), (437, 648), (437, 612), (420, 600), (384, 602)]], least=30)
-RF_HIP = (420, 668)
-RF_HANDS = Cut(SHEET, (335, 510, 560, 720), [[(404, 600), (428, 602), (441, 612), (438, 621), (404, 624)], [(466, 612), (478, 612), (491, 620), (491, 646), (462, 640), (460, 616)]])
-
-
-def with_rifle(way, hip, kick=0.0, size=(CW, CH)):
-    place = lambda p: (hip[0] + (p[0] - RF_HIP[0]) * BIG, hip[1] + (p[1] - RF_HIP[1]) * BIG)
-    if way == 'side':
-        return torso(hip, 0, 0.9, 0.95, size) + [put(RF, RF_HIP, hip, size=size), arm(off(hip, (6.0, -14.5)), place((474, 622)), 0.75, size), rifle(place((424, 607)), R(16), size), put(RF_HANDS, RF_HIP, hip, size=size)]
-    if way == 'down':
-        # (across him, the muzzle down to his left)
-        l, r = off(hip, LEFT), off(hip, RIGHT)
-        g = off(hip, (-3.0, -7.5))
-        f = ray(g, R(48), 13.5)
-        return torso(hip, size=size) + [rifle(g, R(48), size), arm(off(l, (1.0, 2.0)), f, 0.92, size), arm(off(r, (-1.0, 2.5)), off(g, (1.0, 1.0)), 1.0, size)]
-    return [hangs(off(hip, (-6.0, -16.0)), R(6), -1.0, 0.9, size), hangs(off(hip, (6.8, -16.0)), R(-6), 1.0, 0.9, size)] + behind(hip, size=size)
-
-
-# ---- legs
+# ---- legs (walking is in tools/poacher_moves.py; here he stands)
 
 LEG_DOWN = (Cut(SHEET, (436, 664, 492, 778), [[(438, 668), (470, 668), (474, 700), (482, 730), (492, 768), (488, 778), (464, 778), (456, 740), (446, 715), (436, 690)]]), (454, 670), (478, 770))
 LEG_UP = (Cut(SHEET, (664, 294, 712, 384), [[(684, 296), (708, 300), (710, 320), (704, 345), (694, 384), (666, 384), (664, 350), (674, 345), (674, 330)]]), (696, 290), (682, 376))
@@ -274,73 +20,7 @@ THIGH = (Cut(SHEET, (734, 662, 776, 722), [[(738, 664), (764, 672), (770, 690), 
 SHIN = (Cut(SHEET, (742, 704, 788, 762), [[(745, 706), (772, 706), (772, 736), (788, 748), (788, 760), (762, 760), (748, 750)]]), (760, 708), (760, 752))
 HIPS = {'down': 41, 'side': 32, 'up': 41}
 HIP_Y = 40.0
-
-
-def bone(piece, at, angle, dim, long):
-    """A thigh or shin hung at `at`; at angle 0 it points straight down."""
-    cut, a, b = piece
-    rest = math.atan2(b[0] - a[0], b[1] - a[1])
-    stretch = long / (math.hypot(b[0] - a[0], b[1] - a[1]) * BIG)
-    end = (at[0] - math.sin(angle) * long, at[1] + math.cos(angle) * long)
-    return put(cut, a, at, angle + rest, 1.0, stretch, dim), end
-
-
-def head_on(way, kind, phase, still, whole=False):
-    """Seen from the front or behind: the leg swinging through is foreshortened and lifted, the other is planted."""
-    leg, a, b = LEG_DOWN if way == 'down' else LEG_UP
-    rest = math.atan2(b[0] - a[0], b[1] - a[1])
-    # (sway and bob as `draw_man` has them)
-    lift, sway, bob = [(0.36, 0.7, 1.0), (0.48, 1.0, 1.7), (0.30, 0.6, 0.8)][kind]
-    length = [1.0, 1.0, 0.80][kind] * (1.0 if way == 'down' else 1.2)
-    hx, hy = HIPS[way], HIP_Y + 1.0
-    if still:
-        lift = sway = bob = 0.0
-    s = math.sin(phase)
-    up = bob * (abs(s) - 0.4)
-    legs = []
-    for m, k in ((-1, s), (1, -s)):
-        short = lift * max(0.0, k) ** 0.8 if k > 0 else 0.0
-        x = hx + m * [4.4, 4.0, 5.4][kind] + sway * s * 0.4
-        turn = m * [-0.07, -0.03, -0.12][kind]
-        side = m if way == 'down' else -m
-        legs.append((k, put(leg, a, (x, hy - up), turn + rest * side, side, length * (1.0 - short), 1.0 if k <= 0 else 1.0 - 0.18 * k)))
-    legs.sort(key=lambda l: -l[0])
-    layers = [legs[0][1], legs[1][1]]
-    if whole:
-        layers += with_rifle(way, (HIPS[way] + sway * s, HIP_Y - up))
-    return stack(layers)
-
-
-def sideways(kind, phase, still, whole=False):
-    """Seen from the side: hip and knee."""
-    swing, bend, base, crook, bob = [(29, 42, -4, 6, 1.2), (46, 78, -8, 14, 2.0), (22, 34, -46, 74, 0.8)][kind]
-    if still:
-        phase, swing, bend, bob = 0.6, [19, 19, 14][kind], 8, 0.0
-    up = bob * (abs(math.cos(phase)) * -1 + 0.6)
-    layers = []
-    for far in (True, False):
-        p = phase + (math.pi if far else 0.0)
-        thigh = R(base - swing * math.sin(p))
-        knee = R(crook + bend * max(0.0, math.cos(p)) ** 1.3)
-        dim = 0.72 if far else 1.0
-        upper, at = bone(THIGH, (HIPS['side'] + (1.6 if far else -1.0), HIP_Y + 0.5 - up), thigh, dim, 10.8)
-        layers += [bone(SHIN, at, thigh + knee, dim, 10.6)[0], upper]
-    if whole:
-        layers += with_rifle('side', (HIPS['side'], HIP_Y - up))
-    return stack(layers)
-
-
-def frame(kind, way, f, whole=False):
-    still, phase = f == N, f / N * math.tau
-    return sideways(kind, phase, still, whole) if way == 'side' else head_on(way, kind, phase, still, whole)
-
-
-walk = Image.new('RGBA', (CW * (N + 2), CH * 9))
-for r in range(9):
-    for f in range(N + 1):
-        walk.paste(frame(r // 3, WAYS[r % 3], f), (f * CW, r * CH))
-    walk.paste(stack(with_rifle(WAYS[r % 3], (HIPS[WAYS[r % 3]], HIP_Y))), ((N + 1) * CW, r * CH))
-walk.save(D + 'poacher_walk.png', optimize=True)
+walk = Image.open(D + 'poacher_walk.png').convert('RGBA')
 
 # ---- his other bodies
 
@@ -447,57 +127,6 @@ for r, way in enumerate(WAYS):
             arms.paste(stack(layers, A), (c * AW, y * AH))
 arms.save(D + 'poacher_arms.png', optimize=True)
 
-# ---- lying: the fallen man's legs and pack, with another head and arms
-
-LAID = Cut(SHEET, (880, 585, 1092, 756), [[(880, 676), (935, 658), (965, 640), (985, 622), (998, 622), (1000, 600), (1040, 588), (1066, 600), (1080, 612), (1086, 650), (1062, 656), (1038, 684), (1018, 700), (1012, 712), (985, 722), (957, 728), (958, 754), (935, 752), (928, 712), (905, 720), (880, 712)]], least=40)
-LAID_AT = (1062, 622)
-NAPE = Cut(SHEET, (686, 145, 742, 192), [[(690, 148), (738, 148), (738, 176), (726, 190), (694, 190)]], least=20)
-
-
-def lies(way, what, size, u=0):
-    """what: rifle, gun, bow, both, radio, none; u: the gun kicks, or the bow is drawn."""
-    cx, cy = size[0] / 2, size[1] / 2
-    turn, s, d, side = {'side': (R(24), (cx + 4, cy + 1), R(4), 1), 'down': (R(122), (cx, cy + 5), R(90), 1), 'up': (R(-58), (cx, cy - 5), R(-90), -1)}[way]
-    c, n = math.cos(d), math.sin(d)
-    at = lambda x, y: (s[0] + x * c - y * n, s[1] + x * n + y * c)
-    body = [put(LAID, LAID_AT, s, turn, size=size)]
-    if way == 'side':
-        head = [put(HEAD, (520, 245), at(4.5, -3.5), R(6), size=size)]
-    elif way == 'down':
-        head = [put(HEAD, (540, 200), at(5, 0), 0, size=size)]
-    else:
-        head = [put(NAPE, (715, 180), at(3, 0), 0, size=size)]
-    near, far = (at(0, 4), at(1, -4)) if way != 'up' else (at(0, -5), at(1, 5))
-    k = -u if way == 'side' else 0
-    if way == 'side':
-        near, far = at(-1, 2), at(3, 1)
-    grip, fore = at(13 - u, 2 if way == 'side' else 0), at(19, 1)
-    if what == 'rifle':
-        hold = [arm(far, fore, 0.8, size), rifle(at(11, 1), d, size, 1.0), arm(near, at(11.5, 2), 1.0, size)]
-    elif what == 'gun':
-        hold = [arm(far, off(grip, (0, 0.5)), 0.8, size), gun(grip, d + R(-14 * u), size), arm(near, grip, 1.0, size)]
-    elif what == 'both':
-        g = at(14 - u, 3.5 if way != 'up' else -4)
-        r = at(12, -5 if way != 'up' else 6)
-        hold = [put(RADIO, (372, 420), off(r, (0, 1)), 0, size=size), arm(far, r, 0.85, size), gun(g, d + R(-14 * u), size), arm(near, g, 1.0, size)]
-    elif what == 'radio':
-        r = at(12, -2)
-        hold = [arm(far, at(9, 3), 0.8, size), put(RADIO, (372, 420), off(r, (0, 1)), 0, size=size), arm(near, r, 1.0, size)]
-    elif what == 'bow':
-        g = at(14, 1)
-        hold = bow(g, d + (0 if u else R(16)), 13 if u else 0, bool(u), 0.72, size) + [arm(far, g, 0.85, size), arm(near, at(3, 1) if u else at(8, 5), 1.0, size)]
-    else:
-        hold = [arm(near, at(12, 3), 1.0, size), arm(far, at(13, -3), 0.85, size)]
-    return hold + body + head if way == 'up' else body + (hold + head if way == 'down' else hold[:1] + head + hold[1:])
-
-
-P = (112, 104)
-prone = Image.new('RGBA', (P[0] * 7, P[1] * 3))
-for r, way in enumerate(WAYS):
-    for c, (what, u) in enumerate([('gun', 0), ('gun', 1), ('bow', 0), ('bow', 1), ('both', 0), ('both', 1), ('radio', 0)]):
-        prone.paste(stack(lies(way, what, P, u), P), (c * P[0], r * P[1]))
-prone.save(D + 'poacher_prone.png', optimize=True)
-
 # ---- stills
 
 
@@ -533,7 +162,7 @@ SWIMS = Cut(SHEET, (895, 172, 1118, 348), least=60)
 FALLS = Cut(SHEET, (878, 572, 1140, 758), least=60)
 FALLS_BARE = Cut(SHEET, (878, 572, 1140, 758), drop=[[(1000, 758), (984, 736), (1040, 690), (1044, 676), (1070, 684), (1140, 676), (1140, 758)]], least=60)
 STILLS = [
-    [lies(w, 'rifle', (CW, CH)) for w in WAYS],
+    [[], [], []],
     [reloads(w) for w in WAYS],
     [[whole(small(888, 403, 938, 440))], [whole(SWIMS)], [whole(small(1022, 393, 1062, 442))]],
     [[whole(CLIMBS)], [whole(CLIMBS, sx=0.94, sy=0.96)], [whole(CLIMBS, sx=-1.0)]],
@@ -543,7 +172,8 @@ STILLS = [
 still = Image.new('RGBA', (CW * 3, CH * len(STILLS)))
 for r, row in enumerate(STILLS):
     for c, layers in enumerate(row):
-        still.paste(stack(layers), (c * CW, r * CH))
+        if layers:
+            still.paste(stack(layers), (c * CW, r * CH))
 still.save(D + 'poacher.png', optimize=True)
 
 # ---- the kata: 12 whole figures, facing right. The game turns them to where he goes and draws the light on the blade
@@ -657,7 +287,7 @@ if len(sys.argv) > 1:
             g.alpha_composite(walk.crop((16 * 84, y * 68, 17 * 84, y * 68 + 68)), (c * AW + HX - HIPS[WAYS[y]], r * AH + HY - 40))
     g.alpha_composite(arms)
     g.convert('RGB').save(out + '/arms.png')
-    for name, im in (('stills', still), ('prone', prone), ('kata', kata)):
+    for name, im in (('stills', still), ('kata', kata)):
         g = Image.new('RGBA', im.size, GRASS)
         g.alpha_composite(im)
         g.convert('RGB').resize((im.width * 2, im.height * 2), Image.Resampling.BICUBIC).save(f'{out}/{name}.png')
@@ -665,13 +295,3 @@ if len(sys.argv) > 1:
     g.alpha_composite(bed)
     g.alpha_composite(ui, (48, 0))
     g.convert('RGB').resize((872, 680), Image.Resampling.BICUBIC).save(out + '/bed.png')
-    clip = []
-    for f in range(N):
-        g = Image.new('RGBA', (CW * 3, CH * 3), GRASS)
-        for r in range(9):
-            g.alpha_composite(frame(r // 3, WAYS[r % 3], f, True), (r % 3 * CW, r // 3 * CH))
-        clip.append(g.convert('RGB').resize((CW * 9, CH * 9), Image.Resampling.LANCZOS))
-    clip[0].save(out + '/walking.gif', save_all=True, append_images=clip[1:], duration=55, loop=0)
-    g = Image.new('RGB', (CW * 18, CH * 9))
-    g.paste(clip[4], (0, 0)); g.paste(clip[9], (CW * 9, 0))
-    g.save(out + '/two.png')

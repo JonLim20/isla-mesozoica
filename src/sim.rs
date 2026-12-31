@@ -2152,6 +2152,9 @@ pub struct World {
     pub many_prints: bool,
     #[serde(skip)]
     pub stunned: Vec<(u32, f32)>,
+    /// When the Poacher's last egg brought the portal to life (poach.rs; worked out again from his tale when a run is carried on).
+    #[serde(skip)]
+    pub portal_since: Option<f32>,
     /// For the simulations: other animals leave him alone, so that the hunter killers are measured by themselves.
     #[serde(skip)]
     pub spared: bool,
@@ -2283,6 +2286,7 @@ impl World {
             killers_wanted: spy::killer::HOW_MANY,
             many_prints: spy::killer::many_prints(),
             stunned: Vec::new(),
+            portal_since: None,
             decoy: None,
             spared: false,
         };

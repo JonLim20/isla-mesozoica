@@ -23,7 +23,7 @@ mod mail;
 #[path = "poacher_ui.rs"]
 mod poacher_ui;
 use poach_ui::{HIS_BAR, HIS_BAR_SLOT, POACHER_SLOT};
-use poacher_ui::{draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
+use poacher_ui::{carries, draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
 pub use ending::last_run;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -1805,6 +1805,7 @@ impl Front {
             shade(&g.world, &g.cam, s, g.t);
             crate::killer_ui::draw_views(&g.world, &g.cam);
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
+            crate::render::draw_portal_light(&g.world, &g.art, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
             poach_ui::draw_eggs(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
@@ -2632,6 +2633,15 @@ impl Front {
         let (x0, y0) = ((sw - WORLD_W * k) * 0.5 + 12.0, (sh - WORLD_H * k) * 0.5 + 10.0);
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
         self.draw_chart(&game.art.terrain, &ending::Lay::of(&game.world), x0, y0, k);
+        // (once it works, he knows where the portal is)
+        if let Some(q) = game.world.nav.as_ref().and_then(|n| n.ruins.portal).filter(|_| game.world.portal_on().is_some()) {
+            let p = at(q.x, q.y);
+            let beat = 0.7 + 0.3 * (game.t * 2.1).sin();
+            draw_circle(p.x, p.y, 11.0, Color::new(0.38, 0.95, 0.90, 0.35 * beat));
+            draw_circle(p.x, p.y, 7.0, Color::new(0.05, 0.08, 0.1, 1.0));
+            draw_circle(p.x, p.y, 5.0, CYAN);
+            label("Portal", p.x, p.y + 26.0, 17.0, CYAN);
+        }
         if let Some(s) = &game.world.spy {
             if s.boat.map_or(false, |b| b.air) {
                 let p = at(s.hilltop.0, s.hilltop.1);
@@ -2981,7 +2991,11 @@ impl Front {
             f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, Ok("hunters") => 4, _ => 0 });
         }
         game.world.meter_sight();
-        f.map = what == "map" || what == "fixes";
+        // (ISLA_ZOOM for the portal)
+        if let Some(z) = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).filter(|_| what.starts_with("portal")) {
+            (game.cam.zoom, game.cam.target_zoom) = (z, z);
+        }
+        f.map = what == "map" || what == "fixes" || what == "portal-map";
         f.craft = what == "craft";
         f.calling = (what == "extract").then_some(0.0);
         if what == "sextant" {
@@ -3531,7 +3545,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let ahead = (s.x - g.at.0) * s.aim.cos() + (s.y - g.at.1) * s.aim.sin();
     if went > 0.02 && went < 40.0 && dt > 0.0 {
         // (two steps to a round of the frames, in time with the sound of them; walking backwards they run backwards)
-        let step = if s.sprinting { 30.0 } else if s.stance == Stance::Crouched { 15.0 } else { 20.0 } * (1.0 - 1.2 * g.climb.max(0.0)).max(0.6);
+        let step = if s.sprinting { 30.0 } else if s.stance == Stance::Crouched { 15.0 } else if him && s.stance == Stance::Prone { 12.0 } else { 20.0 } * (1.0 - 1.2 * g.climb.max(0.0)).max(0.6);
         let rise = (world.terrain.height_at(s.x, s.y) - world.terrain.height_at(g.at.0, g.at.1)) / went;
         g.climb += (rise.clamp(-0.4, 0.4) - g.climb) * (dt * 6.0).min(1.0);
         g.stride = (g.stride + went / (2.0 * step) * if ahead < -went * 0.3 { -1.0 } else { 1.0 }).rem_euclid(1.0);
@@ -3586,7 +3600,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     }
     let going = g.pace > 5.0;
     // (standing he breathes; crawling and swimming he pulls himself along)
-    let pull = if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
+    let pull = if him && still == 3 && going { 0.0 } else if still == 3 || still == 5 { if going { (g.stride * std::f32::consts::TAU * 2.0).sin() * 0.05 } else { 0.0 } } else if going { 0.0 } else { (t * 2.1).sin() * 0.008 };
     let (dh, dw) = (h * 1.28 * (1.0 + pull), h * 1.28 * 84.0 / 68.0 * (1.0 - pull));
     // (between the four ways he faces, he leans to where he aims)
     let tilt = if still != 0 { 0.0 } else { let d = s.aim - g.faces as f32 * std::f32::consts::FRAC_PI_2; let d = (d + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI; d * if g.faces % 2 == 0 { 0.22 } else { 0.12 } };
@@ -3624,8 +3638,17 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             let src = Rect::new(x as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0);
             draw_texture_ex(sheet, p.x - dw * 0.5, p.y - dh * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(dw, dh)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
         };
-        if let Some(k) = lying(q.holds, kicks).filter(|_| !q.walks) {
+        // (the Poacher crawls, arm by arm; his rifle is in his own sheet of lying pictures)
+        let crawls = him && going && q.row == 3 && !q.walks;
+        let lies = lying(q.holds, kicks).or((him && q.row == 3).then_some(7));
+        if let Some(k) = lies.filter(|_| !q.walks) {
             let (w, h) = (dw / 84.0 * 112.0, dh / 68.0 * 104.0);
+            if crawls {
+                let kind = match q.holds { Holds::Revolver | Holds::Both => 1, Holds::Bow(_) => 2, Holds::Radio => 3, _ => 0 };
+                let src = Rect::new(frame as f32 * 112.0, (kind * 3 + q.col) as f32 * 104.0, 112.0, 104.0);
+                draw_texture_ex(&poacher(|c| c.crawl.weak_clone()), p.x - w * 0.5, p.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+                return;
+            }
             let src = Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0);
             // (the commandos' are in the last row of their other bodies)
             let (sheet, src) = if other { (commando(|c| c.arms.weak_clone()), Rect::new((k * 3 + q.col) as f32 * 112.0, 312.0, 112.0, 104.0)) } else if him { (poacher(|c| c.prone.weak_clone()), src) } else { (prone_sheet(), src) };
@@ -3644,13 +3667,20 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         }
         let ((walk, arms), bow) = (if him { poacher(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else if other { commando(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else { frames() }, bow_sheet());
         // how far down his cell his hip is
-        let low = if other { [38.0, 38.0, 42.0][q.row] } else { 40.0 };
+        let low = if other { [38.0, 38.0, 42.0][q.row] } else if him && q.row == 2 { 46.0 } else { 40.0 };
         let y = q.row * 3 + q.col;
+        if him && matches!(q.holds, Holds::Bow(0)) {
+            // (the bow lowered: the whole of him, his arms swinging)
+            part(&poacher(|c| c.go.weak_clone()), frame, y);
+            return;
+        }
         part(&walk, frame, y);
         // the body on the legs, swaying as tools/walk_frames.py has it
         let ph = frame as f32 / FRAMES as f32 * std::f32::consts::TAU;
         let (sway, up, lean) = if frame == FRAMES {
             (0.0, 0.0, 0.0)
+        } else if him {
+            carries(q.row, q.col, frame)
         } else if q.col == 1 {
             (0.0, [1.2, 2.0, 0.8][q.row] * (0.6 - ph.cos().abs()), (2.0 * ph).sin() * 0.0175)
         } else {
@@ -3684,7 +3714,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             }
         };
         // (running and crouching he leans forward; with the rifle it is in the picture)
-        let lean = lean + if q.holds != Holds::Rifle && q.col == 1 { [0.0, 0.14, 0.12][q.row] } else { 0.0 };
+        let lean = lean + if q.holds != Holds::Rifle && q.col == 1 { [0.0, 0.14, if him { 0.24 } else { 0.12 }][q.row] } else { 0.0 };
         let (ux, uy, m) = (dw / 84.0, dh / 68.0, if q.flip { -1.0 } else { 1.0 });
         // his hip, on the screen
         let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (low - up - 34.0) * uy);
