@@ -3644,6 +3644,7 @@ impl World {
         self.prof[7] += (crate::clock::Instant::lap() - tl).as_secs_f64();
         let t2 = crate::clock::Instant::lap();
 
+        self.men_stand();
         for i in 0..self.creatures.len() {
             if self.squad.is_some() {
                 self.beast_acts(i, dt);

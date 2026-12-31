@@ -42,6 +42,12 @@ use sense::*;
 
 /// How many there are.* (`World::killers_wanted` says how many a mission has: Jon is comparing one with two.)
 pub const HOW_MANY: usize = 2;
+
+/// Whether they have the stronger weapons: `ISLA_STRONGER=off` is how they were before 31 Dec 2026, to compare.
+fn strong() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !*OFF.get_or_init(|| std::env::var("ISLA_STRONGER").map_or(false, |v| v == "off"))
+}
 /// (Jon, 25 Dec 2026: slightly bigger than a Utahraptor, but able to get into every building.) Its size, for a Deinonychus of 1: a
 /// radius of 13.5, where the biggest Utahraptor has 13. Between walls it makes itself this
 /// narrow (half its width; a Deinonychus is 7.5): the tightest way into any building found was 6.5.
@@ -536,8 +542,9 @@ pub struct Hunt {
     /// Rivals it has just measured up: which animal, and when, so that each makes up its mind once in a while.
     rivals: Vec<(u32, f32)>,
     pub show: Show,
-    /// Their pulses burst and come sooner: on trial in the testing room. (killer_fight.rs, `BURST`)
-    #[serde(skip)]
+    /// Their pulses burst and come sooner, and they choose how to fight him: everywhere since 31 Dec 2026 (Jon: "put the damaging 3 pulse into the main
+    /// game"); the testing room can still take them away. (killer_fight.rs, `BURST`; killer_choice.rs. Not saved: a run taken up again has them too.)
+    #[serde(skip, default = "strong")]
     pub stronger: bool,
     /// What they have learned of how he fights. (killer_plays.rs)
     #[serde(skip)]
@@ -726,7 +733,7 @@ impl World {
     pub fn begin_hunt(&mut self) {
         let Some(s) = &self.spy else { return };
         let (rng, wanted) = (Rng::new(self.terrain.seed as u64 ^ 0x6b69_6c6c_6572), told_how_many().unwrap_or(self.killers_wanted).min(HOW_MANY));
-        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), stronger: false, rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), sights: Vec::new(), let_go: Vec::new(), fallen: Vec::new(), land: None }));
+        self.hunt = Some(Box::new(Hunt { book: Default::default(), struck: 0.0, him: 0, killers: Vec::new(), prints: Vec::new(), steps: Vec::new(), next_print: 0, last_print: (s.x, s.y), cams: Vec::new(), noises: Vec::new(), bodies: Vec::new(), wounds: Vec::new(), witnesses: Vec::new(), truce: Vec::new(), rivals: Vec::new(), show: Show::default(), stronger: strong(), rng, second_t: 0.0, tally: Tally::default(), wanted, first: None, warning: None, scream: false, fell: None, pressed: None, lit: Vec::new(), files: Vec::new(), diary: Default::default(), him_at: (s.x, s.y), fast: Vec::new(), grudges: Vec::new(), raged: Vec::new(), after: Vec::new(), sights: Vec::new(), let_go: Vec::new(), fallen: Vec::new(), land: None }));
     }
 
     /// Whether his first shard will bring them.

@@ -7,7 +7,7 @@
 // the certain one, and the longer it has kept to one the likelier it turns. How long it keeps to it is chance as well. Only an opening it would be a
 // fool to miss makes it think again at once.
 //
-// Only with the stronger weapons, against the one man of a mission (`chooses`). `ISLA_CHOICE=off` leaves it out. The numbers are mine.
+// Only with the stronger weapons (missions have them since 31 Dec 2026), against the one man of a mission (`chooses`). `ISLA_CHOICE=off` leaves it out. The numbers are mine.
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
