@@ -16,6 +16,8 @@ use std::collections::HashMap;
 
 #[path = "poach_ui.rs"]
 mod poach_ui;
+#[path = "quarry_ui.rs"]
+mod quarry_ui;
 #[path = "betray_ui.rs"]
 mod betray_ui;
 pub use betray_ui::draw_tale;
@@ -520,6 +522,8 @@ pub struct Front {
     lifted: Option<usize>,
     /// How long E and G have been down (None: up, or already done with).
     e_t: Option<f32>,
+    /// The animal the Poacher points at and could mark.
+    pointed: Option<u32>,
     f_t: Option<f32>,
     l_t: Option<f32>,
     /// The gun was lowered with the right button down: it has to be pressed again.
@@ -602,7 +606,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false, talk: None }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, pointed: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false, talk: None }
     }
 
     fn go(&mut self, to: Stage) {
@@ -1696,6 +1700,7 @@ impl Front {
         o.dodge = is_key_pressed(KeyCode::Space);
         o.crouch = is_key_pressed(KeyCode::C);
         o.prone = is_key_pressed(KeyCode::Z);
+        self.pointed = None;
         if self.map {
             self.l_t = None;
             return o; // (his eyes are on the map)
@@ -1718,9 +1723,24 @@ impl Front {
             (false, false)
         };
         // (E waits to see which it is only at a door he could make stronger)
-        let braces = game.world.spy_prompt().map_or(false, |p| p.contains("Hold [E]"));
-        if self.e_t.is_some() || braces {
+        let prompt = game.world.spy_prompt();
+        let braces = prompt.as_ref().map_or(false, |p| p.contains("Hold [E]"));
+        // (nor, with the Poacher, when there is nothing at hand for it: then it marks the animal he points at, or, held, lets his quarry be)
+        let hunts = prompt.is_none() && !self.craft && self.sextant.is_none() && game.world.spy.as_ref().map_or(false, |s| s.bag().is_some() && !s.kit.asleep);
+        if hunts {
+            let (mx, my) = mouse_position();
+            let at = game.cam.to_world(mx, my);
+            self.pointed = game.world.pointed_at(at.x, at.y);
+        }
+        if self.e_t.is_some() || braces || hunts {
             (o.interact, o.hold) = tap(&mut self.e_t, KeyCode::E);
+            if hunts {
+                // (a slow press still marks, if there is nothing to let be)
+                let after = game.world.spy.as_ref().and_then(|s| s.bag()).map_or(false, |b| b.quarry.is_some());
+                o.unmark = o.hold && after;
+                o.mark = self.pointed.filter(|_| o.interact || (o.hold && !after));
+                (o.interact, o.hold) = (false, false);
+            }
         } else {
             o.interact = is_key_pressed(KeyCode::E);
         }
@@ -1860,6 +1880,7 @@ impl Front {
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
             crate::render::draw_portal_light(&g.world, &g.art, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
+            quarry_ui::draw_quarry(&g.world, &g.cam, s, g.t);
             poach_ui::draw_eggs(&g.world, &g.cam, s, g.t);
             betray_ui::draw_fence_light(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
@@ -2084,6 +2105,10 @@ impl Front {
             let m = measure_text(&p, None, 20, 1.0);
             draw_rectangle(mid - m.width * 0.5 - 10.0, y0 - 44.0, m.width + 20.0, 28.0, Color::new(0.05, 0.08, 0.08, 0.8));
             mid_text(&p, mid, y0 - 24.0, 20.0, GOLD);
+        } else if let Some((p, lit)) = quarry_ui::words(w, s, self.pointed).filter(|_| !k.asleep) {
+            let m = measure_text(&p, None, 20, 1.0);
+            draw_rectangle(mid - m.width * 0.5 - 10.0, y0 - 44.0, m.width + 20.0, 28.0, Color::new(0.05, 0.08, 0.08, if lit { 0.8 } else { 0.55 }));
+            mid_text(&p, mid, y0 - 24.0, 20.0, if lit { GOLD } else { CREAM });
         }
         // what he has just noticed (under the message across the top and what was on the shard, while they show)
         let top = if game.wire.is_some() { WIRE_TOP + crate::killer_ui::WIRE_HIGH + 8.0 } else { 12.0 };
@@ -2254,6 +2279,10 @@ impl Front {
         if k.bag.is_some() {
             keys.retain(|q| q.0 != "Q" && (q.0 != "R" || s.gun().is_some()));
             let g = k.bag.as_ref().map_or(0, |g| g.snares);
+            let tracks = prompt.is_empty() && k.bag.as_ref().map_or(false, |b| b.quarry.is_some());
+            if self.pointed.is_some() || tracks {
+                keys[0] = ("E", if tracks { "Mark another (hold: stop tracking)" } else { "Mark it, to follow its tracks" }, self.pointed.is_some());
+            }
             keys.insert(1, ("Q", "Throw meat to the mouse", k.raw + k.rations > 0 && near));
             keys.insert(2, ("G", "Set a snare", g > 0 && near));
         }
@@ -2999,12 +3028,15 @@ impl Front {
             return f;
         }
         // (the Poacher's Tale: ISLA_SPY=egg|egg-play|tale-camp|tale-run|..., see `stage_tale`, and tips with ISLA_WHO=poacher)
-        if what.starts_with("egg") || what.starts_with("tale-") || std::env::var("ISLA_WHO").as_deref() == Ok("poacher") {
+        if what == "quarry" || what.starts_with("egg") || what.starts_with("tale-") || std::env::var("ISLA_WHO").as_deref() == Ok("poacher") {
             f.tale = Some(6);
         }
         f.land(game);
         if what.starts_with("egg") {
             game.world.stage_poacher(what);
+        }
+        if what == "quarry" {
+            game.world.stage_quarry();
         }
         if let Some(q) = what.strip_prefix("tale-") {
             game.world.stage_tale(q);

@@ -21,6 +21,8 @@ pub struct Satchel {
     look_t: f32,
     #[serde(skip)]
     throw_t: f32,
+    /// The animal he is tracking. (quarry.rs)
+    pub quarry: Option<quarry::Quarry>,
     /// The contract and its eggs (none in the testing room).
     pub tale: Option<Tale>,
 }
@@ -223,6 +225,7 @@ impl World {
         self.tend_snares(s, dt);
         self.draws_to_bait(s, c, dt);
         self.tend_eggs(s);
+        self.tend_quarry(s, c, o, dt);
     }
 
     // ---------------------------------------------------------------- meat
