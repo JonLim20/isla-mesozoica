@@ -199,6 +199,8 @@ struct Pictures {
     prone: Texture2D,
     /// Coming down by parachute, and dead (tools/fall_frames.py).
     fall: Texture2D,
+    /// Flint nodules (tools/cut_flint.py).
+    flint: Texture2D,
 }
 
 /// The commandos' pictures, all from Jon's sheet of them (tools/commando_frames.py), laid out as the spy's are.
@@ -301,7 +303,7 @@ fn commando<T>(f: impl FnOnce(&Commando) -> T) -> T {
 fn picture(large: bool) -> Texture2D {
     PICTURES.with(|p| {
         let p = p.get_or_init(|| {
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")), fall: load(include_bytes!("../assets/sprites/spy_fall.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")), fall: load(include_bytes!("../assets/sprites/spy_fall.png")), flint: load(include_bytes!("../assets/sprites/flint.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -407,6 +409,31 @@ const BOW: Rect = Rect { x: 0.0, y: 312.0, w: 72.0, h: 108.0 };
 const REEDS: Rect = Rect { x: 112.0, y: 312.0, w: 81.0, h: 90.0 };
 /// How wide River Reeds stand in the world.
 const REEDS_W: f32 = 30.0;
+
+/// Flint nodules in flint.png: how many, how many to a row, and the size of a cell; and world units to a pixel of it.
+const FLINTS: u32 = 21;
+const FLINT_ROW: u32 = 7;
+const FLINT: Vec2 = Vec2 { x: 56.0, y: 44.0 };
+const FLINT_UNIT: f32 = 0.44;
+
+/// Which of them lies at a place: any, but always the same one there, so that nothing about it has to be saved.
+fn flint_at(x: f32, y: f32) -> u32 {
+    let h = (x.to_bits() ^ y.to_bits().rotate_left(16)).wrapping_mul(0x9E37_79B1);
+    let h = (h ^ (h >> 15)).wrapping_mul(0x85EB_CA6B);
+    (h ^ (h >> 13)) % FLINTS
+}
+
+/// A flint nodule (Jon's drawing) and its shadow, the middle of it at `p`.
+fn draw_flint(x: f32, y: f32, p: Vec2, z: f32) {
+    picture(false);
+    let sheet = PICTURES.with(|q| q.get().unwrap().flint.weak_clone());
+    let k = flint_at(x, y);
+    let size = FLINT * FLINT_UNIT * z;
+    let src = Rect::new((k % FLINT_ROW) as f32 * FLINT.x, (k / FLINT_ROW) as f32 * FLINT.y, FLINT.x, FLINT.y);
+    for (off, tint) in [(1.6 * z, Color::new(0.0, 0.0, 0.0, 0.35)), (0.0, WHITE)] {
+        draw_texture_ex(&sheet, p.x - size.x * 0.5 + off, p.y - size.y * 0.5 + off, tint, DrawTextureParams { dest_size: Some(size), source: Some(src), ..Default::default() });
+    }
+}
 
 // where things are in spy_ui.png
 const WHOLE: Rect = Rect { x: 0.0, y: 0.0, w: 330.0, h: 440.0 };
@@ -3774,11 +3801,7 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
                 draw_line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, 2.6 * z, c(150, 108, 66));
                 draw_line(p.x, p.y, p.x + dy * 0.6 + dx * 0.4, p.y - dx * 0.6 + dy * 0.4, 1.8 * z, c(176, 132, 84));
             }
-            Find::Stone => {
-                draw_ellipse(p.x + 1.0 * z, p.y + 2.0 * z, 6.0 * z, 4.5 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
-                draw_ellipse(p.x, p.y, 5.5 * z, 4.2 * z, a.to_degrees(), c(150, 150, 146));
-                draw_ellipse(p.x - 1.2 * z, p.y - 1.2 * z, 2.6 * z, 1.8 * z, a.to_degrees(), c(192, 192, 186));
-            }
+            Find::Stone => draw_flint(l.x, l.y, p, z),
             Find::Herb => {
                 // (his drawing, standing in its pool, in a soft glow; `sparkle` adds the rest)
                 let (w, h) = (REEDS_W * z, REEDS_W * REEDS.h / REEDS.w * z);

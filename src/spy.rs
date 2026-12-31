@@ -728,6 +728,13 @@ impl World {
                     s.aim = std::f32::consts::PI;
                 }
             }
+            "flint" => {
+                // flints all about him, more than ever lie together
+                for i in 0..28 {
+                    let (x, y) = (at.0 - 105.0 + (i % 7) as f32 * 35.0, at.1 - 75.0 + (i / 7) as f32 * 44.0);
+                    s.kit.loot.push(kit::Loot { x, y, what: kit::Find::Stone });
+                }
+            }
             "extract" => {
                 s.shard.taken = true;
                 s.tool = Tool::Scanner;

@@ -65,6 +65,7 @@ all three of its waves are built, so don't build them again.
 - The commandos are Jon's sprites (`source/commando.png`): `tools/commando_frames.py` builds all their pictures (walking, revolver, machete, lying, 15 ways to lie dead); `ISLA_BATTLE=60 ISLA_MEN=24 ISLA_POSES=1 ISLA_ZOOM=2.6` shows them. They have no bow (Jon); the parachute on the sheet isn't used yet.
 - The Poacher is Jon's too (`source/poacher.png`, `source/poacher_concept.png`): `tools/poacher_frames.py` builds all his pictures. His rifle and revolver must be the spy's (`spy_ui.png`), not the ones on his sheet (Jon).
 - The broken portal is cut from Jon's picture (`assets/sprites/source/portal.jpg`, which also has the repaired one, for when the Poacher has his last egg) by `tools/cut_portal.py`; the game turns the vortex (`src/ruins_art.rs`). `ISLA_SPY=portal|portal-behind|portal-map ISLA_WHO=poacher ISLA_ZOOM=4` shows it at work (`ISLA_SECS` after it came to life).
+- The flint nodules lying about are Jon's: `tools/cut_flint.py` cuts the first four rows of `source/flint.jpg` (Jon: only those four); `ISLA_SPY=flint` shows them.
 - Small game (lizards, mammals, frogs, insects and their homes) uses Claude-drawn art to the spec in the plan.
 - Sounds are Jon's own generated recordings, named as in his sound list. Ones without a use yet are in `assets/sounds/unused`: move a file
   up a folder and play it with `Audio::cue` (or `cue_at` for a place in the world) when its feature is built, and add it to `wanted()` in `src/audio.rs`.
