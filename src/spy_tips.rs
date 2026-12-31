@@ -125,8 +125,53 @@ const fn step(say: fn(&View) -> String, done: fn(&View) -> bool, point: Point) -
 
 const ALWAYS: fn(&View) -> bool = |_| true;
 
+/// Lessons that are only for the Poacher's Tale, and those that are of no use in it.
+const HIS: &[&str] = &["bait", "poacher", "egg", "snare"];
+const NOT_HIS: &[&str] = &["steps", "radio", "room", "reload", "smoke", "noise", "aim"];
+
 /// In order of importance: of those wanted at once, the first is given.
 const LESSONS: &[Lesson] = &[
+    Lesson {
+        id: "bait",
+        title: "Meat buys you time",
+        urgent: true,
+        when: |v| v.s.kit.raw + v.s.kit.rations > 0 && v.hunter.map_or(false, |d| d < 260.0),
+        holds: |v| v.s.kit.raw + v.s.kit.rations > 0 && v.hunter.is_some(),
+        knows: 0,
+        steps: &[step(|_| "[Q] throws a piece of meat to where your mouse points. A predator that sees it breaks off and eats, unless it is in a rage at you.".into(), |v| v.s.kit.flights.iter().any(|f| matches!(f.what, kit::Thrown::Meat(_))), Point::Nothing)],
+    },
+    Lesson {
+        id: "poacher",
+        title: "First steps",
+        urgent: false,
+        when: |v| v.w.time - v.s.landed < 300.0,
+        holds: ALWAYS,
+        knows: 0,
+        steps: &[
+            step(|_| "[W] [A] [S] [D] to walk. You look where the mouse points.".into(), |v| v.gone() > 45.0, Point::Nothing),
+            step(|_| "Hold [Shift] as you walk to sprint, for about 13 seconds. Hunters hear it from further off.".into(), |v| v.did & SPRINT != 0, Point::Nothing),
+            step(|_| "[C] to crouch: slower, but you are seen from less than half as far. [C] again to stand up.".into(), |v| v.did & CROUCH != 0, Point::Nothing),
+            step(|_| "Raptors, Baryonyx, Carnotaurus, T. rex and Deinosuchus sometimes leave a glowing egg at their nests. It lies there for about a day, and its mother keeps coming back. After dark it shines from far off. [M] opens the map.".into(), |v| v.did & MAP != 0, Point::Nothing),
+        ],
+    },
+    Lesson {
+        id: "egg",
+        title: "A glowing egg",
+        urgent: false,
+        when: |v| v.s.tale().map_or(false, |t| t.eggs.iter().any(|e| dist(e.x, e.y, v.s.x, v.s.y) < 260.0 && v.w.spy_sees(e.x, e.y, 5.0))),
+        holds: |v| v.s.tale().map_or(false, |t| t.eggs.iter().any(|e| dist(e.x, e.y, v.s.x, v.s.y) < 500.0)),
+        knows: 0,
+        steps: &[step(|_| "Look round for its mother first: she comes for you if she catches you at it. Then stand by it and press [E]. It takes about 4 seconds. Meat, a snare or a tree nearby can save you.".into(), |v| matches!(v.s.kit.job, Some(j) if matches!(j.work, kit::Work::Egg(_))), Point::Nothing)],
+    },
+    Lesson {
+        id: "snare",
+        title: "Reeds for a snare",
+        urgent: false,
+        when: |v| v.s.kit.herbs >= 3 && v.s.bag().map_or(false, |g| g.snares == 0),
+        holds: |v| v.s.kit.herbs >= 3,
+        knows: 0,
+        steps: &[step(|_| "[Tab], and make a snare from 3 River Reeds. [G] sets it at your feet, and a dodge drops one when something is close. It holds whatever steps in it for 2 seconds, but giants break it.".into(), |v| v.s.bag().map_or(true, |g| g.snares > 0), Point::Nothing)],
+    },
     Lesson {
         id: "bleeding",
         title: "You are bleeding",
@@ -671,7 +716,7 @@ impl Tips {
             if l.id == "smoke" && !self.knows("hunted") {
                 continue;
             }
-            if !(l.when)(&v) {
+            if if s.tale().is_some() { NOT_HIS } else { HIS }.contains(&l.id) || !(l.when)(&v) {
                 continue;
             }
             if l.knows != 0 && self.all & l.knows == l.knows {
@@ -774,7 +819,7 @@ impl Tips {
         let l = &LESSONS[n.k];
         let v = View { w, s, bar, sextant, night: dark(w), inside: w.indoors(s.x, s.y), hunter: None, did: n.did, aim: n.aim, at: n.at };
         let q = &l.steps[n.step];
-        Some(Card { title: l.title, words: (q.say)(&v), step: n.step, steps: l.steps.len(), done: n.done.is_some(), age: n.t, urgent: l.urgent, point: if n.done.is_some() { Point::Nothing } else { q.point } })
+        Some(Card { title: if s.bag().is_some() && l.id == "crank" { "Wind your flashlight" } else { l.title }, words: if s.bag().is_some() { (q.say)(&v).replace("headlamp", "flashlight") } else { (q.say)(&v) }, step: n.step, steps: l.steps.len(), done: n.done.is_some(), age: n.t, urgent: l.urgent, point: if n.done.is_some() { Point::Nothing } else { q.point } })
     }
 }
 

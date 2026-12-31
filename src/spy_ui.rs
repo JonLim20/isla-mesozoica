@@ -8,18 +8,21 @@
 use super::*;
 use crate::ruins::Site;
 use crate::sim::spy::killer::Hunt;
-use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
+use crate::sim::spy::kit::{self, Craft, Find, Thrown};
 use crate::sim::spy::poacher::Blades;
 use crate::sim::spy::*;
 use crate::spy_tips::{Point, Tips};
 use std::collections::HashMap;
 
+#[path = "poach_ui.rs"]
+mod poach_ui;
 #[path = "spy_end.rs"]
-mod ending;
+pub mod ending;
 #[path = "spy_mail.rs"]
 mod mail;
 #[path = "poacher_ui.rs"]
 mod poacher_ui;
+use poach_ui::{HIS_BAR, HIS_BAR_SLOT, POACHER_SLOT};
 use poacher_ui::{draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
 pub use ending::last_run;
 
@@ -94,6 +97,10 @@ pub enum Slot {
     Bandage,
     Food,
     Water,
+    /// The Poacher's.
+    Snare,
+    Meat,
+    Lamp,
 }
 
 /// The panel of signs over his health: how high it is, and how far a noise is heard for each bar of its meter. (Lying down he
@@ -451,6 +458,8 @@ pub enum Next {
 /// Something that would lose the mission left off earlier.
 enum Ask {
     New,
+    /// The same for the Poacher.
+    Contract,
     File(Vec<u8>),
 }
 
@@ -528,6 +537,11 @@ pub struct Front {
     v_t: Option<f32>,
     stronger: bool,
     packing: bool,
+    /// He is the Poacher, with a contract for so many eggs (none: the Spy). A run of the Poacher's waiting to be carried on, and whether a
+    /// contract is being chosen.
+    tale: Option<u32>,
+    waits: bool,
+    signing: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -555,7 +569,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -568,13 +582,18 @@ impl Front {
         if self.room.is_some() {
             return self.open_room(game);
         }
-        if !game.world.land_spy() {
+        let landed = match self.tale { Some(n) => game.world.land_poacher(n), None => game.world.land_spy() };
+        if !landed {
             // (an island without a settlement or a pier)
             self.go(Stage::Menu);
             return;
         }
-        game.world.begin_hunt();
-        if let Some(s) = game.world.spy.as_mut() {
+        FALL.set(None);
+        // (the Poacher is there already: no parachute, and no hunter killers so far)
+        if self.tale.is_none() {
+            game.world.begin_hunt();
+        }
+        if let Some(s) = game.world.spy.as_mut().filter(|_| self.tale.is_none()) {
             // (the thud comes when he touches down)
             s.cues.retain(|c| c.name != "parachute_land");
             s.cue("parachute_open", 0.5);
@@ -588,7 +607,7 @@ impl Front {
         self.mail.begin(Default::default());
         self.settle(game);
         // (the first lesson comes instead of the list)
-        self.keys = !self.tips.greets();
+        self.keys = !self.tips.greets() && self.tale.is_none();
         self.keys_t = 0.0;
         self.go(Stage::Play);
         // (kept from the first moment)
@@ -694,6 +713,7 @@ impl Front {
         if let Some(s) = &game.world.spy {
             (game.cam.x, game.cam.y) = (s.x, s.y);
             self.played = (s.secured.len(), 1e9);
+            self.bar = if s.tale().is_some() { load_his_bar() } else { load_bar() };
         }
     }
 
@@ -702,6 +722,9 @@ impl Front {
     /// His run as it is written down, if he is alive.
     fn pack(&self, game: &Game) -> Option<Vec<u8>> {
         let s = game.world.spy.as_ref().filter(|s| s.end.is_none() && self.stage == Stage::Play && self.live && self.room.is_none())?;
+        if s.tale().is_some() {
+            return keep::write(&game.world, s, &self.marks, &self.journey, (game.cam.x, game.cam.y, game.cam.zoom));
+        }
         let tail = bincode::serialize(&(&**s, &self.marks, &s.kit.air, &self.journey, &self.mail.kept, &self.journey.hurt, &s.kit.snug, s.kit.smoke_t, HUNT_MARK, &game.world.hunt, &self.journey.spite, game.world.hunt.as_ref().map(|h| &h.lit), game.world.hunt.as_ref().map(|h| &h.files), &s.kit.before, s.kit.burn));
         let meta = SaveMeta { version: SAVE_VERSION, cam: (game.cam.x, game.cam.y, game.cam.zoom), selected: None, speed: 0 };
         let (Ok(island), Ok(tail)) = (island_bytes(&meta, &game.world), tail) else { return None };
@@ -715,8 +738,14 @@ impl Front {
     /// Writes his run down. The game keeps only this one, and it goes when he dies.
     pub fn keep(&mut self, game: &mut Game) -> bool {
         let Some(out) = self.pack(game) else { return false };
-        let done = write_slot(SPY_SLOT, &out);
-        self.waiting |= done;
+        self.put_by(&out)
+    }
+
+    /// Each tale's run has a place of its own.
+    fn put_by(&mut self, run: &[u8]) -> bool {
+        let his = keep::is_one(run);
+        let done = write_slot(if his { POACHER_SLOT } else { SPY_SLOT }, run);
+        *(if his { &mut self.waits } else { &mut self.waiting }) |= done;
         done
     }
 
@@ -750,7 +779,7 @@ impl Front {
     /// Into a run from a file, which becomes the one the game keeps.
     fn open_file(&mut self, game: &mut Game, b: &[u8]) {
         if self.carry_on(game, b) {
-            self.waiting |= write_slot(SPY_SLOT, b);
+            self.put_by(b);
         } else {
             self.word = (OTHER_VERSION, game.t);
             game.cues.push("ui_error");
@@ -764,7 +793,13 @@ impl Front {
     }
 
     fn forget(&mut self) {
-        if self.live && self.waiting && self.room.is_none() {
+        if !self.live || self.room.is_some() {
+            return;
+        }
+        if self.tale.is_some() && self.waits {
+            write_slot(POACHER_SLOT, &[]);
+            self.waits = false;
+        } else if self.tale.is_none() && self.waiting {
             write_slot(SPY_SLOT, &[]);
             self.waiting = false;
         }
@@ -772,10 +807,28 @@ impl Front {
 
     /// Back into a run left off earlier, in whatever trouble it was.
     fn carry_on(&mut self, game: &mut Game, b: &[u8]) -> bool {
+        if keep::is_one(b) {
+            let Some(run) = keep::read(b) else { return false };
+            let Some(contract) = run.spy.tale().map(|t| t.contract) else { return false };
+            if !game.load_from(run.island) {
+                return false;
+            }
+            FALL.set(None);
+            game.world.spy = Some(Box::new(run.spy));
+            self.tale = Some(contract);
+            self.marks = run.marks;
+            self.journey = run.journey;
+            self.mail.begin(Default::default());
+            self.settle(game);
+            self.keys = false;
+            self.go(Stage::Play);
+            return true;
+        }
         let Some((spy, marks, journey, mail, hunt, island)) = run_from(b) else { return false };
         if !game.load_from(island) {
             return false;
         }
+        self.tale = None;
         game.world.spy = Some(Box::new(spy));
         match hunt {
             Ok(h) => game.world.resume_hunt(h),
@@ -794,6 +847,8 @@ impl Front {
     pub fn menu(&mut self) {
         self.go(Stage::Menu);
         self.room = None;
+        self.tale = None;
+        self.signing = false;
         self.line = self.script.start.clone();
         self.used.clear();
     }
@@ -955,7 +1010,7 @@ impl Front {
             return Next::Stay;
         }
         let (sw, sh) = (screen_width(), screen_height());
-        let free = self.ask.is_none() && !self.packing;
+        let free = self.ask.is_none() && !self.packing && !self.signing;
         // the island lies waiting behind the choice
         draw_world(&game.world, &game.art, &game.cam, &game.view, game.t);
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.05, 0.07, 0.72));
@@ -964,14 +1019,14 @@ impl Front {
         let top = if narrow { sh * 0.09 } else { sh * 0.15 };
         mid_text("ISLA MESOZOICA", sw * 0.5, top, title, GOLD);
         mid_text("Choose how to visit the island", sw * 0.5, top + title * 0.6, 20.0, CREAM);
-        let (w, h) = if narrow { (sw - 32.0, ((sh - top - 90.0) * 0.5).min(300.0)) } else { (((sw - 100.0) * 0.5).min(430.0), (sh * 0.56).min(430.0)) };
+        let (w, h) = if narrow { (sw - 32.0, ((sh - top - 104.0) / 3.0).min(300.0)) } else { (((sw - 108.0) / 3.0).min(400.0), (sh * 0.56).min(430.0)) };
         let y0 = top + title * 0.6 + 26.0;
         let gap = 24.0;
-        let cards = if narrow { [Rect::new(16.0, y0, w, h), Rect::new(16.0, y0 + h + 14.0, w, h)] } else { [Rect::new(sw * 0.5 - w - gap * 0.5, y0 + 14.0, w, h), Rect::new(sw * 0.5 + gap * 0.5, y0 + 14.0, w, h)] };
-        let what = [("The Living Island", "Watch nineteen kinds of dinosaur live their lives. Follow one, name it, and let the years go by."), ("The Spy's Tale", "On foot, among them. Find five data shards, call for extraction, and get out alive.")];
+        let cards: [Rect; 3] = std::array::from_fn(|k| if narrow { Rect::new(16.0, y0 + k as f32 * (h + 14.0), w, h) } else { Rect::new(sw * 0.5 + (k as f32 - 1.5) * (w + gap) + gap * 0.5, y0 + 14.0, w, h) });
+        let what = [("The Living Island", "Watch nineteen kinds of dinosaur live their lives. Follow one, name it, and let the years go by."), ("The Spy's Tale", "On foot, among them. Find five data shards, call for extraction, and get out alive."), ("The Poacher's Tale", "Bow and blade. Steal glowing eggs from the predators that guard them, and get off the island.")];
         let mut pick = None;
         for (k, r) in cards.iter().enumerate() {
-            let shut = k == 1 && self.phone;
+            let shut = k > 0 && self.phone;
             let hot = free && over(*r) && !shut;
             draw_rectangle(r.x + 4.0, r.y + 6.0, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.35));
             draw_rectangle(r.x, r.y, r.w, r.h, if hot { Color::new(0.11, 0.16, 0.15, 0.97) } else { Color::new(0.07, 0.10, 0.10, 0.95) });
@@ -988,8 +1043,13 @@ impl Front {
                     let (x, y) = (art.x + (art.w - wide) * 0.5, art.y + (art.h - side) * 0.5);
                     draw_texture_ex(&game.art.terrain, x, y, fade, DrawTextureParams { dest_size: Some(vec2(wide, side)), ..Default::default() });
                     draw_rectangle_lines(x, y, wide, side, 2.0, Color::new(0.0, 0.0, 0.0, 0.4));
-                } else {
+                } else if k == 1 {
                     show(WHOLE, art, fade);
+                } else {
+                    let t = poach_ui::whole();
+                    let f = (art.w / t.width()).min(art.h / t.height());
+                    let (w, h) = (t.width() * f, t.height() * f);
+                    draw_texture_ex(&t, art.x + (art.w - w) * 0.5, art.y + (art.h - h) * 0.5, fade, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
                 }
             }
             let y = r.y + r.h - foot + 24.0;
@@ -999,25 +1059,26 @@ impl Front {
                 mid_text(&l, r.x + r.w * 0.5, ly, 18.0, if shut { DIM } else { CREAM });
                 ly += 21.0;
             }
-            if (hot && self.click()) || (free && !shut && self.key([KeyCode::Key1, KeyCode::Key2][k])) {
+            if (hot && self.click()) || (free && !shut && self.key([KeyCode::Key1, KeyCode::Key2, KeyCode::Key7][k])) {
                 pick = Some(k);
             }
         }
-        if !self.phone {
-            let r = cards[1];
+        for his in [false, true].into_iter().filter(|_| !self.phone) {
+            let r = cards[1 + his as usize];
+            let waiting = if his { self.waits } else { self.waiting };
             let y = (r.y + r.h + 10.0).min(sh - 46.0);
             let files = cfg!(target_arch = "wasm32") || !self.live;
-            let w = if files && self.waiting { (r.w - 12.0) * 0.5 } else { r.w.min(300.0) };
-            let left = if files && self.waiting { r.x } else { r.x + (r.w - w) * 0.5 };
-            if self.waiting {
+            let w = if files && waiting { (r.w - 12.0) * 0.5 } else { r.w.min(300.0) };
+            let left = if files && waiting { r.x } else { r.x + (r.w - w) * 0.5 };
+            if waiting {
                 let b = Rect::new(left, y, w, 40.0);
                 self.button(b, "Carry on", GOLD);
-                if free && self.t > 0.25 && ((over(b) && self.click()) || self.key(KeyCode::Key3)) {
+                if free && self.t > 0.25 && ((over(b) && self.click()) || self.key(if his { KeyCode::Key8 } else { KeyCode::Key3 })) {
                     game.cues.push("ui_click");
-                    let run = read_slot(SPY_SLOT);
+                    let run = read_slot(if his { POACHER_SLOT } else { SPY_SLOT });
                     if !run.map_or(false, |b| self.carry_on(game, &b)) {
                         // (written by another version of the game, or spoilt)
-                        self.waiting = false;
+                        *(if his { &mut self.waits } else { &mut self.waiting }) = false;
                         self.word = (OTHER_VERSION, game.t);
                         game.cues.push("ui_error");
                     }
@@ -1087,7 +1148,7 @@ impl Front {
             draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.82));
             mid_text("You left a mission unfinished.", sw * 0.5, sh * 0.36, 32.0, GOLD);
             mid_text("Going ahead loses it.", sw * 0.5, sh * 0.36 + 32.0, 22.0, CREAM);
-            let ahead = if matches!(self.ask, Some(Ask::New)) { "Start a new mission" } else { "Load the file" };
+            let ahead = if matches!(self.ask, Some(Ask::New | Ask::Contract)) { "Start a new mission" } else { "Load the file" };
             match self.pick(sh * 0.36 + 62.0, &["Go back", ahead], &[KeyCode::Escape, KeyCode::Enter]) {
                 Some(0) => {
                     self.ask = None;
@@ -1097,6 +1158,7 @@ impl Front {
                     game.cues.push("ui_click");
                     match self.ask.take() {
                         Some(Ask::File(b)) => self.open_file(game, &b),
+                        Some(Ask::Contract) => (self.signing, self.t) = (true, 0.0),
                         _ => self.brief(),
                     }
                 }
@@ -1107,14 +1169,27 @@ impl Front {
         if self.packing {
             return self.packs(game);
         }
+        if self.signing {
+            return self.contracts(game);
+        }
         // (the click that wakes the page's sound shouldn't also choose)
         match pick.filter(|_| self.t > 0.25) {
             Some(0) => {
                 game.cues.push("ui_click");
                 Next::Leave
             }
+            Some(2) => {
+                game.cues.push("ui_click");
+                if self.waits {
+                    self.ask = Some(Ask::Contract);
+                } else {
+                    (self.signing, self.t) = (true, 0.0);
+                }
+                Next::Stay
+            }
             Some(_) => {
                 game.cues.push("ui_click");
+                self.tale = None;
                 if self.waiting {
                     self.ask = Some(Ask::New);
                 } else {
@@ -1601,7 +1676,13 @@ impl Front {
         } else {
             o.interact = is_key_pressed(KeyCode::E);
         }
-        o.scan = is_key_pressed(KeyCode::Q);
+        // (Q and G are for meat and snares with the Poacher, who has no scanner)
+        if game.world.spy.as_ref().map_or(false, |s| s.bag().is_some()) {
+            o.throw = is_key_pressed(KeyCode::Q);
+            o.snare = is_key_pressed(KeyCode::G);
+        } else {
+            o.scan = is_key_pressed(KeyCode::Q);
+        }
         // (F likewise, at a campfire: tapped it puts it out, held it sets the brush alight)
         let douses = game.world.spy_prompt().map_or(false, |p| p.contains("Hold [F]"));
         if is_key_pressed(KeyCode::F) && douses {
@@ -1631,6 +1712,9 @@ impl Front {
                 Slot::Bandage => o.bandage = true,
                 Slot::Food => o.eat = true,
                 Slot::Water => o.drink = true,
+                Slot::Snare => o.snare = true,
+                Slot::Meat => o.throw = true,
+                Slot::Lamp => o.lamp = true,
             }
         }
         if self.craft || self.sextant.is_some() {
@@ -1719,6 +1803,7 @@ impl Front {
             crate::killer_ui::draw_views(&g.world, &g.cam);
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
+            poach_ui::draw_eggs(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
             draw_fall(&g.world, s, &g.cam);
@@ -1811,7 +1896,7 @@ impl Front {
         let bx = x + 102.0;
         gauge(bx, y + 14.0, 174.0, 16.0, s.health / HEALTH, if s.health < 30.0 { RED } else { Color::new(0.45, 0.78, 0.42, 1.0) });
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
-        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / (STAMINA * k.snug.lifts(kit::FRESH_WIND)), Color::new(0.85, 0.75, 0.35, 1.0));
+        gauge(bx, y + 36.0, 174.0, 8.0, s.stamina / (s.breath() * k.snug.lifts(kit::FRESH_WIND)), Color::new(0.85, 0.75, 0.35, 1.0));
         let stance = if k.up.is_some() { "Up a tree" } else if s.swimming { "Swimming" } else if s.sprinting { "Sprinting" } else { match s.stance { Stance::Standing => "Standing", Stance::Crouched => "Crouched", Stance::Prone => "Prone" } };
         let climb = GAIT.get().climb;
         let stance = if s.moving && climb > 0.06 && k.up.is_none() { format!("{stance}, uphill") } else { stance.to_string() };
@@ -1847,11 +1932,13 @@ impl Front {
         let y = y - SIGNS_H - 8.0;
         self.signs(w, s, x, y);
         // his pack
-        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, kit::MOST_TWIGS, k.stones, kit::MOST_STONES), format!("River Reeds {}/{}", k.herbs, kit::MOST_HERBS)];
+        let mut lines = vec![format!("Sticks {}/{}   Flint {}/{}", k.twigs, k.most(Find::Twig), k.stones, k.most(Find::Stone)), format!("River Reeds {}/{}", k.herbs, k.most(Find::Herb))];
         if k.bow || k.arrows > 0 {
-            lines.push(format!("Arrows {}/{}", k.arrows, kit::MOST_ARROWS));
+            lines.push(format!("Arrows {}/{}", k.arrows, k.most(Find::Arrow)));
         }
-        if k.raw > 0 {
+        if let Some(g) = &k.bag {
+            lines.push(format!("Snares {}/{}   Raw meat {}/{}", g.snares, crate::sim::spy::poach::MOST_SNARES, k.raw, crate::sim::spy::poach::MOST_RAW));
+        } else if k.raw > 0 {
             lines.push(format!("Raw meat {} (food {}/{})", k.raw, k.raw + k.rations, kit::MOST_FOOD));
         }
         lines.push(format!("Lamp {:.0}%{}{}", k.lamp * 100.0, if k.lamp_on { " on" } else { "" }, if k.spare > 0 { format!("   Batteries {}", k.spare) } else { String::new() }));
@@ -1922,6 +2009,7 @@ impl Front {
                     draw_rectangle(c.x - 9.0, c.y + 14.0 - h, 18.0, h, if k.dirty { Color::new(0.55, 0.52, 0.30, 1.0) } else { Color::new(0.40, 0.72, 0.92, 1.0) });
                     format!("{}/{}{}", k.flask, kit::FLASK, if k.dirty { " dirty" } else { "" })
                 }
+                Slot::Snare | Slot::Meat | Slot::Lamp => self.his_slot(s, what, c),
             };
             text(&(j + 1).to_string(), r.x + 5.0, r.y + 14.0, 16.0, DIM);
             mid_text(&label, r.x + r.w * 0.5, r.y + r.h - 7.0, 15.0, if on { GOLD } else { CREAM });
@@ -1953,10 +2041,15 @@ impl Front {
         let m = measure_text(&clock, None, 20, 1.0);
         panel(14.0, 12.0, m.width + 24.0, 32.0);
         text(&clock, 26.0, 34.0, 20.0, CREAM);
-        // the shards he has, and those still to find
+        // the shards he has, and those still to find; or the Poacher's eggs
         let px = 14.0 + m.width + 24.0 + 8.0;
-        panel(px, 12.0, SHARDS as f32 * 20.0 + 14.0, 32.0);
-        for j in 0..SHARDS {
+        let his = s.tale().is_some();
+        if his {
+            self.draw_haul(w, s, px);
+        } else {
+            panel(px, 12.0, SHARDS as f32 * 20.0 + 14.0, 32.0);
+        }
+        for j in 0..if his { 0 } else { SHARDS } {
             let c = vec2(px + 17.0 + j as f32 * 20.0, 28.0);
             let q = [vec2(c.x, c.y - 10.0), vec2(c.x + 6.0, c.y), vec2(c.x, c.y + 10.0), vec2(c.x - 6.0, c.y)];
             if j < s.secured.len() {
@@ -1969,12 +2062,31 @@ impl Front {
             }
         }
         self.recording(top);
-        scanner(game, s, sw - 14.0, sh - 14.0);
+        if !his {
+            scanner(game, s, sw - 14.0, sh - 14.0);
+        }
         if self.keys {
             let mut help = vec![
                 "WASD  move        Mouse  look", "Shift  sprint", "Space  dodge, with smoke if ready", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "Tab  make things  M  map",
                 "L  headlamp   hold L  wind it", "B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
+            if his {
+                for l in &mut help {
+                    *l = match *l {
+                        "Space  dodge, with smoke if ready" => "Space  dodge, drops a snare",
+                        "Left click  use, fire" => "Left click  loose an arrow",
+                        "  rifle, bow: hold 2 s, let go" => "  bow: hold 2 s, let go",
+                        "  revolver: hold, fan all" => "V twice more  a heavy blow",
+                        "Middle click or V  machete" => "Middle click or V  machete",
+                        "R  reload         1-8 tools" => "hold V  kata      1-8 tools",
+                        "1 and 4  revolver and scanner" => "Q  throw meat to the mouse",
+                        "  together; again: put away" => "G  set a snare",
+                        "Q  scan, radio" => "E  take an egg",
+                        "L  headlamp   hold L  wind it" => "L  flashlight  hold L  wind it",
+                        l => l,
+                    };
+                }
+            }
             if self.mail.any() {
                 help.push("I  transmissions (pauses)");
             }
@@ -2060,7 +2172,7 @@ impl Front {
         let prompt = w.spy_prompt().unwrap_or_default();
         let near = s.aware || !s.strikes.is_empty();
         let short = s.gun().map_or(false, |g| s.loaded[g] == 0 && s.spare[g] > 0);
-        let makes = CRAFTS.iter().any(|c| k.can_make(*c, s.bandages).is_ok());
+        let makes = k.crafts().iter().any(|c| k.can_make(*c, s.bandages).is_ok());
         let mut keys = vec![
             ("E", "Use, open", prompt.contains("[E]")),
             ("Q", if s.shard.taken { "Radio for the lift" } else { "Scan the room" }, s.tool.has(Tool::Scanner) && ((s.shard.taken && s.boat.is_none()) || (inside && !s.shard.found && !s.shard.taken && dist(s.x, s.y, s.shard.x, s.shard.y) < PING_RANGE))),
@@ -2077,6 +2189,12 @@ impl Front {
             ("T", "Find yourself by the stars", w.stars_out().is_ok()),
             ("K", "All keys", false),
         ];
+        if k.bag.is_some() {
+            keys.retain(|q| !matches!(q.0, "Q" | "R"));
+            let g = k.bag.as_ref().map_or(0, |g| g.snares);
+            keys.insert(1, ("Q", "Throw meat to the mouse", k.raw + k.rations > 0 && near));
+            keys.insert(2, ("G", "Set a snare", g > 0 && near));
+        }
         // (only once there is something to read)
         if self.mail.any() {
             keys.insert(0, ("I", if self.mail.unread() > 0 { "Read the transmission (pauses)" } else { "Transmissions (pauses)" }, self.mail.unread() > 0));
@@ -2338,7 +2456,7 @@ impl Front {
     /// Tab: what he can make here and now.
     fn craft_menu(&mut self, game: &mut Game) {
         let (sw, sh) = (screen_width(), screen_height());
-        let (w, h) = (430.0, 74.0 + CRAFTS.len() as f32 * 50.0);
+        let (w, h) = (430.0, 74.0 + 4.0 * 50.0);
         let (x, y) = (sw * 0.5 - w * 0.5, (sh * 0.5 - h * 0.5 - 40.0).max(10.0));
         panel(x, y, w, h);
         text("Make", x + 18.0, y + 32.0, 26.0, GOLD);
@@ -2346,7 +2464,7 @@ impl Front {
         let Some(s) = game.world.spy.as_ref() else { return };
         let have = [s.kit.twigs, s.kit.stones, s.kit.herbs];
         let mut pick: Option<Craft> = None;
-        for (k, c) in CRAFTS.iter().enumerate() {
+        for (k, c) in s.kit.crafts().iter().enumerate() {
             let r = Rect::new(x + 14.0, y + 48.0 + k as f32 * 50.0, w - 28.0, 44.0);
             let ok = s.kit.can_make(*c, s.bandages).is_ok();
             let hot = over(r) && ok;
@@ -2354,6 +2472,7 @@ impl Front {
             draw_rectangle_lines(r.x, r.y, r.w, r.h, 2.0, if hot { GOLD } else { Color::new(0.85, 0.75, 0.5, 0.3) });
             let (name, cost) = c.what();
             let grey = Color::new(0.45, 0.46, 0.43, 1.0);
+            let name = if *c == Craft::Arrow && s.kit.bag.is_some() { "Two arrows" } else { name };
             text(name, r.x + 14.0, r.y + 28.0, 21.0, if ok { CREAM } else { grey });
             let mut cx = r.x + r.w - 14.0;
             for (j, what) in ["River Reeds", "flint", "sticks"].iter().enumerate() {
@@ -2587,7 +2706,8 @@ impl Front {
                 match self.lifted.take() {
                     Some(j) => {
                         self.bar.swap(j, k);
-                        write_slot(BAR_SLOT, serde_json::to_string(&self.bar).unwrap_or_default().as_bytes());
+                        let his = game.world.spy.as_ref().map_or(false, |s| s.tale().is_some());
+                        write_slot(if his { HIS_BAR_SLOT } else { BAR_SLOT }, serde_json::to_string(&self.bar).unwrap_or_default().as_bytes());
                         game.cues.push("ui_click");
                     }
                     None => {
@@ -2791,7 +2911,18 @@ impl Front {
             }
             _ => {}
         }
+        if what == "contracts" {
+            f.signing = true;
+            return f;
+        }
+        // (the Poacher's Tale: ISLA_SPY=egg|egg-play|egg-boat, and tips with ISLA_WHO=poacher)
+        if what.starts_with("egg") || std::env::var("ISLA_WHO").as_deref() == Ok("poacher") {
+            f.tale = Some(6);
+        }
         f.land(game);
+        if what.starts_with("egg") {
+            game.world.stage_poacher(what);
+        }
         // (ISLA_SPY=fall, ISLA_SECS seconds after the jump)
         FALL.set(FALL.get().filter(|_| what == "fall").map(|q| Fall { t: std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5), ..q }));
         f.keys = what == "land";
@@ -3648,6 +3779,7 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
         }
     }
     draw_fires(k.fires.iter(), cam, t);
+    poach_ui::draw_laid(world, s, cam);
     // where a barricade would go: a pale one to see through, red if something is in the way, filling in as he builds
     if let (Some((b, k, free, done)), Some(nav)) = (world.barricade_here(), world.nav.as_ref()) {
         let h = &nav.ruins.buildings[b];
@@ -3720,6 +3852,11 @@ fn draw_kit(world: &World, s: &Spy, cam: &Cam, t: f32) {
             Thrown::Arrow(..) | Thrown::Keen(..) => {
                 let a = (f.to.1 - f.from.1).atan2(f.to.0 - f.from.0);
                 draw_line(p.x - a.cos() * 9.0 * z, p.y - a.sin() * 9.0 * z, p.x + a.cos() * 9.0 * z, p.y + a.sin() * 9.0 * z, 2.0 * z, c(230, 206, 160));
+            }
+            Thrown::Meat(raw) => {
+                let up = (u * std::f32::consts::PI).sin() * 40.0 * z;
+                draw_circle(p.x, p.y, 3.0 * z, Color::new(0.0, 0.0, 0.0, 0.3));
+                poach_ui::meat(vec2(p.x, p.y - up), 5.0 * z, raw);
             }
             what => {
                 let up = (u * std::f32::consts::PI).sin() * 34.0 * z;
@@ -3874,6 +4011,11 @@ fn load_pack() -> [u32; 4] {
     use crate::sim::spy::test_room::{PACK, PACK_MOST};
     let pack: Option<[u32; 4]> = read_slot(PACK_SLOT).and_then(|b| serde_json::from_slice(&b).ok());
     pack.filter(|p| p.iter().zip(PACK_MOST).all(|(n, most)| *n <= most)).unwrap_or(PACK)
+}
+
+fn load_his_bar() -> [Slot; 8] {
+    let bar: Option<[Slot; 8]> = read_slot(HIS_BAR_SLOT).and_then(|b| serde_json::from_slice(&b).ok());
+    bar.filter(|b| HIS_BAR.iter().all(|s| b.contains(s))).unwrap_or(HIS_BAR)
 }
 
 fn load_bar() -> [Slot; 8] {

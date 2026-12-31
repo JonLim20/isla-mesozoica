@@ -5536,6 +5536,11 @@ impl World {
             }
         }
 
+        // ---------------- the Poacher has thrown it a piece of meat (poach.rs)
+        if !decided && c.heed == Heed::Bait {
+            decided = self.to_bait(&mut c, dt, &mut frac);
+        }
+
         // ---------------- personal space: tempers rise when crowded without reason
         let pt1 = crate::clock::Instant::lap();
         self.prof[3] += (pt1 - pt0).as_secs_f64();
@@ -5578,6 +5583,11 @@ impl World {
                     c.nest = None;
                 }
             }
+        }
+
+        // ---------------- (The Poacher's Tale) back to her glowing egg now and then (poach.rs)
+        if !decided && c.is_carn() && self.spy.is_some() {
+            decided = self.back_to_egg(&mut c, &mut frac);
         }
 
         // ---------------- drinking

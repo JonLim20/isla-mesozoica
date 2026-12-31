@@ -48,6 +48,8 @@ pub enum Heed {
     Young,
     /// Something to eat.
     Meal,
+    /// Meat the Poacher threw (poach.rs).
+    Bait,
 }
 
 /// A cry, given at the end of the step in which it is made (see `World::answer_cries`).

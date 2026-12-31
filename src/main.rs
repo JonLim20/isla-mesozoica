@@ -12,6 +12,7 @@ mod smallgame;
 mod spatial;
 mod species;
 mod spy_tips;
+mod keep;
 mod killer_music;
 mod killer_ui;
 mod battle_ui;
@@ -290,7 +291,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin", "isla_victory_theme.txt", "isla_spy_room_pack.json", "isla_spy_room_foes.json", "isla_spy_room_pulses.txt", "isla_spy_room_who.txt"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin", "isla_victory_theme.txt", "isla_spy_room_pack.json", "isla_spy_room_foes.json", "isla_spy_room_pulses.txt", "isla_spy_room_who.txt", "isla_poacher_run.bin", "isla_poacher_toolbar.json"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -947,6 +948,7 @@ impl Game {
 
     /// The Living Island takes over the island the spy died on, just as he left it.
     fn outlive_spy(&mut self) {
+        let his = self.world.spy.as_ref().map_or(false, |s| s.tale().is_some());
         self.world.spy = None;
         self.spys = true;
         self.speed = 0;
@@ -955,7 +957,7 @@ impl Game {
         self.view.ui_hint_at = get_time();
         self.teller = Teller { told: self.world.time, dawn: self.world.stories.dawns.front().map_or(0, |d| d.day), nudged: self.t, crossed: self.t, ..Teller::default() };
         let kept = read_save_bytes().is_some();
-        self.world.push_log(format!("The island goes on without the spy. F6 saves it{}", if kept { ", in place of the island you saved before" } else { "" }), (200, 230, 255));
+        self.world.push_log(format!("The island goes on without {}. F6 saves it{}", if his { "the Poacher" } else { "the spy" }, if kept { ", in place of the island you saved before" } else { "" }), (200, 230, 255));
         self.world.push_log("\"Your last run\", in the menu, opens the end screen again".into(), (200, 230, 255));
     }
 
