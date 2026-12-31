@@ -99,12 +99,18 @@ pub struct Tale {
     pub wants: Vec<(usize, u32)>,
     #[serde(default)]
     pub blood: Vec<Blood>,
+    /// What is left of bodies that are eaten or rotted away: nothing for an animal, but he can still take blood from it.
+    #[serde(default)]
+    pub remains: Vec<Carcass>,
 }
 
 /// Blood from two of each carnivore and from one of each of the four giants among the plant-eaters, all different animals (Jon, 31 Dec 2026).
 pub const WANTS: [(usize, u32); 11] = [(VELO, 2), (DEINO, 2), (UTAH, 2), (BARY, 2), (CARN, 2), (TREX, 2), (DSUC, 2), (BRACH, 1), (ANKY, 1), (TRIC, 1), (STEG, 1)];
 /// How long a sample takes, in seconds*.
 pub const BLOOD_SECS: f32 = 2.0;
+/// How long after its death an animal's remains are there for him, in seconds* (Jon, 31 Dec 2026: longer than elsewhere, where a body is gone
+/// with its meat or after 135 s).
+pub const REMAINS_LAST: f32 = DAY_SECONDS;
 
 /// The three contracts (Jon).
 pub const CONTRACTS: [u32; 3] = [6, 12, 18];
@@ -161,7 +167,7 @@ pub fn worth(sp: usize) -> u32 {
 
 impl Tale {
     fn new(contract: u32, seed: u64, next: u32) -> Tale {
-        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0, plot: Plot::default(), wants: WANTS.to_vec(), blood: Vec::new() }
+        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0, plot: Plot::default(), wants: WANTS.to_vec(), blood: Vec::new(), remains: Vec::new() }
     }
 
     /// He has all that the Company asked for.
@@ -529,23 +535,37 @@ impl World {
         }
     }
 
+    /// In his tale a body doesn't vanish with its meat: its remains lie there for longer. They are kept apart from the bodies the animals
+    /// know, so that none of them has more to eat than on any other island.
+    pub(in crate::sim) fn leave_remains(&mut self, dt: f32) {
+        let Some(t) = self.spy.as_mut().and_then(|s| s.kit.bag.as_mut()).and_then(|g| g.tale.as_mut()) else { return };
+        t.remains.iter_mut().for_each(|k| k.age += dt);
+        t.remains.retain(|k| k.age < REMAINS_LAST);
+        t.remains.extend(self.carcasses.iter().filter(|k| !k.lasts()).map(|k| Carcass { meat: k.meat.max(0.0), ..*k }));
+    }
+
+    /// Every body there is for him: those with meat on them, and the remains of others.
+    pub fn bodies<'a>(&'a self, s: &'a Spy) -> impl Iterator<Item = &'a Carcass> {
+        self.carcasses.iter().chain(s.tale().into_iter().flat_map(|t| &t.remains))
+    }
+
     /// The body within reach that he still needs blood from, the nearest first.
-    fn blood_near(&self, s: &Spy) -> Option<usize> {
+    fn blood_near(&self, s: &Spy) -> Option<Carcass> {
         let t = s.tale().filter(|t| t.plot.act == Act::Eggs)?;
         let far = |k: &Carcass| dist(k.x, k.y, s.x, s.y);
-        let near = self.carcasses.iter().enumerate().filter(|(_, k)| far(k) < REACH + SPECIES[k.sp].base_radius * k.scale.max(0.5) && t.wants_of(k, self.time) && !self.wall_between(k.x, k.y, s.x, s.y));
-        near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|k| k.0)
+        let near = self.bodies(s).filter(|k| far(k) < REACH + SPECIES[k.sp].base_radius * k.scale.max(0.5) && t.wants_of(k, self.time) && !self.wall_between(k.x, k.y, s.x, s.y));
+        near.min_by(|a, b| far(a).total_cmp(&far(b))).copied()
     }
 
     /// The same, when his hands are free to take it: F does it, before anything else that F would do there.
-    pub fn blood_at(&self, s: &Spy) -> Option<usize> {
+    pub fn blood_at(&self, s: &Spy) -> Option<Carcass> {
         let busy = s.end.is_some() || s.kit.asleep || s.kit.job.is_some() || s.kit.up.is_some() || s.bandage_t > 0.0 || s.dodge_t > 0.0;
         if busy { None } else { self.blood_near(s) }
     }
 
     pub(super) fn blood_taken(&mut self, s: &mut Spy) {
         let now = self.time;
-        let Some(k) = self.blood_near(s).map(|i| self.carcasses[i]) else { return };
+        let Some(k) = self.blood_near(s) else { return };
         let Some(t) = s.kit.bag.as_mut().and_then(|g| g.tale.as_mut()) else { return };
         t.blood.push(Blood { sp: k.sp, t: now, x: k.x, y: k.y, died: now - k.age });
         let (have, all) = t.blood_count();
@@ -618,6 +638,8 @@ impl World {
                     t.eggs.clear();
                     t.blood.push(Blood { sp: UTAH, t: self.time, x: cut.x, y: cut.y, died: self.time - 1.0 });
                     self.carcasses = vec![body(DEINO, 26.0, -8.0), cut, body(PARA, 150.0, -60.0)];
+                    // (and remains, from fresh to nearly gone)
+                    t.remains = [0.2, 0.5, 0.95].iter().enumerate().map(|(j, f)| Carcass { age: f * REMAINS_LAST, ..body(CARN, -230.0 + j as f32 * 110.0, 120.0) }).collect();
                 }
                 if what == "egg-play" {
                     g.laid.push(Snare { x: x + 95.0, y: y - 45.0, age: 9.0 });

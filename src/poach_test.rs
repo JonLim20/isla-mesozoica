@@ -342,6 +342,34 @@ impl World {
                 cut(&mut w);
             }
         }
+        // remains
+        {
+            let mut w = w.clone();
+            w.carcasses.clear();
+            w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().blood.clear();
+            body(&mut w, UTAH);
+            w.carcasses[0].meat = 0.4;
+            w.ticks(0.2, none);
+            let left = |w: &World| w.spy.as_ref().unwrap().tale().unwrap().remains.len();
+            let told = w.spy_prompt().unwrap_or_default();
+            check("a body eaten up leaves remains: blood, but no meat", w.carcasses.is_empty() && left(&w) == 1 && told.contains("[F]") && !told.contains("meat"), told);
+            let mut aged = w.clone();
+            aged.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().remains[0].age = poach::REMAINS_LAST - 0.5;
+            let before = left(&aged);
+            aged.ticks(1.0, none);
+            check("which are gone in the end", before == 1 && left(&aged) == 0, String::new());
+            let b = crate::keep::write(&w, w.spy.as_ref().unwrap(), &[], &Default::default(), (0.0, 0.0, 1.0)).unwrap();
+            check("and are kept with the run", crate::keep::read(&b).unwrap().spy.tale().unwrap().remains.len() == 1, String::new());
+            cut(&mut w);
+            check("blood can be had from them, once", has(&w) == 1 && w.blood_at(w.spy.as_ref().unwrap()).is_none(), format!("{}", has(&w)));
+            // blood from a body with meat on it doesn't come again from what is left of it
+            w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().remains.clear();
+            body(&mut w, DEINO);
+            cut(&mut w);
+            w.carcasses[0].meat = 0.4;
+            w.ticks(0.2, none);
+            check("nor again from the remains of one he has had", has(&w) == 2 && left(&w) == 1 && w.blood_at(w.spy.as_ref().unwrap()).is_none(), format!("{}", has(&w)));
+        }
         let act = |w: &World| w.spy.as_ref().unwrap().plot().unwrap().act;
         check("with all the blood and an egg short, nothing happens yet", w.me().tale().unwrap().blood_count() == (18, 18) && act(&w) == Act::Eggs && w.portal_on().is_none(), format!("{:?}", w.me().tale().unwrap().blood_count()));
         {
@@ -635,12 +663,15 @@ impl World {
             println!("island {seed}: {} glowing eggs to begin with", w.me().tale().unwrap().eggs.len());
         }
         let me = w.me().id;
-        // three who wander from place to place by day and night with a night's sleep, and take what they come in sight of
+        // three for each time remains might last (0: gone with the meat), who wander from place to place by day and night with a night's sleep, and take what they come in sight of
+        const LASTS: [f32; 5] = [0.0, 450.0, 900.0, 1350.0, 1800.0];
         let mut rng = Rng::new(seed as u64 + 99);
         let place = |w: &World, rng: &mut Rng| loop { let p = (rng.range(500.0, WORLD_W - 500.0), rng.range(500.0, WORLD_H - 500.0)); if w.terrain.is_land(p.0, p.1) { break p } };
-        let mut men: Vec<((f32, f32), (f32, f32), u32, Vec<u32>, Vec<f32>)> = (0..3).map(|_| (place(&w, &mut rng), place(&w, &mut rng), 0, Vec::new(), Vec::new())).collect();
+        let mut men: Vec<((f32, f32), (f32, f32), u32, Vec<u32>, Vec<f32>)> = (0..3 * LASTS.len()).map(|_| (place(&w, &mut rng), place(&w, &mut rng), 0, Vec::new(), Vec::new())).collect();
+        // (every body there has been, when it died, and when there was last meat on it)
+        let mut bodies: Vec<(Carcass, f32, f32)> = Vec::new();
         // (whose blood each has, from which body, and when he had it all)
-        let mut blood: Vec<(Vec<(usize, f32, f32)>, Option<f32>)> = vec![Default::default(); 3];
+        let mut blood: Vec<(Vec<(usize, f32, f32)>, Option<f32>)> = vec![Default::default(); men.len()];
         let t0 = w.time;
         let (mut line, mut day, mut by, mut dt) = (String::new(), 0, 0.0f32, 0.0f32);
         while w.time - t0 < days * DAY_SECONDS {
@@ -658,9 +689,16 @@ impl World {
             w.me().bleeding = 0.0;
             w.spare_him();
             let now = (w.time - t0) / DAY_SECONDS;
+            bodies.retain(|b| w.time - b.1 < LASTS[LASTS.len() - 1]);
+            for k in &w.carcasses {
+                match bodies.iter_mut().find(|b| (b.0.sp, b.0.x, b.0.y) == (k.sp, k.x, k.y)) {
+                    Some(b) => b.2 = w.time,
+                    None => bodies.push((*k, w.time - k.age, w.time)),
+                }
+            }
             if let Some(t) = w.spy.as_ref().unwrap().tale() {
                 let hour = w.time_of_day() * 24.0;
-                for (m, b) in men.iter_mut().zip(&mut blood) {
+                for (j, (m, b)) in men.iter_mut().zip(&mut blood).enumerate() {
                     if hour < 6.0 { continue }
                     let sight = if hour > 19.0 { 700.0 } else { 450.0 };
                     let egg = t.eggs.iter().filter(|e| !m.3.contains(&e.id)).map(|e| (dist(e.x, e.y, m.0 .0, m.0 .1), e)).filter(|e| e.0 < sight).min_by(|a, b| a.0.total_cmp(&b.0));
@@ -674,7 +712,7 @@ impl World {
                         }
                     }
                     let needs = |b: &[(usize, f32, f32)], k: &Carcass| poach::WANTS.iter().any(|q| q.0 == k.sp && (b.iter().filter(|f| f.0 == k.sp).count() as u32) < q.1) && !b.contains(&(k.sp, k.x, k.y));
-                    let body = w.carcasses.iter().filter(|k| needs(&b.0, k)).map(|k| (dist(k.x, k.y, m.0 .0, m.0 .1), k)).filter(|k| k.0 < sight).min_by(|a, b| a.0.total_cmp(&b.0));
+                    let body = bodies.iter().filter(|q| q.2 >= w.time || w.time - q.1 < LASTS[j / 3]).map(|q| &q.0).filter(|k| needs(&b.0, k)).map(|k| (dist(k.x, k.y, m.0 .0, m.0 .1), k)).filter(|k| k.0 < sight).min_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((d, k)) = body {
                         // (bodies don't keep, so they come first)
                         m.1 = (k.x, k.y);
@@ -705,9 +743,9 @@ impl World {
         for m in &men {
             println!("  a wanderer had {} in all; 6, 12 and 18 after {:.1?} days", m.2, m.4);
         }
-        for b in &blood {
+        for (j, b) in blood.iter().enumerate() {
             let left: Vec<String> = poach::WANTS.iter().map(|q| (q, q.1 as usize - b.0.iter().filter(|f| f.0 == q.0).count())).filter(|q| q.1 > 0).map(|(q, n)| format!("{n} {}", SPECIES[q.0].name)).collect();
-            println!("  and blood from {} of 18, all after {:.1?} days; still short of {left:?}", b.0.len(), b.1);
+            println!("  remains for {:.0} s: blood from {} of 18, all after {:.1?} days; still short of {left:?}", LASTS[j / 3], b.0.len(), b.1);
         }
     }
 }

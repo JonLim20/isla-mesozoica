@@ -1620,6 +1620,13 @@ pub struct Carcass {
     pub charred: bool,
 }
 
+impl Carcass {
+    /// Whether there is still something on it to eat.
+    pub fn lasts(&self) -> bool {
+        self.meat > 0.5 && self.age < CARCASS_BEATS * BEAT
+    }
+}
+
 /// What can be heard in `World::sound_events`. The first eleven are voices.
 pub mod heard {
     pub const CALL: usize = 0;
@@ -3628,7 +3635,8 @@ impl World {
             c.age += dt;
             c.meat -= 0.14 * dt; // rots away faster (was 0.08)
         }
-        self.carcasses.retain(|c| c.meat > 0.5 && c.age < CARCASS_BEATS * BEAT); // gone after 3 in-game days (was 420 s)
+        self.leave_remains(dt);
+        self.carcasses.retain(|c| c.lasts()); // gone after 3 in-game days (was 420 s)
         for e in &mut self.effects {
             e.age += dt;
         }
