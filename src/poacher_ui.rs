@@ -1,10 +1,14 @@
-// How the Poacher looks: his own pictures (tools/poacher_frames.py, from Jon's drawings), and the light and dust of his machete. Only draws.
+// How the Poacher looks: his own pictures (tools/poacher_frames.py and poacher_moves.py, from Jon's drawings), and the light and dust of his machete. Only draws.
 
 use super::*;
 use crate::sim::spy::poacher::{KATA, KATA_SECS};
 
 pub(super) struct Poacher {
     pub walk: Texture2D,
+    /// The whole of him with the bow lowered, walking, running and crouched: rows and frames as in `walk`.
+    pub go: Texture2D,
+    /// Crawling: 16 frames to a row, rifle, revolver, bow and scanner, each the three ways he faces.
+    pub crawl: Texture2D,
     pub arms: Texture2D,
     /// Three to a row: prone, reloading, swimming, climbing, then `FALLEN` ways to lie dead.
     pub still: Texture2D,
@@ -27,6 +31,8 @@ pub(super) fn poacher<T>(f: impl FnOnce(&Poacher) -> T) -> T {
     POACHER.with(|c| {
         f(c.get_or_init(|| Poacher {
             walk: load(include_bytes!("../assets/sprites/poacher_walk.png")),
+            go: load(include_bytes!("../assets/sprites/poacher_go.png")),
+            crawl: load(include_bytes!("../assets/sprites/poacher_crawl.png")),
             arms: load(include_bytes!("../assets/sprites/poacher_arms.png")),
             still: load(include_bytes!("../assets/sprites/poacher.png")),
             prone: load(include_bytes!("../assets/sprites/poacher_prone.png")),
@@ -35,6 +41,19 @@ pub(super) fn poacher<T>(f: impl FnOnce(&Poacher) -> T) -> T {
             kata: load(include_bytes!("../assets/sprites/poacher_kata.png")),
         }))
     })
+}
+
+/// How his hip is carried in frame `f` of 16 as he goes (kind: walking, running, crouched; col: seen from the front, the side, behind):
+/// sideways, up, and how far he tilts. As `bears` in tools/poacher_moves.py has it.
+pub(super) fn carries(kind: usize, col: usize, f: usize) -> (f32, f32, f32) {
+    use std::f32::consts::TAU;
+    let ph = f as f32 / 16.0 * TAU;
+    let up = -[1.0, 1.9, 0.6][kind] * (2.0 * (ph - [0.05, 0.17, 0.05][kind] * TAU)).cos();
+    if col == 1 {
+        return (0.0, up, 0.015 * (2.0 * ph).sin());
+    }
+    let c = (ph - 0.3 * TAU).cos() * if col == 0 { -1.0 } else { 1.0 };
+    ([0.9, 0.8, 0.8][kind] * c, up, 0.022 * c)
 }
 
 /// When each of the 12 figures of the kata begins.
