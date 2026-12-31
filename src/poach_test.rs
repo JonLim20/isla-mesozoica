@@ -206,6 +206,52 @@ impl World {
             check("and it can be taken up", w.me().bag().unwrap().snares == 1 && w.me().bag().unwrap().laid.is_empty(), String::new());
         }
 
+        // the animal he marks (quarry.rs)
+        let mut w = base.clone();
+        let id = w.quarry_at(TRIC, 260.0, 0.0);
+        w.me().aim = 0.0;
+        let (sx, sy) = (w.me().x, w.me().y);
+        let ahead = Orders { look: Some((sx + 260.0, sy)), ..none };
+        w.tick(ahead);
+        let q = *w.get(id).unwrap();
+        check("he can mark what he points at", w.pointed_at(q.x + 12.0, q.y) == Some(id) && w.pointed_at(q.x, q.y + 200.0).is_none(), format!("a Triceratops {:.0} off", dist(sx, sy, q.x, q.y)));
+        let mut away = w.clone();
+        away.ticks(0.5, Orders { look: Some((sx - 260.0, sy)), ..none });
+        check("but not what he can't see", away.pointed_at(q.x, q.y).is_none(), String::new());
+        let mut plain = w.clone();
+        w.tick(Orders { mark: Some(id), ..ahead });
+        plain.tick(ahead);
+        let quarry = |w: &World| w.spy.as_ref().unwrap().bag().unwrap().quarry.clone();
+        for w in [&mut w, &mut plain] {
+            for _ in 0..600 {
+                let i = w.index[&id];
+                (w.creatures[i].tx, w.creatures[i].ty) = (sx + 900.0, sy);
+                w.tick(ahead);
+            }
+        }
+        let t = quarry(&w).map_or(Vec::new(), |q| q.tracks);
+        let went = t.windows(2).map(|p| dist(p[0].x, p[0].y, p[1].x, p[1].y)).sum::<f32>();
+        let c = *w.get(id).unwrap();
+        check("it leaves tracks", t.len() > 1 && went > 20.0 && t.last().map_or(false, |p| dist(p.x, p.y, c.x, c.y) < 90.0), format!("{} over {went:.0} units", t.len()));
+        let p = *plain.get(id).unwrap();
+        check("and doesn't know it is marked", (c.x, c.y, c.hunger, c.state) == (p.x, p.y, p.hunger, p.state), String::new());
+        let mut other = w.clone();
+        let second = other.quarry_at(PARA, 200.0, 60.0);
+        other.tick(Orders { mark: Some(second), ..none });
+        check("another takes its place", quarry(&other).map_or(false, |q| q.id == second && q.tracks.len() == 1), String::new());
+        let mut dead = w.clone();
+        let i = dead.index[&id];
+        dead.creatures[i].health = -1.0;
+        dead.creatures[i].alive = false;
+        dead.ticks(1.0, none);
+        let follows = quarry(&dead).is_some();
+        dead.set_down(c.x + 20.0, c.y);
+        dead.ticks(0.5, none);
+        check("dead, he follows it to the body", follows && quarry(&dead).is_none(), String::new());
+        w.weather = Weather::Mild;
+        w.tick(Orders { unmark: true, ..none });
+        check("and he can let it go", quarry(&w).is_none(), String::new());
+
         // eggs
         let mut w = base.clone();
         let far = w.quarry_at(DEINO, 230.0, 0.0);

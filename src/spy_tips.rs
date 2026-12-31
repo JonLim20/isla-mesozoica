@@ -187,6 +187,15 @@ const LESSONS: &[Lesson] = &[
         steps: &[step(|_| "[Tab], and make a snare from 3 River Reeds. [G] sets it at your feet, and a dodge drops one when something is close. It holds whatever steps in it for 2 seconds, but giants break it.".into(), |v| v.s.bag().map_or(true, |g| g.snares > 0), Point::Nothing)],
     },
     Lesson {
+        id: "quarry",
+        title: "Follow its tracks",
+        urgent: false,
+        when: |v| v.w.time - v.s.landed > 60.0 && v.hunter.is_none() && v.s.bag().map_or(false, |g| g.quarry.is_none()) && v.s.spotted.iter().any(|q| v.w.time - q.1 < 1.0 && v.w.get(q.0).map_or(false, |c| dist(c.x, c.y, v.s.x, v.s.y) > 150.0)),
+        holds: |v| v.s.bag().is_some(),
+        knows: 0,
+        steps: &[step(|_| "Point at an animal, however far off, and press [E] to mark it. From then on you see the tracks it leaves, red where it bleeds. Hold [E] to stop.".into(), |v| v.s.bag().map_or(true, |g| g.quarry.is_some()), Point::Nothing)],
+    },
+    Lesson {
         id: "bleeding",
         title: "You are bleeding",
         urgent: true,

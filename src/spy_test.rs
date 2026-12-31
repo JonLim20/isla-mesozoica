@@ -1369,6 +1369,16 @@ impl World {
             harm.push((most - left).round());
         }
         check("three strokes against a Deinonychus", n > 6 && dead * 2 >= n, format!("{dead} of {n} dead; harm {harm:?}"));
+        // the heavy blow notes whom it threw and how far, for the picture
+        let mut w = poacher();
+        let foes: Vec<u32> = (0..8).filter_map(|k| w.put_near(DEINO, k as f32 * 0.785, 26.0)).collect();
+        let look = foes.first().and_then(|i| w.get(*i)).map(|c| (c.x, c.y));
+        w.me().kit.blades = Some(super::spy::poacher::Blades { stroke: 1, ..Default::default() });
+        w.me().kit.swung = 0.5;
+        w.tick(Orders { look, machete: true, ..none });
+        let b = w.me().kit.blades.unwrap();
+        let far: Vec<f32> = b.struck.iter().flatten().map(|k| dist(k.0, k.1, k.2, k.3)).collect();
+        check("the heavy blow's picture", b.stroke == 2 && !far.is_empty() && far.iter().all(|d| *d <= 16.01) && far.iter().any(|d| *d > 1.0), format!("thrown {far:.1?}"));
         // the kata: all round him, some way forward, for a share of his breath
         let (mut struck, mut all, mut far, mut cost) = (0, 0, 0.0f32, 0.0f32);
         for k in 0..8 {
@@ -2398,6 +2408,13 @@ impl World {
         }
         let ok = small > 2 && big > 2 && fled * 4 >= small * 3 && came * 2 >= big;
         (ok, format!("{fled} of {small} Dryosaurus bolted, {came} of {big} Carnotaurus came to look"))
+    }
+
+    /// For a picture: three Deinonychus before him.
+    pub fn stand_prey(&mut self, way: f32) {
+        for (a, d) in [(0.0, 30.0), (-0.75, 28.0), (0.75, 28.0)] {
+            self.put_near(DEINO, way + a, d);
+        }
     }
 
     fn put_near(&mut self, sp: usize, a: f32, d: f32) -> Option<u32> {

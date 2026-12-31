@@ -1,7 +1,7 @@
 // How the Poacher looks: his own pictures (tools/poacher_frames.py and poacher_moves.py, from Jon's drawings), and the light and dust of his machete. Only draws.
 
 use super::*;
-use crate::sim::spy::poacher::{KATA, KATA_SECS};
+use crate::sim::spy::poacher::{Blades, KATA, KATA_SECS};
 
 pub(super) struct Poacher {
     pub walk: Texture2D,
@@ -115,8 +115,155 @@ pub(super) fn stroke_light(p: Vec2, h: f32, stroke: usize, u: f32, faces: usize)
     if faces == 2 {
         (a, b) = (std::f32::consts::PI - a, std::f32::consts::PI - b);
     }
-    let far = h * if stroke == 2 { 1.08 } else { 0.94 };
-    crescent(vec2(p.x, p.y - h * 0.12), far, a, b, 1.0, h * if stroke == 2 { 0.34 } else { 0.22 }, 0.8 * left);
+    let at = vec2(p.x, p.y - h * 0.12);
+    if stroke == 2 {
+        // (the heavy blow: a second light comes after the first, further out, and the first is broader)
+        let lag = (b - a) * 0.30;
+        crescent(at, h * 1.52, a - lag * 0.5, b - lag, 1.0, h * 0.20, 0.55 * left);
+        crescent(at, h * 1.24, a, b, 1.0, h * 0.54, left);
+        return;
+    }
+    crescent(at, h * 0.94, a, b, 1.0, h * 0.22, 0.8 * left);
+}
+
+/// When the heavy blow comes down, on the screen, and until when it is to be seen.
+const LANDS: f32 = 0.25;
+const BLOW_SHOWS: f32 = 0.95;
+
+/// How far the view jumps when the heavy blow lands, `swung` seconds after it began.
+pub(super) fn blow_shakes(b: &Blades, swung: f32) -> (f32, f32) {
+    let since = swung - LANDS;
+    if b.stroke != 2 || b.kata.is_some() || !(0.0..0.26).contains(&since) {
+        return (0.0, 0.0);
+    }
+    let much = (1.0 - since / 0.26).powi(2) * if b.struck[0].is_some() { 3.6 } else { 1.8 };
+    let k = (since * 78.0).cos() * much;
+    (b.way.cos() * k, b.way.sin() * k + (since * 61.0).sin() * much * 0.4)
+}
+
+/// What the heavy blow does to the air and the ground: `over` false for what lies under him, true for what flies over him.
+pub(super) fn draw_blow(cam: &Cam, b: &Blades, swung: f32, over: bool) {
+    let since = swung - LANDS;
+    if b.stroke != 2 || b.kata.is_some() || swung > BLOW_SHOWS {
+        return;
+    }
+    let h = TALL * cam.zoom;
+    let chance = |i: usize, k: f32| (i as f32 * k + 0.13).fract();
+    // streaks and dust behind whoever is thrown back: they fly as soon as he strikes
+    if !over {
+        let u = swung / 0.7;
+        let open = 1.0 - (1.0 - u.min(1.0)).powi(3);
+        for &(x, y, tx, ty, r) in b.struck.iter().flatten() {
+            let (p, q) = (cam.to_screen(x, y), cam.to_screen(tx, ty));
+            let d = q - p;
+            if d.length() < 1.0 {
+                continue;
+            }
+            let (d, long) = (d.normalize(), d.length());
+            let (n, r) = (vec2(-d.y, d.x), r * cam.zoom);
+            for i in 0..5 {
+                let off = n * r * (i as f32 - 2.0) * 0.42;
+                let (head, tail) = (q + off - d * r * 0.4, p + off - d * (long * 0.5 + r * (0.6 + chance(i, 0.618))) + d * long * open);
+                let w = n * h * 0.035;
+                draw_triangle(head - w, head + w, tail, faded(if i % 2 == 0 { WHITE } else { EMBER }, 0.8 * (1.0 - u)));
+            }
+            for i in 0..8 {
+                let v = i as f32 / 7.0;
+                let at = p.lerp(q, v) + n * r * (chance(i, 0.618) - 0.5) * 1.4 + vec2(0.0, r * 0.5 - h * 0.15 * open);
+                draw_circle(at.x, at.y, h * (0.05 + 0.13 * open), faded(DUST, 0.5 * (1.0 - u)));
+            }
+        }
+    }
+    if since < 0.0 {
+        return;
+    }
+    let u = since / (BLOW_SHOWS - LANDS);
+    let open = 1.0 - (1.0 - u).powi(3);
+    let feet = cam.to_screen(b.at.0, b.at.1) + vec2(0.0, h * 0.26);
+    let on = |a: f32, r: f32| feet + vec2(a.cos(), a.sin() * 0.72) * r;
+    let ink = |a: f32| Color::new(0.10, 0.07, 0.05, a);
+    if !over {
+        // the ground cracks before him
+        for i in 0..7 {
+            let a = b.way + (i as f32 - 3.0) * 0.30;
+            let long = h * (1.15 + 0.55 * chance(i, 0.618)) * (since / 0.10).min(1.0);
+            let side = if i % 2 == 0 { 0.10 } else { -0.10 };
+            let (p0, p1, p2, p3) = (on(a, h * 0.34), on(a + side, long * 0.55), on(a - side * 0.6, long * 0.8), on(a + side * 0.3, long));
+            let dark = 0.8 * (1.0 - u * u);
+            draw_line(p0.x, p0.y, p1.x, p1.y, h * 0.050, ink(dark));
+            draw_line(p1.x, p1.y, p2.x, p2.y, h * 0.034, ink(dark));
+            draw_line(p2.x, p2.y, p3.x, p3.y, h * 0.018, ink(dark));
+        }
+        // the shock goes out before him: three waves of it, each fainter
+        for (lag, much) in [(0.0, 1.0), (0.05, 0.6), (0.10, 0.35)] {
+            let v = ((since - lag) / 0.42).min(1.0);
+            if v <= 0.0 {
+                continue;
+            }
+            let r = h * (0.45 + 1.65 * (1.0 - (1.0 - v).powi(2)));
+            let a = (1.0 - v) * much;
+            let n = 18;
+            for i in 0..n {
+                let edge = |i: i32| {
+                    let s = i as f32 / n as f32 * 2.0 - 1.0;
+                    (b.way + s * 1.12, (1.0 - s * s).max(0.0))
+                };
+                let ((g0, k0), (g1, k1)) = (edge(i), edge(i + 1));
+                for (far, wide, col, k) in [(1.0, 0.42, DUST, 0.55), (1.0, 0.16, EMBER, 0.75), (1.01, 0.05, WHITE, 1.0)] {
+                    let (p0, q0) = (on(g0, r * far), on(g0, r * far - h * wide * k0));
+                    let (p1, q1) = (on(g1, r * far), on(g1, r * far - h * wide * k1));
+                    let col = faded(col, a * k * k0.max(k1).sqrt());
+                    draw_triangle(p0, q0, p1, col);
+                    draw_triangle(q0, q1, p1, col);
+                }
+            }
+        }
+        // dust rolls out along the ground
+        for i in 0..34 {
+            let a = b.way + (chance(i, 0.618) - 0.5) * 2.3;
+            let q = on(a, h * (0.4 + (0.9 + 0.8 * chance(i, 0.377)) * open)) - vec2(0.0, h * 0.12 * open);
+            let r = h * (0.04 + 0.08 * open * (0.5 + chance(i, 0.271)));
+            draw_circle(q.x, q.y, r * 1.5, faded(DUST, 0.16 * (1.0 - u)));
+            draw_circle(q.x, q.y, r, faded(DUST, 0.26 * (1.0 - u)));
+        }
+        return;
+    }
+    // the flash where it lands: on whoever it strikes, or on the ground before him
+    let bang = |o: Vec2, big: f32| {
+        let f = since / 0.16;
+        if f < 1.0 {
+            for i in 0..10 {
+                let a = i as f32 * 0.628 + 0.2;
+                let d = vec2(a.cos(), a.sin());
+                let n = vec2(-d.y, d.x) * big * 0.10 * (1.0 - f);
+                let long = big * if i % 2 == 0 { 1.0 } else { 0.55 } * (0.5 + 0.5 * f);
+                draw_triangle(o - n * 1.6, o + n * 1.6, o + d * long * 1.15, faded(BLOOD, 0.8 * (1.0 - f)));
+                draw_triangle(o - n, o + n, o + d * long, faded(WHITE, 1.0 - f * f));
+            }
+            draw_circle(o.x, o.y, big * 0.30 * (1.0 - f), WHITE);
+        }
+        for i in 0..if since > 0.03 { 14 } else { 0 } {
+            // sparks and clods, most of them the way he struck
+            let a = b.way + (chance(i, 0.618) - 0.5) * 2.4;
+            let v = big * (2.2 + 3.2 * chance(i, 0.377));
+            let at = |s: f32| o + vec2(a.cos() * v * s, a.sin() * v * 0.72 * s - big * 2.4 * s + h * 3.4 * s * s);
+            let (q, was) = (at(since), at((since - 0.035).max(0.0)));
+            if i % 3 == 0 {
+                draw_circle(q.x, q.y, h * 0.045, faded(DUST, 1.0 - u));
+            } else {
+                draw_line(was.x, was.y, q.x, q.y, h * 0.035, faded(if i % 3 == 1 { EMBER } else { WHITE }, 1.0 - u));
+            }
+        }
+    };
+    if b.struck[0].is_none() {
+        bang(on(b.way, h * 0.72), h * 0.55);
+    }
+    for (i, &(x, y, _, _, r)) in b.struck.iter().flatten().enumerate() {
+        let (o, me) = (cam.to_screen(x, y), cam.to_screen(b.at.0, b.at.1));
+        // (on the side of it that is towards him)
+        let o = o + (me - o).normalize_or_zero() * r * cam.zoom * 0.7;
+        bang(o, h * if i == 0 { 0.85 } else { 0.55 });
+    }
 }
 
 /// The whole of him in the kata, `t` seconds into it, at `p` on the screen; `way` he goes, and at what speed on the screen.
