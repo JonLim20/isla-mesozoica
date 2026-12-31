@@ -13,7 +13,7 @@ use super::*;
 use killer::pack::Pack;
 #[path = "patrol.rs"]
 pub mod patrol;
-use patrol::{Nerve, Runner, Watch, PATROL, SPLIT};
+use patrol::{Nerve, Runner, Watch, MOST, PATROL};
 
 /// What the rest of the game must know of a battle. Empty in the game itself.
 #[derive(Clone, Default)]
@@ -40,6 +40,8 @@ pub struct Muster {
     pub guns: Vec<(u32, f32, f32)>,
     /// Those in the middle of a roll: what flies by or bursts beside them does them no harm.
     pub rolls: Vec<u32>,
+    /// Those who crouch or lie, and how often a shot at them misses (spy.rs, `MISSES`).
+    pub low: Vec<(u32, f32)>,
     /// The hunters that have found one man or two by themselves, and go after them as after the one man of a mission. (killer_pack.rs)
     pub alone: Vec<u32>,
     /// The big carnivores drawn in by the shooting.
@@ -471,6 +473,7 @@ impl World {
         self.patrols_think(q, dt);
         let mut first = true;
         self.muster.rolls.clear();
+        self.muster.low.clear();
         for &i in &living {
             // (shot by a friend a moment ago)
             if self.get(q.men[i].id).map_or(true, |c| !c.alive) {
@@ -494,6 +497,7 @@ impl World {
             }
             self.move_spy(&o, dt);
             self.muster.rolls.extend(self.spy.as_ref().filter(|s| s.dodge_t > 0.0).map(|s| s.id));
+            self.muster.low.extend(self.spy.as_ref().filter(|s| s.missed_by() > 0.0).map(|s| (s.id, s.missed_by())));
             if runs {
                 self.marks_steps(q.pack.track(q.men[i].id), dt);
                 let id = q.men[i].id;
@@ -560,12 +564,13 @@ impl World {
         };
         self.man_throws(q, i, m, &mut rng, friends, &mut o, dt);
         self.rolls_clear(m, &mut rng, &mut o);
+        self.man_lies(q, i, m, friends, &mut o, dt);
         m.rng = rng;
         o
     }
 
     /// Whether a friend is within the line of a shot in direction `a`; and on which side of it he is.
-    fn friend_in_way(&self, at: (f32, f32), a: f32, friends: &[(f32, f32)], reach: f32, fans: bool) -> Option<f32> {
+    pub(super) fn friend_in_way(&self, at: (f32, f32), a: f32, friends: &[(f32, f32)], reach: f32, fans: bool) -> Option<f32> {
         friends.iter().find_map(|p| {
             let (dx, dy) = (p.0 - at.0, p.1 - at.1);
             let (along, off) = (dx * a.cos() + dy * a.sin(), dy * a.cos() - dx * a.sin());
@@ -724,14 +729,17 @@ impl World {
         let gone = rng.range(0.0, std::f32::consts::TAU);
         let me = self.spy.take().unwrap();
         let mut squad = Vec::new();
-        let mut places: Vec<((f32, f32), usize)> = spots.iter().enumerate().map(|(n, &p)| (p, n % SPLIT)).collect();
+        // (groups of six, each on its own side of the portal)
+        spots.sort_by(|a, b| (a.1 - p.y).atan2(a.0 - p.x).total_cmp(&(b.1 - p.y).atan2(b.0 - p.x)));
+        let mut places: Vec<((f32, f32), usize)> = spots.iter().enumerate().map(|(n, &p)| (p, n / MOST)).collect();
+        let portal = spots.len().div_ceil(MOST);
         if setup.patrols {
             for (g, at) in self.patrol_places((p.x, p.y), &mut rng).into_iter().enumerate() {
                 let mut got = 0;
                 for _ in 0..600 {
                     let q = (at.0 + rng.range(-110.0, 110.0), at.1 + rng.range(-110.0, 110.0));
                     if got < PATROL && self.roomy(q.0, q.1, 10.0) && places.iter().all(|o| dist(o.0 .0, o.0 .1, q.0, q.1) > 26.0) {
-                        places.push((q, SPLIT + g));
+                        places.push((q, portal + g));
                         got += 1;
                     }
                 }
@@ -829,11 +837,11 @@ impl World {
         }
         let known = (Vec::new(), self.killer_ids.clone(), self.muster.beasts.clone());
         let first = self.killer_ids[..first.len().min(self.killer_ids.len())].to_vec();
-        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: Watch::default(), first, from: (p.x, p.y), began: now, rng });
+        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w }, first, from: (p.x, p.y), began: now, rng });
         for g in 0..teams {
             let mut group = self.a_group(&mut q);
             // (those at the portal have seen which way he went; the rest have only heard that he is to be looked for)
-            if let Some(t) = group.tracker.as_mut().filter(|_| g < SPLIT && setup.player) {
+            if let Some(t) = group.tracker.as_mut().filter(|_| g < portal && setup.player) {
                 self.tracker_hears(t, killer::tracks::Word::Radio, (p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), 200.0, Some(gone));
             }
             q.watch.groups.push(group);
@@ -976,7 +984,7 @@ pub fn main(seed: u32) {
             println!("POACHERS {of:?}");
         }
         let when = q.told.iter().find(|t| t.1.starts_with("The Poacher:")).map_or("null".into(), |t| format!("{:.0}", t.0));
-        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"houses\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.houses, v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
+        let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"pressed\":{},\"lain\":{:.0},\"back\":{},\"houses\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.pressed, v.lain, v.back, v.houses, v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());
         let rounds: u32 = q.men.iter().map(|m| m.body.as_ref().unwrap().shots).sum();
         println!(
             "BATTLE {{\"round\":{round:.2},\"near_s\":{near_s:.0},\"seed\":{seed},\"n\":{n},\"smart\":\"{smart}\",\"men\":{men},\"hunters\":{hunters},\"t\":{t:.0},\"men_left\":{},\"hunters_left\":{},\"first_dead\":{},\"men_then\":{},\"men_at\":{at:?},\"hunters_at\":{felled:?},\"friendly\":{},\"rounds\":{rounds},\"turns\":{},\"trails\":{},\"cold\":{},\"charges\":{},\"huddles\":{},\"sorties\":{},\"retreats\":{},\"pulses\":[{},{}],\"greens\":[{},{},{}],\"bites\":{},\"vanished\":{},\"beasts\":[{}],\"wild\":[{wild0},{}],\"slow\":{slow:.1},{watch},\"causes\":{causes:?}}}",

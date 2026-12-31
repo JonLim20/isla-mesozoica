@@ -153,6 +153,13 @@ impl World {
         self.says("killer_green", 1.0, c.x, c.y, 2500.0);
     }
 
+    /// Whether a green pulse misses the man `id` because he crouches or lies (spy.rs, `MISSES`). The same for as long
+    /// as it is by him, so that each has one chance at him.
+    fn passes_over(&self, id: u32, salvo: u32, n: u8) -> bool {
+        let often = self.often_missed(id);
+        often > 0.0 && Rng::new((id as u64) << 32 ^ (salvo as u64) << 8 ^ n as u64).chance(often)
+    }
+
     /// (For the checks.)
     pub fn greens_for_test(&mut self, h: &mut Hunt, show: &mut Show, dt: f32) {
         self.greens_fly(h, show, dt);
@@ -205,7 +212,7 @@ impl World {
             }
             // (never through a wall: one on the other side of it isn't touched)
             if let Some(m) = him.filter(|m| !p.past && dist(m.x, m.y, p.x, p.y) < m.radius() + GREEN_R && !self.wall_between(m.x, m.y, p.x, p.y)) {
-                if self.hurts_him(h, hurts, "hunter killer's green pulse") {
+                if !self.passes_over(m.id, p.salvo, p.n) && self.hurts_him(h, hurts, "hunter killer's green pulse") {
                     h.tally.green_hits += 1;
                     h.file(p.by).hits += 1;
                     h.tell(self.time, p.by, "Hit you with a green pulse.".into());
@@ -221,7 +228,7 @@ impl World {
             self.creature_grid.query(p.x, p.y, 60.0, &mut near);
             let who = near.iter().map(|&j| j as usize).find(|&j| {
                 let q = &self.creatures[j];
-                q.alive && !self.muster.rolls.contains(&q.id) && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
+                q.alive && !self.muster.rolls.contains(&q.id) && !self.passes_over(q.id, p.salvo, p.n) && !self.is_him(q.id) && !self.is_killer(q.id) && dist(q.x, q.y, p.x, p.y) < q.radius() * q.draw_scale() + GREEN_R * 0.5
             });
             if let Some(j) = who {
                 if let Some(c) = self.get(p.by).copied() {

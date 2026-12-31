@@ -110,7 +110,7 @@ pub fn draw_marks(world: &World, cam: &Cam) {
             draw_rectangle(p.x - 15.0, p.y + 4.0, 30.0, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_rectangle(p.x - 14.0, p.y + 5.0, 28.0 * v.panic.min(1.0), 2.0, AMBER);
         }
-        let word = if him { "Poacher" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else if q.watch.groups[q.men[i].team].rest.is_some() { match v.duty { Some(patrol::Duty::Eats) => "eating", Some(patrol::Duty::Watches) => "on watch", _ => "" } } else { "" };
+        let word = if him { "Poacher" } else if v.calm { "going back" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else if q.watch.groups[q.men[i].team].rest.is_some() { match v.duty { Some(patrol::Duty::Eats) => "eating", Some(patrol::Duty::Watches) => "on watch", _ => "" } } else { "" };
         if !word.is_empty() && (him || cam.zoom > 0.3) {
             let w = measure_text(word, None, 15, 1.0).width;
             label(word, p.x - w * 0.5, p.y - 5.0 - if high { 8.0 } else { 0.0 }, col);
@@ -138,7 +138,7 @@ pub fn draw_marks(world: &World, cam: &Cam) {
     // where each group is going, and where those that ran are to meet
     let troops = q.troops(world);
     for (g, group) in q.watch.groups.iter().enumerate() {
-        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && group.stand.is_none() && (q.watch.split || g >= patrol::SPLIT)) else { continue };
+        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && group.stand.is_none() && (q.watch.split || g >= q.watch.portal)) else { continue };
         let Some(c) = troops.iter().find(|&&i| q.men[i].team == g && !q.men[i].nerve.runs).and_then(|&i| world.get(q.men[i].id)) else { continue };
         line(cam, (c.x, c.y), t.goal(), if t.on_trail() { GREEN } else { BLUE });
     }
@@ -289,14 +289,14 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
             } else if of.iter().any(|&i| q.men[i].fights()) {
                 "fighting".into()
             } else if let Some(d) = group.stand {
-                if d.bounds > 0 { "going forward together" } else { "holding their ground" }.into()
+                if d.ahead.is_some() { "two go ahead, covered" } else if d.bounds > 0 { "going forward by turns" } else { "holding their ground" }.into()
             } else if group.camp.is_some() && group.rest.is_some() {
                 let on = |d| of.iter().filter(|&&i| q.men[i].nerve.duty == Some(d)).count();
                 let eat = on(patrol::Duty::Eats);
                 format!("in camp, {} on watch, {}", on(patrol::Duty::Watches), if eat > 0 { format!("{eat} eating") } else { format!("{asleep} asleep") })
             } else if group.rest.is_some() {
                 format!("resting, {asleep} asleep")
-            } else if g < patrol::SPLIT && !q.watch.split {
+            } else if g < q.watch.portal && !q.watch.split {
                 "at the portal".into()
             } else {
                 group.tracker.as_ref().map_or("searching", |t| t.words(world.time)).to_string()

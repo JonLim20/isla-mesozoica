@@ -30,7 +30,7 @@ const STUNS: f32 = 2.0;
 const PULSE_FAR: f32 = 640.0;
 const PULSE_DRAWS: f32 = 2600.0;
 const PULSE_SCARES: f32 = 420.0;
-/// The hunters' stronger weapons, on trial, so only where `pulses_burst` says so (Jon, 30 Dec 2026: "have it do 2m area of effect damage and fires more
+/// The hunters' stronger weapons, in missions too since 31 Dec 2026; only where `pulses_burst` says so (Jon, 30 Dec 2026: "have it do 2m area of effect damage and fires more
 /// frequently"; and then: "the green 3 projectile homing bursts, that should be the one that is omnidirectional and does aoe. The straight laser should
 /// only be forward firing"). The green pulses burst: whatever is within 2 m (30 units to the metre) with no wall between is hurt; see killer_green.rs.
 /// The rifle doesn't, and it turns to face him and stands to fire it, as ever. The seconds to its next pulse, whether that one hit or not; how long it
@@ -1464,7 +1464,11 @@ impl World {
             *r += if rolled { 0.35 * (1.0 - *r) } else { -0.15 * *r };
         }
         let burst = self.pulses_burst(h);
-        let (end, _, struck) = self.ray(c, a, self.reach(c.id));
+        let (mut end, _, mut struck) = self.ray(c, a, self.reach(c.id));
+        if let Some(j) = struck.filter(|&j| self.shot_misses(self.creatures[j].id)) {
+            // (over him, or just beside him)
+            (end, struck) = (end + self.creatures[j].radius() * 2.0 + 25.0, None);
+        }
         if struck.map_or(false, |j| self.creatures[j].sp == DEINO) {
             k.arms.shoot_t = 1.0;
             return false;
@@ -1541,6 +1545,10 @@ impl World {
         let near: Vec<u32> = near.iter().map(|&j| &self.creatures[j as usize]).filter(|q| q.alive && Some(q.id) != but && !self.is_killer(q.id) && dist(q.x, q.y, p.0, p.1) < BURST + q.radius() * 0.5 && !self.wall_between(p.0, p.1, q.x, q.y)).map(|q| q.id).collect();
         let mut hurt = false;
         for id in near {
+            // (over one who crouches or lies it may go: spy.rs, `MISSES`)
+            if self.shot_misses(id) {
+                continue;
+            }
             if self.spy.as_ref().map_or(false, |s| s.id == id) {
                 hurt = !self.spy.as_ref().map_or(false, |s| s.treed()) && self.hurts_him(h, harm, by);
             } else if let Some(&j) = self.index.get(&id).filter(|_| !self.muster.rolls.contains(&id)) {

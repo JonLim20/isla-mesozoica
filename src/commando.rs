@@ -336,6 +336,9 @@ impl World {
 
     /// One man hits the other. `s` acts, and is out of the world; the one he hits is in the commando's place for the other.
     pub(super) fn man_shot(&mut self, s: &Spy, j: usize, crit: bool, angle: f32, how: Hit) {
+        if how == Hit::Arrow && self.shot_misses(self.creatures[j].id) {
+            return; // (bullets: spy.rs, `spy_fires`)
+        }
         let base = match how {
             Hit::Bullet => MAN_LOSES.0[s.gun().unwrap_or(1)],
             Hit::Arrow => MAN_LOSES.1,
