@@ -1270,7 +1270,7 @@ impl Front {
         y += 30.0;
         if self.foes != Foes::Commando {
             let half = (w - 10.0) * 0.5;
-            for (k, name) in ["The older, weaker pulses", "As in missions: green ones burst"].into_iter().enumerate() {
+            for (k, name) in ["Older, weaker pulses", "As in missions"].into_iter().enumerate() {
                 let r = Rect::new(x + k as f32 * (half + 10.0), y, half, 36.0);
                 self.button(r, name, GOLD);
                 if self.stronger == (k == 1) {
