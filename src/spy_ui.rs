@@ -184,6 +184,8 @@ struct Pictures {
     bed: Texture2D,
     /// Lying down with other things in hand than the rifle.
     prone: Texture2D,
+    /// Coming down by parachute, and dead (tools/fall_frames.py).
+    fall: Texture2D,
 }
 
 /// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
@@ -254,6 +256,7 @@ thread_local! {
     /// Those of the battle room, by their numbers.
     static GAITS: std::cell::RefCell<std::collections::HashMap<u32, Gait>> = Default::default();
     static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
+    static FALL: std::cell::Cell<Option<Fall>> = const { std::cell::Cell::new(None) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
 }
 
@@ -265,7 +268,7 @@ fn picture(large: bool) -> Texture2D {
                 t.set_filter(FilterMode::Linear);
                 t
             };
-            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")) }
+            Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")), fall: load(include_bytes!("../assets/sprites/spy_fall.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
     })
@@ -287,6 +290,83 @@ fn bow_sheet() -> Texture2D {
 fn prone_sheet() -> Texture2D {
     picture(false);
     PICTURES.with(|p| p.get().unwrap().prone.weak_clone())
+}
+
+/// He comes down by parachute for this long (Jon, 30 Dec 2026), and then takes off the harness, unless he is made to do something else.
+const FALLS: f32 = 3.0;
+const UNBUCKLES: f32 = 0.9;
+/// World units to a pixel of assets/sprites/spy_fall.png for him on his feet, and lying dead.
+const FALL_UNIT: f32 = 0.57;
+const DEAD_UNIT: f32 = 0.53;
+/// His feet are this far below the middle of him.
+const FEET: f32 = 17.0;
+/// How long he is seen lying there before the end screen comes up.
+pub(super) const LIES: f32 = 1.2;
+
+/// His landing: how long ago he jumped, and where he comes down (with the time he landed, to know this run by). It is only drawn: to the
+/// island he is on the ground from the start.
+#[derive(Clone, Copy)]
+struct Fall {
+    t: f32,
+    at: (f32, f32),
+    landed: f32,
+}
+
+fn falling(s: &Spy) -> Option<Fall> {
+    FALL.get().filter(|f| f.landed == s.landed && s.end.is_none())
+}
+
+/// A picture of assets/sprites/spy_fall.png, `foot` of its cell at `p`, turned about there.
+fn fall_part(col: usize, row: usize, foot: Vec2, p: Vec2, unit: f32, turn: f32, flip: bool, tint: Color) {
+    let (w, h) = (82.0 * unit, 116.0 * unit);
+    picture(false);
+    let sheet = PICTURES.with(|q| q.get().unwrap().fall.weak_clone());
+    let left = if flip { 82.0 - foot.x } else { foot.x } * unit;
+    draw_texture_ex(&sheet, p.x - left, p.y - foot.y * unit, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(Rect::new(col as f32 * 82.0, row as f32 * 116.0, 82.0, 116.0)), rotation: turn, flip_x: flip, pivot: Some(p), ..Default::default() });
+}
+
+const FOOT: Vec2 = Vec2 { x: 41.0, y: 113.0 };
+
+/// Him under his parachute, over everything, for he is above the trees.
+fn draw_fall(world: &World, s: &Spy, cam: &Cam) {
+    let Some(f) = falling(s).filter(|f| f.t < FALLS) else { return };
+    let z = cam.zoom;
+    let left = 1.0 - f.t / FALLS;
+    // (from above the top of the picture, a little to the side, slower as he nears the ground)
+    let high = left.powf(1.2);
+    let foot = cam.to_screen(f.at.0, f.at.1 + FEET);
+    let sway = (f.t * 2.6).sin() * left.min(0.4) * 2.5;
+    let p = vec2(foot.x + (-130.0 * left.powf(1.4) + 7.0 * sway) * z, foot.y - high * (screen_height() * 0.5 + 10.0 * z));
+    let near = 1.0 - high;
+    draw_ellipse(foot.x + (p.x - foot.x) * 0.5, foot.y - 3.0 * z, (26.0 - 15.0 * near) * z, (11.0 - 6.0 * near) * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.08 + 0.24 * near));
+    let night = 1.0 - 0.45 * night_depth(world.time_of_day());
+    let unit = FALL_UNIT * z * (1.0 + 0.35 * high);
+    let show = |k: usize, a: f32| fall_part(k, 0, FOOT, p, unit, sway * 0.05, false, Color::new(night, night, night, a));
+    // (hanging, steering, touching down, each melting into the next)
+    let begins = [0.0, 1.1, FALLS - 0.4];
+    let k = begins.iter().rposition(|b| f.t >= *b).unwrap_or(0);
+    let new = if k == 0 { 1.0 } else { ((f.t - begins[k]) / 0.15).min(1.0) };
+    if new < 1.0 {
+        show(k - 1, (2.0 - 2.0 * new).min(1.0));
+    }
+    show(k, (2.0 * new).min(1.0));
+}
+
+/// Him getting out of the harness, or the parachute where he left it. Whether he is to be drawn as he is otherwise.
+fn draw_landed(s: &Spy, cam: &Cam) -> bool {
+    let Some(f) = FALL.get().filter(|f| f.landed == s.landed) else { return true };
+    let z = cam.zoom;
+    let foot = cam.to_screen(f.at.0, f.at.1 + FEET);
+    if f.t < FALLS && s.end.is_none() {
+        return false;
+    }
+    if f.t < FALLS + UNBUCKLES && s.end.is_none() {
+        draw_ellipse(foot.x, foot.y - 3.0 * z, 11.0 * z, 5.0 * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+        fall_part(3, 0, FOOT, foot, FALL_UNIT * z, 0.0, false, WHITE);
+        return false;
+    }
+    fall_part(3, 1, vec2(41.0, 58.0), foot + vec2(3.0, -12.0) * z, 0.75 * z, 0.0, false, WHITE);
+    true
 }
 
 // where things are in spy_bow.png
@@ -464,6 +544,12 @@ impl Front {
             return;
         }
         game.world.begin_hunt();
+        if let Some(s) = game.world.spy.as_mut() {
+            // (the thud comes when he touches down)
+            s.cues.retain(|c| c.name != "parachute_land");
+            s.cue("parachute_open", 0.5);
+            FALL.set(Some(Fall { t: 0.0, at: (s.x, s.y), landed: s.landed }));
+        }
         game.wire = None;
         self.paused = false;
         self.map = false;
@@ -487,6 +573,7 @@ impl Front {
             return;
         }
         self.room = Some(Room::default());
+        FALL.set(None);
         game.wire = None;
         self.marks.clear();
         self.journey = Default::default();
@@ -750,7 +837,10 @@ impl Front {
                 }
             }
             self.hear_out(game, &au.noted, if running { dt } else { 0.0 });
-            let loops = if running { game.world.spy_loops() } else { Vec::new() };
+            let mut loops = if running { game.world.spy_loops() } else { Vec::new() };
+            if running && game.world.spy.as_ref().and_then(|s| falling(s)).is_some_and(|f| f.t < FALLS) {
+                loops.push(("parachute_fall_loop", None, 0.35));
+            }
             au.keep_on(&game.world, &loops);
             if next == Next::Leave {
                 au.spot = None;
@@ -1242,16 +1332,17 @@ impl Front {
             self.paused = !self.paused;
             game.cues.push(if self.paused { "ui_pause" } else { "ui_resume" });
         }
-        if self.key(KeyCode::M) && !self.stopped() {
+        let in_air = game.world.spy.as_ref().and_then(|s| falling(s)).is_some_and(|f| f.t < FALLS);
+        if self.key(KeyCode::M) && !self.stopped() && !in_air {
             self.map = !self.map;
             game.cues.push(if self.map { "ui_open" } else { "ui_close" });
         }
-        if self.key(KeyCode::Tab) && !self.stopped() && !self.map {
+        if self.key(KeyCode::Tab) && !self.stopped() && !self.map && !in_air {
             self.craft = !self.craft;
             self.sextant = None;
             game.cues.push(if self.craft { "ui_open" } else { "ui_close" });
         }
-        if self.key(KeyCode::T) && !self.stopped() && !self.map {
+        if self.key(KeyCode::T) && !self.stopped() && !self.map && !in_air {
             self.craft = false;
             if self.sextant.take().is_none() {
                 match game.world.stars_out() {
@@ -1278,7 +1369,7 @@ impl Front {
         }
         self.room_keys(game);
         show_mouse(self.stopped() || self.map || self.craft || !self.live);
-        let mut orders = if self.live && !self.stopped() { self.orders(game, dt) } else { Orders { aim: !self.live && std::env::var("ISLA_AIMS").is_ok(), ..Default::default() } };
+        let mut orders = if self.live && !self.stopped() && !in_air { self.orders(game, dt) } else { Orders { aim: !self.live && std::env::var("ISLA_AIMS").is_ok(), ..Default::default() } };
         self.lower(game, &mut orders);
         if game.world.would_radio(&orders) {
             self.calling = Some(0.0);
@@ -1287,6 +1378,7 @@ impl Front {
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
         if !self.stopped() {
             self.step(game, &orders, dt);
+            self.comes_down(game, dt);
         }
         // (his first shard: they come, and Mission Control has word of it; or one is dead)
         if let Some(wire) = crate::killer_ui::Wire::comes(&mut game.world) {
@@ -1309,10 +1401,12 @@ impl Front {
             if self.key(KeyCode::Enter) && self.tips.skip() {
                 game.cues.push("ui_click");
             }
-            game.cues.extend(self.tips.watch(&game.world, &self.bar, self.map, self.sextant.is_some(), self.map || self.craft, dt));
+            if !in_air {
+                game.cues.extend(self.tips.watch(&game.world, &self.bar, self.map, self.sextant.is_some(), self.map || self.craft, dt));
+            }
         }
         // (a transmission waits until nothing else wants his eyes)
-        let quiet = !self.stopped() && game.wire.is_none() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
+        let quiet = !self.stopped() && !in_air && game.wire.is_none() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
         if !self.stopped() && self.mail.watch(&game.world, &self.tips, &self.bar, quiet, dt) {
             game.cues.push("radio_call");
         }
@@ -1502,6 +1596,23 @@ impl Front {
         game.art.update(&game.world, dt);
     }
 
+    /// His parachute, a moment on.
+    fn comes_down(&self, game: &mut Game, dt: f32) {
+        // (a picture stays at the moment asked for)
+        let Some(s) = game.world.spy.as_mut().filter(|_| self.live) else { return };
+        let Some(mut f) = falling(s).filter(|f| f.t < FALLS + UNBUCKLES) else { return };
+        let was = f.t;
+        // (the first frames on a new island can be long ones)
+        f.t += dt.min(0.05);
+        if was < FALLS && f.t >= FALLS {
+            s.cue("parachute_land", 0.6);
+        }
+        if f.t >= FALLS && (s.moving || s.aiming || s.dodge_t > 0.0 || s.hurt < 1.0 || s.stance != Stance::Standing || s.kit.swung < SWUNG || dist(s.x, s.y, f.at.0, f.at.1) > 3.0) {
+            f.t = FALLS + UNBUCKLES;
+        }
+        FALL.set(Some(f));
+    }
+
     /// The camera keeps by him, leaning the way he looks.
     fn look(&mut self, game: &mut Game, dt: f32) {
         let world_sight = game.world.spy_sight();
@@ -1539,6 +1650,7 @@ impl Front {
             sparkle(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
             crate::killer_ui::draw_signs(&g.world, &g.cam, g.t);
+            draw_fall(&g.world, s, &g.cam);
         }
         draw_tracers(s.tracers.iter().chain(g.world.rival().into_iter().flat_map(|r| &r.tracers)), &g.cam);
         self.commando_circles(&g.world, &g.cam);
@@ -2537,8 +2649,8 @@ impl Front {
         true
     }
 
-    /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, play, aim, room, scan, prone, prone-revolver, prone-bow, prone-scanner, prone-both, both (these with ISLA_FACE quarter turns from the right, the bow drawn with ISLA_AIMS=1), dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead, won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, fall (ISLA_SECS seconds into his parachute jump), play, aim, room, scan, prone, prone-revolver, prone-bow, prone-scanner, prone-both, both (these with ISLA_FACE quarter turns from the right, the bow drawn with ISLA_AIMS=1), dodge, giant, map,
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead (with ISLA_FRAME=20 before the end screen covers him), won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -2578,6 +2690,8 @@ impl Front {
             _ => {}
         }
         f.land(game);
+        // (ISLA_SPY=fall, ISLA_SECS seconds after the jump)
+        FALL.set(FALL.get().filter(|_| what == "fall").map(|q| Fall { t: std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(1.5), ..q }));
         f.keys = what == "land";
         game.world.stage_spy(what);
         if what == "spiteful" {
@@ -2987,7 +3101,7 @@ pub fn draw_spy(world: &World, cam: &Cam, t: f32) {
         }
     }
     draw_commando(world, s, cam, t);
-    if s.kit.up.is_none() {
+    if draw_landed(s, cam) && s.kit.up.is_none() {
         draw_man(world, s, cam, t);
     }
 }
@@ -3075,7 +3189,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     }
     let z = cam.zoom;
     let mut p = cam.to_screen(s.x, s.y);
-    if let Some(u) = s.kit.up {
+    if let Some(u) = s.kit.up.filter(|_| s.end.is_none()) {
         // (up the trunk to the crown)
         p.y -= world.trees.get(u.tree).map_or(0.0, |q| q.r * 1.3) * (u.t - 0.4) * cam.zoom;
     }
@@ -3173,6 +3287,13 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     }
     let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else if other { Color::new(0.62, 0.60, 0.72, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
+        if s.end.is_some() && q == pose {
+            // (dead: one of Jon's three, at random, either way round, and it stays that one)
+            let n = (if other { s.id } else { s.id ^ s.x.to_bits() ^ s.y.to_bits().rotate_left(9) }).wrapping_mul(2654435761) >> 16;
+            let tint = if other { Color::new(0.62, 0.52, 0.62, a) } else { Color::new(1.0, 0.90, 0.90, a) };
+            fall_part(n as usize % 3, 1, vec2(41.0, 58.0), p, DEAD_UNIT * z, 0.0, n / 3 % 2 == 1, tint);
+            return;
+        }
         let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
         let tint = Color { a, ..tint };
         let part = |sheet: &Texture2D, x: usize, y: usize| {
