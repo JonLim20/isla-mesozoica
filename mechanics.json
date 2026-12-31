@@ -391,6 +391,7 @@
 {"name": "words under the sights while the second way of firing loads", "group": "spy", "value": "rifle and bow: Aiming...; revolver: AHHH, DIE!!, until it is empty", "source": "Jon, 28 Dec 2026"},
 {"name": "revolver fan fire", "group": "spy", "value": "0.8 s wind-up, then every round at 0.11 s a shot; 9 in 20 true, the rest 15-46 degrees to the side (2 in 5 and 17-52 before 27 Dec 2026); 30% critical; 3 shots or more daze all within 260 for 0.8 s", "source": "Jon, 24 and 27 Dec 2026"},
 {"name": "spy lands with", "group": "spy", "value": "2 meals, 2 bandages (3 before 27 Dec 2026), 10 revolver and 30 rifle rounds", "source": "Jon, 26 and 27 Dec 2026"},
+{"name": "spy comes down by parachute", "group": "spy", "value": "3 s, only drawn, no orders meanwhile; then 0.9 s out of the harness, cut short by any move", "source": "Jon, 30 Dec 2026 (3 s); the rest estimated"},
 {"name": "gunshot heard", "group": "spy", "value": "scares small animals within 950 / 1150, draws bigger hunters from 2300 / 2800, angers big plant-eaters within 420", "unit": "units", "estimated": true},
 {"name": "rounds in a find", "group": "spy", "value": "1 revolver or 2 rifle", "estimated": true},
 {"name": "finds in rooms", "group": "spy", "value": "lying on the floor: rounds in 1 room in 6, a bandage in 1 in 20 (1 in 12 until 26 Dec 2026) (Jon: no searching)", "estimated": true},

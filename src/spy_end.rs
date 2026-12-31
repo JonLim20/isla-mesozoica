@@ -644,7 +644,7 @@ impl Front {
             Some(r) => r.rows = rows,
             None => self.report = Some(Report { won, head: format!("{} on day {}, {}", s.fate, game.world.day(), clock_text(game.world.time_of_day())), rows, lay: Lay::of(&game.world), picture: game.art.small.clone(), drawn: None }),
         }
-        if self.t < 1.2 {
+        if self.t < if won { 1.2 } else { LIES + 1.2 } {
             self.shade(won);
             self.end = Page { tab: if self.live { 0 } else { self.end.tab }, ..Page::default() };
             return Next::Stay;
@@ -708,7 +708,7 @@ impl Front {
     }
 
     fn shade(&self, won: bool) {
-        let a = if self.stage == Stage::Last { 1.0 } else { (self.t / 1.5).min(1.0) };
+        let a = if self.stage == Stage::Last { 1.0 } else { ((self.t - if won { 0.0 } else { LIES }) / 1.5).clamp(0.0, 1.0) };
         draw_rectangle(0.0, 0.0, screen_width(), screen_height(), if won { Color::new(0.02, 0.07, 0.08, 0.86 * a) } else { Color::new(0.10, 0.02, 0.02, 0.84 * a) });
     }
 
