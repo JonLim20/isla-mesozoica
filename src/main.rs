@@ -1206,6 +1206,21 @@ impl Game {
                 self.with = None;
                 self.view.follow = false;
             }
+            Some(battle_ui::Press::Island) => {
+                self.looks.follows = false;
+                self.with = None;
+                self.view.follow = false;
+                (self.cam.x, self.cam.y) = (terrain::WORLD_W * 0.5, terrain::WORLD_H * 0.5);
+                self.cam.target_zoom = (screen_width() / terrain::WORLD_W).min(screen_height() / terrain::WORLD_H).clamp(self.cam.min_zoom, self.cam.max_zoom);
+            }
+            Some(battle_ui::Press::Poacher) => {
+                self.world.poacher_again();
+            }
+            Some(battle_ui::Press::Returns) => {
+                if let Some(q) = self.world.squad.as_mut() {
+                    q.returns = !q.returns;
+                }
+            }
             Some(battle_ui::Press::Marks) => self.looks.marks = !self.looks.marks,
             Some(battle_ui::Press::Small) => self.looks.small = !self.looks.small,
             Some(battle_ui::Press::Leave) => self.view.confirm_new = true,
@@ -2458,17 +2473,35 @@ async fn run(mode: Mode, out: String, prev: isize) {
         // ISLA_BATTLE=<seconds> is the battle room after so long (ISLA_MEN, ISLA_HUNTERS, ISLA_BEASTS=0 as for --spy-test battle)
         if let Some(secs) = std::env::var("ISLA_BATTLE").ok().and_then(|v| v.parse::<f32>().ok()) {
             let n = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
-            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, night: n("ISLA_DUSK", 0) == 1, ..Default::default() });
+            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, wild: n("ISLA_WILD", 1) == 1, night: n("ISLA_DUSK", 0) == 1, ..Default::default() });
+            if let Some(q) = game.world.squad.as_mut() {
+                q.returns = n("ISLA_RETURNS", 0) == 1;
+            }
             for _ in 0..(secs / DT) as usize {
                 game.world.go_on(DT);
             }
             if let Some(p) = game.world.battle_heart() {
                 (game.cam.x, game.cam.y) = p;
             }
+            // (ISLA_ISLAND=1: all of the island, as its button shows it, with ISLA_ZOOM=0.054)
+            if n("ISLA_ISLAND", 0) == 1 {
+                (game.cam.x, game.cam.y) = (terrain::WORLD_W * 0.5, terrain::WORLD_H * 0.5);
+                game.looks.follows = false;
+            }
             // (ISLA_CAMP=1: at one of their camps, if there is one; ISLA_DUSK=1 begins the battle as it gets dark)
             if let Some(c) = game.world.squad.as_ref().filter(|_| n("ISLA_CAMP", 0) == 1).and_then(|q| q.watch.groups.iter().filter_map(|g| g.camp).last()) {
                 (game.cam.x, game.cam.y) = (c.fire.x, c.fire.y);
                 game.looks.follows = false;
+            }
+            // (ISLA_HIM=1: at the Poacher's stand-in; 2: at a new one, as the button brings him back)
+            if n("ISLA_HIM", 0) > 0 {
+                if n("ISLA_HIM", 0) == 2 {
+                    game.world.poacher_again();
+                }
+                if let Some(s) = game.world.squad.as_ref().and_then(|q| q.men[q.player()?].body.as_ref()) {
+                    (game.cam.x, game.cam.y) = (s.x, s.y);
+                }
+                (game.paused, game.looks.follows) = (true, false);
             }
             // (ISLA_POSES=1: the men in rows, each in another pose, to check their pictures; the last two rows have fallen)
             if n("ISLA_POSES", 0) == 1 {

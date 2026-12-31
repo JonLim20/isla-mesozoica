@@ -83,6 +83,31 @@ pub enum Word {
 }
 
 impl World {
+    /// Another one is to be looked for, who may be anywhere: what a mind had of the last one goes.
+    pub(super) fn starts_afresh(&self, k: &mut Killer, rng: &mut Rng) {
+        k.guesses = (0..GUESSES).map(|_| self.anywhere(rng)).collect();
+        (k.lead, k.lost_trail) = (None, -1e9);
+        if matches!(k.plan, Plan::Trail(..) | Plan::House(_)) {
+            (k.plan, k.since, k.pause) = (Plan::Search, 0.0, 0.0);
+        }
+    }
+
+    pub(in crate::sim) fn tracker_afresh(&self, t: &mut Tracker, rng: &mut Rng) {
+        t.h.prints.clear();
+        self.starts_afresh(&mut t.h.killers[0], rng);
+    }
+
+    /// The hunters that were after `man`, or are after nobody they know of.
+    pub(in crate::sim) fn pack_afresh(&mut self, man: u32, rng: &mut Rng) {
+        let Some(mut h) = self.hunt.take() else { return };
+        for k in &mut h.killers {
+            if self.muster.after.iter().any(|a| *a == (k.id, man)) {
+                self.starts_afresh(k, rng);
+            }
+        }
+        self.hunt = Some(h);
+    }
+
     pub(in crate::sim) fn tracker_hears(&mut self, t: &mut Tracker, word: Word, at: (f32, f32), err: f32, head: Option<f32>) {
         let what = match word {
             Word::Seen => Sign::Seen,

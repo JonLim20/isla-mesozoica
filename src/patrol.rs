@@ -1,4 +1,4 @@
-// The commandos after the player (Jon, 30 Dec 2026). When the hunters that came upon them at the portal are dead, those left split up into two
+// The commandos after the player (Jon, 30 Dec 2026). When the hunters that came upon them at the portal are dead, those left split up by
 // groups to look for him, and three more groups of six are about the island. Each group
 //   - tracks him as a hunter killer does (killer_tracks.rs), at a walk, like him;
 //   - sleeps five hours a day: by night in a camp round a fire, where they eat and take turns on watch, by day half of them at a time;
@@ -8,8 +8,10 @@
 //     When nothing has been seen for a while, and all are there, loaded and bandaged, they go forward together a short way, and hold again;
 //   - spreads out through a settlement, house by house, but never far from its leader, and what one of them sees all of them know.
 // And each man has his nerve: every one of them that dies near him takes some of it ("a panic meter ... they break and flee when full, coalescing
-// far away when safe"). Those that ran meet in one place, and go on from there as a group.
-// A child of squad.rs. The numbers are mine, but for the five hours, the three groups of six and the two groups.
+// far away when safe"). He is no part of his group then. Once he has seen nothing for a while he pulls himself together and goes back to it, or to
+// the nearest that has room; those who have none to go back to meet in one place, and go on from there as a group. No group has more than six.
+//   - In a fight they work by how many they are: two of six go forward first and cover the others from the ground, and two of six lie down to shoot.
+// A child of squad.rs. The numbers are mine, but for the five hours, the groups of six and what they do by twos.
 use super::*;
 use crate::sim::spy::decoy::Decoy;
 use killer::fight::Nade;
@@ -18,8 +20,34 @@ use killer::tracks::{Route, Tracker, Word};
 
 pub const PATROLS: usize = 3;
 pub const PATROL: usize = 6;
-/// How many groups those at the portal split into.
-pub const SPLIT: usize = 2;
+/// No group is larger (Jon, 31 Dec 2026: "the maximum commando group should be 6"): those at the portal are so many groups from the start, and nobody
+/// joins one that is full.
+pub const MOST: usize = 6;
+/// How a group works together, by how many are left of it: so many go forward first and cover the others from a crouch or lying down, and so many lie
+/// down in a shootout (Jon: "in a group of 6 2 might choose to go prone ... 2 members go forward and crouch/prone, covering the others as they move
+/// up"). One man alone does neither, and of two one covers and nobody lies.
+fn van_of(n: usize) -> usize {
+    match n { 0 | 1 => 0, 2 | 3 => 1, _ => 2 }
+}
+fn lie_of(n: usize) -> usize {
+    match n { 0..=2 => 0, 3..=5 => 1, _ => 2 }
+}
+/// They lie for so long before others may, this often; not when a foe is nearer than the first or their place farther than the second.
+const LIES_FOR: (f32, f32) = (7.0, 13.0);
+const MIGHT_LIE: f32 = 0.8;
+const LIES_AT: (f32, f32) = (260.0, 75.0);
+/// Those who went first cover the others for so long; and they are waited for no longer than this.
+const COVERS: f32 = 6.5;
+const VAN_TAKES: f32 = 8.0;
+/// In a fight they go forward too, one bound at a time, when they have stood for so long and what they fight is so far off; so far each time, so often,
+/// and only if there are so many of them, in fair health.
+const PRESS_AFTER: f32 = 8.0;
+const PRESS_AT: (f32, f32) = (360.0, 800.0);
+const PRESS: f32 = 120.0;
+const PRESSES: u32 = 2;
+const PRESS_WITH: usize = 3;
+/// One who has pulled himself together is back with a group so near to it.
+const REJOINS: f32 = 200.0;
 /// Hours of sleep a day, and in seconds an hour of the island.
 pub const SLEEPS: f32 = 5.0;
 const AN_HOUR: f32 = DAY_SECONDS / 24.0;
@@ -52,7 +80,7 @@ const THROWS: (f32, f32) = (135.0, 330.0);
 const NEXT: (f32, f32) = (2.5, 9.0);
 /// Panic, 0 to 1: a death near him counts for this, and this shared out among those who are left near him; how near; and how much of it
 /// he gets over in an hour of the island.
-const DEATH: (f32, f32) = (0.16, 0.75);
+const DEATH: (f32, f32) = (0.12, 0.6);
 const NEARBY: f32 = 700.0;
 const GETS_OVER: f32 = 0.12;
 /// How far those that run go, how long they wait there with nothing about, and what is left of their panic then.
@@ -100,6 +128,12 @@ pub struct Runner {
     dir: f32,
 }
 
+impl Runner {
+    pub fn reseed(&mut self, dice: u64) {
+        self.walk.reseed(dice);
+    }
+}
+
 /// Where a group holds its ground.
 #[derive(Clone, Copy)]
 pub struct Stand {
@@ -112,6 +146,13 @@ pub struct Stand {
     pub bounds: u32,
     /// How far from the middle they stand at most.
     pub wide: f32,
+    /// Where the first of them are going, the others covering them, and since when.
+    pub ahead: Option<((f32, f32), f32)>,
+    /// Whose turn it is to go first; how often they have gone forward under fire; until when the same ones may lie, and from which of them on.
+    turn: u32,
+    pressed: u32,
+    lie_t: f32,
+    lie_from: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -148,11 +189,18 @@ pub struct Nerve {
     /// How long he has been at tonight's meal, and what he does in camp.
     meal: f32,
     pub duty: Option<Duty>,
+    /// He is one of those who go first; until when he covers the others; whether it is his turn to lie down.
+    van: bool,
+    covers: f32,
+    lies: bool,
+    /// He ran, has pulled himself together and is on his way back to his group (still `runs`: he is no part of it yet).
+    pub calm: bool,
+    ran_at: f32,
 }
 
 impl Nerve {
     pub fn new(rng: &mut Rng, owed: f32) -> Nerve {
-        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None }
+        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None, van: false, covers: 0.0, lies: false, calm: false, ran_at: -1e9 }
     }
 }
 
@@ -161,6 +209,12 @@ impl Nerve {
 pub struct Watch {
     pub groups: Vec<Group>,
     pub split: bool,
+    /// How many of the groups began at the portal.
+    pub portal: usize,
+    /// Bounds under fire, seconds that men have lain in a fight, and how many have come back to a group.
+    pub pressed: u32,
+    pub lain: f32,
+    pub back: u32,
     nade_t: f32,
     /// Where those that ran are to meet, since when, and the group they are there.
     pub refuge: Option<((f32, f32), f32, Option<usize>)>,
@@ -225,10 +279,10 @@ impl World {
         // (the portal: they stay together until the hunters there are dead, or nothing has been seen of it for a while)
         if !q.watch.split {
             let gone = q.first.iter().all(|&f| self.get(f).map_or(true, |c| !c.alive));
-            let quiet = now - q.began > 60.0 && troops.iter().filter(|&&i| q.men[i].team < SPLIT).all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM));
+            let quiet = now - q.began > 60.0 && troops.iter().filter(|&&i| q.men[i].team < q.watch.portal).all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CALM));
             if gone || quiet {
                 q.watch.split = true;
-                q.told.push((now - q.began, "They split into two groups to look for the Poacher".into()));
+                q.told.push((now - q.began, "They split up by groups to look for the Poacher".into()));
             }
         }
         self.stands(q, &troops);
@@ -239,14 +293,14 @@ impl World {
             if let [i] = mates[..] {
                 let me = self.get(q.men[i].id).map_or((0.0, 0.0), |c| (c.x, c.y));
                 let far = |j: usize| self.get(q.men[j].id).map_or(f32::MAX, |c| dist(c.x, c.y, me.0, me.1));
-                if let Some(j) = troops.iter().copied().filter(|&j| j != i && !q.men[j].nerve.runs && q.men[j].team != g).min_by(|&a, &b| far(a).total_cmp(&far(b))) {
+                if let Some(j) = troops.iter().copied().filter(|&j| j != i && !q.men[j].nerve.runs && q.men[j].team != g && troops.iter().filter(|&&k| q.men[k].team == q.men[j].team && !q.men[k].nerve.runs).count() < MOST).min_by(|&a, &b| far(a).total_cmp(&far(b))) {
                     q.men[i].team = q.men[j].team;
                     q.men[i].nerve.house = None;
                     continue;
                 }
             }
             q.watch.groups[g].think_t -= dt;
-            if mates.is_empty() || q.watch.groups[g].think_t > 0.0 || q.watch.groups[g].stand.is_some() || g < SPLIT && !q.watch.split {
+            if mates.is_empty() || q.watch.groups[g].think_t > 0.0 || q.watch.groups[g].stand.is_some() || g < q.watch.portal && !q.watch.split {
                 continue;
             }
             q.watch.groups[g].think_t += 0.5;
@@ -270,23 +324,12 @@ impl World {
         }
     }
 
-    /// The group whose ground a man holds: at the portal they are all one until they split up.
-    fn stands_with(q: &Squad, i: usize) -> usize {
-        if q.men[i].team < SPLIT && !q.watch.split { 0 } else { q.men[i].team }
-    }
-
     /// Where each group holds its ground, and when it goes forward.
     fn stands(&mut self, q: &mut Squad, troops: &[usize]) {
         let now = self.time;
-        if !q.watch.split {
-            // (one place for all of them)
-            for g in 1..SPLIT.min(q.watch.groups.len()) {
-                q.watch.groups[g].stand = None;
-            }
-        }
         let him = q.player().map(|p| q.men[p].id);
         for g in 0..q.watch.groups.len() {
-            let mates: Vec<usize> = troops.iter().copied().filter(|&i| World::stands_with(q, i) == g && !q.men[i].nerve.runs).collect();
+            let mates: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].team == g && !q.men[i].nerve.runs).collect();
             if mates.is_empty() {
                 q.watch.groups[g].stand = None;
                 continue;
@@ -307,7 +350,7 @@ impl World {
             match (q.watch.groups[g].stand, foe) {
                 (None, Some(f)) => {
                     q.watch.stands += 1;
-                    q.watch.groups[g].stand = Some(Stand { at: middle(self), foe: f, seen: now, since: now, bounds: 0, wide: CLOSE * (mates.len() as f32).sqrt() });
+                    q.watch.groups[g].stand = Some(Stand { at: middle(self), foe: f, seen: now, since: now, bounds: 0, wide: CLOSE * (mates.len() as f32).sqrt(), ahead: None, turn: 0, pressed: 0, lie_t: 0.0, lie_from: None });
                     q.watch.groups[g].rest = None;
                     for &i in &mates {
                         wakes(&mut q.men[i]);
@@ -320,6 +363,14 @@ impl World {
                         s.at = middle(self);
                     }
                     (s.foe, s.seen, s.bounds) = (f, now, 0);
+                    // (forward under fire, if they are enough for it)
+                    let d = dist(f.0, f.1, s.at.0, s.at.1);
+                    let sound = mates.iter().filter_map(|&i| q.men[i].body.as_ref()).filter(|b| b.health > 50.0 && b.stunned <= 0.0).count();
+                    if s.ahead.is_none() && s.pressed < PRESSES && now - s.since > PRESS_AFTER && mates.len() >= PRESS_WITH && sound * 3 >= mates.len() * 2 && (PRESS_AT.0..PRESS_AT.1).contains(&d) {
+                        s.ahead = self.next_bound(&s, PRESS).map(|p| (p, now));
+                        s.pressed += 1;
+                        q.watch.pressed += s.ahead.is_some() as u32;
+                    }
                     q.watch.groups[g].stand = Some(s);
                 }
                 (Some(mut s), None) => {
@@ -327,6 +378,10 @@ impl World {
                     let fit = mates.iter().filter_map(|&i| q.men[i].body.as_ref()).all(|b| b.reload_t <= 0.0 && b.bandage_t <= 0.0 && (b.bleeding <= 0.0 || b.bandages == 0) && (b.loaded[1] >= 15 || b.spare[1] == 0));
                     let quiet = now - s.seen;
                     let waited = if s.bounds == 0 { quiet > HOLDS.0 } else { now - s.since > STOPS };
+                    if s.ahead.is_some() {
+                        // (the first of them are on their way)
+                        continue;
+                    }
                     if !(waited && there && fit) && now - s.since.max(s.seen) < HOLDS.1 {
                         continue;
                     }
@@ -335,22 +390,122 @@ impl World {
                         q.watch.groups[g].stand = None;
                         continue;
                     }
-                    // (forward, all together)
-                    let a = (s.foe.1 - s.at.1).atan2(s.foe.0 - s.at.0);
-                    let r = FORWARD.min(d);
-                    let next = [0.0f32, 0.4, -0.4, 0.8, -0.8].into_iter().map(|e| (s.at.0 + (a + e).cos() * r, s.at.1 + (a + e).sin() * r)).find(|p| self.roomy(p.0, p.1, 25.0));
-                    q.watch.groups[g].stand = next.map(|at| Stand { at, since: now, bounds: s.bounds + 1, ..s });
-                    q.watch.forward += next.is_some() as u32;
+                    // (forward: some of them first, the others after them)
+                    match self.next_bound(&s, FORWARD) {
+                        Some(p) if van_of(mates.len()) > 0 => {
+                            (s.ahead, s.bounds) = (Some((p, now)), s.bounds + 1);
+                            q.watch.groups[g].stand = Some(s);
+                            q.watch.forward += 1;
+                        }
+                        Some(p) => q.watch.groups[g].stand = Some(Stand { at: p, since: now, bounds: s.bounds + 1, ..s }),
+                        None => q.watch.groups[g].stand = None,
+                    }
                 }
                 (None, None) => {}
             }
+            self.shares_out(q, g, &mates);
         }
+    }
+
+    /// The next place on the way to where the enemy was.
+    fn next_bound(&self, s: &Stand, far: f32) -> Option<(f32, f32)> {
+        let a = (s.foe.1 - s.at.1).atan2(s.foe.0 - s.at.0);
+        let r = far.min(dist(s.foe.0, s.foe.1, s.at.0, s.at.1));
+        [0.0f32, 0.4, -0.4, 0.8, -0.8].into_iter().map(|e| (s.at.0 + (a + e).cos() * r, s.at.1 + (a + e).sin() * r)).find(|p| self.roomy(p.0, p.1, 25.0))
+    }
+
+    /// Who of a group goes first, who covers, and who lies down: by how many they are.
+    fn shares_out(&mut self, q: &mut Squad, g: usize, mates: &[usize]) {
+        let (now, n) = (self.time, mates.len());
+        for &i in mates {
+            (q.men[i].nerve.van, q.men[i].nerve.lies) = (false, false);
+        }
+        let Some(mut s) = q.watch.groups[g].stand else { return };
+        let van: Vec<usize> = (0..van_of(n)).map(|k| mates[(s.turn as usize * van_of(n) + k) % n]).collect();
+        if let Some((p, since)) = s.ahead {
+            let there = van.iter().all(|&i| self.get(q.men[i].id).map_or(true, |c| dist(c.x, c.y, p.0, p.1) < 85.0));
+            if there || now - since > VAN_TAKES {
+                // (down, and the others come up to them)
+                for &i in &van {
+                    q.men[i].nerve.covers = now + COVERS;
+                }
+                (s.at, s.since, s.ahead, s.turn) = (p, now, None, s.turn + 1);
+            } else {
+                for &i in &van {
+                    q.men[i].nerve.van = true;
+                }
+            }
+        }
+        if now > s.lie_t {
+            s.lie_t = now + q.rng.range(LIES_FOR.0, LIES_FOR.1);
+            s.lie_from = if q.rng.chance(MIGHT_LIE) { Some(q.rng.below(n)) } else { None };
+        }
+        if let Some(from) = s.lie_from {
+            // (not next to each other in the list: they stand on different sides)
+            for k in 0..lie_of(n) {
+                q.men[mates[(from + k * (n / 2).max(1)) % n]].nerve.lies = true;
+            }
+        }
+        // (of those who cover the first lies, and the other kneels)
+        if let Some(&i) = van.first().filter(|_| n > 2) {
+            q.men[i].nerve.lies |= q.men[i].nerve.covers > now;
+        }
+        q.watch.groups[g].stand = Some(s);
+    }
+
+    /// How he holds himself among the others in a fight: lying down when it is his turn, kneeling while he covers, else as he would (squad.rs).
+    pub(super) fn man_lies(&self, q: &mut Squad, i: usize, m: &Mind, friends: &[(f32, f32)], o: &mut Orders, dt: f32) {
+        let s = self.spy.as_ref().unwrap();
+        let v = &q.men[i].nerve;
+        let holds = q.watch.groups.get(q.men[i].team).map_or(false, |g| g.stand.is_some()) && !v.runs;
+        let near = m.foes.iter().filter(|f| m.t - f.at < 1.5).map(|f| dist(f.x, f.y, s.x, s.y)).fold(f32::MAX, f32::min);
+        let covers = v.covers > self.time;
+        let post = v.post.map_or(f32::MAX, |p| dist(p.0 .0, p.0 .1, s.x, s.y));
+        // (not behind a friend; and once he is down he keeps his head down when pulses come, for getting up takes longer than they do)
+        let clear = self.friend_in_way((s.x, s.y), m.aim, friends, 640.0, false).is_none();
+        let down = holds && !v.van && (v.lies || covers) && near > LIES_AT.0 && post < LIES_AT.1 && clear && (!o.dodge || s.stance == Stance::Prone) && s.dodge_t <= 0.0 && !s.swimming && !self.indoors(s.x, s.y);
+        let lies = down && v.lies;
+        if down {
+            (o.go, o.sprint, o.dodge) = ((0.0, 0.0), false, false);
+        }
+        if lies {
+            (o.crouch, o.prone) = (false, s.stance != Stance::Prone && s.up_t <= 0.0);
+            q.watch.lain += dt * (s.stance == Stance::Prone) as u32 as f32;
+        } else if s.stance == Stance::Prone {
+            // (up: to a crouch, or on his feet if he has to move)
+            (o.crouch, o.prone) = if down { (true, false) } else { (false, true) };
+        } else if down {
+            o.crouch = s.stance != Stance::Crouched && s.up_t <= 0.0;
+        }
+    }
+
+    /// The group one who ran goes back to: his own, if any of it are left and it has room, or else the nearest that has.
+    fn home(&self, q: &Squad, i: usize) -> Option<(usize, (f32, f32))> {
+        let at = self.get(q.men[i].id).map(|c| (c.x, c.y))?;
+        let mut all: Vec<(usize, usize, (f32, f32))> = Vec::new();
+        for (j, m) in q.men.iter().enumerate() {
+            if j == i || m.player.is_some() || m.nerve.runs {
+                continue;
+            }
+            let Some(c) = self.get(m.id).filter(|c| c.alive) else { continue };
+            match all.iter_mut().find(|a| a.0 == m.team) {
+                Some(a) => a.1 += 1,
+                None => all.push((m.team, 1, (c.x, c.y))),
+            }
+        }
+        all.iter().filter(|a| a.1 < MOST).min_by(|a, b| {
+            let v = |a: &(usize, usize, (f32, f32))| if a.0 == q.men[i].team { 0.0 } else { dist(a.2 .0, a.2 .1, at.0, at.1) };
+            v(a).total_cmp(&v(b))
+        }).map(|a| (a.0, a.2))
     }
 
     /// His own place while his group holds its ground: near its middle, apart from the others; every other man behind something, seen from
     /// where the enemy was, and the rest with a view of it.
     pub(super) fn man_post(&self, q: &mut Squad, i: usize) -> Option<(f32, f32)> {
-        let s = q.watch.groups[World::stands_with(q, i)].stand?;
+        let mut s = q.watch.groups[q.men[i].team].stand?;
+        if let Some((p, _)) = s.ahead.filter(|_| q.men[i].nerve.van) {
+            (s.at, s.wide) = (p, 60.0);
+        }
         if let Some((p, _)) = q.men[i].nerve.post.filter(|p| p.1 == s.at) {
             return Some(p);
         }
@@ -377,7 +532,7 @@ impl World {
     /// Nothing in sight, but they hold: at his place, low, seeing to his guns and wounds, and looking his way. `None`: they don't hold.
     pub(super) fn man_holds(&mut self, q: &mut Squad, i: usize, m: &mut Mind, rng: &mut Rng, dt: f32) -> Option<Orders> {
         let post = self.man_post(q, i)?;
-        let stand = q.watch.groups[World::stands_with(q, i)].stand?;
+        let stand = q.watch.groups[q.men[i].team].stand?;
         let (x, y) = self.spy.as_ref().map(|s| (s.x, s.y))?;
         let far = dist(post.0, post.1, x, y);
         let next = if far > 20.0 { Some(self.man_goes(q, i, m, rng, post, dt)) } else { None };
@@ -411,13 +566,31 @@ impl World {
         }
         for &i in troops {
             let knows = q.men[i].mind.foes.iter().any(|f| q.men[i].mind.t - f.at < CALM);
+            let quiet = q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CATCHES_BREATH) && now - q.men[i].nerve.ran_at > CATCHES_BREATH;
             let v = &mut q.men[i].nerve;
             v.nade_t -= dt;
             if v.runs {
+                // (Jon, 31 Dec 2026: "no longer part of the group, until they regain their composure and head back to rejoin")
+                if v.calm && v.panic >= 1.0 {
+                    (v.calm, v.ran_at) = (false, now);
+                } else if !v.calm && quiet {
+                    (v.calm, v.panic) = (true, SHAKEN);
+                    let name = q.name(i);
+                    q.told.push((now - q.began, format!("{name} has pulled himself together")));
+                } else if v.calm {
+                    let me = self.get(q.men[i].id).map_or((0.0, 0.0), |c| (c.x, c.y));
+                    if let Some((g, _)) = self.home(q, i).filter(|h| dist(h.1 .0, h.1 .1, me.0, me.1) < REJOINS) {
+                        let m = &mut q.men[i];
+                        (m.nerve.runs, m.nerve.calm, m.nerve.post, m.team) = (false, false, None, g);
+                        q.watch.back += 1;
+                        let name = q.name(i);
+                        q.told.push((now - q.began, format!("{name} is back, with group {}", g + 1)));
+                    }
+                }
                 continue;
             }
             if v.panic >= 1.0 {
-                v.runs = true;
+                (v.runs, v.calm, v.van, v.lies, v.ran_at) = (true, false, false, false, now);
                 v.house = None;
                 q.watch.ran += 1;
                 let name = q.name(i);
@@ -432,6 +605,8 @@ impl World {
         let there: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].nerve.runs && self.get(q.men[i].id).map_or(false, |c| dist(c.x, c.y, x, y) < 260.0)).collect();
         let still_run = troops.iter().filter(|&&i| q.men[i].nerve.runs).count();
         let safe = there.iter().all(|&i| q.men[i].mind.foes.iter().all(|f| q.men[i].mind.t - f.at > CATCHES_BREATH));
+        // (only those who have no group to go back to make a new one)
+        let lost: Vec<usize> = if safe { there.iter().copied().filter(|&i| q.men[i].nerve.calm && self.home(q, i).is_none()).take(MOST).collect() } else { Vec::new() };
         if there.is_empty() {
             if still_run == 0 {
                 q.watch.refuge = None;
@@ -446,17 +621,22 @@ impl World {
             }
             return;
         }
-        let g = group.unwrap_or_else(|| {
+        if lost.is_empty() {
+            return;
+        }
+        // (`home` has seen to it that every group there is is full)
+        let _ = group;
+        let g = {
             let mut fresh = self.a_group(q);
             fresh.again = true;
             q.watch.groups.push(fresh);
             q.watch.formed += 1;
             q.told.push((now - q.began, "Those who ran have formed up again, far off".into()));
             q.watch.groups.len() - 1
-        });
-        for i in there {
+        };
+        for i in lost {
             let m = &mut q.men[i];
-            (m.nerve.runs, m.nerve.panic, m.team) = (false, SHAKEN, g);
+            (m.nerve.runs, m.nerve.calm, m.nerve.panic, m.team) = (false, false, SHAKEN, g);
         }
         q.watch.refuge = Some(((x, y), now, Some(g)));
     }
@@ -668,7 +848,7 @@ impl World {
     pub(super) fn runner_wants(&mut self, r: &mut Runner, dt: f32) -> Orders {
         let s = self.spy.as_ref().unwrap();
         let (x, y) = (s.x, s.y);
-        let foes: Vec<(f32, f32)> = self.muster.ids.iter().filter(|&&id| id != s.id).chain(&self.killer_ids).chain(&self.muster.beasts).filter_map(|&id| self.get(id)).filter(|c| c.alive && dist(c.x, c.y, x, y) < 480.0 && self.spy_sees(c.x, c.y, 10.0)).map(|c| (c.x, c.y)).collect();
+        let foes: Vec<(f32, f32)> = self.muster.ids.iter().filter(|&&id| id != s.id).chain(&self.killer_ids).chain(&self.muster.beasts).chain(&self.muster.menaces).filter_map(|&id| self.get(id)).filter(|c| c.alive && dist(c.x, c.y, x, y) < 480.0 && self.spy_sees(c.x, c.y, 10.0)).map(|c| (c.x, c.y)).collect();
         let (bleeds, fresh) = (s.bleeding > 0.0 && s.bandages > 0 && s.bandage_t <= 0.0 && foes.is_empty(), s.stamina > 5.0 && !s.winded);
         if !foes.is_empty() {
             let (mut ax, mut ay) = (0.0, 0.0);
@@ -749,17 +929,21 @@ impl World {
         let s = self.spy.as_ref().unwrap();
         let (x, y) = (s.x, s.y);
         let near = m.foes.iter().filter(|f| f.since.is_some()).map(|f| dist(f.x, f.y, x, y)).fold(f32::MAX, f32::min);
-        if near < 95.0 {
+        // (once he has calmed down he fights like the others, on his way back)
+        let calm = q.men[i].nerve.calm;
+        if near < if calm { 420.0 } else { 95.0 } {
             return self.squad_wants(m, rng, friends, None, dt);
         }
         if q.watch.refuge.is_none() {
             self.finds_refuge(q, i);
         }
-        let to = q.watch.refuge.map_or((x, y), |r| r.0);
+        let home = if calm { self.home(q, i).map(|h| h.1) } else { None };
+        let to = home.or(q.watch.refuge.map(|r| r.0)).unwrap_or((x, y));
         let s = self.spy.as_ref().unwrap();
         let mut o = Orders { crouch: s.stance == Stance::Crouched, ..Default::default() };
         let chased = m.foes.iter().any(|f| m.t - f.at < 12.0);
         let fresh = s.stamina > 4.0 && !s.winded && s.reload_t <= 0.0 && s.bandage_t <= 0.0;
+        let winds = s.stamina > 12.0;
         o.dodge = s.strikes.iter().any(|q| q.1 < dt * 1.5) && rng.chance(ROLLS_OUT);
         if !chased && s.bandages > 0 && s.bandage_t <= 0.0 && (s.bleeding > 0.0 || s.health < 60.0 && s.healing <= 0.0) {
             o.bandage = true;
@@ -769,7 +953,7 @@ impl World {
             let next = self.man_goes(q, i, m, rng, to, dt);
             a = (next.1 - y).atan2(next.0 - x);
             o.go = (a.cos(), a.sin());
-            o.sprint = fresh && chased;
+            o.sprint = fresh && (chased || home.is_some() && winds);
         } else {
             a += dt * 0.7;
         }
@@ -824,7 +1008,7 @@ impl World {
         // (the first of them still alive leads)
         let mates: Vec<usize> = (0..q.men.len()).filter(|&j| q.men[j].player.is_none() && q.men[j].team == team && !q.men[j].nerve.runs && (j == i || !asleep(&q.men[j])) && (j == i || q.men[j].body.as_ref().map_or(false, |s| s.end.is_none()))).collect();
         let leads = mates[0] == i;
-        let waits = team < SPLIT && !q.watch.split;
+        let waits = team < q.watch.portal && !q.watch.split;
         let group = &q.watch.groups[team];
         let rests = group.rest.is_some();
         let camp = group.camp.filter(|_| rests).zip(q.men[i].nerve.duty).map(|(c, d)| ((c.fire.x, c.fire.y), d));
@@ -835,7 +1019,8 @@ impl World {
         let at = if leads { (x, y) } else { self.get(q.men[mates[0]].id).map_or((x, y), |c| (c.x, c.y)) };
         let (mut to, mut near) = if waits {
             // (round about the portal)
-            let a = i as f32 * 2.4;
+            // (each group on its own side of it)
+            let a = (team as f32 + (k + 0.5) / same.len().max(1) as f32) / q.watch.portal.max(1) as f32 * std::f32::consts::TAU;
             ((q.from.0 + a.cos() * 150.0, q.from.1 + a.sin() * 150.0), 45.0)
         } else if let Some((c, duty)) = camp {
             let r = if duty == Duty::Watches { OUTPOST } else { ROUND_FIRE };

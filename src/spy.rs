@@ -173,6 +173,10 @@ pub const FAN_READY: f32 = 0.8;
 const FAN_SLIPS: f32 = 2.0;
 const FAN_GAP: f32 = 0.11;
 const FAN_TRUE: f32 = 0.45;
+/// How often a shot from a ranged weapon misses a man who crouches, and one who lies down (Jon, 31 Dec 2026: "when prone attacks against commandoes
+/// should have a 30% miss chance, 15% for crouched ... this should only apply to range weapons. Give the same rule to the spy and poacher"): the hunters'
+/// rifle and green pulses, bullets and arrows. Not teeth, blades, grenades or the thunderblast.
+pub const MISSES: (f32, f32) = (0.15, 0.3);
 /// How far to either side the others go, in radians. (*: "slightly reduce the spread of the fan fire, but only very slightly", 27 Dec
 /// 2026. Until then 0.3 to 0.9, and 4 in 10 true.)
 const FAN_WIDE: (f32, f32) = (0.27, 0.8);
@@ -528,6 +532,15 @@ impl Spy {
             Stance::Standing => UPRIGHT,
             Stance::Crouched => CROUCHED,
             Stance::Prone => PRONE,
+        }
+    }
+
+    /// How often a shot that would have hit him misses, by how he holds himself.
+    pub fn missed_by(&self) -> f32 {
+        match self.stance {
+            Stance::Standing => 0.0,
+            Stance::Crouched => MISSES.0,
+            Stance::Prone => MISSES.1,
         }
     }
 
@@ -1202,6 +1215,20 @@ impl World {
         }
     }
 
+    /// How often shots miss the man `id`, whichever of the men he is; never for an animal.
+    pub(super) fn often_missed(&self, id: u32) -> f32 {
+        let other = self.commando.as_ref().and_then(|k| k.other.as_ref());
+        match self.spy.as_ref().filter(|s| s.id == id).or(other.filter(|s| s.id == id)) {
+            Some(s) => s.missed_by(),
+            None => self.muster.low.iter().find(|q| q.0 == id).map_or(0.0, |q| q.1),
+        }
+    }
+
+    pub(super) fn shot_misses(&mut self, id: u32) -> bool {
+        let often = self.often_missed(id);
+        often > 0.0 && self.rng.chance(often)
+    }
+
     /// A blow about to land on `id`: what is left of it if that is the spy and he is rolling clear. A bite that would
     /// have killed him then still leaves a bad wound.
     pub(super) fn on_spy(&mut self, id: u32, by: usize, who: u32, dmg: f32) -> f32 {
@@ -1834,6 +1861,9 @@ impl World {
         let trail_cam = self.cam_in_way(c, a, end);
         if let Some((_, d)) = trail_cam {
             (end, struck) = (d, None);
+        }
+        if let Some(j) = struck.filter(|&j| self.shot_misses(self.creatures[j].id)) {
+            (end, struck) = (end + self.creatures[j].radius() * 2.0 + 25.0, None);
         }
         let (hx, hy) = (c.x + ux * end, c.y + uy * end);
         s.tracers.push((c.x + ux * 14.0, c.y + uy * 14.0, hx, hy, 0.0));

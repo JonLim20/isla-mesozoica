@@ -30,6 +30,11 @@ pub struct Decoy {
 }
 
 impl Decoy {
+    /// (or every one of them would take the same ways)
+    pub fn reseed(&mut self, dice: u64) {
+        self.rng = Some(Rng::new(dice));
+    }
+
     /// He makes for some other place.
     pub fn elsewhere(&mut self) {
         self.way.clear();

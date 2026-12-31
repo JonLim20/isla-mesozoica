@@ -2,7 +2,7 @@
 // against hunter killers, a T. rex and a Carnotaurus, looked on from above like the Tracking Test. The battle is in squad.rs. It only watches,
 // and sets up new battles. Nothing here is saved.
 use crate::render::Cam;
-use crate::sim::spy::commando::squad::{patrol, Setup, Squad};
+use crate::sim::spy::commando::squad::{patrol, Setup, Squad, Whose};
 use crate::sim::spy::killer::{Plan, VIGOUR};
 use crate::sim::World;
 use macroquad::prelude::*;
@@ -21,6 +21,11 @@ pub enum Press {
     Begin(Setup),
     /// Keep the view on the fighting.
     Follow,
+    /// All of the island at once.
+    Island,
+    /// A new Poacher; and whether he comes back by himself.
+    Poacher,
+    Returns,
     Marks,
     Small,
     Look(u32),
@@ -46,12 +51,30 @@ impl Default for Looks {
 /// Health, and whom each hunter and dinosaur is after. (Over the animals.)
 pub fn draw_marks(world: &World, cam: &Cam) {
     let Some(q) = &world.squad else { return };
+    // (from high up only who is where, not how he is)
+    let high = cam.zoom < 0.15;
     let bar = |x: f32, y: f32, share: f32, col: Color| {
+        if high {
+            return;
+        }
         let s = cam.to_screen(x, y);
         draw_rectangle(s.x - 15.0, s.y, 30.0, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_rectangle(s.x - 14.0, s.y + 1.0, 28.0 * share.clamp(0.0, 1.0), 2.0, col);
     };
     let at = |id: u32| world.get(id).filter(|c| c.alive).map(|c| (c.x, c.y));
+    // the ways they have come: the older, the fainter
+    for p in &q.paths {
+        let col = match p.whose { Whose::Hunter(_) => RED, Whose::Group(_) => BLUE, Whose::Player(_) => GREEN };
+        let n = p.at.len() as f32;
+        for (k, w) in p.at.windows(2).enumerate() {
+            let (a, b) = (cam.to_screen(w[0].0, w[0].1), cam.to_screen(w[1].0, w[1].1));
+            let a_ = (k as f32 + 1.0) / n;
+            if high {
+                draw_line(a.x, a.y, b.x, b.y, 4.0, Color::new(0.0, 0.0, 0.0, 0.10 + 0.35 * a_));
+            }
+            draw_line(a.x, a.y, b.x, b.y, if high { 2.2 } else { 1.6 }, Color { a: if high { 0.25 + 0.65 * a_ } else { 0.08 + 0.42 * a_ }, ..col });
+        }
+    }
     for &(hunter, man) in &world.muster.after {
         if let (Some(a), Some(b)) = (at(hunter), at(man)) {
             line(cam, a, b, RED);
@@ -67,6 +90,12 @@ pub fn draw_marks(world: &World, cam: &Cam) {
     for &id in &world.killer_ids {
         if let Some(c) = world.get(id).filter(|c| c.alive) {
             bar(c.x, c.y - 34.0, c.health / VIGOUR, RED);
+            if cam.zoom < 0.45 {
+                let p = cam.to_screen(c.x, c.y);
+                draw_circle(p.x, p.y, 6.0, RED);
+                let n = world.killer_ids.iter().position(|&k| k == id).unwrap_or(0) + 1;
+                label(&format!("Hunter {n}"), p.x + 10.0, p.y + 5.0, RED);
+            }
         }
     }
     for i in q.living(world) {
@@ -76,20 +105,29 @@ pub fn draw_marks(world: &World, cam: &Cam) {
         let col = if him { GREEN } else if v.runs { AMBER } else { BLUE };
         bar(s.x, s.y - 30.0, s.health / 100.0, col);
         let p = cam.to_screen(s.x, s.y - 30.0);
-        if v.panic > 0.01 && !him {
+        if v.panic > 0.01 && !him && !high {
             // (his panic, under his health)
             draw_rectangle(p.x - 15.0, p.y + 4.0, 30.0, 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_rectangle(p.x - 14.0, p.y + 5.0, 28.0 * v.panic.min(1.0), 2.0, AMBER);
         }
-        let word = if him { "Poacher" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else if q.watch.groups[q.men[i].team].rest.is_some() { match v.duty { Some(patrol::Duty::Eats) => "eating", Some(patrol::Duty::Watches) => "on watch", _ => "" } } else { "" };
+        let word = if him { "Poacher" } else if v.calm { "going back" } else if v.runs { "runs" } else if s.kit.asleep { "asleep" } else if q.watch.groups[q.men[i].team].rest.is_some() { match v.duty { Some(patrol::Duty::Eats) => "eating", Some(patrol::Duty::Watches) => "on watch", _ => "" } } else { "" };
         if !word.is_empty() && (him || cam.zoom > 0.3) {
             let w = measure_text(word, None, 15, 1.0).width;
-            draw_text(word, p.x - w * 0.5, p.y - 5.0, 15.0, col);
+            label(word, p.x - w * 0.5, p.y - 5.0 - if high { 8.0 } else { 0.0 }, col);
         }
         if cam.zoom < 0.45 {
             // (from high up a man is hardly to be seen)
             let p = cam.to_screen(s.x, s.y);
-            draw_circle_lines(p.x, p.y, 7.0, 1.5, col);
+            draw_circle_lines(p.x, p.y, if him { 10.0 } else { 7.0 }, if him { 3.0 } else { 1.5 }, col);
+        }
+    }
+    if high {
+        for g in 0..q.watch.groups.len() {
+            let first = q.living(world).into_iter().find(|&i| q.men[i].team == g && q.men[i].player.is_none() && !q.men[i].nerve.runs).and_then(|i| world.get(q.men[i].id));
+            if let Some(c) = first {
+                let p = cam.to_screen(c.x, c.y);
+                label(&format!("Group {}", g + 1), p.x + 11.0, p.y + 5.0, BLUE);
+            }
         }
     }
     // where a group holds its ground
@@ -100,7 +138,7 @@ pub fn draw_marks(world: &World, cam: &Cam) {
     // where each group is going, and where those that ran are to meet
     let troops = q.troops(world);
     for (g, group) in q.watch.groups.iter().enumerate() {
-        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && group.stand.is_none() && (q.watch.split || g >= patrol::SPLIT)) else { continue };
+        let Some(t) = group.tracker.as_ref().filter(|_| group.rest.is_none() && group.stand.is_none() && (q.watch.split || g >= q.watch.portal)) else { continue };
         let Some(c) = troops.iter().find(|&&i| q.men[i].team == g && !q.men[i].nerve.runs).and_then(|&i| world.get(q.men[i].id)) else { continue };
         line(cam, (c.x, c.y), t.goal(), if t.on_trail() { GREEN } else { BLUE });
     }
@@ -109,6 +147,12 @@ pub fn draw_marks(world: &World, cam: &Cam) {
         draw_circle_lines(p.x, p.y, 12.0, 2.0, AMBER);
         draw_text("Regroup here", p.x + 16.0, p.y + 5.0, 15.0, AMBER);
     }
+}
+
+/// A word on the map, that can be read on any ground.
+fn label(what: &str, x: f32, y: f32, col: Color) {
+    draw_text(what, x + 1.0, y + 1.0, 16.0, Color::new(0.0, 0.0, 0.0, 0.9));
+    draw_text(what, x, y, 16.0, col);
 }
 
 fn line(cam: &Cam, a: (f32, f32), b: (f32, f32), col: Color) {
@@ -124,12 +168,19 @@ fn clock(secs: f32) -> String {
 fn verdict(w: &World, q: &Squad) -> (String, Color) {
     let men = q.troops(w).len();
     let beasts = w.muster.beasts.iter().filter(|&&id| w.get(id).map_or(false, |c| c.alive)).count();
-    match (men, w.killer_ids.len()) {
-        (0, 0) => ("Nobody is left standing".into(), GOLD),
-        (0, _) => ("The hunters have won".into(), RED),
-        (_, 0) if beasts == 0 => ("The commandos have won".into(), BLUE),
-        (_, 0) => ("Dinosaurs about".into(), BLUE),
-        (_, _) => (format!("Fighting for {}", clock(w.time - q.began())), CREAM),
+    let him = q.player().and_then(|p| q.men[p].body.as_ref()).map(|s| s.end.is_none());
+    let t = clock(w.time - q.began());
+    match (men, w.killer_ids.len(), him) {
+        (0, 0, _) => ("Nobody is left to hunt him".into(), GOLD),
+        (0, _, Some(true)) => (format!("Hunted by them alone. {t}"), RED),
+        (0, _, _) => ("The hunters have won".into(), RED),
+        (_, 0, Some(true)) => (format!("Commandos hunt on. {t}"), BLUE),
+        (_, 0, _) if beasts == 0 => ("The commandos have won".into(), BLUE),
+        (_, 0, _) => ("Dinosaurs about".into(), BLUE),
+        _ if !q.watch.split => (format!("Portal fight. {t}"), CREAM),
+        (_, _, Some(true)) => (format!("Poacher hunt. {t}"), CREAM),
+        (_, _, Some(false)) => (format!("Poacher dead. {t}"), CREAM),
+        _ => (format!("Fighting for {t}"), CREAM),
     }
 }
 
@@ -142,8 +193,8 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
     let foes = world.killer_ids.len() + world.muster.beasts.iter().filter(|&&id| world.get(id).is_some()).count();
     let groups: Vec<usize> = (0..q.watch.groups.len()).filter(|&g| q.men.iter().enumerate().any(|(i, m)| m.team == g && m.player.is_none() && m.body.as_ref().map_or(false, |s| s.end.is_none()) && q.men[i].id != 0)).collect();
     let foes = foes + groups.len() + q.player().is_some() as usize;
-    let told: Vec<&(f32, String)> = q.told.iter().rev().take((((sh - top - 394.0 - foes as f32 * 18.0) / 17.0).max(0.0) as usize).min(8)).collect();
-    let high = if looks.small { 66.0 } else { 332.0 + foes as f32 * 18.0 + told.len() as f32 * 17.0 };
+    let told: Vec<&(f32, String)> = q.told.iter().rev().take((((sh - top - 436.0 - foes as f32 * 18.0) / 17.0).max(0.0) as usize).min(8)).collect();
+    let high = if looks.small { 66.0 } else { 374.0 + foes as f32 * 18.0 + told.len() as f32 * 17.0 };
     let x = 8.0;
     let all = Rect::new(x, top, w, high);
     draw_rectangle(all.x, all.y, all.w, all.h, Color::new(0.05, 0.07, 0.08, 0.86));
@@ -172,28 +223,35 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
         y += 14.0;
         let s = q.setup;
         let (g, bw) = (6.0, w - 24.0);
-        let (half, third) = ((bw - g) / 2.0, (bw - 2.0 * g) / 3.0);
+        let half = (bw - g) / 2.0;
         let mut pair = |y: f32, a: (&str, bool, Setup), b: (&str, bool, Setup)| {
-            button(Rect::new(x + 12.0, y, half, 27.0), a.0, a.1, Press::Begin(a.2));
-            button(Rect::new(x + 12.0 + half + g, y, half, 27.0), b.0, b.1, Press::Begin(b.2));
+            button(Rect::new(x + 12.0, y, half, 24.0), a.0, a.1, Press::Begin(a.2));
+            button(Rect::new(x + 12.0 + half + g, y, half, 24.0), b.0, b.1, Press::Begin(b.2));
         };
         pair(y, ("12 commandos", s.men == 12, Setup { men: 12, ..s }), ("24 commandos", s.men == 24, Setup { men: 24, ..s }));
-        y += 32.0;
+        y += 28.0;
         pair(y, ("2 hunters at portal", s.near == 2, Setup { near: 3 - s.near, ..s }), ("and 3 from far off", s.late > 0, Setup { late: if s.late > 0 { 0 } else { 3 }, ..s }));
-        y += 32.0;
-        pair(y, ("T. rex and Carnotaurus", s.beasts, Setup { beasts: true, ..s }), ("No dinosaurs", !s.beasts, Setup { beasts: false, ..s }));
-        y += 32.0;
+        y += 28.0;
+        pair(y, ("1,100 dinosaurs", s.wild, Setup { wild: !s.wild, ..s }), ("T. rex, Carno near", s.beasts, Setup { beasts: !s.beasts, ..s }));
+        y += 28.0;
         pair(y, ("18 more in 3 patrols", s.patrols, Setup { patrols: !s.patrols, ..s }), ("The Poacher to find", s.player, Setup { player: !s.player, ..s }));
-        y += 32.0;
+        y += 28.0;
         let new = s.smart == (true, true);
         pair(y, ("They fight as teams", new, Setup { smart: (true, true), ..s }), ("Each for himself", !new, Setup { smart: (false, false), ..s }));
-        y += 32.0;
+        y += 28.0;
         pair(y, ("By day", !s.night, Setup { night: false, ..s }), ("From nightfall", s.night, Setup { night: true, ..s }));
-        y += 38.0;
-        for (k, (label, on, what)) in [("Fight again", false, Press::Begin(s)), ("Follow fight", looks.follows, Press::Follow), ("Marks", looks.marks, Press::Marks)].into_iter().enumerate() {
-            button(Rect::new(x + 12.0 + k as f32 * (third + g), y, third, 27.0), label, on, what);
+        y += 36.0;
+        // (once the battle is on)
+        let him = q.player().and_then(|p| q.men[p].body.as_ref()).map(|s| s.end.is_none());
+        let again = match him { Some(true) => "Poacher: elsewhere", Some(false) => "Bring Poacher back", None => "Bring a Poacher" };
+        let rows = [[(again, him == Some(false), Press::Poacher), ("He always comes back", q.returns, Press::Returns)], [("Follow fight", looks.follows, Press::Follow), ("Whole island", false, Press::Island)], [("Fight again", false, Press::Begin(s)), ("Marks", looks.marks, Press::Marks)]];
+        for row in rows {
+            for (k, (label, on, what)) in row.into_iter().enumerate() {
+                button(Rect::new(x + 12.0 + k as f32 * (half + g), y, half, 24.0), label, on, what);
+            }
+            y += 28.0;
         }
-        y += 48.0;
+        y += 18.0;
         let name = |id: u32| q.men.iter().position(|m| m.id == id).map(|i| q.name(i));
         let mut row = |id: u32, text: String, col: Color| {
             draw_text(&text, x + 12.0, y, 15.0, col);
@@ -205,7 +263,7 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
             let plan = world.hunt.as_ref().and_then(|h| h.killers.iter().find(|k| k.id == id)).map(|k| k.plan);
             let does = match plan {
                 Some(Plan::Fight) => "fights",
-                Some(Plan::Feed) => "eats to heal, after",
+                Some(Plan::Feed) => "heals, after",
                 _ => "looks for",
             };
             let whom = world.muster.after.iter().find(|a| a.0 == id).and_then(|a| name(a.1));
@@ -218,7 +276,8 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
             row(id, format!("{}, {:.0}%: {does}", if c.def().id == "trex" { "T. rex" } else { c.def().name }, c.health / c.max_health() * 100.0), GOLD);
         }
         if let Some(s) = q.player().and_then(|p| q.men[p].body.as_ref()) {
-            row(s.id, if s.end.is_some() { "The Poacher is dead".into() } else { format!("The Poacher, {:.0}%", s.health) }, GREEN);
+            let n = if q.poachers > 1 { format!(" (number {})", q.poachers) } else { String::new() };
+            row(s.id, if s.end.is_some() { format!("The Poacher{n} is dead") } else { format!("The Poacher{n}, {:.0}%", s.health) }, GREEN);
         }
         for &g in &groups {
             let of: Vec<usize> = troops.iter().copied().filter(|&i| q.men[i].team == g).collect();
@@ -230,14 +289,14 @@ pub fn draw_panel(world: &World, looks: &Looks, click: Option<Vec2>) -> Option<P
             } else if of.iter().any(|&i| q.men[i].fights()) {
                 "fighting".into()
             } else if let Some(d) = group.stand {
-                if d.bounds > 0 { "going forward together" } else { "holding their ground" }.into()
+                if d.ahead.is_some() { "two go ahead, covered" } else if d.bounds > 0 { "going forward by turns" } else { "holding their ground" }.into()
             } else if group.camp.is_some() && group.rest.is_some() {
                 let on = |d| of.iter().filter(|&&i| q.men[i].nerve.duty == Some(d)).count();
                 let eat = on(patrol::Duty::Eats);
                 format!("in camp, {} on watch, {}", on(patrol::Duty::Watches), if eat > 0 { format!("{eat} eating") } else { format!("{asleep} asleep") })
             } else if group.rest.is_some() {
                 format!("resting, {asleep} asleep")
-            } else if g < patrol::SPLIT && !q.watch.split {
+            } else if g < q.watch.portal && !q.watch.split {
                 "at the portal".into()
             } else {
                 group.tracker.as_ref().map_or("searching", |t| t.words(world.time)).to_string()
