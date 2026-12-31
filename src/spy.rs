@@ -2442,7 +2442,7 @@ impl World {
         let Some(k) = self.blood_at(s) else { return said };
         // (a tap of F is for the blood, whatever else it would do here; F held still sets the brush alight)
         let rest: Vec<&str> = said.iter().flat_map(|p| p.split("   ")).map(str::trim).filter(|p| !p.is_empty() && !p.starts_with("[F]")).collect();
-        let blood = format!("[F] Take a {} blood sample", SPECIES[self.carcasses[k].sp].name);
+        let blood = format!("[F] Take a {} blood sample", SPECIES[k.sp].name);
         let (e, others): (Vec<&str>, Vec<&str>) = rest.into_iter().partition(|p| p.contains("[E]"));
         Some(e.into_iter().chain([blood.as_str()]).chain(others).collect::<Vec<_>>().join("    "))
     }

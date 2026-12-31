@@ -131,7 +131,7 @@ const NOT_HIS: &[&str] = &["steps", "radio", "room", "reload", "smoke", "noise",
 
 /// Whether he sees a body this near that the Company wants blood from.
 fn wanted_body(v: &View, near: f32) -> bool {
-    v.s.tale().map_or(false, |t| !t.blood_done() && v.w.carcasses.iter().any(|k| dist(k.x, k.y, v.s.x, v.s.y) < near && t.wants_of(k, v.w.time) && v.w.spy_sees(k.x, k.y, 10.0)))
+    v.s.tale().map_or(false, |t| !t.blood_done() && v.w.bodies(v.s).any(|k| dist(k.x, k.y, v.s.x, v.s.y) < near && t.wants_of(k, v.w.time) && v.w.spy_sees(k.x, k.y, 10.0)))
 }
 
 /// In order of importance: of those wanted at once, the first is given.
@@ -175,7 +175,7 @@ const LESSONS: &[Lesson] = &[
         when: |v| wanted_body(v, 300.0),
         holds: |v| wanted_body(v, 600.0),
         knows: 0,
-        steps: &[step(|_| "A body with a drop of blood over it is on the Company's list, whoever killed it. Stand over it and press [F]. It takes 2 seconds, and each animal counts once. Bodies are gone in about 2 minutes. [M] shows the list.".into(), |v| matches!(v.s.kit.job, Some(j) if j.work == kit::Work::Blood), Point::Nothing)],
+        steps: &[step(|_| "A body with a drop of blood over it is on the Company's list, whoever killed it. Stand over it and press [F]. It takes 2 seconds, and each animal counts once. What is left of a body lies there for a day, so follow predators to their kills. [M] shows the list.".into(), |v| matches!(v.s.kit.job, Some(j) if j.work == kit::Work::Blood), Point::Nothing)],
     },
     Lesson {
         id: "snare",

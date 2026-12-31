@@ -906,6 +906,12 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
 
     // Carcasses: a fallen body that is picked to the bone
     crate::killer_ui::new_frame(world);
+    if let Some(tale) = world.spy.as_ref().and_then(|s| s.tale()) {
+        // (the remains there are in the Poacher's Tale go to bones by the end)
+        for k in tale.remains.iter().filter(|k| visible(k.x, k.y)) {
+            draw_carcass(&Carcass { meat: k.meat * (1.0 - k.age / crate::sim::spy::poach::REMAINS_LAST).max(0.0), ..*k }, cam, t);
+        }
+    }
     for k in &world.carcasses {
         if !visible(k.x, k.y) {
             continue;

@@ -97,10 +97,10 @@ pub(super) fn draw_eggs(world: &World, cam: &Cam, s: &Spy, t: f32) {
     let Some(tale) = s.tale() else { return };
     // a drop of blood over the bodies the Company wants some from, and the key itself once he stands over one
     if tale.plot.act == Act::Eggs {
-        let here = world.blood_at(s);
-        for (i, k) in world.carcasses.iter().enumerate().filter(|(_, k)| tale.wants_of(k, world.time) && world.spy_sees(k.x, k.y, 10.0)) {
+        let here = world.blood_at(s).map(|k| (k.x, k.y, k.sp));
+        for k in world.bodies(s).filter(|k| tale.wants_of(k, world.time) && world.spy_sees(k.x, k.y, 10.0)) {
             let top = cam.to_screen(k.x, k.y - 16.0 - SPECIES[k.sp].base_radius * k.scale * 0.8);
-            if here == Some(i) {
+            if here == Some((k.x, k.y, k.sp)) {
                 f_key(top - vec2(0.0, 12.0), t);
             } else {
                 let p = top + vec2(0.0, (t * 2.4 + k.x).sin() * 2.0 * z);
@@ -236,7 +236,7 @@ impl Front {
             y += 72.0;
         }
         y += 14.0;
-        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "Whatever you choose, take blood [F] from the bodies of two of each carnivore, and of one Brachiosaurus, Ankylosaurus, Triceratops and Stegosaurus. All different animals.", "The hours above are for the eggs alone: the blood takes as long as your hunting does.", "When you have it all, take it to the Company's men at the portal."].iter().enumerate() {
+        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "Whatever you choose, take blood [F] from the bodies of two of each carnivore, and of one Brachiosaurus, Ankylosaurus, Triceratops and Stegosaurus. All different animals.", "The hours above are for the eggs. Allow about 2 for the blood, most of it while you look for eggs.", "When you have it all, take it to the Company's men at the portal."].iter().enumerate() {
             for q in wrap_px(l, w, 19) {
                 mid_text(&q, sw * 0.5, y + 6.0, 19.0, if k == 0 { GOLD } else { CREAM });
                 y += 24.0;
