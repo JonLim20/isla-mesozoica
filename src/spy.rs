@@ -697,11 +697,15 @@ impl World {
                 }
                 s.tool = Tool::Rifle;
             }
-            "portal" | "portal-behind" => {
+            "portal" | "portal-behind" | "portal-map" => {
                 // on the steps of the broken portal, or behind its arch
                 if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
-                    at = if what == "portal" { (p.x - 6.0, p.y + 20.0) } else { (p.x - 14.0, p.y - 22.0) };
-                    s.aim = if what == "portal" { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+                    at = if what != "portal-behind" { (p.x - 6.0, p.y + 20.0) } else { (p.x - 14.0, p.y - 22.0) };
+                    s.aim = if what != "portal-behind" { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+                }
+                // (with ISLA_WHO=poacher at work, ISLA_SECS seconds after it came to life)
+                if s.kit.bag.as_ref().is_some_and(|g| g.tale.is_some()) {
+                    self.portal_since = Some(self.time - std::env::var("ISLA_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(60.0));
                 }
             }
             "wade" => {

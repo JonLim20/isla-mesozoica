@@ -434,11 +434,18 @@ impl World {
             t.next = self.next_id;
         }
         t.eggs.retain(|e| e.until > self.time || busy == Some(e.id));
+        // (from what is saved anyway, so that it still works when the run is carried on)
+        if t.filled() && self.portal_since.is_none() {
+            self.portal_since = Some(t.taken.last().map_or(self.time, |e| e.t));
+        }
         if t.filled() && !t.called {
             t.called = true;
             let comes = self.time + BOAT_COMES;
             s.boat = Some(Boat { air: false, comes, leaves: comes + BOAT_STAYS, told: 0 });
             s.note(format!("That is all of them. A boat comes to the dock, map square {}, in 6 hours.", self.dock_square()));
+            if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
+                s.note(format!("The old portal, map square {}, has come to life.", square(p.x, p.y)));
+            }
         }
     }
 
@@ -483,6 +490,11 @@ impl World {
 }
 
 impl World {
+    /// How long the portal has been at work, in seconds: since the Poacher took the last egg he needed (Jon, 31 Dec 2026).
+    pub fn portal_on(&self) -> Option<f32> {
+        self.portal_since.map(|t| self.time - t)
+    }
+
     /// For pictures: the Poacher by a glowing egg with its mother near (`egg`), in a fix (`egg-play`), or with the boat on its way (`egg-boat`).
     pub fn stage_poacher(&mut self, what: &str) {
         let mut rng = Rng::new(self.terrain.seed as u64 ^ 11);
