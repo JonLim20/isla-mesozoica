@@ -171,6 +171,7 @@ impl Spy {
         s.ammo.clear();
         let k = &mut s.kit;
         (k.asleep, k.up, k.job, k.glasses, k.winding, k.burn, k.reek, k.swung, k.bow_cd) = (false, None, None, false, false, 0.0, 0.0, 100.0, 0.0);
+        k.blades = None;
         k.loot.clear();
         k.fires.clear();
         k.clouds.clear();

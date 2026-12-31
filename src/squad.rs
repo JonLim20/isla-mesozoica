@@ -406,7 +406,11 @@ impl World {
         (body.end, body.fate) = (None, Default::default());
         self.spy = Some(body);
         self.room_refill();
-        let body = self.spy.take();
+        let mut body = self.spy.take();
+        if let Some(b) = body.as_mut() {
+            // (he begins with his bow in hand: Jon)
+            (b.kit.blades, b.tool) = (Some(Default::default()), Tool::Bow);
+        }
         let mind = Mind::new(id as u64 * 7919, &[]);
         let mut runner = Box::<Runner>::default();
         runner.reseed(id as u64 * 131 + q.poachers as u64);
@@ -766,7 +770,12 @@ impl World {
             self.muster.ids.push(id);
             let mut mind = Mind::new(id as u64 * 7919 ^ dice, &[]);
             mind.aim = gone + rng.range(-0.7, 0.7);
-            squad.push(Man { id, body: Some(me.copy_of_him(id, at, mind.aim)), team: if him { 0 } else { team }, mind, nerve: Nerve::new(&mut rng, tired.get(team).copied().unwrap_or(0.0)), player: him.then(|| { let mut r = Box::<Runner>::default(); r.reseed(dice * 53 + 11); r }) });
+            let mut body = me.copy_of_him(id, at, mind.aim);
+            if him {
+                // (the Poacher begins with his bow in hand: Jon)
+                (body.kit.blades, body.tool) = (Some(Default::default()), Tool::Bow);
+            }
+            squad.push(Man { id, body: Some(body), team: if him { 0 } else { team }, mind, nerve: Nerve::new(&mut rng, tired.get(team).copied().unwrap_or(0.0)), player: him.then(|| { let mut r = Box::<Runner>::default(); r.reseed(dice * 53 + 11); r }) });
         }
         self.names.remove(&him);
         self.rebuild_index();

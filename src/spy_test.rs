@@ -341,6 +341,7 @@ impl World {
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
             "kit" => World::kit_test(seed),
+            "poacher" => World::poacher_test(seed),
             "fire" => World::torch_test(seed),
             "arrow" => println!("{:?}", World::arrow_lands(seed)),
             "smoke" => World::smoke_test(seed),
@@ -1318,6 +1319,73 @@ impl World {
         }
         check("the flames kill him", w.me().end.is_some() && w.me().fate == "Burnt to death" && (2.0..12.0).contains(&took), format!("{:?} after {took:.1} s", w.me().fate));
         println!("{}", if bad == 0 { "all fire checks passed".to_string() } else { format!("{bad} failed") });
+    }
+
+    /// The Poacher in the testing room: what he begins with, his three strokes, and his kata.
+    fn poacher_test(seed: u32) {
+        let mut good = true;
+        let mut check = |what: &str, ok: bool, told: String| {
+            println!("{} {what}: {told}", if ok { "ok  " } else { "FAIL" });
+            good &= ok;
+        };
+        let none = Orders::default();
+        super::spy::test_room::plays_poacher(true);
+        let mut w = World::alone(seed);
+        let opened = w.open_room();
+        check("he begins with the bow", opened && w.me().tool == Tool::Bow && w.me().kit.bow && w.me().kit.arrows > 0 && w.me().kit.blades.is_some(), { let s = w.me(); format!("{:?}, {} arrows", s.tool, s.kit.arrows) });
+        super::spy::test_room::plays_poacher(false);
+        let mut w = World::alone(seed);
+        w.open_room();
+        check("the spy is as he was", w.me().tool == Tool::Revolver && w.me().kit.blades.is_none(), format!("{:?}", w.me().tool));
+        let poacher = || {
+            let mut w = World::alone(seed);
+            w.me().kit.blades = Some(Default::default());
+            w
+        };
+        // no smoke from him
+        let mut w = poacher();
+        w.ticks(0.5, Orders { dodge: true, ..none });
+        check("no smoke", w.me().kit.clouds.is_empty(), format!("{} clouds", w.me().kit.clouds.len()));
+        // down, up and the heavy blow: enough for a Deinonychus
+        let (mut n, mut dead, mut harm) = (0, 0, Vec::new());
+        for k in 0..12 {
+            let mut w = poacher();
+            let Some(q) = w.put_near(DEINO, k as f32 * 0.52, 20.0) else { continue };
+            n += 1;
+            let most = w.get(q).unwrap().health;
+            for _ in 0..3 {
+                let look = w.get(q).map(|c| (c.x, c.y));
+                w.tick(Orders { look, machete: true, ..none });
+                w.ticks(0.36, Orders { look, ..none });
+            }
+            let left = w.get(q).filter(|c| c.alive).map_or(0.0, |c| c.health);
+            dead += (left <= 0.0) as i32;
+            harm.push((most - left).round());
+        }
+        check("three strokes against a Deinonychus", n > 6 && dead * 2 >= n, format!("{dead} of {n} dead; harm {harm:?}"));
+        // the kata: all round him, some way forward, for a share of his breath
+        let (mut struck, mut all, mut far, mut cost) = (0, 0, 0.0f32, 0.0f32);
+        for k in 0..8 {
+            let mut w = poacher();
+            w.me().stamina = STAMINA;
+            let ids: Vec<u32> = (0..4).filter_map(|i| w.put_near(VELO, i as f32 * 1.57 + k as f32 * 0.2, 28.0)).collect();
+            let (x, y) = (w.me().x, w.me().y);
+            let way = k as f32 * 0.785;
+            // (round the place where he will be when he spins)
+            for id in &ids {
+                let j = w.index[id];
+                (w.creatures[j].x, w.creatures[j].y) = (w.creatures[j].x + way.cos() * 45.0, w.creatures[j].y + way.sin() * 45.0);
+            }
+            w.rebuild_index();
+            w.tick(Orders { look: Some((x + way.cos() * 90.0, y + way.sin() * 90.0)), kata: true, ..none });
+            cost = cost.max(STAMINA - w.me().stamina);
+            w.ticks(1.4, none);
+            far = far.max(dist(x, y, w.me().x, w.me().y));
+            all += ids.len();
+            struck += ids.iter().filter(|&&i| w.get(i).map_or(true, |c| !c.alive || c.health < c.max_health() - 20.0)).count();
+        }
+        check("kata", struck * 2 > all && (60.0..130.0).contains(&far) && (1.2..1.6).contains(&cost) , format!("{struck} of {all} raptors round him struck, {far:.0} forward, {cost:.2} of {STAMINA} breath"));
+        println!("{}", if good { "all well" } else { "SOMETHING IS WRONG" });
     }
 
     fn kit_test(seed: u32) {

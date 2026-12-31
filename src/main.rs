@@ -290,7 +290,7 @@ fn write_save_bytes(out: &[u8]) -> Result<(), String> {
 /// The other things kept beside the island's save (The Spy's Tale's run, 1, its toolbar, 2, and the tips learned, 4). An empty one is none.
 #[cfg(not(target_arch = "wasm32"))]
 fn slot_path(slot: u32) -> std::path::PathBuf {
-    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin", "isla_victory_theme.txt", "isla_spy_room_pack.json", "isla_spy_room_foes.json", "isla_spy_room_pulses.txt"][slot as usize])
+    save_path().with_file_name(["", "isla_spy_run.bin", "isla_spy_toolbar.json", "isla_spy_loaded.bin", "isla_spy_tips.json", "isla_spy_tracking.txt", "isla_spy_sound_marks.txt", "isla_spy_last_run.bin", "isla_victory_theme.txt", "isla_spy_room_pack.json", "isla_spy_room_foes.json", "isla_spy_room_pulses.txt", "isla_spy_room_who.txt"][slot as usize])
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2492,6 +2492,16 @@ async fn run(mode: Mode, out: String, prev: isize) {
             if let Some(c) = game.world.squad.as_ref().filter(|_| n("ISLA_CAMP", 0) == 1).and_then(|q| q.watch.groups.iter().filter_map(|g| g.camp).last()) {
                 (game.cam.x, game.cam.y) = (c.fire.x, c.fire.y);
                 game.looks.follows = false;
+            }
+            // (ISLA_HIM=1: at the Poacher's stand-in; 2: at a new one, as the button brings him back)
+            if n("ISLA_HIM", 0) > 0 {
+                if n("ISLA_HIM", 0) == 2 {
+                    game.world.poacher_again();
+                }
+                if let Some(s) = game.world.squad.as_ref().and_then(|q| q.men[q.player()?].body.as_ref()) {
+                    (game.cam.x, game.cam.y) = (s.x, s.y);
+                }
+                (game.paused, game.looks.follows) = (true, false);
             }
             // (ISLA_POSES=1: the men in rows, each in another pose, to check their pictures; the last two rows have fallen)
             if n("ISLA_POSES", 0) == 1 {

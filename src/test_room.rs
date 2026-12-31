@@ -25,6 +25,8 @@ thread_local! {
     static FOES: std::cell::Cell<Foes> = const { std::cell::Cell::new(Foes::Hunter) };
     /// Whether the hunter's pulses burst and come sooner (Jon, 30 Dec 2026: "let me test it with the spy in the testing room").
     static STRONGER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The player is the Poacher in here, not the spy.
+    static POACHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CHOSEN: std::cell::Cell<[u32; 4]> = const { std::cell::Cell::new(PACK) };
     /// What the hunters of the last fight in here had learned of him: the next one knows it, until the game is closed. (None: not wanted.)
     static LEARNED: std::cell::RefCell<Option<killer::fight::plays::Book>> = const { std::cell::RefCell::new(None) };
@@ -41,6 +43,10 @@ pub fn against(foes: Foes) {
 
 pub fn pulses(stronger: bool) {
     STRONGER.set(stronger);
+}
+
+pub fn plays_poacher(yes: bool) {
+    POACHER.set(yes);
 }
 
 pub fn stronger() -> bool {
@@ -96,7 +102,9 @@ impl World {
         self.stock_larder(at);
         if let Some(s) = self.spy.as_mut() {
             s.notes.clear();
-            s.tool = Tool::Revolver;
+            // ("in the game he should start with the bow", Jon)
+            s.kit.blades = POACHER.get().then(Default::default);
+            s.tool = if POACHER.get() { Tool::Bow } else { Tool::Revolver };
         }
         if FOES.get() == Foes::Commando {
             self.send_commando();
