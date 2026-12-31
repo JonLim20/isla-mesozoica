@@ -18,6 +18,9 @@ pub mod poacher;
 /// The Poacher's Tale: his own body and pack, snares, bait and the glowing eggs.
 #[path = "poach.rs"]
 pub mod poach;
+/// The animal he has marked, and its tracks.
+#[path = "quarry.rs"]
+pub mod quarry;
 #[path = "spy_doors.rs"]
 pub mod doors;
 /// Windows, and smoke in rooms.
@@ -330,6 +333,9 @@ pub struct Orders {
     /// The Poacher throws meat to where he looks, and sets a snare at his feet.
     pub throw: bool,
     pub snare: bool,
+    /// E for the Poacher when nothing is at hand: the animal he marks, or (held) he lets the marked one be.
+    pub mark: Option<u32>,
+    pub unmark: bool,
     pub eat: bool,
     pub drink: bool,
     pub lamp: bool,

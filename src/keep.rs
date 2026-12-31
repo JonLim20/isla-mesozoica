@@ -171,6 +171,7 @@ mod tests {
         g.snares = 1;
         g.laid.push(poach::Snare { x: x + 300.0, y, age: 5.0 });
         g.bait.push(poach::Bait { x, y: y + 5000.0, raw: true, eaten: 0.0 });
+        g.quarry = Some(crate::sim::spy::quarry::Quarry { id, sp: 12, r: 20.0, at: (x, y), tracks: vec![crate::sim::spy::quarry::Track { x, y, a: 0.0, age: 1.0, blood: true }] });
         let t = g.tale.as_mut().unwrap();
         t.got = 4;
         t.taken.push(poach::Taken { sp: 7, t: 3.0, x, y });
@@ -194,6 +195,7 @@ mod tests {
         let (r, k) = (&back.spy, &back.spy.kit);
         assert_eq!((r.x, r.y, r.health, k.twigs, k.raw, k.burn, k.loot.len()), (s.x, s.y, s.health, 17, 3, s.kit.burn, s.kit.loot.len()));
         let (g, was) = (r.bag().unwrap(), s.bag().unwrap());
+        assert!(g.quarry.as_ref().map_or(false, |q| q.sp == 12 && q.tracks[0].blood));
         assert_eq!((g.snares, g.laid.len(), g.bait.len(), k.blades.is_some()), (1, 1, 1, true));
         let (t, was) = (g.tale.as_ref().unwrap(), was.tale.as_ref().unwrap());
         assert_eq!((t.contract, t.got, t.taken.len(), t.eggs.len()), (12, 4, 1, was.eggs.len()));
