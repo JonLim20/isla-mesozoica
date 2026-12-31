@@ -629,16 +629,128 @@ fn floors(nav: &Nav, house: usize, cam: &Cam) {
     }
 }
 
-/// The broken portal, or only its arch and pillars, to go over what stands behind them.
-pub fn portal(tex: &Texture2D, cam: &Cam, p: &Portal, arch: bool) {
-    if !seen(cam, p.x, p.y, Portal::TALL) {
+/// The portal, or only its arch and pillars, to go over what stands behind them: broken, or repaired and at work since `on` seconds.
+pub fn portal(sp: &crate::sprites::Sprites, cam: &Cam, p: &Portal, arch: bool, on: Option<f32>, t: f32) {
+    if !seen(cam, p.x, p.y, Portal::TALL * 1.2) {
         return;
     }
-    let src = Rect::new(if arch { tex.width() * 0.5 } else { 0.0 }, 0.0, tex.width() * 0.5, tex.height());
-    let h = Portal::TALL * cam.zoom;
-    let w = h * src.w / src.h;
-    let s = cam.to_screen(p.x, p.y);
-    draw_texture_ex(tex, s.x - w * 0.5, s.y - h * Portal::ABOVE, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), ..Default::default() });
+    // (it flickers into its new shape)
+    let come = on.map_or(0.0, |s| (s / COMES).clamp(0.0, 1.0));
+    let come = if come < 1.0 { (come + 0.25 * (t * 23.0).sin() * come * (1.0 - come) * 4.0).clamp(0.0, 1.0) } else { 1.0 };
+    if come < 1.0 {
+        let tex = &sp.portal;
+        let src = Rect::new(if arch { tex.width() * 0.5 } else { 0.0 }, 0.0, tex.width() * 0.5, tex.height());
+        let h = Portal::TALL * cam.zoom;
+        let w = h * src.w / src.h;
+        let s = cam.to_screen(p.x, p.y);
+        draw_texture_ex(tex, s.x - w * 0.5, s.y - h * Portal::ABOVE, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), ..Default::default() });
+    }
+    if come > 0.0 {
+        part_on(&sp.portal_on, cam, p, arch as usize, come);
+        vortex(&sp.portal_on, cam, p, t, come);
+    }
+}
+
+/// How long it takes to come to life, in seconds.
+const COMES: f32 = 5.0;
+
+/// How big a pixel of the repaired portal's picture is in the world (that of the broken one is 292 high), and where its top left corner is.
+/// It stands 16 taller.
+fn on_at(cam: &Cam, p: &Portal) -> (f32, Vec2) {
+    let k = Portal::TALL / 292.0;
+    (k * cam.zoom, cam.to_screen(p.x - 155.0 * k, p.y - Portal::TALL * Portal::ABOVE - 16.0 * k))
+}
+
+fn part_on(tex: &Texture2D, cam: &Cam, p: &Portal, part: usize, a: f32) {
+    let (k, at) = on_at(cam, p);
+    let (w, h) = (tex.width() / 3.0, tex.height());
+    draw_texture_ex(tex, at.x, at.y, Color::new(1.0, 1.0, 1.0, a), DrawTextureParams { dest_size: Some(vec2(w, h) * k), source: Some(Rect::new(w * part as f32, 0.0, w, h)), ..Default::default() });
+}
+
+/// Its vortex turning: Jon's picture of it, turned within the edge of the arch (the further out, the slower), and a light that swells in the middle.
+fn vortex(tex: &Texture2D, cam: &Cam, p: &Portal, t: f32, a: f32) {
+    thread_local! {
+        static RIM: Vec<f32> = include_str!("../assets/sprites/portal_rim.txt").split_whitespace().map(|v| v.parse().expect("the rim")).collect();
+    }
+    const RINGS: usize = 6;
+    let (k, at) = on_at(cam, p);
+    let (tw, th) = (tex.width(), tex.height());
+    RIM.with(|rim| {
+        let (mx, my, rim) = (rim[0], rim[1], &rim[2..]);
+        let n = rim.len();
+        let edge = |a: f32| {
+            let f = (a / std::f32::consts::TAU).rem_euclid(1.0) * n as f32;
+            let i = f as usize % n;
+            rim[i] + (rim[(i + 1) % n] - rim[i]) * f.fract()
+        };
+        // two turns of it one over the other: each winds itself up and fades out before that shows, while the other comes in
+        for half in 0..2 {
+            let u = (t / WINDS + half as f32 * 0.5).fract();
+            let much = if half == 0 { 1.0 } else { 1.0 - (2.0 * (t / WINDS).fract() - 1.0).abs() };
+            // (the first is opaque, so it may only start anew while the second covers it)
+            let much = if half == 1 { 1.0 - much } else { much };
+            let mut vertices = Vec::with_capacity(n * (RINGS + 1));
+            for i in 0..n {
+                let to = i as f32 / n as f32 * std::f32::consts::TAU;
+                for j in 0..=RINGS {
+                    let f = j as f32 / RINGS as f32;
+                    let from = to - t * TURNS - (u - 0.5) * WINDS * TURNS * 2.2 * (1.0 - f) * (1.0 - f);
+                    let (r, q) = (edge(to) * f, edge(from) * f * 0.97);
+                    let (ux, uy) = (mx + from.cos() * q, my + from.sin() * q);
+                    let clear = if j == RINGS { 0.0 } else { 1.0 };
+                    vertices.push(Vertex::new(at.x + (mx + to.cos() * r) * k, at.y + (my + to.sin() * r) * k, 0.0, ux / tw, uy / th, Color::new(1.0, 1.0, 1.0, a * much * clear)));
+                }
+            }
+            let mut indices: Vec<u16> = Vec::with_capacity(n * RINGS * 6);
+            for i in 0..n {
+                for j in 0..RINGS {
+                    let (v, w) = ((i * (RINGS + 1) + j) as u16, ((i + 1) % n * (RINGS + 1) + j) as u16);
+                    indices.extend([v, v + 1, w, w, v + 1, w + 1]);
+                }
+            }
+            draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });
+        }
+        // the middle glows
+        let beat = 0.72 + 0.28 * (t * 2.1).sin();
+        let c = at + vec2(mx, my) * k;
+        const SHELLS: usize = 8;
+        let size = 66.0 * k * (0.8 + 0.2 * beat);
+        let mut vertices = Vec::with_capacity(32 * (SHELLS + 1));
+        let mut indices: Vec<u16> = Vec::with_capacity(32 * SHELLS * 6);
+        for i in 0..32usize {
+            let to = i as f32 / 32.0 * std::f32::consts::TAU;
+            for j in 0..=SHELLS {
+                let f = j as f32 / SHELLS as f32;
+                let heat = (1.0 - f) * (1.0 - f);
+                vertices.push(Vertex::new(c.x + to.cos() * size * f, c.y + to.sin() * size * f, 0.0, 0.0, 0.0, Color::new(0.45 + 0.55 * heat, 1.0, 0.90 + 0.10 * heat, 0.95 * heat * beat * a)));
+                if j < SHELLS {
+                    let (v, w) = ((i * (SHELLS + 1) + j) as u16, ((i + 1) % 32 * (SHELLS + 1) + j) as u16);
+                    indices.extend([v, v + 1, w, w, v + 1, w + 1]);
+                }
+            }
+        }
+        draw_mesh(&Mesh { vertices, indices, texture: None });
+    });
+}
+
+/// A turn of the vortex, in radians a second; and how long one winding of it lasts.
+const TURNS: f32 = 0.7;
+const WINDS: f32 = 4.0;
+
+/// The light of the portal at work, over the dark: `much` is how strongly it is laid on.
+pub fn portal_light(sp: &crate::sprites::Sprites, cam: &Cam, p: &Portal, on: f32, t: f32, much: f32) {
+    if !seen(cam, p.x, p.y, Portal::TALL * 3.0) {
+        return;
+    }
+    let much = much * (on / COMES).clamp(0.0, 1.0);
+    let beat = 0.85 + 0.15 * (t * 2.1).sin();
+    let c = cam.to_screen(p.x, p.y - 20.0);
+    for i in 0..16 {
+        let f = 1.0 - i as f32 / 16.0;
+        draw_ellipse(c.x, c.y, 170.0 * f * cam.zoom, 130.0 * f * cam.zoom, 0.0, Color::new(0.25, 0.95, 0.88, 0.016 * much * beat));
+    }
+    part_on(&sp.portal_on, cam, p, 2, much * beat);
+    vortex(&sp.portal_on, cam, p, t, much);
 }
 
 /// Roofs go over the animals, and so do the wings of the aeroplanes.

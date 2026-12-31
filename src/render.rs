@@ -86,6 +86,27 @@ fn draw_mesh(mesh: &Mesh) {
     macroquad::models::draw_mesh(&Mesh { vertices, indices: mesh.indices.clone(), texture: mesh.texture.clone() })
 }
 
+/// The light of the portal at work, over the dark that lies on what the player can't see; and whoever stands before it, over that again.
+pub fn draw_portal_light(world: &World, art: &Art, cam: &Cam, t: f32) {
+    let (Some(on), Some(p)) = (world.portal_on(), world.nav.as_ref().and_then(|n| n.ruins.portal)) else { return };
+    let Some(s) = &world.spy else { return };
+    let night = night_depth(world.time_of_day());
+    // (from far off at night, as long as he isn't in a building)
+    let far = (1.0 - dist(s.x, s.y, p.x, p.y) / 1600.0).clamp(0.0, 1.0) * night;
+    let much = if world.spy_sees(p.x, p.y - 20.0, 40.0) { 0.12 + 0.8 * night } else if world.indoors(s.x, s.y) { 0.0 } else { 0.8 * far };
+    if much <= 0.02 {
+        return;
+    }
+    crate::ruins_art::portal_light(&art.sprites, cam, &p, on, t, much);
+    let before = |x: f32, y: f32, r: f32| y > p.y - 6.0 && y < p.y + 60.0 && (x - p.x).abs() < 45.0 + r;
+    for c in world.creatures.iter().filter(|c| c.alive && !world.is_spy(c.id) && before(c.x, c.y, c.radius()) && !world.lies_hidden(c) && world.spy_sees(c.x, c.y, c.radius() * c.draw_scale())) {
+        draw_creature(c, cam, t, false, false, head_turn(world, c, t), world.sunk_share(c));
+    }
+    if before(s.x, s.y, 8.0) {
+        crate::spy_ui::draw_spy(world, cam, t);
+    }
+}
+
 pub struct Cam {
     pub x: f32,
     pub y: f32,
@@ -777,7 +798,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     }
     let portal = world.nav.as_ref().and_then(|n| n.ruins.portal);
     if let Some(p) = portal {
-        crate::ruins_art::portal(&sp.portal, cam, &p, false);
+        crate::ruins_art::portal(sp, cam, &p, false, world.portal_on(), t);
     }
     // 3. the plant sheet: mushrooms and flowers, then food plants (sized by the food left on them,
     //    browning as their roots weaken)
@@ -968,7 +989,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
             crate::spy_ui::draw_spy(world, cam, t);
         }
         if let Some(p) = portal {
-            crate::ruins_art::portal(&sp.portal, cam, &p, true);
+            crate::ruins_art::portal(sp, cam, &p, true, world.portal_on(), t);
         }
     };
     let spy_behind = portal.is_some_and(|p| world.spy.as_ref().is_some_and(|s| s.y < p.y - 6.0));

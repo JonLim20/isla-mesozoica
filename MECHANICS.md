@@ -2927,6 +2927,7 @@ For now a boat comes once the contract is filled. There are no hunter killers in
 - **His pack**: 18 sticks, 12 flint, 14 River Reeds, 16 arrows (6 to begin with*), 2 snares, 5 rations and, apart from those, 4 pieces of raw meat, which never spoils (Jon). The more raw meat, the further it smells: four pieces twice as strongly as one.
 - **Meat** (Q): thrown up to 340 to the mouse, raw first. A predator that sees it and has room for it breaks off, goes to it and eats for 3 s; one in a rage at him that has him in sight doesn't. A cooked ration is noticed from half as far*.
 - **Snares** (G, 3 River Reeds; F takes one up): whatever meat-eater steps in is held for 2 s and hurt a little; commandos and hunter killers too (Jon). Well-grown animals of 5 tonnes and more break it. A dodge drops one if something is after him or a hunter is within 170. At most 6 lie about*.
+- **The portal** (Jon, 31 Dec 2026) comes to life with the last egg he needs: over 5 s* it changes into the repaired one of Jon's picture, its vortex turning and its middle glowing. He is told its map square, and it is marked on his map from then on. At night its light is seen from up to 1,600 away*. It leads nowhere yet: he walks through it as through the broken arch. Everywhere else it stays broken.
 - **Boat**: comes to the dock 6 hours after the contract is filled, and again if he misses it.
 - **His save** (`src/keep.rs`) has its own place beside the Spy's, and stays readable when the game is updated: everything is written with its name, and a test opens a run from 31 Dec 2026. A change to the map's size or the number of species would still end old runs.
 - *Measured* on islands 3, 7, 11 and 21 over 11 days: 2 to 19 glowing eggs lie about at once, about 7 on average, and 6 or 7 are laid a day; the mother is beside hers 15 to 17% of the time. Three stand-in walkers on each, who wander about, sleep at night, take what they come in sight of and are never attacked, had 6 eggs after 1.2 to 5.3 days (2 on average), 12 after 2.8 to 10.9 (11 of 12 walkers) and 18 after 4.8 to 10.8 (7 of 12). The predators' numbers with and without the eggs differ no more than those of one island and another. How long a person takes isn't known yet.
@@ -3000,7 +3001,7 @@ Every new island has a third, smaller town round an airfield (`Maker::airport` i
   chance. Why Deinosuchus falls has not been looked into. Run before that day's later changes to The Spy's Tale were merged in.
 
 ### The broken portal (Jon, 26 Dec 2026; sizes estimated unless marked Jon)
-Every new island has one ruined stone arch, with rubble, steps and a dead console (`Portal` in `src/ruins.rs`). For now it is only a landmark: it does nothing.
+Every new island has one ruined stone arch, with rubble, steps and a dead console (`Portal` in `src/ruins.rs`). It is only a landmark, except in the Poacher's Tale, where the last egg brings it to life.
 - **Where** (Jon: somewhere in the middle, with a lot of leeway, in flat jungle): anywhere in an oval round the middle of the land, 25% of the map's width and height
   each way (6600 x 4650). The ground there is jungle (over 90% of the places looked at within 400), level (a slope under 0.05), and at least 500 from any settlement. An
   island with no such place gets the nearest thing to it.
