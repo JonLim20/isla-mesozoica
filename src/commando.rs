@@ -226,7 +226,7 @@ impl World {
         self.commando.as_ref().and_then(|k| k.other.as_deref())
     }
 
-    /// The circles on him, for the screen: how far he has wound up the revolver, and how near his next burst of the rifle (or arrow) is, 0 to 1. A full
+    /// The circles on him, for the screen: how far he has wound up the revolver, and how near his next burst of the rifle is, 0 to 1. A full
     /// circle stays for as long as he goes on firing. None if he isn't about to.
     pub fn commando_aims(&self) -> (Option<f32>, Option<f32>) {
         let Some(k) = self.commando.as_ref() else { return (None, None) };
@@ -234,7 +234,7 @@ impl World {
         let m = &k.mind;
         let winds = if s.fanning { Some(1.0) } else { (s.fan_t > 0.0).then(|| (s.fan_t / FAN_READY).min(1.0)) };
         let sees = m.foes.iter().any(|f| f.id == m.after && f.since.is_some());
-        let busy = s.reload_t > 0.0 || s.bandage_t > 0.0 || s.dodge_t > 0.0 || !m.opened || s.tool != Tool::Bow && s.gun().map_or(true, |g| s.loaded[g] == 0);
+        let busy = s.reload_t > 0.0 || s.bandage_t > 0.0 || s.dodge_t > 0.0 || !m.opened || s.gun().map_or(true, |g| s.loaded[g] == 0);
         let aims = if winds.is_some() || !sees || busy { None } else if m.burst > 0 { Some(1.0) } else { Some(((m.t - m.aims_from) / (m.shot_at - m.aims_from).max(0.05)).clamp(0.0, 1.0)) };
         (winds, aims)
     }
@@ -583,9 +583,8 @@ impl World {
             Tool::Rifle
         } else if six {
             Tool::Revolver
-        } else if s.kit.bow && s.kit.arrows > 0 {
-            Tool::Bow
         } else {
+            // (no bow, whatever is in the pack: "he will not be firing a bow", Jon, 31 Dec 2026. Out of rounds he has the machete)
             Tool::Rifle
         }
     }
@@ -618,13 +617,6 @@ impl World {
         }
         if want != s.tool {
             o.tool = Some(want);
-            return;
-        }
-        if s.tool == Tool::Bow {
-            o.fire = on && d < kit::BOW_RANGE && s.kit.bow_cd <= 0.0 && t >= m.shot_at;
-            if o.fire {
-                m.shot_at = t + rng.range(0.4, 1.0);
-            }
             return;
         }
         let Some(g) = s.gun() else { return };

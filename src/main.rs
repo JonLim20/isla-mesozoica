@@ -2493,6 +2493,20 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 (game.cam.x, game.cam.y) = (c.fire.x, c.fire.y);
                 game.looks.follows = false;
             }
+            // (ISLA_POSES=1: the men in rows, each in another pose, to check their pictures; the last two rows have fallen)
+            if n("ISLA_POSES", 0) == 1 {
+                let (x, y) = (game.cam.x, game.cam.y);
+                let end = game.world.squad.as_ref().and_then(|q| q.men.iter().filter_map(|m| m.body.as_ref()?.end).next());
+                for (k, s) in game.world.squad.iter_mut().flat_map(|q| q.men.iter_mut()).filter_map(|m| m.body.as_deref_mut()).enumerate() {
+                    (s.x, s.y, s.aim) = (x + (k % 6) as f32 * 62.0 - 155.0, y + (k / 6) as f32 * 58.0 - 87.0, (k % 3) as f32 * std::f32::consts::FRAC_PI_2 - std::f32::consts::FRAC_PI_2);
+                    s.end = end.filter(|_| k >= 12);
+                    (s.hurt, s.swimming, s.reload_t, s.moving, s.dodge_t, s.kit.asleep, s.kit.up) = (100.0, k / 3 == 3 && k % 3 < 2, 0.0, false, 0.0, k == 11, None);
+                    s.tool = if k / 3 % 2 == 0 { sim::spy::Tool::Revolver } else { sim::spy::Tool::Rifle };
+                    s.stance = match k / 3 { 1 => sim::spy::Stance::Crouched, 2 => sim::spy::Stance::Prone, _ => sim::spy::Stance::Standing };
+                    s.kit.swung = if k == 3 || k == 4 { 0.12 } else { 100.0 };
+                }
+                (game.paused, game.looks.follows) = (true, false);
+            }
             let z = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.9);
             (game.cam.zoom, game.cam.target_zoom) = (z, z);
         }

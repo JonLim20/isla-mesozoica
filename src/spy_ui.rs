@@ -188,6 +188,18 @@ struct Pictures {
     fall: Texture2D,
 }
 
+/// The commandos' pictures, all from Jon's sheet of them (tools/commando_frames.py), laid out as the spy's are.
+struct Commando {
+    walk: Texture2D,
+    arms: Texture2D,
+    /// Three to a row: prone, reloading, swimming, climbing, then `LIES_IN` ways to lie dead.
+    still: Texture2D,
+    bed: Texture2D,
+}
+
+/// How many ways a commando can lie dead.
+const LIES_IN: u32 = 15;
+
 /// His frames, as they were last drawn: how far through his stride he is, which way he faces, and the picture he is changing from.
 #[derive(Clone, Copy, Default)]
 struct Gait {
@@ -256,18 +268,24 @@ thread_local! {
     /// Those of the battle room, by their numbers.
     static GAITS: std::cell::RefCell<std::collections::HashMap<u32, Gait>> = Default::default();
     static GAIT: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
+    static COMMANDO: std::cell::OnceCell<Commando> = const { std::cell::OnceCell::new() };
     static FALL: std::cell::Cell<Option<Fall>> = const { std::cell::Cell::new(None) };
     static PICTURES: std::cell::OnceCell<Pictures> = const { std::cell::OnceCell::new() };
+}
+
+fn load(b: &[u8]) -> Texture2D {
+    let t = Texture2D::from_file_with_format(b, Some(ImageFormat::Png));
+    t.set_filter(FilterMode::Linear);
+    t
+}
+
+fn commando<T>(f: impl FnOnce(&Commando) -> T) -> T {
+    COMMANDO.with(|c| f(c.get_or_init(|| Commando { walk: load(include_bytes!("../assets/sprites/commando_walk.png")), arms: load(include_bytes!("../assets/sprites/commando_arms.png")), still: load(include_bytes!("../assets/sprites/commando.png")), bed: load(include_bytes!("../assets/sprites/commando_bed.png")) })))
 }
 
 fn picture(large: bool) -> Texture2D {
     PICTURES.with(|p| {
         let p = p.get_or_init(|| {
-            let load = |b: &[u8]| {
-                let t = Texture2D::from_file_with_format(b, Some(ImageFormat::Png));
-                t.set_filter(FilterMode::Linear);
-                t
-            };
             Pictures { small: load(include_bytes!("../assets/sprites/spy.png")), large: load(include_bytes!("../assets/sprites/spy_ui.png")), walk: load(include_bytes!("../assets/sprites/spy_walk.png")), arms: load(include_bytes!("../assets/sprites/spy_arms.png")), bow: load(include_bytes!("../assets/sprites/spy_bow.png")), bed: load(include_bytes!("../assets/sprites/spy_bed.png")), prone: load(include_bytes!("../assets/sprites/spy_prone.png")), fall: load(include_bytes!("../assets/sprites/spy_fall.png")) }
         });
         if large { p.large.weak_clone() } else { p.small.weak_clone() }
@@ -1688,7 +1706,7 @@ impl Front {
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.01, 0.03, 0.82));
             // (all is dark but him, and the clock runs)
             let p = g.cam.to_screen(s.x, s.y);
-            draw_bed(p.x, p.y, z, self.t);
+            draw_bed(p.x, p.y, z, self.t, false);
             let y = screen_height() * 0.24;
             let stirs = s.kit.stir.on();
             let smoke = s.kit.stir.smoke();
@@ -3146,7 +3164,7 @@ fn draw_tracers<'a>(all: impl Iterator<Item = &'a crate::sim::spy::Tracer>, cam:
     }
 }
 
-/// The commando of the testing room, where the player sees him or saw him a moment ago, with his arrows on their way.
+/// The commando of the testing room, where the player sees him or saw him a moment ago.
 fn draw_commando(world: &World, me: &Spy, cam: &Cam, t: f32) {
     let Some(s) = world.rival() else { return };
     if me.end.is_some() || world.spy_sees(s.x, s.y, 8.0) || s.end.is_none() && me.recalls(s.id, world.time) {
@@ -3166,20 +3184,20 @@ fn draw_flights(s: &Spy, cam: &Cam) {
 }
 
 /// Him in his sleeping bag (a placeholder, from tools/arm_frames.py), breathing slowly.
-fn draw_bed(x: f32, y: f32, z: f32, t: f32) {
+fn draw_bed(x: f32, y: f32, z: f32, t: f32, other: bool) {
     let u = TALL * z * 1.28 / 68.0 * 0.92;
     let (w, h) = (48.0 * u, 72.0 * u * (1.0 + (t * 1.3).sin() * 0.012));
     draw_ellipse(x + 2.0 * z, y + 2.5 * z, w * 0.5, h * 0.5, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
     picture(false);
-    let bed = PICTURES.with(|p| p.get().unwrap().bed.weak_clone());
+    let bed = if other { commando(|c| c.bed.weak_clone()) } else { PICTURES.with(|p| p.get().unwrap().bed.weak_clone()) };
     draw_texture_ex(&bed, x - w * 0.5, y - h * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
 }
 
 fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
-    // (the commando of the testing room, in darker clothes)
-    let other = world.is_commando(s.id);
+    // (the commandos have pictures of their own)
     let many = world.squad.is_some();
-    let other = other || many;
+    // (in the battle room one of the men may be the player's stand-in, who looks like the spy)
+    let other = world.is_commando(s.id) || world.squad.as_ref().map_or(false, |q| !q.men.iter().any(|m| m.id == s.id && m.player.is_some()));
     let gait = if other { &GAIT_OTHER } else { &GAIT };
     if many {
         gait.set(GAITS.with(|g| g.borrow().get(&s.id).copied().unwrap_or(STANDS)));
@@ -3252,11 +3270,17 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             _ => if g.pace > 5.0 { 4 } else { 2 },
         }
     }), _ => Holds::Rifle } };
+    // (a commando has no bow, nor a scanner)
+    let holds = match holds { Holds::Bow(_) | Holds::Radio if other => Holds::Rifle, Holds::Both if other => Holds::Revolver, h => h };
     if s.shots != g.shots {
         (g.shots, g.shot_t) = (s.shots, t);
     }
     let kicks = t - g.shot_t < KICK && t > KICK;
-    let pose = if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: if still == 3 && s.end.is_none() { holds } else { Holds::Rifle }, walks: false, row: still, col, flip } };
+    let pose = if other && s.end.is_some() {
+        // (he lies as he fell, each in his own way)
+        let k = s.id.wrapping_mul(7).wrapping_add(s.shots.wrapping_mul(11)) % (LIES_IN * 2);
+        Pose { holds: Holds::Rifle, walks: false, row: 7 + (k % LIES_IN / 3) as usize, col: (k % LIES_IN % 3) as usize, flip: k >= LIES_IN }
+    } else if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: if still == 3 && s.end.is_none() { holds } else { Holds::Rifle }, walks: false, row: still, col, flip } };
     if g.now != Some(pose) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
     }
@@ -3275,7 +3299,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let tilt = tilt + if still == 0 && going && g.faces % 2 == 0 { (g.climb * 0.9).clamp(-0.08, 0.26) * if flip { -1.0 } else { 1.0 } } else { 0.0 };
     let roll = tilt + if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
     if s.kit.asleep && s.end.is_none() {
-        draw_bed(p.x, p.y, z, t);
+        draw_bed(p.x, p.y, z, t, other);
         return;
     }
     if s.kit.swung < SWING {
@@ -3285,13 +3309,12 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
         draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
     }
-    let tint = if s.end.is_some() { Color::new(0.75, 0.5, 0.5, 1.0) } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else if other { Color::new(0.62, 0.60, 0.72, 1.0) } else { WHITE };
+    let tint = if s.end.is_some() { if other { Color::new(0.86, 0.74, 0.74, 1.0) } else { Color::new(0.75, 0.5, 0.5, 1.0) } } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
-        if s.end.is_some() && q == pose {
+        if s.end.is_some() && !other && q == pose {
             // (dead: one of Jon's three, at random, either way round, and it stays that one)
-            let n = (if other { s.id } else { s.id ^ s.x.to_bits() ^ s.y.to_bits().rotate_left(9) }).wrapping_mul(2654435761) >> 16;
-            let tint = if other { Color::new(0.62, 0.52, 0.62, a) } else { Color::new(1.0, 0.90, 0.90, a) };
-            fall_part(n as usize % 3, 1, vec2(41.0, 58.0), p, DEAD_UNIT * z, 0.0, n / 3 % 2 == 1, tint);
+            let n = (s.id ^ s.x.to_bits() ^ s.y.to_bits().rotate_left(9)).wrapping_mul(2654435761) >> 16;
+            fall_part(n as usize % 3, 1, vec2(41.0, 58.0), p, DEAD_UNIT * z, 0.0, n / 3 % 2 == 1, Color::new(1.0, 0.90, 0.90, a));
             return;
         }
         let frame = if going { (g.stride * FRAMES as f32) as usize % FRAMES } else { FRAMES };
@@ -3303,14 +3326,22 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         if let Some(k) = lying(q.holds, kicks).filter(|_| !q.walks) {
             let (w, h) = (dw / 84.0 * 112.0, dh / 68.0 * 104.0);
             let src = Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0);
-            draw_texture_ex(&prone_sheet(), p.x - w * 0.5, p.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
+            // (the commandos' are in the last row of their other bodies)
+            let (sheet, src) = if other { (commando(|c| c.arms.weak_clone()), Rect::new((k * 3 + q.col) as f32 * 112.0, 312.0, 112.0, 104.0)) } else { (prone_sheet(), src) };
+            draw_texture_ex(&sheet, p.x - w * 0.5, p.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
             return;
         }
         if !q.walks {
-            part(&picture(false), q.col, q.row);
+            if other {
+                part(&commando(|c| c.still.weak_clone()), q.col, q.row - 3);
+            } else {
+                part(&picture(false), q.col, q.row);
+            }
             return;
         }
-        let ((walk, arms), bow) = (frames(), bow_sheet());
+        let ((walk, arms), bow) = (if other { commando(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else { frames() }, bow_sheet());
+        // how far down his cell his hip is
+        let low = if other { [38.0, 38.0, 42.0][q.row] } else { 40.0 };
         let y = q.row * 3 + q.col;
         part(&walk, frame, y);
         // the body on the legs, swaying as tools/walk_frames.py has it
@@ -3323,13 +3354,13 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             ([0.7, 1.0, 0.6][q.row] * ph.sin(), [1.0, 1.7, 0.8][q.row] * (ph.sin().abs() - 0.4), ph.sin() * 0.0227)
         };
         let (src, hip) = match q.holds {
-            Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, 40.0)),
+            Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, low)),
             h => {
                 let k = match h {
                     Holds::Bow(k) => k,
                     Holds::Radio => 2,
                     Holds::Both => 9 + kicks as usize,
-                    Holds::Blade => 3 + ((s.kit.swung / SWING * 6.0) as usize).min(5),
+                    Holds::Blade => (if other { 2 } else { 3 }) + ((s.kit.swung / SWING * 6.0) as usize).min(5),
                     _ => kicks as usize,
                 };
                 (Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0), (56.0, 64.0))
@@ -3339,7 +3370,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         let lean = lean + if q.holds != Holds::Rifle && q.col == 1 { [0.0, 0.14, 0.12][q.row] } else { 0.0 };
         let (ux, uy, m) = (dw / 84.0, dh / 68.0, if q.flip { -1.0 } else { 1.0 });
         // his hip, on the screen
-        let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (40.0 - up - 34.0) * uy);
+        let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (low - up - 34.0) * uy);
         let at = vec2(p.x + hx * roll.cos() - hy * roll.sin(), p.y + hx * roll.sin() + hy * roll.cos());
         let left = if q.flip { src.w - hip.0 } else { hip.0 };
         let sheet = match q.holds { Holds::Rifle => &walk, Holds::Bow(_) => &bow, _ => &arms };
