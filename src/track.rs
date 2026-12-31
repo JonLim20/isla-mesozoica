@@ -465,7 +465,7 @@ impl Recorder {
                     "harm": r1(y.harm), "broke_off": y.broke_off, "lost_him": y.lost, "grenades": y.grenades, "flares": y.flares, "traps": y.traps, "zapped": y.zapped, "cams": y.cams, "cams_off": y.cams_off, "died": y.died,
                 }));
             }
-            self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len(), "eggs": s.tale().map(|t| t.got) }));
+            self.put(t, "end", json!({ "how": format!("{end:?}"), "fate": s.fate, "secs": r1(t - s.landed), "shots": s.shots, "kills": s.kills, "shard": s.shard.taken, "shards": s.secured.len(), "eggs": s.tale().map(|t| t.got), "blood": s.tale().map(|t| t.blood.iter().map(|f| json!([f.sp, r1(f.t - s.landed)])).collect::<Vec<_>>()) }));
         }
         self.last = Some(Last { hp: s.health, hurt: s.hurt, dodged: s.dodged, dodge_t: s.dodge_t, shots: s.shots, shards: s.secured.len(), kills: s.kills, notes: s.notes.clone(), job, screens: f.screens, asleep: s.kit.asleep, stirs: s.kit.stir.on() });
     }
@@ -627,15 +627,17 @@ impl Tracker {
                 self.hand_over();
                 self.word = ("Moment marked", 2.0);
             }
+            // (right of the Poacher's count of blood samples, while that shows)
+            let along = if w.spy.as_ref().and_then(|s| s.tale()).map_or(false, |t| t.counts_blood()) { 140.0 } else { 0.0 };
             if self.on && self.word.1 <= 0.0 && self.told > TELLS {
                 // (after that only the light)
-                draw_circle(282.0, 28.0, 4.0, Color { a: 0.7, ..DOT });
+                draw_circle(282.0 + along, 28.0, 4.0, Color { a: 0.7, ..DOT });
             } else if self.on {
                 self.told += dt;
                 let s = if self.word.1 > 0.0 { self.word.0 } else { "Recording. F8 marks a moment" };
                 let m = measure_text(s, None, 16, 1.0);
                 // (beside the clock)
-                let x = 294.0;
+                let x = 294.0 + along;
                 draw_rectangle(x - 22.0, 16.0, m.width + 34.0, 24.0, Color::new(0.04, 0.07, 0.07, 0.6));
                 draw_circle(x - 9.0, 28.0, 5.0, DOT);
                 text(s, x, 33.0, 16.0, PALE);

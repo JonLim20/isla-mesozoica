@@ -259,6 +259,8 @@ mod tests {
         assert!(w.nav.as_ref().map_or(false, |n| !n.ruins.piers.is_empty() && n.ruins.portal.is_some()));
         let t = r.spy.tale().unwrap();
         assert_eq!((t.contract, t.got, r.spy.kit.twigs, r.spy.kit.raw, r.marks.len()), (12, 4, 17, 3, 2));
+        // (it is from before the blood samples, so it asks for none)
+        assert_eq!(t.blood_count(), (0, 0));
         let mut w = w;
         w.spy = Some(Box::new(r.spy));
         step(&mut w, Orders::default(), 40);

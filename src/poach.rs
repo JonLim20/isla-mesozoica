@@ -65,6 +65,17 @@ pub struct Taken {
     pub y: f32,
 }
 
+/// Blood taken from one animal's body. The place and hour it died tell the body from any other.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Blood {
+    pub sp: usize,
+    pub t: f32,
+    pub x: f32,
+    pub y: f32,
+    pub died: f32,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Tale {
     pub contract: u32,
@@ -83,7 +94,17 @@ pub struct Tale {
     /// How far the rest of the tale has come. (betrayal.rs)
     #[serde(default)]
     pub plot: Plot,
+    /// Whose blood the Company wants and from how many of each, and what he has. (A run from before 31 Dec 2026, noon, wants none.)
+    #[serde(default)]
+    pub wants: Vec<(usize, u32)>,
+    #[serde(default)]
+    pub blood: Vec<Blood>,
 }
+
+/// Blood from two of each carnivore and from one of each of the four giants among the plant-eaters, all different animals (Jon, 31 Dec 2026).
+pub const WANTS: [(usize, u32); 11] = [(VELO, 2), (DEINO, 2), (UTAH, 2), (BARY, 2), (CARN, 2), (TREX, 2), (DSUC, 2), (BRACH, 1), (ANKY, 1), (TRIC, 1), (STEG, 1)];
+/// How long a sample takes, in seconds*.
+pub const BLOOD_SECS: f32 = 2.0;
 
 /// The three contracts (Jon).
 pub const CONTRACTS: [u32; 3] = [6, 12, 18];
@@ -140,11 +161,40 @@ pub fn worth(sp: usize) -> u32 {
 
 impl Tale {
     fn new(contract: u32, seed: u64, next: u32) -> Tale {
-        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0, plot: Plot::default() }
+        Tale { contract, got: 0, taken: Vec::new(), eggs: Vec::new(), rng: Rng::new(seed), next, called: false, laid: 0, plot: Plot::default(), wants: WANTS.to_vec(), blood: Vec::new() }
     }
 
+    /// He has all that the Company asked for.
     pub fn filled(&self) -> bool {
+        self.eggs_done() && self.blood_done()
+    }
+
+    pub fn eggs_done(&self) -> bool {
         self.got >= self.contract
+    }
+
+    pub fn blood_done(&self) -> bool {
+        self.wants.iter().all(|w| self.blood_of(w.0) >= w.1)
+    }
+
+    /// How many of a kind he has blood from.
+    pub fn blood_of(&self, sp: usize) -> u32 {
+        self.blood.iter().filter(|f| f.sp == sp).count() as u32
+    }
+
+    /// Samples in hand, and wanted in all.
+    pub fn blood_count(&self) -> (u32, u32) {
+        (self.wants.iter().map(|w| self.blood_of(w.0).min(w.1)).sum(), self.wants.iter().map(|w| w.1).sum())
+    }
+
+    /// Whether his count of samples is on the screen: until he takes everything to the portal.
+    pub fn counts_blood(&self) -> bool {
+        self.plot.act == Act::Eggs && !self.wants.is_empty()
+    }
+
+    /// Whether a body is one the Company wants blood from, and he has none of it yet.
+    pub fn wants_of(&self, k: &Carcass, now: f32) -> bool {
+        self.wants.iter().any(|w| w.0 == k.sp && self.blood_of(k.sp) < w.1) && !self.blood.iter().any(|f| f.sp == k.sp && dist(f.x, f.y, k.x, k.y) < 1.0 && (f.died - (now - k.age)).abs() < 2.0)
     }
 }
 
@@ -191,6 +241,7 @@ impl World {
         s.by_air = false;
         s.notes.clear();
         s.note(format!("Find {contract} glowing eggs. Predators leave them by their nests, and come back to them."));
+        s.note("And take blood [F] from the bodies of the animals on the Company's list. It is on your map [M].");
         s.kit.bag.as_mut().unwrap().tale = Some(tale);
         self.names.insert(s.id, "The Poacher".into());
         self.spy = Some(s);
@@ -442,15 +493,17 @@ impl World {
         t.eggs.retain(|e| e.until > self.time || busy == Some(e.id));
         // (from what is saved anyway, so that it still works when the run is carried on)
         if t.filled() && self.portal_since.is_none() {
-            self.portal_since = Some(t.taken.last().map_or(self.time, |e| e.t));
+            let last = t.taken.last().map(|e| e.t).into_iter().chain(t.blood.last().map(|f| f.t)).fold(f32::MIN, f32::max);
+            self.portal_since = Some(if last > f32::MIN { last } else { self.time });
         }
         if t.filled() && t.plot.act == Act::Eggs {
             (t.called, t.plot.act, t.plot.since) = (true, Act::Deliver, self.time);
             // (until 31 Dec 2026 a boat came as soon as he had them)
             s.boat = None;
             if let Some(p) = self.nav.as_ref().and_then(|n| n.ruins.portal) {
-                s.note("That is all of them.");
-                s.note(format!("Coordinates from the Company: map square {}. Show the eggs at the portal there. It is on your map.", square(p.x, p.y)));
+                let old = t.wants.is_empty();
+                s.note(if old { "That is all of them." } else { "That is all they asked for." });
+                s.note(format!("Coordinates from the Company: map square {}. Show {} at the portal there. It is on your map.", square(p.x, p.y), if old { "the eggs" } else { "the eggs and the blood" }));
             }
         }
     }
@@ -468,8 +521,42 @@ impl World {
         t.got += worth(e.sp);
         t.taken.push(Taken { sp: e.sp, t: now, x: e.x, y: e.y });
         let line = format!("A glowing {} egg{}: {} of {}.", SPECIES[e.sp].name, if worth(e.sp) > 1 { ", worth two" } else { "" }, t.got.min(t.contract), t.contract);
+        let still = t.eggs_done() && !t.blood_done();
         s.cue("shard_pickup", 0.7);
         s.note(line);
+        if still {
+            s.note("Those are the eggs. The Company still wants blood: the list is on your map [M].");
+        }
+    }
+
+    /// The body within reach that he still needs blood from, the nearest first.
+    fn blood_near(&self, s: &Spy) -> Option<usize> {
+        let t = s.tale().filter(|t| t.plot.act == Act::Eggs)?;
+        let far = |k: &Carcass| dist(k.x, k.y, s.x, s.y);
+        let near = self.carcasses.iter().enumerate().filter(|(_, k)| far(k) < REACH + SPECIES[k.sp].base_radius * k.scale.max(0.5) && t.wants_of(k, self.time) && !self.wall_between(k.x, k.y, s.x, s.y));
+        near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|k| k.0)
+    }
+
+    /// The same, when his hands are free to take it: F does it, before anything else that F would do there.
+    pub fn blood_at(&self, s: &Spy) -> Option<usize> {
+        let busy = s.end.is_some() || s.kit.asleep || s.kit.job.is_some() || s.kit.up.is_some() || s.bandage_t > 0.0 || s.dodge_t > 0.0;
+        if busy { None } else { self.blood_near(s) }
+    }
+
+    pub(super) fn blood_taken(&mut self, s: &mut Spy) {
+        let now = self.time;
+        let Some(k) = self.blood_near(s).map(|i| self.carcasses[i]) else { return };
+        let Some(t) = s.kit.bag.as_mut().and_then(|g| g.tale.as_mut()) else { return };
+        t.blood.push(Blood { sp: k.sp, t: now, x: k.x, y: k.y, died: now - k.age });
+        let (have, all) = t.blood_count();
+        let of = t.wants.iter().find(|w| w.0 == k.sp).map_or(1, |w| w.1);
+        let line = format!("{} blood{}. {have} of {all} samples.", SPECIES[k.sp].name, if of > 1 { format!(", {} of {of}", t.blood_of(k.sp)) } else { String::new() });
+        let still = t.blood_done() && !t.eggs_done();
+        s.cue("shard_pickup", 0.6);
+        s.note(line);
+        if still {
+            s.note("That is all the blood. The Company still wants eggs.");
+        }
     }
 
     /// A parent goes back to its glowing egg now and then, fed and watered.
@@ -522,7 +609,16 @@ impl World {
                 g.snares = 1;
                 let t = g.tale.as_mut().unwrap();
                 t.got = 3;
+                t.blood = [VELO, VELO, DEINO, BARY, TRIC].map(|sp| Blood { sp, ..Default::default() }).to_vec();
                 t.eggs.push(Glow { id: 4_000_000, sp, x: x + if what == "egg" { 24.0 } else { 60.0 }, y: y - 14.0, mother, until });
+                if what == "egg-blood" {
+                    // (three bodies: one wanted, one he has cut, one of no use)
+                    let body = |sp: usize, dx: f32, dy: f32| Carcass { x: x + dx, y: y + dy, meat: 200.0, max: 200.0, sp, age: 1.0, heading: 0.5, scale: 1.0, charred: false };
+                    let cut = body(UTAH, 90.0, 60.0);
+                    t.eggs.clear();
+                    t.blood.push(Blood { sp: UTAH, t: self.time, x: cut.x, y: cut.y, died: self.time - 1.0 });
+                    self.carcasses = vec![body(DEINO, 26.0, -8.0), cut, body(PARA, 150.0, -60.0)];
+                }
                 if what == "egg-play" {
                     g.laid.push(Snare { x: x + 95.0, y: y - 45.0, age: 9.0 });
                     g.bait.push(Bait { x: x + 130.0, y: y + 55.0, raw: true, eaten: 0.0 });

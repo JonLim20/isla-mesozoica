@@ -466,6 +466,9 @@ impl Journey {
             ("Up trees", of(self.aloft)),
             ("Slept", if self.asleep > 0.0 { hours(self.asleep) } else { "not at all".into() }),
         ];
+        if let Some((have, all)) = s.tale().map(|t| t.blood_count()).filter(|f| f.1 > 0) {
+            rows.insert(1, ("Blood", format!("{have} of {all} samples")));
+        }
         // (what the hunter killers came to, before what he did to the animals)
         rows.splice(7..7, w.killer_sums());
         rows

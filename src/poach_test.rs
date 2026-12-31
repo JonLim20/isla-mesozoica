@@ -18,6 +18,8 @@ impl World {
         w.nests.clear();
         w.immigration = false;
         w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().eggs.clear();
+        // (the blood has a check of its own)
+        w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().wants.clear();
         w.rebuild_index();
         w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.25;
         w.weather = Weather::Mild;
@@ -283,6 +285,74 @@ impl World {
         w.me().plot_mut().unwrap().act = Act::Eggs;
         w.tick(none);
         check("so has a run from before that", w.me().plot().unwrap().act == Act::Deliver && w.me().boat.is_none(), String::new());
+
+        // blood
+        let mut w = base.clone();
+        {
+            let carn: Vec<usize> = (0..NSP).filter(|&sp| SPECIES[sp].diet == Diet::Carn).collect();
+            let two: Vec<usize> = poach::WANTS.iter().filter(|q| q.1 == 2).map(|q| q.0).collect();
+            check("two of every carnivore are wanted, and one of four giants", carn.len() == two.len() && carn.iter().all(|sp| two.contains(sp)) && poach::WANTS.iter().filter(|q| q.1 == 1).count() == 4, format!("{carn:?}"));
+        }
+        let t = w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap();
+        (t.wants, t.got) = (poach::WANTS.to_vec(), 5);
+        let body = |w: &mut World, sp: usize| { let (x, y) = (w.me().x, w.me().y); w.carcasses.push(Carcass { x: x + 12.0, y, meat: 200.0, max: 200.0, sp, age: 0.0, heading: 0.0, scale: 1.0, charred: false }); };
+        let cut = |w: &mut World| { w.tick(Orders { take_apart: true, ..none }); w.ticks(2.4, none); };
+        let has = |w: &World| w.spy.as_ref().unwrap().tale().unwrap().blood.len();
+        w.me().kit.raw = 4;
+        body(&mut w, UTAH);
+        let told = w.spy_prompt();
+        cut(&mut w);
+        check("F takes blood, and the prompt says so", has(&w) == 1 && w.me().kit.raw == 4 && told.as_ref().map_or(false, |p| p.contains("[F] Take a Utahraptor blood sample")), format!("{told:?}, {:?}", w.me().tale().unwrap().blood_count()));
+        w.me().kit.raw = 0;
+        let told = w.spy_prompt();
+        cut(&mut w);
+        let once = has(&w) == 1 && !told.as_ref().map_or(false, |p| p.contains("[F]"));
+        w.tick(Orders { machete: true, ..none });
+        w.ticks(3.4, none);
+        check("a body gives it once, and still has its meat", once && w.me().kit.raw == 1, format!("{told:?}, {} samples, {} meat", has(&w), w.me().kit.raw));
+        // by a campfire, F is for the blood first
+        {
+            let mut w = w.clone();
+            w.carcasses.clear();
+            body(&mut w, DEINO);
+            let (x, y) = (w.me().x, w.me().y);
+            w.me().kit.fires.push(kit::Fire::lit(x - 10.0, y));
+            let told = w.spy_prompt().unwrap_or_default();
+            cut(&mut w);
+            let lit = w.me().kit.fires[0].left > 0.0;
+            w.tick(Orders { take_apart: true, ..none });
+            check("by a fire F takes the blood, and the next F puts it out", has(&w) == 2 && lit && w.me().kit.fires[0].left <= 0.0, told);
+        }
+        w.carcasses.clear();
+        body(&mut w, UTAH);
+        cut(&mut w);
+        w.carcasses.clear();
+        body(&mut w, UTAH);
+        let told = w.spy_prompt().unwrap_or_default();
+        cut(&mut w);
+        check("another in the same place counts, and a third isn't wanted", has(&w) == 2 && !told.contains("[F]"), format!("{} samples", has(&w)));
+        w.carcasses.clear();
+        body(&mut w, PARA);
+        cut(&mut w);
+        check("nor is one that isn't on the list", has(&w) == 2, String::new());
+        for (sp, n) in poach::WANTS.iter().filter(|q| q.0 != UTAH) {
+            for _ in 0..*n {
+                w.carcasses.clear();
+                body(&mut w, *sp);
+                cut(&mut w);
+            }
+        }
+        let act = |w: &World| w.spy.as_ref().unwrap().plot().unwrap().act;
+        check("with all the blood and an egg short, nothing happens yet", w.me().tale().unwrap().blood_count() == (18, 18) && act(&w) == Act::Eggs && w.portal_on().is_none(), format!("{:?}", w.me().tale().unwrap().blood_count()));
+        {
+            let b = crate::keep::write(&w, w.spy.as_ref().unwrap(), &[], &Default::default(), (0.0, 0.0, 1.0)).unwrap();
+            let r = crate::keep::read(&b).unwrap();
+            check("it is kept with the run", r.spy.tale().unwrap().blood_count() == (18, 18), String::new());
+        }
+        w.egg_here(VELO, 0);
+        w.tick(Orders { interact: true, ..none });
+        w.ticks(poach::EGG_SECS + 0.1, none);
+        check("the last egg then opens the portal", act(&w) == Act::Deliver && w.portal_on().is_some(), format!("{:?}", act(&w)));
 
         // the Spy has none of it
         let mut w = World::alone(seed);
@@ -569,6 +639,8 @@ impl World {
         let mut rng = Rng::new(seed as u64 + 99);
         let place = |w: &World, rng: &mut Rng| loop { let p = (rng.range(500.0, WORLD_W - 500.0), rng.range(500.0, WORLD_H - 500.0)); if w.terrain.is_land(p.0, p.1) { break p } };
         let mut men: Vec<((f32, f32), (f32, f32), u32, Vec<u32>, Vec<f32>)> = (0..3).map(|_| (place(&w, &mut rng), place(&w, &mut rng), 0, Vec::new(), Vec::new())).collect();
+        // (whose blood each has, from which body, and when he had it all)
+        let mut blood: Vec<(Vec<(usize, f32, f32)>, Option<f32>)> = vec![Default::default(); 3];
         let t0 = w.time;
         let (mut line, mut day, mut by, mut dt) = (String::new(), 0, 0.0f32, 0.0f32);
         while w.time - t0 < days * DAY_SECONDS {
@@ -588,7 +660,7 @@ impl World {
             let now = (w.time - t0) / DAY_SECONDS;
             if let Some(t) = w.spy.as_ref().unwrap().tale() {
                 let hour = w.time_of_day() * 24.0;
-                for m in &mut men {
+                for (m, b) in men.iter_mut().zip(&mut blood) {
                     if hour < 6.0 { continue }
                     let sight = if hour > 19.0 { 700.0 } else { 450.0 };
                     let egg = t.eggs.iter().filter(|e| !m.3.contains(&e.id)).map(|e| (dist(e.x, e.y, m.0 .0, m.0 .1), e)).filter(|e| e.0 < sight).min_by(|a, b| a.0.total_cmp(&b.0));
@@ -601,9 +673,19 @@ impl World {
                             for c in CONTRACTS { if was < c && m.2 >= c { m.4.push(now) } }
                         }
                     }
+                    let needs = |b: &[(usize, f32, f32)], k: &Carcass| poach::WANTS.iter().any(|q| q.0 == k.sp && (b.iter().filter(|f| f.0 == k.sp).count() as u32) < q.1) && !b.contains(&(k.sp, k.x, k.y));
+                    let body = w.carcasses.iter().filter(|k| needs(&b.0, k)).map(|k| (dist(k.x, k.y, m.0 .0, m.0 .1), k)).filter(|k| k.0 < sight).min_by(|a, b| a.0.total_cmp(&b.0));
+                    if let Some((d, k)) = body {
+                        // (bodies don't keep, so they come first)
+                        m.1 = (k.x, k.y);
+                        if d < 50.0 {
+                            b.0.push((k.sp, k.x, k.y));
+                            if b.0.len() == 18 { b.1 = Some(now) }
+                        }
+                    }
                     let d = dist(m.0 .0, m.0 .1, m.1 .0, m.1 .1);
                     if d < 45.0 {
-                        if egg.is_none() { m.1 = place(&w, &mut rng) }
+                        if egg.is_none() && body.is_none() { m.1 = place(&w, &mut rng) }
                     } else {
                         let v = 45.0 * dt;
                         m.0 = (m.0 .0 + (m.1 .0 - m.0 .0) / d * v, m.0 .1 + (m.1 .1 - m.0 .1) / d * v);
@@ -622,6 +704,10 @@ impl World {
         println!("  VELO DEINO UTAH BARY CARN TREX DSUC: {began:?} -> {:?}, clutches {:?}", counts(&w), LAYS.map(|sp| w.stats.clutches[sp]));
         for m in &men {
             println!("  a wanderer had {} in all; 6, 12 and 18 after {:.1?} days", m.2, m.4);
+        }
+        for b in &blood {
+            let left: Vec<String> = poach::WANTS.iter().map(|q| (q, q.1 as usize - b.0.iter().filter(|f| f.0 == q.0).count())).filter(|q| q.1 > 0).map(|(q, n)| format!("{n} {}", SPECIES[q.0].name)).collect();
+            println!("  and blood from {} of 18, all after {:.1?} days; still short of {left:?}", b.0.len(), b.1);
         }
     }
 }

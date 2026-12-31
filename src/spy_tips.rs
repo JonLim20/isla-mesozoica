@@ -126,8 +126,13 @@ const fn step(say: fn(&View) -> String, done: fn(&View) -> bool, point: Point) -
 const ALWAYS: fn(&View) -> bool = |_| true;
 
 /// Lessons that are only for the Poacher's Tale, and those that are of no use in it.
-const HIS: &[&str] = &["bait", "poacher", "egg", "snare"];
+const HIS: &[&str] = &["bait", "poacher", "egg", "blood", "snare"];
 const NOT_HIS: &[&str] = &["steps", "radio", "room", "reload", "smoke", "noise", "aim"];
+
+/// Whether he sees a body this near that the Company wants blood from.
+fn wanted_body(v: &View, near: f32) -> bool {
+    v.s.tale().map_or(false, |t| !t.blood_done() && v.w.carcasses.iter().any(|k| dist(k.x, k.y, v.s.x, v.s.y) < near && t.wants_of(k, v.w.time) && v.w.spy_sees(k.x, k.y, 10.0)))
+}
 
 /// In order of importance: of those wanted at once, the first is given.
 const LESSONS: &[Lesson] = &[
@@ -162,6 +167,15 @@ const LESSONS: &[Lesson] = &[
         holds: |v| v.s.tale().map_or(false, |t| t.eggs.iter().any(|e| dist(e.x, e.y, v.s.x, v.s.y) < 500.0)),
         knows: 0,
         steps: &[step(|_| "Look round for its mother first: she comes for you if she catches you at it. Then stand by it and press [E]. It takes about 4 seconds. Meat, a snare or a tree nearby can save you.".into(), |v| matches!(v.s.kit.job, Some(j) if matches!(j.work, kit::Work::Egg(_))), Point::Nothing)],
+    },
+    Lesson {
+        id: "blood",
+        title: "Blood for the Company",
+        urgent: false,
+        when: |v| wanted_body(v, 300.0),
+        holds: |v| wanted_body(v, 600.0),
+        knows: 0,
+        steps: &[step(|_| "A body with a drop of blood over it is on the Company's list, whoever killed it. Stand over it and press [F]. It takes 2 seconds, and each animal counts once. Bodies are gone in about 2 minutes. [M] shows the list.".into(), |v| matches!(v.s.kit.job, Some(j) if j.work == kit::Work::Blood), Point::Nothing)],
     },
     Lesson {
         id: "snare",
