@@ -9,6 +9,7 @@ use super::*;
 use crate::ruins::Site;
 use crate::sim::spy::killer::Hunt;
 use crate::sim::spy::kit::{self, Craft, Find, Thrown, CRAFTS};
+use crate::sim::spy::poacher::Blades;
 use crate::sim::spy::*;
 use crate::spy_tips::{Point, Tips};
 use std::collections::HashMap;
@@ -17,6 +18,9 @@ use std::collections::HashMap;
 mod ending;
 #[path = "spy_mail.rs"]
 mod mail;
+#[path = "poacher_ui.rs"]
+mod poacher_ui;
+use poacher_ui::{draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
 pub use ending::last_run;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -60,6 +64,8 @@ const PACK_SLOT: u32 = 9;
 const FOES_SLOT: u32 = 10;
 /// Whether the hunter's pulses are the stronger ones there.
 const PULSES_SLOT: u32 = 11;
+/// Whether he was the spy or the Poacher in the testing room.
+const WHO_SLOT: u32 = 12;
 /// How long such a mark lasts, how long before the same edge is marked again, and how strong it is at most.
 const HEARD_LASTS: f32 = 1.7;
 /// Where Mission Control's word of the hunter killers runs: under the clock and the shards.
@@ -264,6 +270,8 @@ const KICK: f32 = 0.09;
 const FRAMES: usize = 16;
 
 thread_local! {
+    /// Him in many poses at once, for a picture (`poses`).
+    static POSED: std::cell::RefCell<Vec<Spy>> = const { std::cell::RefCell::new(Vec::new()) };
     static GAIT_OTHER: std::cell::Cell<Gait> = const { std::cell::Cell::new(STANDS) };
     /// Those of the battle room, by their numbers.
     static GAITS: std::cell::RefCell<std::collections::HashMap<u32, Gait>> = Default::default();
@@ -514,6 +522,10 @@ pub struct Front {
     /// What he takes into the testing room, and whether he is choosing it now.
     pack: [u32; 4],
     foes: crate::sim::spy::test_room::Foes,
+    /// He is the Poacher in the testing room.
+    poacher: bool,
+    /// How long V (or the middle button) has been down, for the Poacher's kata (None: up, or done with).
+    v_t: Option<f32>,
     stronger: bool,
     packing: bool,
 }
@@ -543,7 +555,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false }
     }
 
     fn go(&mut self, to: Stage) {
@@ -652,7 +664,10 @@ impl Front {
         if test_room::foes() != Foes::Commando {
             rows.insert(2, format!("[U]  its pulses: {}", if self.stronger { "stronger, green ones burst (2 m)" } else { "as in missions" }));
         }
-        panel(14.0, 14.0, 330.0, 24.0 + 22.0 * rows.len() as f32);
+        if self.poacher {
+            rows.insert(1, "[V]  two strokes, a heavy blow; hold: kata".into());
+        }
+        panel(14.0, 14.0, 410.0, 24.0 + 22.0 * rows.len() as f32);
         for (k, s) in rows.iter().enumerate() {
             text(s, 28.0, 40.0 + 22.0 * k as f32, 18.0, if k == 0 { GOLD } else { CREAM });
         }
@@ -1230,7 +1245,7 @@ impl Front {
         let (sw, sh) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.02, 0.04, 0.05, 0.88));
         let (w, x) = (560.0f32.min(sw - 24.0), (sw - 560.0f32.min(sw - 24.0)) * 0.5);
-        let mut y = (sh * 0.5 - 308.0).max(4.0);
+        let mut y = (sh * 0.5 - 330.0).max(4.0);
         mid_text("Testing room: whom do you fight?", sw * 0.5, y + 28.0, 30.0, GOLD);
         y += 44.0;
         // (Jon, 28 Dec 2026: "give the option in the test to spawn a hunter, or the commando, or both")
@@ -1265,6 +1280,19 @@ impl Front {
                     self.stronger = k == 1;
                     game.cues.push("ui_click");
                 }
+            }
+        }
+        y += 44.0;
+        let half = (w - 10.0) * 0.5;
+        for (k, name) in ["[S] Be the Spy", "[P] Be the Poacher"].into_iter().enumerate() {
+            let r = Rect::new(x + k as f32 * (half + 10.0), y, half, 36.0);
+            self.button(r, name, GOLD);
+            if self.poacher == (k == 1) {
+                draw_rectangle_lines(r.x, r.y, r.w, r.h, 5.0, GOLD);
+            }
+            if (over(r) && self.click()) || self.key([KeyCode::S, KeyCode::P][k]) {
+                self.poacher = k == 1;
+                game.cues.push("ui_click");
             }
         }
         y += 44.0;
@@ -1317,6 +1345,8 @@ impl Front {
             write_slot(FOES_SLOT, serde_json::to_string(&self.foes).unwrap_or_default().as_bytes());
             stock(self.pack);
             against(self.foes);
+            write_slot(WHO_SLOT, if self.poacher { b"poacher" } else { b"spy" });
+            crate::sim::spy::test_room::plays_poacher(self.poacher);
             self.sets_pulses(game);
             return Next::Room;
         }
@@ -1394,7 +1424,8 @@ impl Front {
             game.cues.push("ui_open");
         }
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
-        if !self.stopped() {
+        let posed = POSED.with(|p| p.borrow().first().map(|s| (s.x, s.y)));
+        if !self.stopped() && posed.is_none() {
             self.step(game, &orders, dt);
             self.comes_down(game, dt);
         }
@@ -1415,6 +1446,10 @@ impl Front {
             self.gave_up = (why, 0.0);
         }
         self.look(game, dt);
+        if posed.is_some() {
+            // (a sheet of poses: from right above)
+            (game.cam.x, game.cam.y) = game.world.spy.as_ref().map_or((0.0, 0.0), |s| (s.x, s.y));
+        }
         if !self.stopped() {
             if self.key(KeyCode::Enter) && self.tips.skip() {
                 game.cues.push("ui_click");
@@ -1429,6 +1464,14 @@ impl Front {
             game.cues.push("radio_call");
         }
         let over_now = game.world.spy.as_ref().map_or(true, |s| s.end.is_some());
+        if posed.is_some() {
+            clear_background(Color::new(0.40, 0.50, 0.30, 1.0));
+            POSED.with(|p| p.borrow().iter().for_each(|s| {
+                GAIT.set(STANDS);
+                draw_man(&game.world, s, &game.cam, game.t);
+            }));
+            return Next::Stay;
+        }
         self.draw_island(game);
         if self.map {
             self.draw_map(game);
@@ -1599,6 +1642,16 @@ impl Front {
         o.aim = is_mouse_button_down(MouseButton::Right);
         o.fire = is_mouse_button_pressed(MouseButton::Left);
         o.machete = is_mouse_button_pressed(MouseButton::Middle) || is_key_pressed(KeyCode::V);
+        // (the Poacher strikes at once, and goes over into the kata if it is held)
+        if o.machete {
+            self.v_t = Some(0.0);
+        }
+        if let Some(d) = self.v_t.filter(|_| is_key_down(KeyCode::V) || is_mouse_button_down(MouseButton::Middle)) {
+            o.kata = d > HELD;
+            self.v_t = (d <= HELD).then_some(d + dt);
+        } else {
+            self.v_t = None;
+        }
         o
     }
 
@@ -1706,7 +1759,7 @@ impl Front {
             draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.01, 0.03, 0.82));
             // (all is dark but him, and the clock runs)
             let p = g.cam.to_screen(s.x, s.y);
-            draw_bed(p.x, p.y, z, self.t, false);
+            draw_bed(p.x, p.y, z, self.t, false, s.kit.blades.is_some());
             let y = screen_height() * 0.24;
             let stirs = s.kit.stir.on();
             let smoke = s.kit.stir.smoke();
@@ -1749,7 +1802,12 @@ impl Front {
         let k = &s.kit;
         let (x, y) = (14.0, sh - 146.0);
         panel(x, y, 290.0, 132.0);
-        show(FACE, Rect::new(x + 8.0, y + 8.0, 82.0, 82.0), if s.hurt < 0.3 { Color::new(1.0, 0.5, 0.45, 1.0) } else { WHITE });
+        let (at, tint) = (Rect::new(x + 8.0, y + 8.0, 82.0, 82.0), if s.hurt < 0.3 { Color::new(1.0, 0.5, 0.45, 1.0) } else { WHITE });
+        if k.blades.is_some() {
+            poacher(|c| draw_texture_ex(&c.face, at.x, at.y, tint, DrawTextureParams { dest_size: Some(vec2(at.w, at.h)), ..Default::default() }));
+        } else {
+            show(FACE, at, tint);
+        }
         let bx = x + 102.0;
         gauge(bx, y + 14.0, 174.0, 16.0, s.health / HEALTH, if s.health < 30.0 { RED } else { Color::new(0.45, 0.78, 0.42, 1.0) });
         text(&format!("{:.0}", s.health.max(0.0).ceil()), bx + 6.0, y + 27.0, 17.0, WHITE);
@@ -1947,7 +2005,7 @@ impl Front {
     /// Three signs over his health: how he holds himself, how loud he is, and his smoke.
     fn signs(&self, w: &World, s: &Spy, x: f32, y: f32) {
         let k = &s.kit;
-        panel(x, y, 384.0, SIGNS_H);
+        panel(x, y, if k.blades.is_some() { 322.0 } else { 384.0 }, SIGNS_H);
         let foot = y + SIGNS_H - 9.0;
         let faint = Color::new(CREAM.r, CREAM.g, CREAM.b, 0.22);
         // standing, crouched, lying down, asleep: the one he is in lit
@@ -1977,6 +2035,9 @@ impl Front {
             draw_rectangle(x + 147.0 + j as f32 * 9.0, y + 41.0 - h, 7.0, h, if j < level { col } else { faint });
         }
         mid_text(&if level == 0 { "Silent".to_string() } else { format!("Heard {:.0} m", far / ending::METRE) }, x + 187.0, foot, 16.0, if level > 6 { RED } else { CREAM });
+        if k.blades.is_some() {
+            return;
+        }
         // the smoke: a cloud, and the ring round it filling up until it is ready
         let c = vec2(x + 260.0, y + 24.0);
         let ready = k.smoke_ready();
@@ -2686,13 +2747,36 @@ impl Front {
                 f.foes = match std::env::var("ISLA_FOES").as_deref() { Ok("commando") => Foes::Commando, Ok("both") => Foes::Both, _ => Foes::Hunter };
                 test_room::against(f.foes);
                 test_room::pulses(f.stronger);
+                // (ISLA_WHO=poacher; his strokes with ISLA_STROKE=0|1|2, his kata with ISLA_KATA=1, ISLA_AT seconds into them; ISLA_FACE as for prone)
+                f.poacher = std::env::var("ISLA_WHO").as_deref() == Ok("poacher");
+                test_room::plays_poacher(f.poacher);
                 f.open_room(game);
+                if std::env::var("ISLA_POSES").is_ok() {
+                    POSED.set(game.world.spy.as_ref().map_or(Vec::new(), |s| poses(s)));
+                }
+                let told = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+                if let Some(at) = told("ISLA_AT") {
+                    let way = told("ISLA_FACE").unwrap_or(0.0) * std::f32::consts::FRAC_PI_2;
+                    let times = if told("ISLA_KATA").is_some() { 1 } else { told("ISLA_STROKE").unwrap_or(0.0) as usize + 1 };
+                    for n in 0..times {
+                        let secs = if n + 1 == times { at } else { 0.8 };
+                        for k in 0..((secs * 60.0) as u32).max(1) {
+                            let Some((x, y)) = game.world.spy.as_ref().map(|s| (s.x, s.y)) else { break };
+                            let look = Some((x + way.cos() * 90.0, y + way.sin() * 90.0));
+                            let begins = k == 0;
+                            game.world.spy_frame(&Orders { look, kata: begins && told("ISLA_KATA").is_some(), machete: begins && told("ISLA_KATA").is_none(), ..Default::default() }, 1.0 / 60.0, || false);
+                        }
+                    }
+                }
                 // (ISLA_SECS seconds of the commando's fight against a player who stands and looks at him)
                 for _ in 0..std::env::var("ISLA_SECS").ok().and_then(|v| v.parse::<f32>().ok()).map_or(0, |s| (s * 60.0) as u32) {
                     let look = game.world.rival().map(|r| (r.x, r.y));
                     game.world.spy_frame(&Orders { look, ..Default::default() }, 1.0 / 60.0, || false);
                 }
                 f.settle(game);
+                if let Some(z) = told("ISLA_ZOOM") {
+                    (game.cam.zoom, game.cam.target_zoom) = (z, z);
+                }
                 return f;
             }
             "talk" | "choice" => {
@@ -3184,20 +3268,67 @@ fn draw_flights(s: &Spy, cam: &Cam) {
 }
 
 /// Him in his sleeping bag (a placeholder, from tools/arm_frames.py), breathing slowly.
-fn draw_bed(x: f32, y: f32, z: f32, t: f32, other: bool) {
+fn draw_bed(x: f32, y: f32, z: f32, t: f32, other: bool, hides: bool) {
     let u = TALL * z * 1.28 / 68.0 * 0.92;
     let (w, h) = (48.0 * u, 72.0 * u * (1.0 + (t * 1.3).sin() * 0.012));
     draw_ellipse(x + 2.0 * z, y + 2.5 * z, w * 0.5, h * 0.5, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
     picture(false);
-    let bed = if other { commando(|c| c.bed.weak_clone()) } else { PICTURES.with(|p| p.get().unwrap().bed.weak_clone()) };
+    let bed = if hides { poacher(|c| c.bed.weak_clone()) } else if other { commando(|c| c.bed.weak_clone()) } else { PICTURES.with(|p| p.get().unwrap().bed.weak_clone()) };
     draw_texture_ex(&bed, x - w * 0.5, y - h * 0.5, WHITE, DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() });
+}
+
+/// The Poacher in all his poses round where he stands (ISLA_POSES=1 in the testing room), to look his pictures over.
+fn poses(s: &Spy) -> Vec<Spy> {
+    let mut out: Vec<Spy> = Vec::new();
+    let mut add = |f: &dyn Fn(&mut Spy)| {
+        let mut m = s.clone();
+        let n = out.len();
+        (m.x, m.y) = (s.x + (n % 8) as f32 * 100.0 - 350.0, s.y + (n / 8) as f32 * 84.0 - 185.0);
+        (m.hurt, m.aim, m.moving, m.kit.swung) = (100.0, 0.0, false, 100.0);
+        m.strikes.clear();
+        f(&mut m);
+        out.push(m);
+    };
+    // (ISLA_POSES=k0, k1 or k2: a third of the kata, 12 moments of it, 4 to a row, for a clip)
+    if let Some(third) = std::env::var("ISLA_POSES").ok().and_then(|v| v.strip_prefix('k')?.parse::<usize>().ok()) {
+        for n in 0..12 {
+            add(&|m| {
+                (m.x, m.y) = (s.x + (n % 4) as f32 * 118.0 - 177.0, s.y + (n / 4) as f32 * 98.0 - 90.0);
+                m.kit.blades = Some(Blades { kata: Some((third * 12 + n) as f32 * crate::sim::spy::poacher::KATA_SECS / 36.0), ..Default::default() });
+            });
+        }
+        return out;
+    }
+    const RIGHT: f32 = std::f32::consts::FRAC_PI_2;
+    for t in [0.05, 0.20, 0.27, 0.38, 0.45, 0.53, 0.62, 0.74, 0.83, 0.88, 0.98, 1.15] {
+        add(&|m| m.kit.blades = Some(Blades { kata: Some(t), ..Default::default() }));
+    }
+    for (stroke, face, at) in [(0, 0, 0.12), (1, 0, 0.12), (2, 0, 0.24), (2, 0, 0.36), (0, 1, 0.12), (2, 1, 0.24), (0, 3, 0.12), (1, 2, 0.12)] {
+        add(&|m| (m.kit.blades, m.kit.swung, m.aim) = (Some(Blades { stroke, ..Default::default() }), at, face as f32 * RIGHT));
+    }
+    for face in 0..4 {
+        add(&|m| (m.tool, m.aiming, m.aimed, m.aim) = (Tool::Bow, face != 1, if face == 0 { 9.0 } else { 0.0 }, face as f32 * RIGHT));
+    }
+    for (tool, face) in [(Tool::Rifle, 0), (Tool::Rifle, 1), (Tool::Rifle, 3), (Tool::Revolver, 0), (Tool::Revolver, 1), (Tool::Both, 0), (Tool::Scanner, 1), (Tool::Revolver, 3)] {
+        add(&|m| (m.tool, m.aim) = (tool, face as f32 * RIGHT));
+    }
+    add(&|m| (m.stance, m.aiming) = (Stance::Crouched, true));
+    add(&|m| (m.stance, m.aiming) = (Stance::Prone, true));
+    add(&|m| (m.stance, m.tool) = (Stance::Prone, Tool::Rifle));
+    add(&|m| (m.stance, m.tool, m.aim) = (Stance::Prone, Tool::Revolver, RIGHT));
+    add(&|m| m.swimming = true);
+    add(&|m| (m.tool, m.reload_t) = (Tool::Rifle, 1.0));
+    add(&|m| m.kit.asleep = true);
+    add(&|m| m.end = Some(End::Dead));
+    out
 }
 
 fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     // (the commandos have pictures of their own)
     let many = world.squad.is_some();
-    // (in the battle room one of the men may be the player's stand-in, who looks like the spy)
-    let other = world.is_commando(s.id) || world.squad.as_ref().map_or(false, |q| !q.men.iter().any(|m| m.id == s.id && m.player.is_some()));
+    // (and so has the Poacher, as the player in the testing room or his stand-in in the battle room)
+    let him = s.kit.blades.is_some();
+    let other = !him && ( world.is_commando(s.id) || world.squad.as_ref().map_or(false, |q| !q.men.iter().any(|m| m.id == s.id && m.player.is_some())));
     let gait = if other { &GAIT_OTHER } else { &GAIT };
     if many {
         gait.set(GAITS.with(|g| g.borrow().get(&s.id).copied().unwrap_or(STANDS)));
@@ -3258,7 +3389,9 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let (col, flip) = [(1, false), (0, false), (1, true), (2, false)][g.faces];
     let (col, flip) = climbing.map_or((col, flip), |u| ((u.t * 9.0) as i32 % 3, false));
     let col = col as usize;
-    let swings = s.kit.swung < SWUNG && s.stance != Stance::Prone;
+    // (the Poacher's heavy blow takes longer, and his short strokes less)
+    let swing = match s.kit.blades { Some(b) if b.stroke == 2 => 0.46, Some(_) => 0.24, None => SWING };
+    let swings = s.kit.swung < swing + SWUNG - SWING && s.stance != Stance::Prone;
     let holds = if swings { Holds::Blade } else { match s.tool { Tool::Revolver => Holds::Revolver, Tool::Scanner => Holds::Radio, Tool::Both => Holds::Both, Tool::Bow => Holds::Bow({
         // (just let go or held long enough: the full draw)
         let full = s.kit.bow_cd > kit::BOW_GAP - 0.25 || s.aimed >= STEADY;
@@ -3280,6 +3413,9 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         // (he lies as he fell, each in his own way)
         let k = s.id.wrapping_mul(7).wrapping_add(s.shots.wrapping_mul(11)) % (LIES_IN * 2);
         Pose { holds: Holds::Rifle, walks: false, row: 7 + (k % LIES_IN / 3) as usize, col: (k % LIES_IN % 3) as usize, flip: k >= LIES_IN }
+    } else if him && s.end.is_some() {
+        let k = (s.id ^ s.x.to_bits() ^ s.y.to_bits().rotate_left(9)).wrapping_mul(2654435761) >> 16;
+        Pose { holds: Holds::Rifle, walks: false, row: 7 + (k % FALLEN / 3) as usize, col: (k % FALLEN % 3) as usize, flip: k / FALLEN % 2 == 1 }
     } else if still == 0 { Pose { holds, walks: true, row: if s.sprinting { 1 } else if s.stance == Stance::Crouched { 2 } else { 0 }, col, flip } } else { Pose { holds: if still == 3 && s.end.is_none() { holds } else { Holds::Rifle }, walks: false, row: still, col, flip } };
     if g.now != Some(pose) {
         (g.was, g.now, g.fade) = (g.now, Some(pose), 0.0);
@@ -3299,19 +3435,25 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
     let tilt = tilt + if still == 0 && going && g.faces % 2 == 0 { (g.climb * 0.9).clamp(-0.08, 0.26) * if flip { -1.0 } else { 1.0 } } else { 0.0 };
     let roll = tilt + if s.dodge_t > 0.0 { s.dodge_t / 0.38 * std::f32::consts::TAU * if flip { 1.0 } else { -1.0 } } else { 0.0 };
     if s.kit.asleep && s.end.is_none() {
-        draw_bed(p.x, p.y, z, t, other);
+        draw_bed(p.x, p.y, z, t, other, him);
         return;
     }
-    if s.kit.swung < SWING {
+    if let Some((t, way)) = s.kit.blades.and_then(|b| b.kata.map(|t| (t, b.way))).filter(|_| s.end.is_none() && still == 0) {
+        draw_kata(p, h, t, way, s.kit.blades.and_then(|b| b.speed()).unwrap_or(0.0) * z, if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE });
+        return;
+    }
+    if let Some(b) = s.kit.blades.filter(|_| s.kit.swung < swing && s.stance != Stance::Prone) {
+        stroke_light(p, h, b.stroke, s.kit.swung / swing, g.faces);
+    } else if s.kit.swung < swing {
         // the blade's trail: down in front of him seen from the right, from his right to his left seen from the front or behind
         let u = s.kit.swung / SWING;
         let tail = 48.0 * (u * 3.0).min(1.0);
         let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
         draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
     }
-    let tint = if s.end.is_some() { if other { Color::new(0.86, 0.74, 0.74, 1.0) } else { Color::new(0.75, 0.5, 0.5, 1.0) } } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
+    let tint = if s.end.is_some() { if other || him { Color::new(0.86, 0.74, 0.74, 1.0) } else { Color::new(0.75, 0.5, 0.5, 1.0) } } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
-        if s.end.is_some() && !other && q == pose {
+        if s.end.is_some() && !other && !him && q == pose {
             // (dead: one of Jon's three, at random, either way round, and it stays that one)
             let n = (s.id ^ s.x.to_bits() ^ s.y.to_bits().rotate_left(9)).wrapping_mul(2654435761) >> 16;
             fall_part(n as usize % 3, 1, vec2(41.0, 58.0), p, DEAD_UNIT * z, 0.0, n / 3 % 2 == 1, Color::new(1.0, 0.90, 0.90, a));
@@ -3327,19 +3469,21 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
             let (w, h) = (dw / 84.0 * 112.0, dh / 68.0 * 104.0);
             let src = Rect::new(k as f32 * 112.0, q.col as f32 * 104.0, 112.0, 104.0);
             // (the commandos' are in the last row of their other bodies)
-            let (sheet, src) = if other { (commando(|c| c.arms.weak_clone()), Rect::new((k * 3 + q.col) as f32 * 112.0, 312.0, 112.0, 104.0)) } else { (prone_sheet(), src) };
+            let (sheet, src) = if other { (commando(|c| c.arms.weak_clone()), Rect::new((k * 3 + q.col) as f32 * 112.0, 312.0, 112.0, 104.0)) } else if him { (poacher(|c| c.prone.weak_clone()), src) } else { (prone_sheet(), src) };
             draw_texture_ex(&sheet, p.x - w * 0.5, p.y - h * 0.5, tint, DrawTextureParams { dest_size: Some(vec2(w, h)), source: Some(src), rotation: roll, flip_x: q.flip, ..Default::default() });
             return;
         }
         if !q.walks {
-            if other {
+            if him {
+                part(&poacher(|c| c.still.weak_clone()), q.col, q.row - 3);
+            } else if other {
                 part(&commando(|c| c.still.weak_clone()), q.col, q.row - 3);
             } else {
                 part(&picture(false), q.col, q.row);
             }
             return;
         }
-        let ((walk, arms), bow) = (if other { commando(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else { frames() }, bow_sheet());
+        let ((walk, arms), bow) = (if him { poacher(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else if other { commando(|c| (c.walk.weak_clone(), c.arms.weak_clone())) } else { frames() }, bow_sheet());
         // how far down his cell his hip is
         let low = if other { [38.0, 38.0, 42.0][q.row] } else { 40.0 };
         let y = q.row * 3 + q.col;
@@ -3355,6 +3499,20 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         };
         let (src, hip) = match q.holds {
             Holds::Rifle => (Rect::new((FRAMES + 1) as f32 * 84.0, y as f32 * 68.0, 84.0, 68.0), (if q.col == 1 { 32.0 } else { 41.0 }, low)),
+            h if him => {
+                // (two rows to each way he faces: tools/poacher_frames.py)
+                let k = match h {
+                    Holds::Radio => 2,
+                    Holds::Both => 3 + kicks as usize,
+                    Holds::Bow(k) => 5 + k,
+                    Holds::Blade => {
+                        let u = s.kit.swung / swing;
+                        11 + match s.kit.blades.map_or(0, |b| b.stroke) { 2 => 6 + ((u * 5.0) as usize).min(4), 1 => 5 - ((u * 6.0) as usize).min(5), _ => ((u * 6.0) as usize).min(5) }
+                    }
+                    _ => kicks as usize,
+                };
+                (Rect::new((k % 11) as f32 * ROOM_OF.0, (q.col * 2 + k / 11) as f32 * ROOM_OF.1, ROOM_OF.0, ROOM_OF.1), HIP)
+            }
             h => {
                 let k = match h {
                     Holds::Bow(k) => k,
@@ -3373,7 +3531,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         let (hx, hy) = ((if q.col == 1 { 32.0 } else { 41.0 } + sway - 42.0) * ux * m, (low - up - 34.0) * uy);
         let at = vec2(p.x + hx * roll.cos() - hy * roll.sin(), p.y + hx * roll.sin() + hy * roll.cos());
         let left = if q.flip { src.w - hip.0 } else { hip.0 };
-        let sheet = match q.holds { Holds::Rifle => &walk, Holds::Bow(_) => &bow, _ => &arms };
+        let sheet = match q.holds { Holds::Rifle => &walk, Holds::Bow(_) if !him => &bow, _ => &arms };
         draw_texture_ex(sheet, at.x - left * ux, at.y - hip.1 * uy, tint, DrawTextureParams { dest_size: Some(vec2(src.w * ux, src.h * uy)), source: Some(src), rotation: roll + lean * m, flip_x: q.flip, pivot: Some(at), ..Default::default() });
     };
     // (one picture melts into the next)

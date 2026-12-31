@@ -554,7 +554,12 @@ impl World {
             self.muster.ids.push(id);
             let mut mind = Mind::new(id as u64 * 7919 ^ dice, &[]);
             mind.aim = gone + rng.range(-0.7, 0.7);
-            squad.push(Man { id, body: Some(me.copy_of_him(id, at, mind.aim)), team: if him { 0 } else { team }, mind, nerve: Nerve::new(&mut rng, tired.get(team).copied().unwrap_or(0.0)), player: him.then(Default::default) });
+            let mut body = me.copy_of_him(id, at, mind.aim);
+            if him {
+                // (the Poacher begins with his bow in hand: Jon)
+                (body.kit.blades, body.tool) = (Some(Default::default()), Tool::Bow);
+            }
+            squad.push(Man { id, body: Some(body), team: if him { 0 } else { team }, mind, nerve: Nerve::new(&mut rng, tired.get(team).copied().unwrap_or(0.0)), player: him.then(Default::default) });
         }
         self.names.remove(&him);
         self.rebuild_index();

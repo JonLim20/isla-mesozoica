@@ -13,6 +13,8 @@ use crate::ruins::{Kind, Site, Use};
 #[path = "spy_kit.rs"]
 pub mod kit;
 /// Doors, barricades, and what batters them.
+#[path = "poacher.rs"]
+pub mod poacher;
 #[path = "spy_doors.rs"]
 pub mod doors;
 /// Windows, and smoke in rooms.
@@ -314,6 +316,8 @@ pub struct Orders {
     /// F held at a campfire: he sets the brush alight.
     pub torch: bool,
     pub machete: bool,
+    /// The Poacher's flourish (V held).
+    pub kata: bool,
     pub eat: bool,
     pub drink: bool,
     pub lamp: bool,
@@ -1480,7 +1484,11 @@ impl World {
             s.dodge_cd = DODGE_GAP;
             s.stamina -= 1.5;
             s.cue("spy_dodge", 0.5);
-            self.smoke_dodge(s, c);
+            // (the Poacher has no smoke; a dodge breaks off his kata)
+            match s.kit.blades.as_mut() {
+                Some(b) => b.kata = None,
+                None => self.smoke_dodge(s, c),
+            }
             // (standing still, he springs back from what he faces)
             s.dodge_to = if s.moving { go } else { (-s.aim.cos(), -s.aim.sin()) };
         }
@@ -1504,6 +1512,8 @@ impl World {
         let (mut vx, mut vy) = (go.0 * v, go.1 * v);
         if s.dodge_t > 0.0 {
             (vx, vy) = (s.dodge_to.0 * DODGE_SPEED, s.dodge_to.1 * DODGE_SPEED);
+        } else if let Some((b, v)) = s.kit.blades.and_then(|b| b.speed().map(|v| (b, v))) {
+            (vx, vy) = (b.way.cos() * v, b.way.sin() * v);
         }
         let k = (14.0 * dt).min(1.0);
         c.vx += (vx - c.vx) * k;

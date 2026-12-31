@@ -44,13 +44,13 @@ pub const BOW_GAP: f32 = 1.1;
 const SMALL_GAME: f32 = 10.0;
 const ARROW_KEPT: f32 = 0.6;
 /// The machete.
-const BLADE_REACH: f32 = 28.0;
+pub const BLADE_REACH: f32 = 28.0;
 const BLADE_HURTS: f32 = 40.0;
 const BLADE_GAP: f32 = 0.7;
 /// The same swimming, when every swing is slower.
 const BLADE_GAP_WET: f32 = 1.0;
 /// It breaks off a bite from an animal no bigger than this, the biggest a Utahraptor grows*, which can't bite again for so many seconds.
-const JOLTS: f32 = 13.0;
+pub const JOLTS: f32 = 13.0;
 const JOLTED: f32 = 0.92;
 /// An arrow that lands: how far it startles prey, and how far hunters hear it.
 const ARROW_STARTLES: f32 = 70.0;
@@ -419,9 +419,20 @@ pub struct Kit {
     /// For how long he has kept still.
     #[serde(skip)]
     pub still: f32,
+    /// He is the Poacher (poacher.rs), and what his machete is doing.
+    #[serde(skip)]
+    pub blades: Option<super::poacher::Blades>,
 }
 
 impl Kit {
+    pub(super) fn blade_ready(&self) -> bool {
+        self.blade_cd <= 0.0
+    }
+
+    pub(super) fn blade_rests(&mut self, secs: f32) {
+        self.blade_cd = secs;
+    }
+
     fn new(loot: Vec<Loot>) -> Kit {
         Kit {
             twigs: 0,
@@ -467,6 +478,7 @@ impl Kit {
             fixes: Vec::new(),
             blade_cd: 0.0,
             swung: 100.0,
+            blades: None,
             bow_cd: 0.0,
             air: smoke::Air::default(),
             stir: Default::default(),
@@ -513,7 +525,8 @@ impl Kit {
     }
 
     pub fn smoke_ready(&self) -> bool {
-        self.smoke_t <= 0.0
+        // (the Poacher has none)
+        self.smoke_t <= 0.0 && self.blades.is_none()
     }
 
     pub fn aloft(&self) -> bool {
@@ -1414,15 +1427,19 @@ impl World {
 
     /// Bow and machete.
     fn arms(&mut self, s: &mut Spy, c: &mut Creature, o: &Orders, dt: f32) {
-        let _ = dt;
         if s.swimming && !s.kit.asleep && (o.fire || o.dodge || o.reload) {
             s.note("Not while swimming. Only the machete works: V or middle click.");
         }
         if s.kit.asleep || s.dodge_t > 0.0 || s.up_t > 0.0 || s.bandage_t > 0.0 {
             return;
         }
-        if s.tool == Tool::Bow && !s.swimming && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
+        // (in the kata both hands are on the machete)
+        let whirls = s.kit.blades.map_or(false, |b| b.kata.is_some());
+        if !whirls && s.tool == Tool::Bow && !s.swimming && o.fire && s.kit.bow_cd <= 0.0 && s.shot_cd <= 0.0 {
             self.loose(s, c, o, CRIT);
+        }
+        if s.kit.blades.is_some() && self.poacher_blade(s, c, o, dt) {
+            return;
         }
         if o.machete && s.kit.blade_cd <= 0.0 && s.kit.job.is_none() {
             s.kit.blade_cd = if s.swimming { BLADE_GAP_WET } else { BLADE_GAP };
@@ -1456,7 +1473,7 @@ impl World {
 
     /// A stroke of the blade that lands breaks off the bite or blow that animal is winding up for*, unless it is bigger than a grown
     /// Utahraptor* (or a hunter killer, which is). The bite is spent: it has to wait as long as after any other before the next.
-    fn jolts(&mut self, s: &mut Spy, j: usize) {
+    pub(super) fn jolts(&mut self, s: &mut Spy, j: usize) {
         let q = self.creatures[j];
         if !q.alive || self.is_killer(q.id) || self.is_a_man(q.id) || q.radius() > JOLTS || !s.strikes.iter().any(|k| k.0 == q.id) {
             return;
@@ -1490,7 +1507,7 @@ impl World {
     }
 
     /// A carcass with meat on it within reach.
-    fn meat_at(&self, x: f32, y: f32) -> Option<usize> {
+    pub(super) fn meat_at(&self, x: f32, y: f32) -> Option<usize> {
         self.carcasses.iter().position(|q| q.meat >= 12.0 && dist(q.x, q.y, x, y) < REACH + SPECIES[q.sp].base_radius * q.scale.max(0.5))
     }
 
