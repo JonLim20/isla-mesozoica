@@ -950,7 +950,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
         }
     }
 
-    if world.squad.is_some() {
+    if world.squad.is_some() && world.spy.is_none() {
         crate::killer_ui::draw_ground(world, cam, t);
     }
     if world.spy.is_some() {
@@ -1011,6 +1011,7 @@ pub fn draw_world(world: &World, art: &Art, cam: &Cam, view: &View, t: f32) {
     if order.len() == arch_at {
         arch(spy_behind);
     }
+    crate::spy_ui::draw_tale(world, cam, t);
     crate::spy_ui::draw_squad(world, cam, t);
     if world.spy.is_some() && !spy_behind {
         crate::spy_ui::draw_spy(world, cam, t);

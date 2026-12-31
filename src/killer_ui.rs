@@ -763,6 +763,11 @@ impl Wire {
     /// If there is news of them, the message. (Its voice is one of the takes there are of it, by chance; those not recorded yet, as
     /// radio_hunters_one, radio_hunter_dead and radio_hunters_dead, are silent until there is a file of that name in assets/sounds.)
     pub fn comes(world: &mut World) -> Option<Wire> {
+        // (the Poacher has nobody to tell him)
+        if world.spy.as_ref().map_or(false, |s| s.bag().is_some() && s.tale().is_some()) {
+            (world.killers_scream(), world.killers_warning(), world.killer_fell());
+            return None;
+        }
         // (at every shard but the first they scream over his radio*, with word that it is from there*. Only he hears it.)
         if world.killers_scream() {
             if let Some(s) = world.spy.as_mut() {

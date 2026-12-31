@@ -124,7 +124,7 @@ pub(in crate::sim) struct Track {
 
 impl Track {
     /// It is the hunt's for a while; and the same again to have it back.
-    pub(super) fn lends(&mut self, h: &mut Hunt) {
+    pub(in crate::sim) fn lends(&mut self, h: &mut Hunt) {
         std::mem::swap(&mut self.prints, &mut h.prints);
         std::mem::swap(&mut self.steps, &mut h.steps);
         std::mem::swap(&mut self.noises, &mut h.noises);

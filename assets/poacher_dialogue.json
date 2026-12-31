@@ -1,0 +1,35 @@
+{
+  "early": [
+    ["commando", "That's close enough. The fence bites."],
+    ["poacher", "The Company sent me."],
+    ["commando", "Then you know what we need. Come back when you have the eggs."]
+  ],
+  "again": [
+    ["commando", "Come back when you have the eggs."]
+  ],
+  "handover": [
+    ["commando", "You got them?"],
+    ["poacher", "Yes. Here."],
+    ["commando", "...."],
+    ["commando", "Then I suppose your services will no longer be required."]
+  ],
+  "first": [
+    ["sarah", "Pick up. Please pick up."],
+    ["poacher", "You set me up."],
+    ["sarah", "No. They told me it was a handover. I heard the shots. Tell me you don't still have the eggs."],
+    ["poacher", "Every last one."],
+    ["sarah", "Then they won't stop. It isn't just about keeping you quiet. That portal won't stay open without them."],
+    ["poacher", "Then get me off this island."],
+    ["sarah", "The Company's boats are gone. Something is sinking them. I know a man with one too small to notice, but I need time."],
+    ["sarah", "Lie low for a couple of days. No fires at night. Stay off the roads. I'm working on a way to get you out."],
+    ["poacher", "I could just leave the eggs for them."],
+    ["sarah", "And then what would they need you alive for?"]
+  ],
+  "port": [
+    ["sarah", "The port. Tonight, after dark. He won't wait long."],
+    ["sarah", "Flash your light out to sea from the end of the pier. He'll be watching for it."]
+  ],
+  "missed": [
+    ["sarah", "He couldn't wait. He'll come once more, tomorrow night. After that there is nobody else I can ask."]
+  ]
+}

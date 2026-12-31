@@ -1389,6 +1389,9 @@ impl World {
     /// Harm to him from one of their weapons. True if it landed.
     fn hurts_him(&mut self, h: &mut Hunt, dmg: f32, by: &'static str) -> bool {
         let Some(id) = self.spy.as_ref().map(|s| s.id) else { return false };
+        if self.muster.spared == Some(id) {
+            return false;
+        }
         let bled = self.spy.as_ref().map_or(0.0, |s| s.bleeding);
         let dmg = self.on_spy(id, DEINO, 0, dmg);
         h.tally.first.get_or_insert(self.time);

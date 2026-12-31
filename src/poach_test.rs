@@ -3,6 +3,7 @@
 // of the predators; ISLA_EGGS=off is the same island without the eggs).
 
 use super::*;
+use crate::sim::spy::commando::squad::betrayal::{self, Act, Does, Scene};
 use crate::sim::spy::poach::{self, CONTRACTS, LAYS};
 
 impl World {
@@ -226,23 +227,16 @@ impl World {
         }
         let t = w.me().tale().unwrap().clone();
         check("a T. rex's and a Carnotaurus's count twice", t.got == 6 && t.taken.len() == 4 && t.eggs.is_empty(), format!("{} from {} eggs", t.got, t.taken.len()));
-        let boat = w.me().boat;
         check("and the portal comes to life", w.portal_on().map_or(false, |t| (0.0..5.0).contains(&t)), format!("{:?}", w.portal_on()));
         w.portal_since = None;
         w.tick(none);
         check("as it does in a run carried on", w.portal_on().map_or(false, |t| (0.0..5.0).contains(&t)), format!("{:?}", w.portal_on()));
-        check("that calls the boat", boat.map_or(false, |b| !b.air && b.comes > w.time), String::new());
-        // missed, it comes again; met, he is off
-        let b = boat.unwrap();
-        w.time = b.leaves + 0.1;
+        check("and he is to show them there, with no boat yet", w.me().plot().unwrap().act == Act::Deliver && w.me().boat.is_none(), format!("{:?}", w.me().plot().unwrap().act));
+        // (a run from before the betrayal was built had a boat on its way by now)
+        w.me().boat = Some(Boat { air: false, comes: w.time + 100.0, leaves: w.time + 200.0, told: 0 });
+        w.me().plot_mut().unwrap().act = Act::Eggs;
         w.tick(none);
-        let again = w.me().boat;
-        check("missed, it comes again", again.map_or(false, |a| a.comes > w.time), String::new());
-        w.time = again.unwrap().comes + 1.0;
-        let at = w.berth().unwrap().0;
-        w.set_down(at.0, at.1);
-        w.tick(Orders { interact: true, ..none });
-        check("and he boards it", w.me().end == Some(End::Extracted), w.me().fate.clone());
+        check("so has a run from before that", w.me().plot().unwrap().act == Act::Deliver && w.me().boat.is_none(), String::new());
 
         // the Spy has none of it
         let mut w = World::alone(seed);
@@ -250,6 +244,265 @@ impl World {
         w.tick(Orders { throw: true, snare: true, ..none });
         check("the Spy is as he was", w.me().bag().is_none() && w.me().kit.raw == 1 && w.me().seen() == 1.0 && w.me().kit.crafts() == &kit::CRAFTS, String::new());
         println!("{}", if bad == 0 { "all egg checks passed".to_string() } else { format!("{bad} failed") });
+    }
+
+    /// Everybody he has to fear, by number: commandos and hunter killers.
+    fn foes(&self) -> (usize, usize) {
+        (self.squad.as_ref().map_or(0, |q| q.troops_all(self)), self.killer_ids.len())
+    }
+
+    /// Somewhere far from everyone, on dry land.
+    fn hides_away(&mut self) {
+        let me = self.me().id;
+        let foes: Vec<(f32, f32)> = self.creatures.iter().filter(|c| c.alive && c.id != me).map(|c| (c.x, c.y)).collect();
+        let mut rng = Rng::new(self.time.to_bits() as u64);
+        let far = |p: &(f32, f32)| foes.iter().map(|f| dist(f.0, f.1, p.0, p.1)).fold(9000.0, f32::min);
+        let at = (0..3000).map(|_| (rng.range(700.0, WORLD_W - 700.0), rng.range(700.0, WORLD_H - 700.0))).filter(|p| self.roomy_here(p.0, p.1)).max_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        self.set_down(at.0, at.1);
+        self.made_whole();
+    }
+
+    fn made_whole(&mut self) {
+        let id = self.me().id;
+        if let Some(&i) = self.index.get(&id) {
+            self.creatures[i].health = HEALTH;
+        }
+        let s = self.me();
+        (s.health, s.bleeding, s.hurt) = (HEALTH, 0.0, 100.0);
+        (s.kit.food, s.kit.wet, s.kit.owed) = (1.0, 1.0, 0.0);
+    }
+
+    /// `--spy-test betrayal`: from the last egg to the boat, act by act.
+    pub(super) fn betrayal_test(seed: u32) {
+        let mut bad = 0;
+        let mut check = |what: &str, ok: bool, told: String| {
+            println!("{} {what}: {told}", if ok { "ok  " } else { "FAIL" });
+            bad += !ok as u32;
+        };
+        let none = Orders::default();
+        let e = Orders { interact: true, ..none };
+        let mut w = World::poacher_alone(seed);
+        let p = w.nav.as_ref().unwrap().ruins.portal.unwrap();
+        let off = |w: &World| { let s = w.spy.as_ref().unwrap(); dist(s.x, s.y, p.x, p.y) };
+
+        // the camp, before he has the eggs
+        w.tick(none);
+        let k = w.camp.clone().unwrap();
+        let g = &k.men[k.guard];
+        let a = (g.y - p.y).atan2(g.x - p.x);
+        check("a dozen commandos in the camp, and five wrecks", k.men.len() == 12 && k.wrecks.iter().filter(|q| q.boat).count() == 2 && k.wrecks.len() == 5, format!("{} men, {} wrecks", k.men.len(), k.wrecks.len()));
+        w.set_down(p.x + a.cos() * 330.0, p.y + a.sin() * 330.0);
+        w.ticks(9.0, Orders { go: (-a.cos(), -a.sin()), ..none });
+        check("the fence keeps him out", off(&w) >= betrayal::FENCE, format!("{:.0} from the portal", off(&w)));
+        check("and he can speak to the one by it", w.tale_does(w.spy.as_ref().unwrap()) == Some(Does::Talk), format!("{:?}", w.spy_prompt()));
+        w.tick(e);
+        let first = w.me().plot().unwrap().scene;
+        w.scene_over();
+        w.tick(e);
+        let then = w.me().plot().unwrap().scene;
+        w.scene_over();
+        check("who tells him to come back", (first, then) == (Some(Scene::Early), Some(Scene::Again)) && w.squad.is_none(), format!("{first:?}, {then:?}"));
+        w.spared = true;
+        let raptor = w.quarry_at(UTAH, 0.0, 0.0);
+        let i = w.index[&raptor];
+        (w.creatures[i].x, w.creatures[i].y) = (p.x + 130.0, p.y);
+        w.ticks(20.0, none);
+        let d = w.get(raptor).map_or(0.0, |c| dist(c.x, c.y, p.x, p.y));
+        check("no dinosaur gets in", d >= betrayal::FENCE, format!("{d:.0} from the portal"));
+        let shot = w.fence_stops(p.x + 500.0, p.y, std::f32::consts::PI).map_or(0.0, |d| d);
+        check("nor an arrow", (shot - 285.0).abs() < 2.0, format!("stops after {shot:.0} of 500"));
+        w.creatures.retain(|c| c.id != raptor);
+        w.rebuild_index();
+        w.spared = false;
+
+        // the handover
+        w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().got = 6;
+        w.ticks(0.1, none);
+        w.tick(e);
+        check("with the eggs he can show them", w.me().plot().unwrap().scene == Some(Scene::Handover), format!("{:?}", w.me().plot().unwrap().act));
+        w.scene_over();
+        check("the fence falls, 12 men there and 8 patrols on the island", w.foes() == (60, 0) && !w.camp.as_ref().unwrap().up, format!("{:?}", w.foes()));
+        let near = |w: &World| w.squad.as_ref().unwrap().men.iter().filter(|m| m.player.is_none()).filter_map(|m| w.get(m.id)).map(|c| { let s = w.spy.as_ref().unwrap(); dist(c.x, c.y, s.x, s.y) }).fold(f32::MAX, f32::min);
+        w.ticks(betrayal::DRAWS - 0.3, none);
+        check("they come at him, and don't shoot", w.me().health == HEALTH && w.squad.as_ref().unwrap().men.iter().filter_map(|m| m.body.as_ref()).all(|s| s.shots == 0), format!("the nearest {:.0} off", near(&w)));
+        w.ticks(0.5, none);
+        check("hunter killers come upon them", w.foes().1 == 8 && w.me().plot().unwrap().act == Act::Run, format!("{:?}", w.foes()));
+        w.ticks(betrayal::TO_RUN - 0.6, none);
+        let shots = |w: &World| w.squad.as_ref().unwrap().men.iter().filter_map(|m| m.body.as_ref()).map(|s| s.shots).sum::<u32>();
+        check("for ten seconds he is unharmed even where he stands, and they fight each other", w.me().health == HEALTH && w.me().plot().unwrap().act == Act::Run && shots(&w) > 0, { let n = shots(&w); format!("health {:.0}, {n} shots", w.me().health) });
+        {
+            let mut v = w.clone();
+            let mut t = 0.0;
+            while v.me().end.is_none() && t < 60.0 {
+                v.tick(none);
+                t += STEP;
+            }
+            check("then he had better not stand there", v.me().end == Some(End::Dead), format!("{} after {t:.0} s", v.me().fate));
+        }
+
+        // saved in the thick of it
+        {
+            let b = crate::keep::write(&w, w.spy.as_ref().unwrap(), &[], &Default::default(), (0.0, 0.0, 1.0)).unwrap();
+            let r = crate::keep::read(&b).unwrap();
+            let mut v = r.island.1;
+            v.spy = Some(Box::new(r.spy));
+            v.manhunt_in(r.manhunt);
+            let (was, now) = (w.foes(), v.foes());
+            v.ticks(3.0, none);
+            check("saved and opened again they are all still there", was == now && v.me().plot().unwrap().act == Act::Hunted, format!("{was:?}, then {now:?}, {} KB", b.len() / 1024));
+        }
+
+        // Sarah's first call
+        w.hides_away();
+        let mut t = 0.0;
+        while w.me().plot().unwrap().scene.is_none() && t < 120.0 {
+            w.made_whole();
+            w.tick(none);
+            t += STEP;
+        }
+        check("away from them, Sarah calls", w.me().plot().unwrap().scene == Some(Scene::First), format!("after {t:.0} s"));
+        w.scene_over();
+
+        // guns of the dead
+        let one = w.squad.as_ref().unwrap().men.iter().find(|m| m.player.is_none() && w.get(m.id).map_or(false, |c| c.alive)).unwrap().id;
+        let i = w.index[&one];
+        (w.creatures[i].alive, w.creatures[i].cause) = (false, "gunshot");
+        w.tick(none);
+        let l: Vec<betrayal::Dropped> = w.dropped[w.dropped.len() - 2..].to_vec();
+        w.hides_away();
+        let at = (w.me().x, w.me().y);
+        w.dropped = l.iter().map(|d| betrayal::Dropped { x: at.0, y: at.1, ..*d }).collect();
+        w.ticks(0.1, none);
+        let s = w.me();
+        check("he picks up a dead man's guns", (1..=3).contains(&l[0].rounds) && (3..=10).contains(&l[1].rounds) && s.loaded == [l[0].rounds, l[1].rounds] && s.plot().unwrap().owns == [true; 2], format!("{:?} and {:?}", s.loaded, s.spare));
+        w.dropped = l.iter().map(|d| betrayal::Dropped { x: at.0, y: at.1, ..*d }).collect();
+        w.ticks(0.1, none);
+        check("and of the next ones the rounds", w.me().spare == [l[0].rounds, l[1].rounds] && w.dropped.is_empty(), format!("{:?}", w.me().spare));
+        let n = w.me().shots;
+        w.tick(Orders { tool: Some(Tool::Rifle), ..none });
+        w.ticks(0.6, none);
+        w.tick(Orders { fire: true, ..none });
+        check("and they shoot", w.me().shots == n + 1, String::new());
+
+        // the second afternoon
+        w.hides_away();
+        w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * (1.0 + (14.5 - 6.0) / 24.0);
+        w.ticks(1.0, none);
+        let early = w.me().plot().unwrap().scene;
+        w.time += DAY_SECONDS * 0.7 / 24.0;
+        w.ticks(0.2, none);
+        check("on the second afternoon she calls again", early.is_none() && w.me().plot().unwrap().scene == Some(Scene::Port), format!("at {}", crate::render::clock_text(w.time_of_day())));
+        w.scene_over();
+        w.ticks(1.0, none);
+        check("and a patrol holds the port", w.squad.as_ref().unwrap().tale.as_ref().unwrap().holds.len() == 1, format!("{:?}", w.foes()));
+        let dock = w.berth().unwrap().0;
+        w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.45;
+        w.set_down(dock.0, dock.1);
+        w.made_whole();
+        w.tick(e);
+        check("by daylight there is no signalling", w.me().boat.is_none(), format!("{:?}", w.spy_prompt()));
+        w.time = (w.time / DAY_SECONDS).floor() * DAY_SECONDS + DAY_SECONDS * 0.7;
+        w.tick(none);
+        w.tick(e);
+        let b = w.me().boat;
+        check("after dark his light brings the boat", b.map_or(false, |b| (b.comes - w.time - betrayal::BOAT_TAKES).abs() < 0.1 && b.leaves - b.comes == betrayal::BOAT_WAITS), format!("{:?}", b.map(|b| (b.comes - w.time, b.leaves - w.time))));
+        let night = w.clone();
+        // aboard
+        w.time = b.unwrap().comes + 1.0;
+        w.made_whole();
+        w.tick(e);
+        check("he boards it with his eggs", w.me().end == Some(End::Extracted), w.me().fate.clone());
+        // missed twice
+        let mut w = night;
+        w.hides_away();
+        w.time = b.unwrap().leaves + 0.1;
+        w.ticks(0.1, none);
+        check("missed, it comes once more", w.me().plot().unwrap().scene == Some(Scene::Missed) && w.me().end.is_none(), format!("{:?}", w.foes()));
+        w.scene_over();
+        w.set_down(dock.0, dock.1);
+        w.made_whole();
+        w.tick(e);
+        check("but not the same night", w.me().boat.is_none(), String::new());
+        w.hides_away();
+        w.ticks(0.5, none);
+        w.time += DAY_SECONDS;
+        w.set_down(dock.0, dock.1);
+        w.made_whole();
+        w.tick(none);
+        w.tick(e);
+        check("the next one", w.me().boat.is_some() && w.squad.as_ref().unwrap().tale.as_ref().unwrap().holds.len() >= 2, format!("{} groups at the port", w.squad.as_ref().unwrap().tale.as_ref().unwrap().holds.len()));
+        w.hides_away();
+        w.me().boat = None;
+        w.time = w.me().plot().unwrap().closes + 1.0;
+        w.ticks(0.1, none);
+        check("and that is the end of it", w.me().end == Some(End::Left), w.me().fate.clone());
+        println!("{}", if bad == 0 { "all checks of the betrayal passed".to_string() } else { format!("{bad} failed") });
+    }
+
+    /// `--spy-test manhunt`: from the betrayal to the second night, with a Poacher who hides, lying down, and moves on when he is found (ISLA_LUCKY=1:
+    /// nothing hurts him, to see what goes on round him for all of the two days). How many are after him, and how he fares.
+    pub(super) fn manhunt_test(seed: u32) {
+        let lucky = std::env::var("ISLA_LUCKY").is_ok();
+        let mut w = World::poacher_alone(seed);
+        w.tick(Orders::default());
+        let k = w.camp.clone().unwrap();
+        let g = &k.men[k.guard];
+        let a = (g.y - k.at.1).atan2(g.x - k.at.0);
+        w.set_down(k.at.0 + a.cos() * 245.0, k.at.1 + a.sin() * 245.0);
+        w.me().kit.bag.as_mut().unwrap().tale.as_mut().unwrap().got = 6;
+        w.ticks(0.1, Orders::default());
+        w.tick(Orders { interact: true, ..Default::default() });
+        w.scene_over();
+        let from = w.time;
+        let mut marked = false;
+        let mut rng = Rng::new(seed as u64);
+        let (mut way, mut turn, mut told, mut lost) = (a, 0.0f32, from, 0.0);
+        let began = crate::clock::Instant::now();
+        while w.me().end.is_none() && w.time - from < DAY_SECONDS * 1.7 && began.elapsed().as_secs_f32() < 240.0 {
+            let scene = w.me().plot().unwrap().scene;
+            if let Some(q) = scene {
+                println!("  {} day {}: {q:?}, {:.0} s after the betrayal", crate::render::clock_text(w.time_of_day()), w.day(), w.time - from);
+                w.scene_over();
+            }
+            let s = w.spy.as_ref().unwrap();
+            let me = (s.x, s.y);
+            let near = w.creatures.iter().filter(|c| c.alive && c.id != s.id && (w.killer_ids.contains(&c.id) || w.muster.ids.contains(&c.id) || c.target_id == Some(s.id))).map(|c| (dist(c.x, c.y, me.0, me.1), (me.1 - c.y).atan2(me.0 - c.x))).min_by(|a, b| a.0.total_cmp(&b.0));
+            // (from the portal he runs straight, for as long as his breath lasts)
+            let bolts = w.time - from < 16.0;
+            let flees = bolts || near.map_or(false, |n| n.0 < 520.0);
+            if w.time - from >= 13.5 && !marked {
+                marked = true;
+                println!("  as the ten seconds end: {:.0} from the portal, the nearest of them {:.0} off", dist(me.0, me.1, k.at.0, k.at.1), near.map_or(0.0, |n| n.0));
+            }
+            turn -= STEP;
+            if flees && turn < 0.0 {
+                // (away from the nearest, round whatever is in the way)
+                (way, turn) = (if bolts { (me.1 - k.at.1).atan2(me.0 - k.at.0) } else { near.unwrap().1 }, 0.8);
+                for t in 0..12 {
+                    let b = way + (t as f32 + 1.0) / 2.0 * 0.5 * if t % 2 == 0 { 1.0 } else { -1.0 } + rng.range(-0.1, 0.1);
+                    if w.roomy_here(me.0 + b.cos() * 120.0, me.1 + b.sin() * 120.0) {
+                        way = b;
+                        break;
+                    }
+                }
+            }
+            let up = w.me().stance != Stance::Prone;
+            let o = if flees { Orders { go: (way.cos(), way.sin()), sprint: true, prone: !up, dodge: !w.me().strikes.is_empty(), ..Default::default() } } else { Orders { prone: up, ..Default::default() } };
+            w.tick(o);
+            if lucky {
+                lost += (HEALTH - w.me().health).max(0.0);
+                w.made_whole();
+            }
+            let s = w.me();
+            (s.kit.food, s.kit.wet, s.kit.owed) = (1.0, 1.0, 0.0);
+            if w.time - told > DAY_SECONDS / 6.0 {
+                told = w.time;
+                let q = w.squad.as_ref().unwrap();
+                println!("  {} day {}: {:?} alive, {} groups, {} guns lying about, health {:.0}{}", crate::render::clock_text(w.time_of_day()), w.day(), w.foes(), q.watch.groups.len(), w.dropped.len(), w.spy.as_ref().unwrap().health, if lucky { format!(", {lost:.0} lost so far") } else { String::new() });
+            }
+        }
+        let s = w.spy.as_ref().unwrap();
+        println!("island {seed}: {} after {:.0} min ({} s of computing)", if s.end.is_some() { s.fate.clone() } else { "still at large".into() }, (w.time - from) / 60.0, began.elapsed().as_secs());
     }
 
     pub(super) fn egg_days(seed: u32) {

@@ -15,6 +15,9 @@ use killer::pack::Pack;
 pub mod patrol;
 #[path = "relief.rs"]
 pub mod relief;
+#[path = "betrayal.rs"]
+pub mod betrayal;
+use betrayal::Endgame;
 use patrol::{Nerve, Runner, Watch, MOST, PATROL};
 
 /// What the rest of the game must know of a battle. Empty in the game itself.
@@ -56,6 +59,8 @@ pub struct Muster {
     pub menaces: Vec<u32>,
     /// The player's stand-in, if there is one.
     pub player: Option<u32>,
+    /// The player for as long as nothing the men or the hunters do harms him. (betrayal.rs)
+    pub spared: Option<u32>,
     /// The living men as the dinosaurs' part of a step begins: which, who, where. (A thousand animals each look for the nearest.)
     pub places: Vec<(usize, u32, f32, f32)>,
 }
@@ -127,6 +132,8 @@ pub struct Squad {
     pub poachers: u32,
     /// Somebody looks on: what the men and the hunters let be heard, with its place.
     pub heard: Option<Vec<Cue>>,
+    /// The end of the Poacher's Tale, with the player among them. None: a test battle. (betrayal.rs)
+    pub tale: Option<Endgame>,
 }
 
 /// A dinosaur that could turn on a man: every hunter of some size, and the big ones that stand their ground.
@@ -199,7 +206,8 @@ impl Squad {
 
     /// Those still on their feet.
     pub fn living(&self, w: &World) -> Vec<usize> {
-        (0..self.men.len()).filter(|&i| self.men[i].body.as_ref().map_or(false, |s| s.end.is_none()) && w.get(self.men[i].id).map_or(false, |c| c.alive)).collect()
+        let truce = self.truce();
+        (0..self.men.len()).filter(|&i| !(truce && self.men[i].player.is_some())).filter(|&i| self.men[i].body.as_ref().map_or(false, |s| s.end.is_none()) && w.get(self.men[i].id).map_or(false, |c| c.alive)).collect()
     }
 }
 
@@ -237,6 +245,10 @@ impl World {
     pub(in crate::sim) fn man_out(&mut self, q: &mut Squad, i: usize) {
         let mut s = self.spy.take().unwrap();
         hand_over(&mut q.common, &mut s);
+        if q.is_player(i) {
+            q.men[i].body = Some(s);
+            return;
+        }
         for c in s.cues.drain(..) {
             let Some(all) = q.heard.as_mut().filter(|l| l.len() < 200) else { continue };
             if let Some(reach) = c.at.map(|_| 0.0).or(carries(c.name)) {
@@ -248,6 +260,7 @@ impl World {
     }
 
     pub(in crate::sim) fn men_stand(&mut self) {
+        self.player_in();
         let Some(q) = self.squad.take() else { return };
         self.muster.player = q.player().map(|p| q.men[p].id);
         self.muster.places = q.living(self).into_iter().filter_map(|i| self.get(q.men[i].id).map(|m| (i, m.id, m.x, m.y))).collect();
@@ -264,9 +277,11 @@ impl World {
         let after = [c.target_id, c.irate_at, c.committed_to];
         let far = |p: &&(usize, u32, f32, f32)| dist(p.2, p.3, c.x, c.y);
         let places = &self.muster.places;
-        let man = places.iter().find(|p| after.contains(&Some(p.1))).or(places.iter().min_by(|a, b| far(a).total_cmp(&far(b)))).map(|p| p.0);
+        // (meat he has thrown is in his bag: only with him in the world do they find it)
+        let baited = q.player().filter(|&p| c.heed == Heed::Bait && q.is_player(p) && q.men[p].body.is_some());
+        let man = baited.or(places.iter().find(|p| after.contains(&Some(p.1))).or(places.iter().min_by(|a, b| far(a).total_cmp(&far(b)))).map(|p| p.0));
         // (killed in this very step)
-        let man = man.filter(|&i| self.get(q.men[i].id).map_or(false, |m| m.alive)).or_else(|| q.living(self).first().copied());
+        let man = man.filter(|&i| baited == Some(i) || self.get(q.men[i].id).map_or(false, |m| m.alive)).or_else(|| q.living(self).first().copied());
         if let Some(i) = man {
             self.man_in(&mut q, i);
         }
@@ -505,23 +520,36 @@ impl World {
             self.creatures.retain(|c| !ids.contains(&c.id));
             self.rebuild_index();
         }
+        self.dropped.clear();
         self.muster = Muster::default();
     }
 
     /// The men's part of a step.
     pub(in crate::sim) fn squad_acts(&mut self, q: &mut Squad, dt: f32) {
+        if let Some(id) = q.player().filter(|&p| q.is_player(p)).map(|p| q.men[p].id) {
+            // (what he has done was before the island's part of the step)
+            self.pack_notes_noise(q, id);
+        }
+        if q.tale.as_ref().map_or(false, |t| t.drawn) {
+            return self.men_draw_near(q, dt);
+        }
         let living = q.living(self);
         let now = self.time;
         q.calls.retain(|c| now - c.3 < 3.0);
         let places: Vec<(f32, f32)> = living.iter().filter_map(|&i| self.get(q.men[i].id)).map(|c| (c.x, c.y)).collect();
         self.menaces(&places);
         self.patrols_think(q, dt);
-        let mut first = true;
+        // (his step has aged the smoke already)
+        let mut first = q.tale.is_none();
         self.muster.rolls.clear();
         self.muster.low.clear();
         for &i in &living {
             // (shot by a friend a moment ago)
             if self.get(q.men[i].id).map_or(true, |c| !c.alive) {
+                continue;
+            }
+            if q.is_player(i) {
+                self.player_acts(q, i, dt);
                 continue;
             }
             let friends: Vec<(f32, f32)> = living.iter().filter(|&&j| j != i && q.men[j].player.is_none()).filter_map(|&j| self.get(q.men[j].id)).filter(|c| c.alive).map(|c| (c.x, c.y)).collect();
@@ -576,8 +604,12 @@ impl World {
 
     /// The dead are taken off the island as the player is.
     pub(super) fn bury_men(&mut self) {
+        self.player_in();
         let Some(mut q) = self.squad.take() else { return };
         for i in 0..q.men.len() {
+            if q.is_player(i) {
+                continue; // (`bury_spy` sees to him)
+            }
             let id = q.men[i].id;
             let dead = self.index.get(&id).map(|&j| self.creatures[j]).filter(|c| !c.alive);
             if let Some(c) = dead.filter(|_| q.men[i].body.as_ref().map_or(false, |s| s.end.is_none())) {
@@ -587,9 +619,13 @@ impl World {
                     s.fate = c.cause.into();
                 }
                 self.man_out(&mut q, i);
+                if q.men[i].player.is_none() {
+                    self.drops_guns(c.x, c.y);
+                }
             }
         }
         self.squad = Some(q);
+        self.player_out();
     }
 
     // ---------------------------------------------------------------- his mind, among the others
@@ -600,7 +636,7 @@ impl World {
         let s = self.spy.as_ref().unwrap();
         let (x, y) = (s.x, s.y);
         m.radio = Some(q.calls.iter().filter(|c| dist(c.1, c.2, x, y) < COMES).map(|c| (c.0, c.1, c.2, self.time - c.3)).collect());
-        let him = q.player().filter(|&p| q.men[p].body.as_ref().map_or(false, |s| s.end.is_none())).map(|p| (q.men[p].id, q.men[p].body.as_ref().map_or(0.0, |s| s.kit.heard())));
+        let him = q.player().filter(|&p| !q.truce() && q.men[p].body.as_ref().map_or(false, |s| s.end.is_none())).map(|p| (q.men[p].id, q.men[p].body.as_ref().map_or(0.0, |s| s.kit.heard())));
         self.commando_looks(m, &mut rng, him, dt);
         // (what has gone out of sight nobody runs after: they hold, and go forward together. patrol.rs)
         let mut o = if q.men[i].nerve.runs {
@@ -899,7 +935,7 @@ impl World {
         }
         let known = (Vec::new(), self.killer_ids.clone(), self.muster.beasts.clone());
         let first = self.killer_ids[..first.len().min(self.killer_ids.len())].to_vec();
-        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, relief: Default::default(), paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w.last = Some(((p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), now)); w }, first, from: (p.x, p.y), began: now, rng });
+        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, relief: Default::default(), paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, tale: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w.last = Some(((p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), now)); w }, first, from: (p.x, p.y), began: now, rng });
         for g in 0..teams {
             let mut group = self.a_group(&mut q);
             // (those at the portal have seen which way he went; the rest have only heard that he is to be looked for)

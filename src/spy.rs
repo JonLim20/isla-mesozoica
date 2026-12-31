@@ -293,6 +293,8 @@ pub enum Stance {
 pub enum End {
     Extracted,
     Dead,
+    /// Alive, but nobody comes for him any more. (Last, so that older runs still load.)
+    Left,
 }
 
 /// What the player asks of him this frame.
@@ -361,7 +363,7 @@ pub struct Boat {
     pub comes: f32,
     pub leaves: f32,
     /// What has been said of it: 0 nothing, 1 that it is in, 2 that it is about to go.
-    told: u8,
+    pub told: u8,
 }
 
 /// Something to hear: a name from the sound list, how loud, and where (None: in his ear).
@@ -1374,6 +1376,7 @@ impl World {
 
     /// The spy's own part of a step of `dt` seconds, before the island's.
     pub fn move_spy(&mut self, o: &Orders, dt: f32) {
+        self.tale_step(dt);
         let Some(mut s) = self.spy.take() else { return };
         for n in &mut s.notes {
             n.1 += dt;
@@ -1454,8 +1457,10 @@ impl World {
         self.spy_body(&mut s, &mut c, o, dt);
         self.spy_hands(&mut s, &mut c, o, dt);
         self.spy_scanner(&mut s, &c, o, dt);
+        self.tale_hands(&mut s, o);
         self.spy_boat(&mut s, &c, o);
         self.spy_finds(&mut s);
+        self.takes_guns(&mut s);
         self.spy_doors(&mut s, &c, o, dt);
         self.spy_windows(&mut s, &c, o);
         self.spy_kit(&mut s, &mut c, o, dt);
@@ -1852,6 +1857,10 @@ impl World {
                 if self.view_share(c.x, c.y, c.x + ux * m, c.y + uy * m) > 0.0 { lo = m } else { hi = m }
             }
             end = lo;
+            hit_wall = true;
+        }
+        if let Some(d) = self.fence_stops(c.x, c.y, a).filter(|&d| d < end) {
+            end = d;
             hit_wall = true;
         }
         // (how far along the shot meets a round body, if it does)
@@ -2391,8 +2400,9 @@ impl World {
             s.boat = None;
             s.missed += 1;
             s.cue_at(if b.air { "heli_leave" } else { "boat_leave" }, 0.9, lies.0, lies.1, 6000.0);
-            if s.tale().is_some() {
-                return self.boat_again(s);
+            if let Some(p) = s.plot_mut() {
+                p.misses(now);
+                return;
             }
             s.cue("radio_missed", 0.7);
             s.note(format!("The {} has left. Radio for another.", b.name()));
@@ -2419,6 +2429,9 @@ impl World {
                 return Some(format!("[E] Board the {}", b.name()));
             }
         }
+        if let Some(p) = self.tale_prompt(s) {
+            return Some(p);
+        }
         match self.door_prompt(s).or_else(|| self.window_prompt(s)) {
             // (at a door or window too he can put out a fire in reach)
             Some(p) if self.can_douse(s, s.x, s.y) => Some(match p.contains("[F]") {
@@ -2441,6 +2454,9 @@ impl World {
             if self.time >= b.comes && dist(s.x, s.y, step.0, step.1) < 60.0 {
                 return Some((vec![(step.0, step.1, 24.0)], "Board"));
             }
+        }
+        if let Some(f) = self.tale_focus(s) {
+            return Some(f);
         }
         if self.door_prompt(s).is_some() {
             let (b, k) = self.door_faced(s, s.x, s.y)?;
@@ -2626,7 +2642,8 @@ impl World {
         s.end = Some(End::Dead);
         s.health = 0.0;
         s.hurt = 0.0;
-        s.fate = if s.by.is_empty() { if self.time - s.kit.singed < 3.0 { "Burnt to death" } else if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
+        let shot = self.squad.is_some() && self.creatures[i].cause == Hit::Bullet.cause();
+        s.fate = if shot { "Shot by a commando".into() } else if s.by.is_empty() { if self.time - s.kit.singed < 3.0 { "Burnt to death" } else if s.kit.air.here >= smoke::CHOKES { "Suffocated by smoke" } else if s.bleeding > 0.0 { "Bled to death" } else if s.kit.wet < kit::PARCHED_AT { "Died of thirst" } else { "Died of hunger" }.into() } else { format!("Killed by a {}", s.by) };
         s.cue("spy_death", 0.9);
         let id = s.id;
         self.creatures.retain(|c| c.id != id);

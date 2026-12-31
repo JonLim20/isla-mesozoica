@@ -92,7 +92,7 @@ pub(super) fn draw_eggs(world: &World, cam: &Cam, s: &Spy, t: f32) {
 }
 
 impl Front {
-    /// The eggs he has of those he is to bring, beside the clock; and his boat, once it is on its way.
+    /// The eggs he has of those he is to bring, beside the clock; and what he is to do next.
     pub(super) fn draw_haul(&self, w: &World, s: &Spy, x: f32) {
         let Some(t) = s.tale() else { return };
         let said = format!("{} of {}", t.got.min(t.contract), t.contract);
@@ -100,9 +100,14 @@ impl Front {
         panel(x, 12.0, m.width + 48.0, 32.0);
         egg(vec2(x + 18.0, 28.0), 20.0, 1.0);
         text(&said, x + 34.0, 34.0, 20.0, if t.filled() { GOLD } else { CREAM });
-        if let Some(b) = s.boat {
-            let at = |t: f32| clock_text((w.time_of_day() + (t - w.time) / DAY_SECONDS).rem_euclid(1.0));
-            let said = if w.time >= b.comes { format!("Boat at the dock, {}, until {}", w.dock_square(), at(b.leaves)) } else { format!("Boat to the dock, {}, at {}", w.dock_square(), at(b.comes)) };
+        let said = match s.boat {
+            Some(b) => {
+                let at = |t: f32| clock_text((w.time_of_day() + (t - w.time) / DAY_SECONDS).rem_euclid(1.0));
+                Some(if w.time >= b.comes { format!("The boat is at the pier: {:.0} seconds", (b.leaves - w.time).max(0.0)) } else { format!("Wait by the pier: the boat comes at {}", at(b.comes)) })
+            }
+            None => self.errand(w, s),
+        };
+        if let Some(said) = said {
             let m = measure_text(&said, None, 20, 1.0);
             let x = 512.0f32.min(screen_width() - m.width - 34.0); // (right of the recording's note, clear of the tips)
             panel(x, 12.0, m.width + 20.0, 32.0);
@@ -159,7 +164,7 @@ impl Front {
             y += 72.0;
         }
         y += 14.0;
-        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "This is the first part of the tale. For now a boat fetches you once you have the eggs."].iter().enumerate() {
+        for (k, l) in ["Death is final. The run saves itself as you play, so you can leave and carry on another day.", "A T. rex's or a Carnotaurus's egg counts as two.", "When you have them all, take them to the Company's men at the portal."].iter().enumerate() {
             for q in wrap_px(l, w, 19) {
                 mid_text(&q, sw * 0.5, y + 6.0, 19.0, if k == 0 { GOLD } else { CREAM });
                 y += 24.0;

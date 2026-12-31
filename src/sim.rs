@@ -2155,6 +2155,11 @@ pub struct World {
     /// When the Poacher's last egg brought the portal to life (poach.rs; worked out again from his tale when a run is carried on).
     #[serde(skip)]
     pub portal_since: Option<f32>,
+    /// The Company's camp at the portal and the wrecks, in the Poacher's Tale only (betrayal.rs; worked out from the island).
+    #[serde(skip)]
+    pub dropped: Vec<spy::commando::squad::betrayal::Dropped>,
+    #[serde(skip)]
+    pub camp: Option<Box<spy::commando::squad::betrayal::Camp>>,
     /// For the simulations: other animals leave him alone, so that the hunter killers are measured by themselves.
     #[serde(skip)]
     pub spared: bool,
@@ -2287,6 +2292,8 @@ impl World {
             many_prints: spy::killer::many_prints(),
             stunned: Vec::new(),
             portal_since: None,
+            camp: None,
+            dropped: Vec::new(),
             decoy: None,
             spared: false,
         };
