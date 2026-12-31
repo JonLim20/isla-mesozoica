@@ -30,7 +30,7 @@ const THROWS: f32 = 16.0;
 
 pub const KATA_SECS: f32 = 1.25;
 /// What it costs: 15% of his breath (the plan).
-const KATA_COSTS: f32 = STAMINA * 0.15;
+const KATA_COSTS: f32 = 0.15;
 /// How far it takes him*, and until when he moves.
 const KATA_FAR: f32 = 95.0;
 const KATA_GOES: f32 = 0.86;
@@ -64,11 +64,11 @@ impl World {
             return false;
         }
         if o.kata {
-            if s.stamina < KATA_COSTS || s.winded {
+            if s.stamina < s.breath() * KATA_COSTS || s.winded {
                 s.note("Out of breath: no kata yet.");
                 return true;
             }
-            s.stamina -= KATA_COSTS;
+            s.stamina -= s.breath() * KATA_COSTS;
             s.stance = Stance::Standing;
             s.reload_t = 0.0;
             (b.kata, b.fallen, b.way, b.stroke) = (Some(0.0), 0, s.aim, 2);

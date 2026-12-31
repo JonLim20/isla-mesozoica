@@ -272,7 +272,7 @@ impl World {
                 if gone {
                     self.set_door(b, k, false, true);
                 }
-                s.kit.twigs = (s.kit.twigs + back).min(kit::MOST_TWIGS);
+                s.kit.twigs = (s.kit.twigs + back).min(s.kit.most(kit::Find::Twig));
                 s.cue("pickup_twig", 0.6);
                 s.note(format!("{} {back} stick{} back.", if gone { "The barricade is down." } else { "An ordinary door again." }, if back == 1 { "" } else { "s" }));
             }

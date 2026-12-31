@@ -11,6 +11,7 @@
 #   poacher_prone.png  as spy_prone.png: 7 columns by 3 rows, 112 x 104
 #   poacher_kata.png   his kata, whole figures, 144 x 136 with his hip at (72, 84): see KATA below
 #   poacher_bed.png    asleep under his hides, 48 x 72; poacher_ui.png: his portrait, 170 x 170
+#   poacher_whole.png  the whole painting of him, for the front screen, 440 high
 import math
 import sys
 import numpy as np
@@ -641,6 +642,10 @@ bed.save(D + 'poacher_bed.png', optimize=True)
 # ---- his portrait
 ui = Image.fromarray(ART[88:318, 420:650].astype(np.uint8)).resize((170, 170), Image.Resampling.LANCZOS)
 ui.save(D + 'poacher_ui.png', optimize=True)
+# (his painting, for the front screen)
+art = Image.fromarray(ART.astype(np.uint8))
+art = art.crop(art.getbbox())
+art.resize((round(art.width * 440 / art.height), 440), Image.Resampling.LANCZOS).save(D + 'poacher_whole.png', optimize=True)
 
 if len(sys.argv) > 1:
     out = sys.argv[1].rstrip('/')
