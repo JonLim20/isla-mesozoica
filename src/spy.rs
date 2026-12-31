@@ -2096,7 +2096,8 @@ impl World {
             }
             let ear = self.muffled(x, y, q.x, q.y).max(0.5) * if q.state == State::Sleeping { 0.6 } else { 1.0 };
             let size = q.def().base_radius;
-            let busy = matches!(q.state, State::Vendetta | State::Duelling);
+            // (nor does a raptor let the shots of a patrol it has gone for put it off: ambush.rs)
+            let busy = matches!(q.state, State::Vendetta | State::Duelling) || self.keeps_its_nerve(&q);
             if if q.is_carn() { size <= SCARED_HUNTER } else { size <= SCARED_PREY } {
                 if d > scares * ear || busy {
                     continue;
@@ -2507,7 +2508,7 @@ impl World {
             let d = dist(s.x, s.y, q.x, q.y);
             // (one that makes as if it had gone is after him, but he can't know it)
             let after = (q.target_id == Some(s.id) && !self.feigns(q.id)) || (q.state == State::Vendetta && q.irate_at == Some(s.id));
-            if self.lies_hidden(q) {
+            if self.lies_hidden(q) || self.creeps_unseen(q) {
                 continue;
             }
             if d < reach + 40.0 && !s.kit.asleep && self.spy_sees(q.x, q.y, q.radius() * q.draw_scale()) {

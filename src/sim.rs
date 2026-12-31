@@ -8358,7 +8358,8 @@ impl World {
                 }
                 let d = dist(c.x, c.y, o.x, o.y);
                 // a member of a tight-knit pack hunting on its own keeps to prey near the pack
-                if let Some(l) = leash {
+                let patrol = self.of_a_patrol(c, o.id);
+                if let Some(l) = leash.filter(|_| !patrol) {
                     if dist(o.x, o.y, l.0, l.1) > l.2 {
                         continue;
                     }
@@ -8384,7 +8385,7 @@ impl World {
                     if o.state == State::Sleeping || self.in_trouble(&o) {
                         cost *= 0.6;
                     }
-                    if cost > stake(c) {
+                    if cost > stake(c) && !patrol {
                         continue;
                     }
                     opp -= 250.0 * cost;
@@ -8393,12 +8394,12 @@ impl World {
                 // (a full pack is tempted by big game even when it isn't hungry)
                 // (Velociraptors go for a Psittacosaurus whenever they aren't well fed: it is their staple)
                 let staple = c.sp == VELO && o.sp == PSIT && c.hunger < 82.0;
-                if is_deino && !hungry && opp < 200.0 && !(could_pack && o.max_health() > 300.0) && !staple {
+                if is_deino && !hungry && opp < 200.0 && !(could_pack && o.max_health() > 300.0) && !staple && !patrol {
                     continue;
                 }
                 if is_deino {
                     // a lone raptor takes small prey; anything big needs the pack
-                    if o.max_health() > 100.0 && pack_size < 2 {
+                    if o.max_health() > 100.0 && pack_size < 2 && !patrol {
                         continue;
                     }
                 } else if !(c.sp == TREX && o.sp == BRACH) && !(c.sp == UTAH && could_pack) {
@@ -8408,6 +8409,9 @@ impl World {
                     }
                 }
                 let mut s = -d + opp - (o.might() / self.side_of(c).max(0.1)).min(2.0) * 165.0 * (1.3 - agg * 0.1);
+                if patrol {
+                    s += spy::commando::ambush::PRIZE;
+                }
                 // experience: hunters favour prey they have brought down before
                 s += 30.0 * c.kills_by[o.sp].min(10) as f32;
                 // the very animal that hurt it is a less tempting mark, least so to a bold hunter

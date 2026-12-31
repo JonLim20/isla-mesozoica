@@ -67,6 +67,9 @@ const GULP_TO: f32 = 75.0;
 impl World {
     /// The hunger below which it goes looking for a meal of its own accord.
     pub(super) fn peckish(&self, c: &Creature) -> f32 {
+        if self.wants_patrol(c) {
+            return spy::commando::ambush::UNLESS_FULL;
+        }
         let mark = match c.sp {
             // Deinonychus hunt whenever peckish (original isHungry: hunger < 78), others below 60
             DEINO => 78.0,

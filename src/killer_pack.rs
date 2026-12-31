@@ -230,6 +230,12 @@ pub(super) fn circles_off() -> bool {
     *OFF.get_or_init(|| std::env::var("ISLA_CIRCLE").map_or(false, |v| v == "off"))
 }
 
+/// A hunter for a battle. (No trail cams: they look for one man only.)
+pub(in crate::sim) fn knows_many(k: &mut Killer, now: f32) {
+    (k.cams, k.owed) = (0, 0.0);
+    k.wits.nap_at = now + 1e6;
+}
+
 impl World {
     /// `many` of them come to the island, on the far sides of it from `him` and apart from each other; those that come upon him at once are put down at `first`, the first of them roaring.
     pub(in crate::sim) fn pack_lands(&mut self, many: usize, him: (f32, f32), first: &[(f32, f32)], dice: u64) {
@@ -248,9 +254,7 @@ impl World {
         let Some(h) = self.hunt.as_mut() else { return };
         h.reroll(dice);
         for k in &mut h.killers {
-            // (no trail cams: they look for one man only)
-            (k.cams, k.owed) = (0, 0.0);
-            k.wits.nap_at = self.time + 1e6;
+            knows_many(k, self.time);
         }
         for (n, f) in first.iter().enumerate() {
             if let Some(k) = h.killers.get_mut(n) {

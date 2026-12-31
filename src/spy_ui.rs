@@ -201,6 +201,7 @@ struct Commando {
     /// Three to a row: prone, reloading, swimming, climbing, then `LIES_IN` ways to lie dead.
     still: Texture2D,
     bed: Texture2D,
+    chute: Texture2D,
 }
 
 /// How many ways a commando can lie dead.
@@ -288,7 +289,7 @@ fn load(b: &[u8]) -> Texture2D {
 }
 
 fn commando<T>(f: impl FnOnce(&Commando) -> T) -> T {
-    COMMANDO.with(|c| f(c.get_or_init(|| Commando { walk: load(include_bytes!("../assets/sprites/commando_walk.png")), arms: load(include_bytes!("../assets/sprites/commando_arms.png")), still: load(include_bytes!("../assets/sprites/commando.png")), bed: load(include_bytes!("../assets/sprites/commando_bed.png")) })))
+    COMMANDO.with(|c| f(c.get_or_init(|| Commando { walk: load(include_bytes!("../assets/sprites/commando_walk.png")), arms: load(include_bytes!("../assets/sprites/commando_arms.png")), still: load(include_bytes!("../assets/sprites/commando.png")), bed: load(include_bytes!("../assets/sprites/commando_bed.png")), chute: load(include_bytes!("../assets/sprites/commando_chute.png")) })))
 }
 
 fn picture(large: bool) -> Texture2D {
@@ -3220,7 +3221,8 @@ pub fn draw_squad(world: &World, cam: &Cam, t: f32) {
     let Some(q) = &world.squad else { return };
     draw_fires(q.watch.groups.iter().filter_map(|g| g.camp.as_ref()).map(|c| &c.fire), cam, t);
     let seen = |s: &&Spy| { let p = cam.to_screen(s.x, s.y); p.x > -80.0 && p.y > -80.0 && p.x < screen_width() + 80.0 && p.y < screen_height() + 80.0 };
-    let mut men: Vec<&Spy> = q.men.iter().filter_map(|m| m.body.as_deref()).filter(seen).collect();
+    // (one still under his parachute is drawn over everything: `draw_shots`)
+    let mut men: Vec<&Spy> = q.men.iter().filter(|m| m.nerve.falls <= 0.0 || m.body.as_ref().map_or(false, |s| s.end.is_some())).filter_map(|m| m.body.as_deref()).filter(seen).collect();
     men.sort_by(|a, b| b.end.is_some().cmp(&a.end.is_some()).then(a.y.total_cmp(&b.y)));
     for s in men {
         draw_man(world, s, cam, t);
@@ -3236,6 +3238,11 @@ pub fn draw_shots(world: &World, cam: &Cam, t: f32) {
     for s in q.men.iter().filter_map(|m| m.body.as_deref()) {
         draw_tracers(s.tracers.iter(), cam);
     }
+    for m in q.men.iter().filter(|m| m.nerve.falls > 0.0) {
+        if let Some(s) = m.body.as_deref().filter(|s| s.end.is_none()) {
+            draw_jumper(world, s, m.nerve.falls, cam);
+        }
+    }
 }
 
 fn draw_tracers<'a>(all: impl Iterator<Item = &'a crate::sim::spy::Tracer>, cam: &Cam) {
@@ -3246,6 +3253,25 @@ fn draw_tracers<'a>(all: impl Iterator<Item = &'a crate::sim::spy::Tracer>, cam:
             draw_circle(a.x, a.y, 7.0 * cam.zoom, Color::new(1.0, 0.85, 0.45, 0.8));
         }
     }
+}
+
+/// A commando under his parachute, `left` seconds from the ground.
+fn draw_jumper(world: &World, s: &Spy, left: f32, cam: &Cam) {
+    let z = cam.zoom;
+    let high = (left / 5.0).min(1.5);
+    let foot = cam.to_screen(s.x, s.y + FEET);
+    let sway = (left * 2.2 + s.id as f32).sin() * high.min(0.4) * 2.5;
+    let p = vec2(foot.x + (-110.0 * high.powf(1.3) + 6.0 * sway) * z, foot.y - high.powf(1.2) * 420.0 * z);
+    if p.x < -150.0 || p.x > screen_width() + 150.0 || p.y < -20.0 || foot.y > screen_height() + 500.0 * z {
+        return;
+    }
+    let near = (1.0 - high).max(0.0);
+    draw_ellipse(foot.x, foot.y - 3.0 * z, (24.0 - 13.0 * near) * z, (10.0 - 5.0 * near) * z, 0.0, Color::new(0.0, 0.0, 0.0, 0.08 + 0.22 * near));
+    let night = 1.0 - 0.45 * night_depth(world.time_of_day());
+    // (he is 88 of the picture's 186 pixels tall, his boots under its middle)
+    let (h, turn) = (TALL * z * 186.0 / 88.0, sway * 0.05);
+    let w = h * 141.0 / 186.0;
+    commando(|c| draw_texture_ex(&c.chute, p.x - w * 0.62, p.y - h, Color::new(night, night, night, (6.5 - left).clamp(0.0, 1.0)), DrawTextureParams { dest_size: Some(vec2(w, h)), rotation: turn, pivot: Some(p), ..Default::default() }));
 }
 
 /// The commando of the testing room, where the player sees him or saw him a moment ago.
