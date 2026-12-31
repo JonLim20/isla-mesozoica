@@ -1298,7 +1298,7 @@ impl World {
         for j in near {
             let q = self.creatures[j as usize];
             let busy = matches!(q.state, State::Sleeping | State::Vendetta | State::Duelling | State::Fleeing | State::Courting | State::Hunting | State::Stalking | State::Sneaking);
-            if !q.alive || q.id == me.id || busy || matches!(q.sp, TROO | DSUC) || q.target_id == Some(me.id) || q.committed_to == Some(me.id) || self.view_of(&q, &me) <= 0.0 || self.wall_between(q.x, q.y, me.x, me.y) {
+            if !q.alive || q.id == me.id || busy || self.keeps_its_nerve(&q) || matches!(q.sp, TROO | DSUC) || q.target_id == Some(me.id) || q.committed_to == Some(me.id) || self.view_of(&q, &me) <= 0.0 || self.wall_between(q.x, q.y, me.x, me.y) {
                 continue;
             }
             let d = dist(q.x, q.y, me.x, me.y);
@@ -1983,10 +1983,14 @@ impl World {
         }
         let low = q.health < q.max_health() * TURNS;
         // the bang and the pain together shake its nerve, the more the more timid it is
-        if how == Hit::Bullet {
+        // (raptors that have gone for a patrol press on until they are badly hurt: ambush.rs)
+        let raids = self.of_a_patrol(&q, s.id) && self.keeps_its_nerve(&q);
+        if how == Hit::Bullet && !raids {
             q.panic = (q.panic + PANIC_HIT * 100.0 * dmg / q.max_health() * nerves(&q) + PANIC_BANG).min(100.0);
         }
-        let runs = if q.is_carn() && how != Hit::Bullet {
+        let runs = if raids {
+            false
+        } else if q.is_carn() && how != Hit::Bullet {
             // (arrows and blades only turn what is small, or badly hurt)
             q.health < q.max_health() * if q.def().base_radius <= SCARED_HUNTER { 0.7 } else { 0.25 }
         } else if q.is_carn() {
@@ -2028,7 +2032,11 @@ impl World {
     /// A bullet that whistles past shakes an animal's nerve too, and may turn a hunter.
     fn near_misses(&mut self, c: &Creature, a: f32, end: f32, struck: Option<usize>) {
         let (ux, uy) = (a.cos(), a.sin());
+        let raids: Vec<u32> = if self.muster.places.is_empty() { Vec::new() } else { self.creatures.iter().filter(|q| self.keeps_its_nerve(q)).map(|q| q.id).collect() };
         for (j, q) in self.creatures.iter_mut().enumerate() {
+            if raids.contains(&q.id) {
+                continue;
+            }
             let (dx, dy) = (q.x - c.x, q.y - c.y);
             let along = dx * ux + dy * uy;
             if q.id == c.id || !q.alive || Some(j) == struck || along < 0.0 || along > end || (dx * uy - dy * ux).abs() > NEAR_MISS + q.radius() {

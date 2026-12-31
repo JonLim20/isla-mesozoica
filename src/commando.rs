@@ -447,7 +447,8 @@ impl World {
             if sees {
                 // (one that was gone for a moment only takes him no time to make out)
                 let new = f.since.is_none();
-                f.since.get_or_insert(if m.t - f.at < FOLLOWS { m.t - REACTS * 0.6 } else { m.t });
+                let startled = if new && m.t - f.at > FOLLOWS && self.of_a_patrol(c, s.id) && d < 200.0 { ambush::STARTLED } else { 0.0 };
+                f.since.get_or_insert(if m.t - f.at < FOLLOWS { m.t - REACTS * 0.6 } else { m.t + startled });
                 f.at = m.t;
                 let e = if new { 1.0 } else { 1.0 - (-dt / LAGS).exp() };
                 (f.x, f.y) = (f.x + (c.x - f.x) * e, f.y + (c.y - f.y) * e);

@@ -947,7 +947,8 @@ pub fn main(seed: u32) {
         let wild0 = w.creatures.iter().filter(|c| c.alive).count();
         let first = w.killer_ids[0];
         let t0 = w.time;
-        let (mut idle, mut idled) = (HashMap::<u32, f32>::new(), (0u32, 0.0f32));
+        let (mut idle, mut idled) = (HashMap::<u32, (f32, f32, f32)>::new(), (0u32, 0.0f32));
+        let mut raids: HashMap<u32, [bool; 3]> = HashMap::new();
         let (mut close, mut least, mut strength) = ([0.0f32; 7], (usize::MAX, usize::MAX), Vec::<(usize, usize)>::new());
         let (mut t, mut first_dead, mut men_then, mut quiet, mut slow) = (0.0f32, None::<f32>, 0usize, 0.0f32, 0.0f32);
         let mut deaths: Vec<(f32, String)> = Vec::new();
@@ -1025,23 +1026,27 @@ pub fn main(seed: u32) {
             for k in &w.hunt.as_ref().unwrap().killers {
                 let Some(c) = w.get(k.id) else { continue };
                 let q = w.squad.as_ref().unwrap();
-                let shy = !w.is_dazed(k.id) && k.plan != killer::Plan::Fight && (c.health < killer::VIGOUR * 0.6 || k.plan == killer::Plan::Break || w.time < k.lull);
+                let shy = c.health < killer::VIGOUR * 0.75 || k.plan == killer::Plan::Break || w.time < k.lull;
                 let men = q.living(&w).iter().filter_map(|&i| w.get(q.men[i].id)).map(|m| dist(m.x, m.y, c.x, c.y)).fold(f32::MAX, f32::min);
                 let beast = w.creatures.iter().filter(|o| could_turn(o) && !w.is_killer(o.id) && (o.target_id == Some(k.id) || o.irate_at == Some(k.id) || o.committed_to == Some(k.id))).map(|m| dist(m.x, m.y, c.x, c.y)).fold(f32::MAX, f32::min);
                 let near = men.min(beast);
-                let e = idle.entry(k.id).or_insert(0.0f32);
-                if !shy || c.speed_now > 12.0 || near > 450.0 {
-                    if *e > 1.5 {
+                let e = idle.entry(k.id).or_insert((0.0f32, c.x, c.y));
+                if !shy || near > 400.0 || dist(c.x, c.y, e.1, e.2) > 45.0 {
+                    if e.0 > 2.0 {
                         idled.0 += 1;
-                        idled.1 += *e;
+                        idled.1 += e.0;
                     }
-                    *e = 0.0;
+                    *e = (0.0, c.x, c.y);
                     continue;
                 }
-                *e += STEP;
-                if *e >= 1.5 && *e < 1.5 + STEP && std::env::var("ISLA_IDLE").is_ok() {
-                    println!("  IDLE {t:.0} hunter {} hp {:.0} {:?} since {:.1} goal {:.0} off pause {:.1} lull {:.0} pace {:.0} grim {:.0} mends {} dazed {} stuck {:.1} beam {} sees {} word {:?} man {men:.0} beast {beast:.0} quarry {:?} aside {} indoors {} hunted {:.1}", k.id, c.health, k.plan, k.since, dist(c.x, c.y, k.goal.0, k.goal.1), k.pause, k.lull - w.time, k.pace, k.arms.grim, w.muster.mends.contains(&k.id), w.is_dazed(k.id), k.stuck, k.arms.beam.is_some(), k.sees, killer::word_of(k).map(|o| (dist(o.0, o.1, c.x, c.y) as i32, (w.time - o.2) as i32)), q.pack.quarry(k.id), k.aside.is_some(), w.indoors(c.x, c.y), w.time - k.arms.hunted);
-                }
+                e.0 += STEP;
+            }
+            // (raptors after the men of the patrols)
+            for c in w.creatures.iter().filter(|c| c.alive && pack_raptor(c.sp) && !w.is_killer(c.id) && c.target_id.map_or(false, |id| w.of_a_patrol(c, id))) {
+                let r = raids.entry(c.id).or_insert([false; 3]);
+                r[0] = true;
+                r[1] |= matches!(c.state, State::Sneaking);
+                r[2] |= c.lunge_t > 0.0 && w.get(c.target_id.unwrap()).map_or(false, |m| dist(m.x, m.y, c.x, c.y) < 60.0);
             }
             if t > 600.0 {
                 least = (least.0.min(alive), least.1.min(left));
@@ -1118,6 +1123,7 @@ pub fn main(seed: u32) {
         }
         println!("CLOSE to the Poacher for {:.0} s of his {:.0}: men within 600 / 1200 / 2500 {:.0} / {:.0} / {:.0}, hunters {:.0} / {:.0} / {:.0}", close[..6].iter().copied().fold(0.0, f32::max), close[6], close[0], close[1], close[2], close[3], close[4], close[5]);
         println!("STOOD {} times hunters that wanted to get away stood still within 450 of a man, {:.0} s in all", idled.0, idled.1);
+        println!("RAPTORS {} went for a patrol, {} crept up, {} bit", raids.len(), raids.values().filter(|r| r[1]).count(), raids.values().filter(|r| r[2]).count());
         println!("RELIEF {} patrols and {} hunters came; at least {} men and {} hunters after the first 10 minutes; every 5 minutes {strength:?}", q.relief.patrols, q.relief.hunters, least.0, least.1);
         println!("GROUPS hold {:.0} rest {:.0} look about {:.0} walk {:.0} (group-seconds); {:.0} a minute; {} squares of 500 trodden; hunters under half health near men {unhealed:.0} s", does[0], does[1], does[2], does[3], went * 60.0 / does.iter().sum::<f32>().max(1.0), trod.len());
         let when = q.told.iter().find(|t| t.1.starts_with("The Poacher:")).map_or("null".into(), |t| format!("{:.0}", t.0));

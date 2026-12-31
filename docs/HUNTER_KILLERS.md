@@ -337,6 +337,7 @@ Without stones to throw (27 Dec 2026, the same 288 tries each way): with his wit
 
 It fights another animal only if it must or if it needs the meal*. In code: `stands_to`, `runs_from_beasts`, `minds_animals`, `meat_for` and `quarry_for` in `killer_fight.rs`.
 
+- **One that gets away keeps going** (Jon, 31 Dec 2026: "sometimes when fleeing, hunters just stand there very close to whatever injured them"). A hunter drawing off, or under 60% of its health outside a fight, no longer stops to fire the straight laser at the animal chasing it; the laser is fired standing, so it stood there. It still does when it is stuck, and at an animal about as fast as itself (a Carnotaurus), which would run it down. When water is in the way it looks for another way off instead of staying where it is. In missions too (`gets_away` and `way_off` in `killer_fight.rs`).
 - **It walks round them**: up to 290 clear of big hunters that are awake, 150 of others that could hurt it, and it steps aside for one about to walk into it.
 - **One that warns it, or comes for it, it gets away from** before it is close (`TOO_NEAR`, 230), waking from a nap or leaving its meal to do so. That is not a "forced retreat" on the end screen: those are only fights it had to leave.
 - **It stands and fights** only when it needs the meal it is at (hunger under `NEEDS_IT`, 28 of 100), is in the middle of a fight with him, is stuck, has been chased for more than 14 s (`RUNS`), or the animal is as fast as it is.

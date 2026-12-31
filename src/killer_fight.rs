@@ -1064,7 +1064,10 @@ impl World {
         if let Some(p) = self.way_clear(h, k, c) {
             return p;
         }
-        let from = word_of(k).filter(|w| self.time - w.2 < 30.0).map(|w| (w.0, w.1)).unwrap_or((c.x - c.heading.cos() * 80.0, c.y - c.heading.sin() * 80.0));
+        // (of many men, from the nearest it knows of)
+        let near = self.muster.eyes.iter().copied().min_by(|a, b| dist(a.0, a.1, c.x, c.y).total_cmp(&dist(b.0, b.1, c.x, c.y)));
+        let word = word_of(k).filter(|w| self.time - w.2 < 30.0).map(|w| (w.0, w.1));
+        let from = [word, near].into_iter().flatten().min_by(|a, b| dist(a.0, a.1, c.x, c.y).total_cmp(&dist(b.0, b.1, c.x, c.y))).unwrap_or((c.x - c.heading.cos() * 80.0, c.y - c.heading.sin() * 80.0));
         let away = (c.y - from.1).atan2(c.x - from.0);
         if hides(k, c) {
             if let Some(p) = self.to_cover(h, c, from, away) {
@@ -1072,8 +1075,12 @@ impl World {
             }
         }
         let mut best = (f32::MIN, (c.x, c.y));
-        for _ in 0..16 {
-            let (a, r) = (away + h.rng.range(-1.3, 1.3), h.rng.range(500.0, 1000.0));
+        for n in 0..32 {
+            if n >= 16 && best.0 > f32::MIN {
+                break;
+            }
+            // (with water behind it: along the shore, or a shorter way, rather than stay where it is)
+            let (a, r) = if n < 16 { (away + h.rng.range(-1.3, 1.3), h.rng.range(500.0, 1000.0)) } else { (away + h.rng.range(-2.3, 2.3), h.rng.range(200.0, 700.0)) };
             let p = (c.x + a.cos() * r, c.y + a.sin() * r);
             if !self.terrain.is_land(p.0, p.1) || self.terrain.depth_at(p.0, p.1) > 0.4 {
                 continue;
@@ -1206,7 +1213,12 @@ impl World {
             // (one that wants its life it holds where it stands, pulse after pulse*, until it is dead or has had enough)
             let held = self.is_dazed(q.id);
             let again = held && (q.target_id == Some(c.id) || q.irate_at == Some(c.id));
-            if !busy && alone && (room || held) && k.arms.beam.is_none() && k.arms.shoot_t <= 0.0 && (again || !held) && self.clear_shot(c, &q) && !self.wall_between(c.x, c.y, q.x, q.y) {
+            // (Jon, 31 Dec 2026: "sometimes when fleeing, hunters just stand there very close to whatever injured them". It was this: the rifle is
+            // fired standing. One that is getting away, or is badly hurt, doesn't stop for a shot unless it can't get on, or what is after it is
+            // about as fast as it is and would run it down.)
+            let swift = q.def().max_speed * q.speed_mult() > CHARGE * 0.85;
+            let gets_away = (k.plan == Plan::Break || c.health < VIGOUR * 0.6 && k.plan != Plan::Fight) && k.stuck <= 0.3 && !swift;
+            if !busy && !gets_away && alone && (room || held) && k.arms.beam.is_none() && k.arms.shoot_t <= 0.0 && (again || !held) && self.clear_shot(c, &q) && !self.wall_between(c.x, c.y, q.x, q.y) {
                 self.starts_charge(k, c, Some(q.id), (q.y - c.y).atan2(q.x - c.x));
             }
         }

@@ -106,6 +106,16 @@ impl World {
         true
     }
 
+    /// For a picture: a patrol comes now, and `on` seconds pass. Where it lands.
+    pub fn patrol_jumps(&mut self, on: f32) -> Option<(f32, f32)> {
+        let mut q = self.squad.take()?;
+        let came = self.patrol_drops(&mut q);
+        q.men.iter_mut().for_each(|m| m.nerve.falls -= on);
+        let at = came.then(|| q.men.last().and_then(|m| self.get(m.id)).map(|c| (c.x, c.y))).flatten();
+        self.squad = Some(q);
+        at
+    }
+
     fn hunter_comes(&mut self, q: &mut Squad) -> bool {
         let men: Vec<u32> = q.troops(self).iter().map(|&i| q.men[i].id).collect();
         let (foes, friends) = (self.places_of(&men), self.places_of(&self.killer_ids));

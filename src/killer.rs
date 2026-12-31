@@ -1538,7 +1538,8 @@ impl World {
             }
             if now < k.lull && (k.since < 15.0 || k.sees || self.comes_near(k, c)) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
                 // (far enough off, it waits)
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && word_of(k).map_or(false, |w| dist(c.x, c.y, w.0, w.1) < 700.0) {
+                let near = |p: (f32, f32)| dist(c.x, c.y, p.0, p.1) < 700.0;
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && (word_of(k).map_or(false, |w| near((w.0, w.1))) || self.muster.eyes.iter().any(|e| near(*e)) || k.since < 15.0) {
                     k.goal = self.way_off(h, k, c);
                 }
                 k.pace = CHARGE;

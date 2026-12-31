@@ -178,6 +178,9 @@ impl World {
     /// Not hungry enough to look for a meal, perhaps, but here is one: eat from a body near by unless full. The
     /// hungrier it is the further it goes for it. True if it does.
     pub(super) fn scavenge(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
+        if c.hunger > spy::commando::ambush::EATS_FIRST && c.target_id.is_some() && self.wants_patrol(c) {
+            return false;
+        }
         let feeding = c.state == State::Feeding;
         if !on() || c.def().diet == Diet::Herb || c.hunger >= if feeding { FULL } else { TEMPTED } {
             return false;
