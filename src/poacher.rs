@@ -13,11 +13,14 @@ pub struct Blades {
     pub kata: Option<f32>,
     pub fallen: usize,
     pub way: f32,
+    /// Only for the look of the heavy blow (its way is in `way`): where he stood, and whom it struck: from where, to where, how big.
+    pub at: (f32, f32),
+    pub struck: [Option<(f32, f32, f32, f32, f32)>; 5],
 }
 
 impl Default for Blades {
     fn default() -> Blades {
-        Blades { stroke: 2, kata: None, fallen: 0, way: 0.0 }
+        Blades { stroke: 2, kata: None, fallen: 0, way: 0.0, at: (0.0, 0.0), struck: [None; 5] }
     }
 }
 
@@ -87,8 +90,12 @@ impl World {
         let (harm, gap) = STROKES[b.stroke];
         s.kit.blade_rests(gap);
         s.kit.swung = 0.0;
-        s.kit.blades = Some(b);
         let heavy = b.stroke == 2;
+        (b.at, b.struck) = ((c.x, c.y), [None; 5]);
+        if heavy {
+            b.way = s.aim;
+        }
+        s.kit.blades = Some(b);
         self.blade_falls(s, c, s.aim, kit::BLADE_REACH, 1.1, harm, heavy, !heavy);
         true
     }
@@ -124,13 +131,18 @@ impl World {
             let Some(&j) = self.index.get(&id) else { continue };
             self.jolts(s, j);
             self.hunt_shot(j);
+            let mut to = (q.x, q.y);
             if throws && self.creatures[j].alive && q.radius() <= kit::JOLTS && !self.is_killer(id) && !self.is_a_man(id) {
                 // (a Utahraptor only a little)
                 let by = THROWS * (1.25 - q.radius() / kit::JOLTS).clamp(0.25, 1.0);
                 let (x, y) = (q.x + a.cos() * by, q.y + a.sin() * by);
                 if self.footing(x, y) && !self.wall_between(q.x, q.y, x, y) {
                     (self.creatures[j].x, self.creatures[j].y) = (x, y);
+                    to = (x, y);
                 }
+            }
+            if let Some(room) = s.kit.blades.as_mut().filter(|_| throws).and_then(|b| b.struck.iter_mut().find(|k| k.is_none())) {
+                *room = Some((q.x, q.y, to.0, to.1, q.radius()));
             }
         }
     }
