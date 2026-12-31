@@ -28,7 +28,7 @@ mod mail;
 #[path = "poacher_ui.rs"]
 mod poacher_ui;
 use poach_ui::{HIS_BAR, HIS_BAR_SLOT, POACHER_SLOT};
-use poacher_ui::{carries, draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
+use poacher_ui::{blow_shakes, draw_blow, carries, draw_kata, poacher, stroke_light, ROOM_OF, FALLEN, HIP};
 pub use ending::last_run;
 
 const GOLD: Color = Color::new(1.0, 0.85, 0.5, 1.0);
@@ -1588,7 +1588,12 @@ impl Front {
             }));
             return Next::Stay;
         }
+        // (the Poacher's heavy blow shakes the view: only the picture, not where he aims)
+        let was = (game.cam.x, game.cam.y);
+        let jolt = game.world.spy.as_ref().and_then(|s| s.kit.blades.as_ref().map(|b| blow_shakes(b, s.kit.swung))).unwrap_or((0.0, 0.0));
+        (game.cam.x, game.cam.y) = (was.0 + jolt.0, was.1 + jolt.1);
         self.draw_island(game);
+        (game.cam.x, game.cam.y) = was;
         if self.map {
             self.draw_map(game);
         } else {
@@ -2982,6 +2987,11 @@ impl Front {
                     let times = if told("ISLA_KATA").is_some() { 1 } else { told("ISLA_STROKE").unwrap_or(0.0) as usize + 1 };
                     for n in 0..times {
                         let secs = if n + 1 == times { at } else { 0.8 };
+                        // (ISLA_PREY=1: three Deinonychus stand before him for the last stroke, to be thrown back)
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if n + 1 == times && told("ISLA_PREY").is_some() {
+                            game.world.stand_prey(way);
+                        }
                         for k in 0..((secs * 60.0) as u32).max(1) {
                             let Some((x, y)) = game.world.spy.as_ref().map(|s| (s.x, s.y)) else { break };
                             let look = Some((x + way.cos() * 90.0, y + way.sin() * 90.0));
@@ -3574,11 +3584,22 @@ fn poses(s: &Spy) -> Vec<Spy> {
         return out;
     }
     const RIGHT: f32 = std::f32::consts::FRAC_PI_2;
+    // (ISLA_POSES=b0 to b3: 12 moments of the heavy blow, each way he faces)
+    if let Some(face) = std::env::var("ISLA_POSES").ok().and_then(|v| v.strip_prefix('b')?.parse::<f32>().ok()) {
+        for n in 0..12 {
+            add(&|m| {
+                (m.x, m.y) = (s.x + (n % 4) as f32 * 118.0 - 177.0, s.y + (n / 4) as f32 * 98.0 - 90.0);
+                (m.kit.swung, m.aim) = ((n as f32 + 0.5) * 0.08, face * RIGHT);
+                m.kit.blades = Some(Blades { stroke: 2, at: (m.x, m.y), way: m.aim, ..Default::default() });
+            });
+        }
+        return out;
+    }
     for t in [0.05, 0.20, 0.27, 0.38, 0.45, 0.53, 0.62, 0.74, 0.83, 0.88, 0.98, 1.15] {
         add(&|m| m.kit.blades = Some(Blades { kata: Some(t), ..Default::default() }));
     }
     for (stroke, face, at) in [(0, 0, 0.12), (1, 0, 0.12), (2, 0, 0.24), (2, 0, 0.36), (0, 1, 0.12), (2, 1, 0.24), (0, 3, 0.12), (1, 2, 0.12)] {
-        add(&|m| (m.kit.blades, m.kit.swung, m.aim) = (Some(Blades { stroke, ..Default::default() }), at, face as f32 * RIGHT));
+        add(&|m| (m.kit.blades, m.kit.swung, m.aim) = (Some(Blades { stroke, at: (m.x, m.y), way: face as f32 * RIGHT, ..Default::default() }), at, face as f32 * RIGHT));
     }
     for face in 0..4 {
         add(&|m| (m.tool, m.aiming, m.aimed, m.aim) = (Tool::Bow, face != 1, if face == 0 { 9.0 } else { 0.0 }, face as f32 * RIGHT));
@@ -3717,6 +3738,7 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         return;
     }
     if let Some(b) = s.kit.blades.filter(|_| s.kit.swung < swing && s.stance != Stance::Prone) {
+        draw_blow(cam, &b, s.kit.swung, false);
         stroke_light(p, h, b.stroke, s.kit.swung / swing, g.faces);
     } else if s.kit.swung < swing {
         // the blade's trail: down in front of him seen from the right, from his right to his left seen from the front or behind
@@ -3724,6 +3746,9 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         let tail = 48.0 * (u * 3.0).min(1.0);
         let a = s.aim.to_degrees() + if g.faces == 0 { -60.0 + 110.0 * u - tail } else { 60.0 - 110.0 * u };
         draw_arc(p.x, p.y - h * 0.1, 90, h * 0.86, a, h * 0.05, tail, Color::new(0.92, 0.95, 0.98, 0.5 * (1.0 - u)));
+    } else if let Some(b) = &s.kit.blades {
+        // (what the heavy blow stirred up is there a little longer than the blow)
+        draw_blow(cam, b, s.kit.swung, false);
     }
     let tint = if s.end.is_some() { if other || him { Color::new(0.86, 0.74, 0.74, 1.0) } else { Color::new(0.75, 0.5, 0.5, 1.0) } } else if s.hurt < 0.25 { Color::new(1.0, 0.55, 0.5, 1.0) } else { WHITE };
     let show = |q: Pose, a: f32| {
@@ -3838,6 +3863,9 @@ fn draw_man(world: &World, s: &Spy, cam: &Cam, t: f32) {
         draw_ellipse(x, y, h * 0.27, h * (0.06 + 0.08 * d), 0.0, Color::new(0.24, 0.50, 0.58, 0.5 + 0.3 * d));
         let r = (t * if s.moving { 1.6 } else { 0.5 }).fract();
         draw_ellipse_lines(x, y, h * (0.27 + 0.16 * r), h * (0.12 + 0.07 * r), 0.0, 1.5, Color::new(0.88, 0.96, 0.98, 0.7 * (1.0 - r)));
+    }
+    if let Some(b) = &s.kit.blades {
+        draw_blow(cam, b, s.kit.swung, true);
     }
 }
 
