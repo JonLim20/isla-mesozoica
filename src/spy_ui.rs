@@ -1804,6 +1804,7 @@ impl Front {
             shade(&g.world, &g.cam, s, g.t);
             crate::killer_ui::draw_views(&g.world, &g.cam);
             crate::killer_ui::draw_lights(&g.world, &g.cam, g.t);
+            crate::render::draw_portal_light(&g.world, &g.art, &g.cam, g.t);
             sparkle(&g.world, &g.cam, s, g.t);
             poach_ui::draw_eggs(&g.world, &g.cam, s, g.t);
             crate::render::draw_recalled(&g.world, &g.cam, g.t);
@@ -2631,6 +2632,15 @@ impl Front {
         let (x0, y0) = ((sw - WORLD_W * k) * 0.5 + 12.0, (sh - WORLD_H * k) * 0.5 + 10.0);
         let at = |x: f32, y: f32| vec2(x0 + x * k, y0 + y * k);
         self.draw_chart(&game.art.terrain, &ending::Lay::of(&game.world), x0, y0, k);
+        // (once it works, he knows where the portal is)
+        if let Some(q) = game.world.nav.as_ref().and_then(|n| n.ruins.portal).filter(|_| game.world.portal_on().is_some()) {
+            let p = at(q.x, q.y);
+            let beat = 0.7 + 0.3 * (game.t * 2.1).sin();
+            draw_circle(p.x, p.y, 11.0, Color::new(0.38, 0.95, 0.90, 0.35 * beat));
+            draw_circle(p.x, p.y, 7.0, Color::new(0.05, 0.08, 0.1, 1.0));
+            draw_circle(p.x, p.y, 5.0, CYAN);
+            label("Portal", p.x, p.y + 26.0, 17.0, CYAN);
+        }
         if let Some(s) = &game.world.spy {
             if s.boat.map_or(false, |b| b.air) {
                 let p = at(s.hilltop.0, s.hilltop.1);
@@ -2980,7 +2990,11 @@ impl Front {
             f.end = ending::Page::showing(match std::env::var("ISLA_PAGE").as_deref() { Ok("lives") => 1, Ok("hurt") => 2, Ok("hunters") => 4, _ => 0 });
         }
         game.world.meter_sight();
-        f.map = what == "map" || what == "fixes";
+        // (ISLA_ZOOM for the portal)
+        if let Some(z) = std::env::var("ISLA_ZOOM").ok().and_then(|v| v.parse().ok()).filter(|_| what.starts_with("portal")) {
+            (game.cam.zoom, game.cam.target_zoom) = (z, z);
+        }
+        f.map = what == "map" || what == "fixes" || what == "portal-map";
         f.craft = what == "craft";
         f.calling = (what == "extract").then_some(0.0);
         if what == "sextant" {

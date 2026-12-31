@@ -300,6 +300,8 @@ pub struct Sprites {
     pub small_animals: Sheet,
     /// The broken portal (tools/cut_portal.py): the whole of it, and beside that its arch and pillars alone.
     pub portal: Texture2D,
+    /// The same repaired and at work: the whole, its arch, and what shines on it.
+    pub portal_on: Texture2D,
     pub small_homes: Sheet,
 }
 
@@ -317,6 +319,11 @@ impl Sprites {
             rocks: Sheet::load(include_bytes!("../assets/sprites/rocks.png"), 175),
             soft,
             small_animals: Sheet::load_grid(include_bytes!("../assets/sprites/small_game_animals.png"), 64),
+            portal_on: {
+                let tex = Texture2D::from_file_with_format(include_bytes!("../assets/sprites/portal_on.png"), Some(ImageFormat::Png));
+                tex.set_filter(FilterMode::Linear);
+                tex
+            },
             portal: {
                 let tex = Texture2D::from_file_with_format(include_bytes!("../assets/sprites/portal.png"), Some(ImageFormat::Png));
                 tex.set_filter(FilterMode::Linear);

@@ -227,6 +227,10 @@ impl World {
         let t = w.me().tale().unwrap().clone();
         check("a T. rex's and a Carnotaurus's count twice", t.got == 6 && t.taken.len() == 4 && t.eggs.is_empty(), format!("{} from {} eggs", t.got, t.taken.len()));
         let boat = w.me().boat;
+        check("and the portal comes to life", w.portal_on().map_or(false, |t| (0.0..5.0).contains(&t)), format!("{:?}", w.portal_on()));
+        w.portal_since = None;
+        w.tick(none);
+        check("as it does in a run carried on", w.portal_on().map_or(false, |t| (0.0..5.0).contains(&t)), format!("{:?}", w.portal_on()));
         check("that calls the boat", boat.map_or(false, |b| !b.air && b.comes > w.time), String::new());
         // missed, it comes again; met, he is off
         let b = boat.unwrap();
