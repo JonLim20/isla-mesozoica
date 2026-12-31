@@ -41,9 +41,17 @@ const GOES: f32 = 75.0;
 const SORTIE: f32 = 4.5;
 const SORTIE_COSTS: f32 = 55.0;
 const LEAVES_AT: f32 = 0.42;
+/// One that has left with less than so much of its health stays away until it has so much again (Jon, 31 Dec 2026: "the hunters return to combat too
+/// soon without healing"): it eats, and out of their sight for so long it gets back so much a second besides.
+const MENDS_UNDER: f32 = 0.6;
+const MENDED: f32 = 0.9;
+const OUT_OF_SIGHT: f32 = 8.0;
+const RESTS_WELL: f32 = 0.6;
 const FIT_AGAIN: f32 = 0.7;
 /// Among many men it eats for its wounds' sake under this share of its health, once it has got away.
 pub(super) const HEALS_UNDER: f32 = 0.62;
+/// (while it mends)
+pub(super) const EATS_UNDER: f32 = 0.9;
 /// Those that came upon them at the portal stay until they have so little left; and they come nearer to shoot.
 pub(super) const FIERCE_LEAVES: f32 = 0.12;
 const FIERCE_KEEPS: (f32, f32) = (230.0, 420.0);
@@ -154,6 +162,8 @@ struct Eye {
     hit: bool,
     /// The trail it is on: whose (a squad's prints are one trail, `Man::team`), when it last had a print of it before it, and those it is done with, since when.
     trail: Option<(usize, f32)>,
+    /// It has left to heal.
+    mends: bool,
     done: Vec<(usize, f32)>,
 }
 
@@ -186,6 +196,7 @@ pub struct Pack {
     pub huddles: u32,
     /// Sorties ended by going out of sight, and how often one went off to heal.
     pub sorties: u32,
+    pub mends: u32,
     pub retreats: u32,
     /// They go in together until then; since when the first of them has been waiting for the rest, and where.
     go: f32,
@@ -275,7 +286,7 @@ impl World {
         q.pack.eyes.retain(|e| ids.contains(&e.id));
         for id in ids {
             if q.pack.eyes.iter().all(|e| e.id != id) {
-                q.pack.eyes.push(Eye { id, quarry: 0, marks: Vec::new(), look_t: 0.0, weigh_t: 0.0, struck: 0.0, shown: 0.0, had: VIGOUR, hit: false, trail: None, done: Vec::new() });
+                q.pack.eyes.push(Eye { id, quarry: 0, marks: Vec::new(), look_t: 0.0, weigh_t: 0.0, struck: 0.0, shown: 0.0, had: VIGOUR, hit: false, trail: None, mends: false, done: Vec::new() });
             }
         }
         if living.is_empty() {
@@ -296,7 +307,25 @@ impl World {
                 // (one that is badly hurt stays away until it is better)
                 let hurt = self.get(k.id).map_or(false, |c| c.health < VIGOUR * FIT_AGAIN) && k.arms.grim > 0.0;
                 k.lull = k.lull.min(now + if hurt { HEALS_FOR } else if far { 0.0 } else { LIES_LOW });
+                let Some(e) = q.pack.eyes.iter_mut().find(|e| e.id == k.id) else { continue };
+                let Some(&i) = self.index.get(&k.id) else { continue };
+                let c = &mut self.creatures[i];
+                if !e.mends && c.health < VIGOUR * MENDS_UNDER && k.plan == Plan::Break && k.arms.stalk.is_none() {
+                    e.mends = true;
+                    q.pack.mends += 1;
+                } else if e.mends && c.health >= VIGOUR * MENDED {
+                    e.mends = false;
+                    k.lull = now;
+                }
+                if e.mends {
+                    k.lull = k.lull.max(now + 20.0);
+                    if !k.sees && k.seen.map_or(true, |g| now - g.at > OUT_OF_SIGHT) {
+                        c.health = (c.health + RESTS_WELL * dt).min(VIGOUR);
+                        k.arms.last = c.health;
+                    }
+                }
             }
+            self.muster.mends = q.pack.eyes.iter().filter(|e| e.mends).map(|e| e.id).collect();
         }
         self.pack_gathers(q, &h);
         // each man that is after by any, with those that are after him

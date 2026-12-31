@@ -1222,6 +1222,7 @@ impl Game {
                 }
             }
             Some(battle_ui::Press::Marks) => self.looks.marks = !self.looks.marks,
+            Some(battle_ui::Press::Groups(on)) => self.looks.groups = on,
             Some(battle_ui::Press::Small) => self.looks.small = !self.looks.small,
             Some(battle_ui::Press::Leave) => self.view.confirm_new = true,
             Some(battle_ui::Press::Begin(s)) if !busy => self.battle_room(s),
@@ -2473,7 +2474,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         // ISLA_BATTLE=<seconds> is the battle room after so long (ISLA_MEN, ISLA_HUNTERS, ISLA_BEASTS=0 as for --spy-test battle)
         if let Some(secs) = std::env::var("ISLA_BATTLE").ok().and_then(|v| v.parse::<f32>().ok()) {
             let n = |name: &str, or: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
-            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 5).clamp(1, 2), late: n("ISLA_HUNTERS", 5).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, wild: n("ISLA_WILD", 1) == 1, night: n("ISLA_DUSK", 0) == 1, ..Default::default() });
+            game.battle_room(Setup { men: n("ISLA_MEN", 12), near: n("ISLA_HUNTERS", 8).clamp(1, 2), late: n("ISLA_HUNTERS", 8).max(2) - 2, beasts: n("ISLA_BEASTS", 1) == 1, wild: n("ISLA_WILD", 1) == 1, night: n("ISLA_DUSK", 0) == 1, ..Default::default() });
             if let Some(q) = game.world.squad.as_mut() {
                 q.returns = n("ISLA_RETURNS", 0) == 1;
             }
