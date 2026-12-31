@@ -752,6 +752,60 @@ impl World {
         }
     }
 
+    /// Hunter killer number `n` (from 0), at `at`: the animal is on the island, what it has in mind is returned.
+    pub(super) fn a_killer(&mut self, at: (f32, f32), him: (f32, f32), n: usize, rng: &mut Rng) -> Killer {
+        let mut c = self.new_creature(DEINO, at.0, at.1, SIZE, true, false);
+        c.age = c.def().growth_s() * 1.3;
+        c.breed_cd = f32::MAX;
+        c.stats = [10.0; 6];
+        c.temper = [5.0; 3];
+        c.health = VIGOUR;
+        c.heading = (him.1 - at.1).atan2(him.0 - at.0);
+        c.group = None;
+        self.names.insert(c.id, format!("Hunter killer {}", n + 1));
+        self.killer_ids.push(c.id);
+        let mut k = Killer {
+            id: c.id,
+            hunger: rng.range(65.0, 95.0),
+            plan: Plan::Search,
+            guesses: Vec::new(),
+            lead: None,
+            seen: None,
+            notice: 0.0,
+            sees: false,
+            goal: (at.0, at.1),
+            pace: CRUISE,
+            since: 0.0,
+            think_t: 0.25 * n as f32,
+            look_t: 0.1 * n as f32,
+            way: Vec::new(),
+            way_to: (0.0, 0.0),
+            way_t: 0.0,
+            stuck: 0.0,
+            aside: None,
+            pause: 0.0,
+            rooms: Vec::new(),
+            combed: Vec::new(),
+            back: 0,
+            lost_trail: -1e9,
+            owed: SLEEPS * (0.05 + 0.2 * n as f32),
+            nap: 0.0,
+            cams: CAMS,
+            cam_t: self.time + rng.range(60.0, 240.0),
+            called: -1e9,
+            lull: 0.0,
+            noted: 0.0,
+            arms: Arms::default(),
+            wits: Wits::default(),
+        };
+        k.arms.roar_t = rng.range(20.0, 90.0);
+        // (rested, and up and about for the first few minutes)
+        k.wits.nap_at = self.time + 120.0 * (n + 1) as f32;
+        k.guesses = (0..GUESSES).map(|_| self.anywhere(rng)).collect();
+        self.creatures.push(c);
+        k
+    }
+
     /// The same, with him at `him` (he is off the world for a moment while he picks a shard up).
     fn killers_come(&mut self, him: (f32, f32)) {
         let Some(many) = self.hunt.as_ref().map(|h| h.wanted) else { return };
@@ -771,56 +825,8 @@ impl World {
                     best = (score, x, y);
                 }
             }
-            let mut c = self.new_creature(DEINO, best.1, best.2, SIZE, true, false);
-            c.age = c.def().growth_s() * 1.3;
-            c.breed_cd = f32::MAX;
-            c.stats = [10.0; 6];
-            c.temper = [5.0; 3];
-            c.health = VIGOUR;
-            c.heading = (him.1 - best.2).atan2(him.0 - best.1);
-            c.group = None;
             down.push((best.1, best.2));
-            self.names.insert(c.id, format!("Hunter killer {}", n + 1));
-            self.killer_ids.push(c.id);
-            let mut k = Killer {
-                id: c.id,
-                hunger: rng.range(65.0, 95.0),
-                plan: Plan::Search,
-                guesses: Vec::new(),
-                lead: None,
-                seen: None,
-                notice: 0.0,
-                sees: false,
-                goal: (best.1, best.2),
-                pace: CRUISE,
-                since: 0.0,
-                think_t: 0.25 * n as f32,
-                look_t: 0.1 * n as f32,
-                way: Vec::new(),
-                way_to: (0.0, 0.0),
-                way_t: 0.0,
-                stuck: 0.0,
-                aside: None,
-                pause: 0.0,
-                rooms: Vec::new(),
-                combed: Vec::new(),
-                back: 0,
-                lost_trail: -1e9,
-                owed: SLEEPS * (0.05 + 0.2 * n as f32),
-                nap: 0.0,
-                cams: CAMS,
-                cam_t: self.time + rng.range(60.0, 240.0),
-                called: -1e9,
-                lull: 0.0,
-                noted: 0.0,
-                arms: Arms::default(),
-                wits: Wits::default(),
-            };
-            k.arms.roar_t = rng.range(20.0, 90.0);
-            // (rested, and up and about for the first few minutes)
-            k.wits.nap_at = self.time + 120.0 * (n + 1) as f32;
-            k.guesses = (0..GUESSES).map(|_| self.anywhere(&mut rng)).collect();
-            self.creatures.push(c);
+            let k = self.a_killer((best.1, best.2), him, n, &mut rng);
             killers.push(k);
         }
         self.rebuild_index();
@@ -1532,7 +1538,8 @@ impl World {
             }
             if now < k.lull && (k.since < 15.0 || k.sees || self.comes_near(k, c)) && !(k.sees && since < 1.0 && dist(c.x, c.y, him_at(k).0, him_at(k).1) < fight::CORNERED && self.turns_on_him(k, c)) {
                 // (far enough off, it waits)
-                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && word_of(k).map_or(false, |w| dist(c.x, c.y, w.0, w.1) < 700.0) {
+                let near = |p: (f32, f32)| dist(c.x, c.y, p.0, p.1) < 700.0;
+                if dist(c.x, c.y, k.goal.0, k.goal.1) < there && (word_of(k).map_or(false, |w| near((w.0, w.1))) || self.muster.eyes.iter().any(|e| near(*e)) || k.since < 15.0) {
                     k.goal = self.way_off(h, k, c);
                 }
                 k.pace = CHARGE;

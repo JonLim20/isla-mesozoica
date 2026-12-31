@@ -67,6 +67,9 @@ const GULP_TO: f32 = 75.0;
 impl World {
     /// The hunger below which it goes looking for a meal of its own accord.
     pub(super) fn peckish(&self, c: &Creature) -> f32 {
+        if self.wants_patrol(c) {
+            return spy::commando::ambush::UNLESS_FULL;
+        }
         let mark = match c.sp {
             // Deinonychus hunt whenever peckish (original isHungry: hunger < 78), others below 60
             DEINO => 78.0,
@@ -175,6 +178,9 @@ impl World {
     /// Not hungry enough to look for a meal, perhaps, but here is one: eat from a body near by unless full. The
     /// hungrier it is the further it goes for it. True if it does.
     pub(super) fn scavenge(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
+        if c.hunger > spy::commando::ambush::EATS_FIRST && c.target_id.is_some() && self.wants_patrol(c) {
+            return false;
+        }
         let feeding = c.state == State::Feeding;
         if !on() || c.def().diet == Diet::Herb || c.hunger >= if feeding { FULL } else { TEMPTED } {
             return false;

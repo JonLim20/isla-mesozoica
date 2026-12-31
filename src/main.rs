@@ -2496,6 +2496,13 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 (game.cam.x, game.cam.y) = (c.fire.x, c.fire.y);
                 game.looks.follows = false;
             }
+            // (ISLA_JUMP=1: a new patrol on its way down)
+            if n("ISLA_JUMP", 0) == 1 {
+                if let Some(p) = game.world.patrol_jumps(-7.0) {
+                    (game.cam.x, game.cam.y) = (p.0, p.1 - 60.0);
+                    game.looks.follows = false;
+                }
+            }
             // (ISLA_HIM=1: at the Poacher's stand-in; 2: at a new one, as the button brings him back)
             if n("ISLA_HIM", 0) > 0 {
                 if n("ISLA_HIM", 0) == 2 {

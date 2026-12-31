@@ -13,6 +13,8 @@ use super::*;
 use killer::pack::Pack;
 #[path = "patrol.rs"]
 pub mod patrol;
+#[path = "relief.rs"]
+pub mod relief;
 use patrol::{Nerve, Runner, Watch, MOST, PATROL};
 
 /// What the rest of the game must know of a battle. Empty in the game itself.
@@ -52,6 +54,8 @@ pub struct Muster {
     pub beasts: Vec<u32>,
     /// The island's own dinosaurs that a man has to reckon with just now: gone for one, or a big hunter close by.
     pub menaces: Vec<u32>,
+    /// The player's stand-in, if there is one.
+    pub player: Option<u32>,
     /// The living men as the dinosaurs' part of a step begins: which, who, where. (A thousand animals each look for the nearest.)
     pub places: Vec<(usize, u32, f32, f32)>,
 }
@@ -114,6 +118,8 @@ pub struct Squad {
     known: (Vec<u32>, Vec<u32>, Vec<u32>),
     /// Where the hunters, the groups and the player have been, for the screen.
     pub paths: Vec<Path>,
+    /// New patrols and hunters for those that are lost. (relief.rs)
+    pub relief: relief::Relief,
     path_t: f32,
     /// The player comes back by himself, so long after his death; and how many there have been.
     pub returns: bool,
@@ -243,6 +249,7 @@ impl World {
 
     pub(in crate::sim) fn men_stand(&mut self) {
         let Some(q) = self.squad.take() else { return };
+        self.muster.player = q.player().map(|p| q.men[p].id);
         self.muster.places = q.living(self).into_iter().filter_map(|i| self.get(q.men[i].id).map(|m| (i, m.id, m.x, m.y))).collect();
         self.squad = Some(q);
     }
@@ -345,6 +352,7 @@ impl World {
             q.dead_t = 0.0;
             self.poacher_lands(q);
         }
+        self.relief_comes(q, dt);
         q.path_t -= dt;
         if q.path_t > 0.0 {
             return;
@@ -391,6 +399,17 @@ impl World {
         lands
     }
 
+    /// The animal that a man is to the island.
+    fn a_mans_body(&mut self, at: (f32, f32)) -> Creature {
+        let mut c = self.new_creature(DRYO, at.0, at.1, 0.875, true, false);
+        c.age = c.def().growth_s() * 1.2;
+        c.breed_cd = f32::MAX;
+        c.stats = [5.0, 5.0, 5.0, 5.0, 1.0, 5.0];
+        c.temper = [5.0; 3];
+        c.health = HEALTH;
+        c
+    }
+
     fn poacher_lands(&mut self, q: &mut Squad) -> bool {
         let old = q.player();
         let others: Vec<(f32, f32)> = self.muster.ids.iter().chain(&self.killer_ids).chain(&self.muster.beasts).filter(|&&id| old.map_or(true, |p| q.men[p].id != id)).filter_map(|&id| self.get(id)).filter(|c| c.alive).map(|c| (c.x, c.y)).collect();
@@ -416,12 +435,7 @@ impl World {
             self.creatures.retain(|c| c.id != id || !c.alive);
             self.muster.ids.retain(|&i| i != id);
         }
-        let mut c = self.new_creature(DRYO, at.0, at.1, 0.875, true, false);
-        c.age = c.def().growth_s() * 1.2;
-        c.breed_cd = f32::MAX;
-        c.stats = [5.0, 5.0, 5.0, 5.0, 1.0, 5.0];
-        c.temper = [5.0; 3];
-        c.health = HEALTH;
+        let c = self.a_mans_body(at);
         let id = c.id;
         self.creatures.push(c);
         self.names.insert(id, "The Poacher".into());
@@ -513,6 +527,12 @@ impl World {
             let friends: Vec<(f32, f32)> = living.iter().filter(|&&j| j != i && q.men[j].player.is_none()).filter_map(|&j| self.get(q.men[j].id)).filter(|c| c.alive).map(|c| (c.x, c.y)).collect();
             self.man_in(q, i);
             self.man_keeps(q, i, dt);
+            q.men[i].nerve.falls -= dt;
+            if q.men[i].nerve.falls > 0.0 {
+                // (still in the air)
+                self.man_out(q, i);
+                continue;
+            }
             let mut m = q.men[i].mind.clone();
             let mut runner = q.men[i].player.take();
             let o = if let Some(r) = runner.as_mut() { self.runner_wants(r, dt) } else if self.spy.as_ref().unwrap().kit.asleep { m.t += dt; Orders::default() } else if q.smart { self.fights_in_squad(q, i, &mut m, &friends, dt) } else { self.fights_like_jon(&mut m, None, dt) };
@@ -790,12 +810,7 @@ impl World {
         let tired: Vec<f32> = (0..teams).map(|_| rng.range(1.0, 3.8)).collect();
         for (n, &(at, team)) in places.iter().enumerate() {
             let him = team == usize::MAX;
-            let mut c = self.new_creature(DRYO, at.0, at.1, 0.875, true, false);
-            c.age = c.def().growth_s() * 1.2;
-            c.breed_cd = f32::MAX;
-            c.stats = [5.0, 5.0, 5.0, 5.0, 1.0, 5.0];
-            c.temper = [5.0; 3];
-            c.health = HEALTH;
+            let c = self.a_mans_body(at);
             let id = c.id;
             self.creatures.push(c);
             self.names.insert(id, if him { "The Poacher".into() } else { format!("Commando {}", n + 1) });
@@ -884,7 +899,7 @@ impl World {
         }
         let known = (Vec::new(), self.killer_ids.clone(), self.muster.beasts.clone());
         let first = self.killer_ids[..first.len().min(self.killer_ids.len())].to_vec();
-        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w.last = Some(((p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), now)); w }, first, from: (p.x, p.y), began: now, rng });
+        let mut q = Box::new(Squad { men: squad, pack: { let mut k = Pack::default(); k.smart = setup.smart.1; k }, smart: setup.smart.0, setup, told: Vec::new(), known, relief: Default::default(), paths: Vec::new(), path_t: 0.0, returns: false, dead_t: 0.0, poachers: setup.player as u32, heard: None, common, calls: Vec::new(), watch: { let mut w = Watch::default(); w.portal = portal; w.last = Some(((p.x + gone.cos() * 500.0, p.y + gone.sin() * 500.0), now)); w }, first, from: (p.x, p.y), began: now, rng });
         for g in 0..teams {
             let mut group = self.a_group(&mut q);
             // (those at the portal have seen which way he went; the rest have only heard that he is to be looked for)
@@ -932,7 +947,9 @@ pub fn main(seed: u32) {
         let wild0 = w.creatures.iter().filter(|c| c.alive).count();
         let first = w.killer_ids[0];
         let t0 = w.time;
-        let mut close = [0.0f32; 7];
+        let (mut idle, mut idled) = (HashMap::<u32, (f32, f32, f32)>::new(), (0u32, 0.0f32));
+        let mut raids: HashMap<u32, [bool; 3]> = HashMap::new();
+        let (mut close, mut least, mut strength) = ([0.0f32; 7], (usize::MAX, usize::MAX), Vec::<(usize, usize)>::new());
         let (mut t, mut first_dead, mut men_then, mut quiet, mut slow) = (0.0f32, None::<f32>, 0usize, 0.0f32, 0.0f32);
         let mut deaths: Vec<(f32, String)> = Vec::new();
         let mut fell: Vec<f32> = Vec::new();
@@ -1005,6 +1022,38 @@ pub fn main(seed: u32) {
                 }
                 close[6] += STEP;
             }
+            // (hunters that want to get away but stand still close to a man: Jon, 31 Dec 2026)
+            for k in &w.hunt.as_ref().unwrap().killers {
+                let Some(c) = w.get(k.id) else { continue };
+                let q = w.squad.as_ref().unwrap();
+                let shy = c.health < killer::VIGOUR * 0.75 || k.plan == killer::Plan::Break || w.time < k.lull;
+                let men = q.living(&w).iter().filter_map(|&i| w.get(q.men[i].id)).map(|m| dist(m.x, m.y, c.x, c.y)).fold(f32::MAX, f32::min);
+                let beast = w.creatures.iter().filter(|o| could_turn(o) && !w.is_killer(o.id) && (o.target_id == Some(k.id) || o.irate_at == Some(k.id) || o.committed_to == Some(k.id))).map(|m| dist(m.x, m.y, c.x, c.y)).fold(f32::MAX, f32::min);
+                let near = men.min(beast);
+                let e = idle.entry(k.id).or_insert((0.0f32, c.x, c.y));
+                if !shy || near > 400.0 || dist(c.x, c.y, e.1, e.2) > 45.0 {
+                    if e.0 > 2.0 {
+                        idled.0 += 1;
+                        idled.1 += e.0;
+                    }
+                    *e = (0.0, c.x, c.y);
+                    continue;
+                }
+                e.0 += STEP;
+            }
+            // (raptors after the men of the patrols)
+            for c in w.creatures.iter().filter(|c| c.alive && pack_raptor(c.sp) && !w.is_killer(c.id) && c.target_id.map_or(false, |id| w.of_a_patrol(c, id))) {
+                let r = raids.entry(c.id).or_insert([false; 3]);
+                r[0] = true;
+                r[1] |= matches!(c.state, State::Sneaking);
+                r[2] |= c.lunge_t > 0.0 && w.get(c.target_id.unwrap()).map_or(false, |m| dist(m.x, m.y, c.x, c.y) < 60.0);
+            }
+            if t > 600.0 {
+                least = (least.0.min(alive), least.1.min(left));
+            }
+            if (t / STEP) as u32 % 18000 == 0 {
+                strength.push((alive, left));
+            }
             if (alive, left) != last {
                 for m in &q.men {
                     let s = m.body.as_ref().unwrap();
@@ -1073,6 +1122,9 @@ pub fn main(seed: u32) {
             println!("POACHERS {of:?}");
         }
         println!("CLOSE to the Poacher for {:.0} s of his {:.0}: men within 600 / 1200 / 2500 {:.0} / {:.0} / {:.0}, hunters {:.0} / {:.0} / {:.0}", close[..6].iter().copied().fold(0.0, f32::max), close[6], close[0], close[1], close[2], close[3], close[4], close[5]);
+        println!("STOOD {} times hunters that wanted to get away stood still within 450 of a man, {:.0} s in all", idled.0, idled.1);
+        println!("RAPTORS {} went for a patrol, {} crept up, {} bit", raids.len(), raids.values().filter(|r| r[1]).count(), raids.values().filter(|r| r[2]).count());
+        println!("RELIEF {} patrols and {} hunters came; at least {} men and {} hunters after the first 10 minutes; every 5 minutes {strength:?}", q.relief.patrols, q.relief.hunters, least.0, least.1);
         println!("GROUPS hold {:.0} rest {:.0} look about {:.0} walk {:.0} (group-seconds); {:.0} a minute; {} squares of 500 trodden; hunters under half health near men {unhealed:.0} s", does[0], does[1], does[2], does[3], went * 60.0 / does.iter().sum::<f32>().max(1.0), trod.len());
         let when = q.told.iter().find(|t| t.1.starts_with("The Poacher:")).map_or("null".into(), |t| format!("{:.0}", t.0));
         let watch = format!("\"stands\":{},\"forward\":{},\"thrown\":{},\"ran\":{},\"formed\":{},\"slept\":{:.1},\"pressed\":{},\"lain\":{:.0},\"back\":{},\"houses\":{},\"combed\":{},\"skirted\":{},\"mown\":{},\"rounds_left\":{},\"camps\":{},\"meals\":{},\"watched\":{:.1},\"found\":{},\"in_sight\":{:.0},\"trailed\":{:.0},\"caught_at\":{when},\"caught\":{:?}", v.stands, v.forward, v.thrown, v.ran, v.formed, v.slept, v.pressed, v.lain, v.back, v.houses, v.combed, v.skirted, v.mown, q.troops(&w).iter().filter_map(|&i| q.men[i].body.as_ref()).map(|s| (s.loaded[1] + s.spare[1]) as usize).sum::<usize>() / q.troops(&w).len().max(1), v.camps, v.meals, v.watched, v.found.map_or("null".into(), |t| format!("{t:.0}")), v.in_sight, v.trailed, caught.unwrap_or_default());

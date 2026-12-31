@@ -226,11 +226,13 @@ pub struct Nerve {
     /// He ran, has pulled himself together and is on his way back to his group (still `runs`: he is no part of it yet).
     pub calm: bool,
     ran_at: f32,
+    /// Seconds until he is down, if he is coming by parachute. (relief.rs)
+    pub falls: f32,
 }
 
 impl Nerve {
     pub fn new(rng: &mut Rng, owed: f32) -> Nerve {
-        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None, van: false, covers: 0.0, lies: false, calm: false, ran_at: -1e9 }
+        Nerve { panic: 0.0, takes: rng.range(0.8, 1.25), runs: false, owed, grenades: GRENADES, nade_t: 0.0, house: None, post: None, route: Route::default(), meal: 0.0, duty: None, van: false, covers: 0.0, lies: false, calm: false, ran_at: -1e9, falls: 0.0 }
     }
 }
 
@@ -983,7 +985,7 @@ impl World {
             dist(c.x, c.y, me.0 + a.cos() * along, me.1 + a.sin() * along)
         };
         let known = |id: u32| self.muster.beasts.contains(&id) || self.muster.ids.contains(&id) || self.is_killer(id);
-        let mut way: Vec<Creature> = self.creatures.iter().filter(|c| dist(c.x, c.y, me.0, me.1) < SEES_BEAST && squad::could_turn(c) && !known(c.id) && !self.muster.mows.contains(&c.id) && passes(c) < BERTH && self.line_of_sight(me.0, me.1, c.x, c.y)).copied().collect();
+        let mut way: Vec<Creature> = self.creatures.iter().filter(|c| dist(c.x, c.y, me.0, me.1) < SEES_BEAST && squad::could_turn(c) && !known(c.id) && !self.creeps_near(c, me) && !self.muster.mows.contains(&c.id) && passes(c) < BERTH && self.line_of_sight(me.0, me.1, c.x, c.y)).copied().collect();
         way.sort_by(|a, b| dist(a.x, a.y, me.0, me.1).total_cmp(&dist(b.x, b.y, me.0, me.1)));
         let Some(first) = way.first().copied() else { return };
         // (to either side, wide of all of them)

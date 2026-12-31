@@ -8,6 +8,8 @@
 use super::*;
 #[path = "squad.rs"]
 pub mod squad;
+#[path = "ambush.rs"]
+pub mod ambush;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -438,12 +440,15 @@ impl World {
                 m.foes.push(Memo { id, x: c.x, y: c.y, since: None, at: -1000.0, runs: false });
             }
             let d = dist(s.x, s.y, c.x, c.y);
-            let sees = self.spy_sees(c.x, c.y, c.radius() * c.draw_scale());
+            // (a raptor creeping up on a patrol is hardly to be seen: ambush.rs)
+            let creeps = self.creeps_unseen(c);
+            let sees = !creeps && self.spy_sees(c.x, c.y, c.radius() * c.draw_scale());
             let f = m.foes.iter_mut().find(|f| f.id == id).unwrap();
             if sees {
                 // (one that was gone for a moment only takes him no time to make out)
                 let new = f.since.is_none();
-                f.since.get_or_insert(if m.t - f.at < FOLLOWS { m.t - REACTS * 0.6 } else { m.t });
+                let startled = if new && m.t - f.at > FOLLOWS && self.of_a_patrol(c, s.id) && d < 200.0 { ambush::STARTLED } else { 0.0 };
+                f.since.get_or_insert(if m.t - f.at < FOLLOWS { m.t - REACTS * 0.6 } else { m.t + startled });
                 f.at = m.t;
                 let e = if new { 1.0 } else { 1.0 - (-dt / LAGS).exp() };
                 (f.x, f.y) = (f.x + (c.x - f.x) * e, f.y + (c.y - f.y) * e);
@@ -458,7 +463,7 @@ impl World {
             }
             // (ears: the player's noises as far as they carry, and anything that moves close by)
             let loud = him.filter(|h| h.0 == id).map_or(0.0, |h| h.1);
-            let near = c.speed_now > 4.0 && d < SENSED;
+            let near = c.speed_now > 4.0 && d < SENSED && !creeps;
             if m.t - f.at > FOLLOWS + 0.5 && (loud > d && loud * self.muffled(c.x, c.y, s.x, s.y) > d || near && !self.wall_between(s.x, s.y, c.x, c.y)) {
                 let off = d * 0.1;
                 (f.x, f.y, f.at) = (c.x + rng.range(-off, off), c.y + rng.range(-off, off), m.t - FOLLOWS);

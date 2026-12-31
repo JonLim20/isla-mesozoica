@@ -8319,7 +8319,9 @@ impl World {
         // Carcass first, unless a mightier animal (or pack) that it won't stand up to is feeding there: a
         // T. rex is left to its meal by everything but another T. rex. Its own kind's
         // carcass only when hungry (under 40).
-        if let Some((ci, d)) = self.nearest_carcass_for(c, vision * 1.5) {
+        // (raptors with a patrol about leave the meat for later, unless they are really hungry: ambush.rs)
+        let raids = c.hunger > spy::commando::ambush::EATS_FIRST && self.wants_patrol(c);
+        if let Some((ci, d)) = self.nearest_carcass_for(c, vision * 1.5).filter(|_| !raids) {
             if !self.carcass_taken(c, ci) {
                 self.feed_on(c, ci, d, dt, frac, true);
                 return true;
@@ -8372,7 +8374,8 @@ impl World {
                 }
                 let d = dist(c.x, c.y, o.x, o.y);
                 // a member of a tight-knit pack hunting on its own keeps to prey near the pack
-                if let Some(l) = leash {
+                let patrol = self.of_a_patrol(c, o.id);
+                if let Some(l) = leash.filter(|_| !patrol) {
                     if dist(o.x, o.y, l.0, l.1) > l.2 {
                         continue;
                     }
@@ -8398,7 +8401,7 @@ impl World {
                     if o.state == State::Sleeping || self.in_trouble(&o) {
                         cost *= 0.6;
                     }
-                    if cost > stake(c) {
+                    if cost > stake(c) && !patrol {
                         continue;
                     }
                     opp -= 250.0 * cost;
@@ -8407,12 +8410,12 @@ impl World {
                 // (a full pack is tempted by big game even when it isn't hungry)
                 // (Velociraptors go for a Psittacosaurus whenever they aren't well fed: it is their staple)
                 let staple = c.sp == VELO && o.sp == PSIT && c.hunger < 82.0;
-                if is_deino && !hungry && opp < 200.0 && !(could_pack && o.max_health() > 300.0) && !staple {
+                if is_deino && !hungry && opp < 200.0 && !(could_pack && o.max_health() > 300.0) && !staple && !patrol {
                     continue;
                 }
                 if is_deino {
                     // a lone raptor takes small prey; anything big needs the pack
-                    if o.max_health() > 100.0 && pack_size < 2 {
+                    if o.max_health() > 100.0 && pack_size < 2 && !patrol {
                         continue;
                     }
                 } else if !(c.sp == TREX && o.sp == BRACH) && !(c.sp == UTAH && could_pack) {
@@ -8422,6 +8425,9 @@ impl World {
                     }
                 }
                 let mut s = -d + opp - (o.might() / self.side_of(c).max(0.1)).min(2.0) * 165.0 * (1.3 - agg * 0.1);
+                if patrol {
+                    s += spy::commando::ambush::PRIZE;
+                }
                 // experience: hunters favour prey they have brought down before
                 s += 30.0 * c.kills_by[o.sp].min(10) as f32;
                 // the very animal that hurt it is a less tempting mark, least so to a bold hunter
@@ -8480,6 +8486,8 @@ impl World {
                     best = Some((o.id, s));
                 }
             }
+            // (a patrol they smell and hear from farther off than they see: ambush.rs)
+            let best = best.or_else(|| self.scents_patrol(c).map(|id| (id, 0.0)));
             if let Some((t, _)) = best {
                 target = Some(t);
                 c.chase_t = 0.0;
@@ -8897,7 +8905,9 @@ impl World {
             give_up(self, c, 20.0);
             return false;
         }
-        let unaware = self.prey_unaware(&prey);
+        // (a patrol's man is unaware of each raptor that he hasn't seen himself: ambush.rs)
+        let patrol = self.of_a_patrol(c, tid);
+        let unaware = if patrol { self.unseen_by_him(c, d) } else { self.prey_unaware(&prey) };
         let burst_range = 235.0; // original lunge range (L2118)
         let reach = radius + prey.radius() + 18.0; // original attackReach (L2097)
         // cleverer hunters aim further ahead of a running target
@@ -8913,7 +8923,7 @@ impl World {
         let leader = if in_pack { group.and_then(|gi| self.groups[gi].leader).filter(|&l| l != c.id).and_then(|l| self.get(l)).filter(|l| l.state == State::Sneaking && l.target_id == Some(tid)).copied() } else { None };
         let follower = leader.is_some();
         let pack_call = in_pack && group.map_or(false, |gi| self.groups[gi].charge_t > 0.0);
-        let (charge_d, catch_d) = self.charge_plan(c, &prey, d);
+        let (charge_d, catch_d) = if patrol { (reach + spy::commando::ambush::BURSTS_AT, f32::MAX) } else { self.charge_plan(c, &prey, d) };
         let mut charge_now = false;
         if d > reach && d < sneak_range && !committed && c.charge_t <= 0.0 {
             if pack_call && matches!(c.state, State::Sneaking | State::Stalking) {
@@ -9167,7 +9177,8 @@ impl World {
             c.state = State::Sneaking;
             c.stealth = false;
             c.heading = (prey.y - c.y).atan2(prey.x - c.x);
-            let creep = 0.28 + 0.025 * c.stat(AGI);
+            // (men on the march it would never catch up with otherwise)
+            let creep = if patrol { spy::commando::ambush::CREEPS } else { 0.28 + 0.025 * c.stat(AGI) };
             // hold still (and save the creep for a better moment) when:
             // - the prey is too good a mark to rush yet (alert, with its herd, healthy) and the hunter
             //   can afford to wait for it to lower its head or stray (as before, cleverer hunters hold
@@ -9175,7 +9186,7 @@ impl World {
             // - a clever hunter can see it would be noticed before it got close enough for its burst to
             //   catch the prey, and waits for the wind, the light or the prey to change;
             // - it is a pack member that has reached its place round the quarry and waits for the call.
-            let poor_mark = (int >= 3.0 || in_pack) && c.patience > 0.0 && c.hunger > 40.0 && d > burst_range && self.opportunity(&prey) < 40.0 + 25.0 * int;
+            let poor_mark = !patrol && (int >= 3.0 || in_pack) && c.patience > 0.0 && c.hunger > 40.0 && d > burst_range && self.opportunity(&prey) < 40.0 + 25.0 * int;
             // (not T. rex: an apex hunter trusts its power and closes in)
             let falls_short = c.sp != TREX && int >= 4.0 && c.patience > 0.0 && c.hunger > 30.0 && charge_d > catch_d * 1.2;
             if in_pack {
