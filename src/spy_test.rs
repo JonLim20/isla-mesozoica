@@ -3067,7 +3067,7 @@ impl World {
                 w.creatures.push(c);
                 if young {
                     let mut k = w.new_creature(sp, at.0 + ux * 60.0, at.1 + uy * 60.0, 0.3, true, false);
-                    k.age = k.def().growth_s() * 0.2;
+                    (k.born, k.age) = (true, k.def().growth_s() * 0.2);
                     (k.hunger, k.thirst) = (90.0, 90.0);
                     w.creatures.push(k);
                 }
