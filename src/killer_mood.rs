@@ -15,7 +15,8 @@ const PATIENCE: (f32, f32) = (0.8, 1.25);
 const EVERY: f32 = 45.0;
 const WHIMS: (f32, f32) = (0.04, 0.30);
 /// Not while it has news this fresh to go on.
-const NEWS: f32 = 60.0;
+/// (60 until 1 Jan 2027.)
+const NEWS: f32 = 150.0;
 /// How far off a house may be that it tries at random, and how likely it is to break into one that is shut fast: calm, and furious.
 /// (Few houses are, so it is seldom* all the same: it takes time*.)
 const A_HOUSE: f32 = 900.0;

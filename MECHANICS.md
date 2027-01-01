@@ -2740,6 +2740,10 @@ home" means: that is left open on purpose.
   3 shots or more, every animal within 260 with no wall in between, giants included, stands dazed for 0.8 s*.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
+- **Triceratops and Stegosaurus** (that they are more standoffish and go hostile if he comes too close is Jon's*, 1 Jan 2027; the numbers are not; `warns_him_off` in `src/spy.rs`): a grown one doesn't draw off from him. Within 150 (5 m)
+  of its skin it turns to him, stands and threatens every 4 s, and the screen says that it warns him off. Its patience lasts 9 - 0.7 x Aggression s (at least 2; up to twice that once its herd knows him), goes 4 times as fast within 60 (2 m), and comes back at half the pace
+  when he has gone. Then it charges: for 3 s at 1.6 times its top speed (67 and 54; he walks at 45 and sprints at 79), and it lets him be once he is 380 away. Within 250 of a young one of its kind the distances are 1.35 times as far. Keeping still and low shortens them. Asleep, or with a wall between, it does nothing.
+- **In a fury at him** (shot, or crowded), any animal keeps after him 1.6 times as long and as far as it does after another animal, as long as it has him in sight* (`FURY`, 1 Jan 2027).
 - **Herds** of small plant-eaters keep about 130 away and get used to him in under a minute of peace (a third of the distance); a shot undoes it. Predators never get used to him*.
 - **Rounds and bandages** lie on the floor of rooms, anywhere in them* (1 room in 6 has rounds, 1 in 20 a bandage; 1 in 12 until 26 Dec 2026, but in Jon's long recordings he had all 5 for 36 to 100% of the time), and rounds also lie in and around
   settlements* (5 round a town, 1-2 in a village, 1 in 3 outposts and lone shacks). A find is 1 revolver round or 2 rifle rounds: `FOUND_ROUNDS`.

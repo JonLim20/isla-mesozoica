@@ -16,13 +16,14 @@ const RARE: u32 = 2;
 const FIERCE: f32 = 7.0;
 /// It gives up under this much food or water (of 100), or this share of its health; after so long; and once it has walked so far on his
 /// track, and further for each point of aggression over 7. (1500 and 300 until 28 Dec 2026, which is half a minute's walk.)
-const HUNGRY: f32 = 30.0;
-const THIRSTY: f32 = 25.0;
-const HURT: f32 = 0.55;
-const LASTS: f32 = 240.0;
-const FAR: (f32, f32) = (5000.0, 1000.0);
+/// (More persistent since 1 Jan 2027, as Jon asked: until then 30, 25, 0.55, 240 s, 5000 and 1000, and one ring.)
+const HUNGRY: f32 = 20.0;
+const THIRSTY: f32 = 18.0;
+const HURT: f32 = 0.45;
+const LASTS: f32 = 420.0;
+const FAR: (f32, f32) = (9000.0, 1500.0);
 /// Where the prints stop it goes on the way the last one pointed, as a hunter killer does (`CASTS`), and then so many legs in a ring this
-/// far round that print before it owns that it has lost him. It takes up prints left from this long before it last saw him.
+/// far round that print, and as many again in a ring twice as wide, before it owns that it has lost him. It takes up prints left from this long before it last saw him.
 const RINGS: u32 = 8;
 const RING: f32 = 240.0;
 const JUST_BEFORE: f32 = 4.0;
@@ -36,7 +37,7 @@ pub(in crate::sim) const SHORE: f32 = 450.0;
 /// (what stands in `cast` of one that lies in wait)
 const WAITS: u32 = 1000;
 /// A pack animal goes no further than this from its pack.
-const LEASH: f32 = 1400.0;
+const LEASH: f32 = 2200.0;
 /// It minds a mightier animal, awake, within so far.
 const MINDS: f32 = 300.0;
 /// One that caught up with him and has had no eye for him for so long has let him go.
@@ -301,11 +302,11 @@ impl World {
     /// The next leg of the ring round the last print: ahead first, then to one side and the other, and behind last. False after the last.
     fn rings_round(&self, g: &mut Grudge, dry: impl Fn((f32, f32)) -> bool) -> bool {
         g.cast = g.cast.max(CASTS);
-        while g.cast < CASTS + RINGS {
-            let k = g.cast - CASTS;
+        while g.cast < CASTS + 2 * RINGS {
+            let (k, wide) = ((g.cast - CASTS) % RINGS, if g.cast < CASTS + RINGS { RING } else { 2.0 * RING });
             g.cast += 1;
             let a = g.a + ((k + 1) / 2) as f32 * std::f32::consts::TAU / RINGS as f32 * if k % 2 == 0 { 1.0 } else { -1.0 };
-            g.goal = (g.round.0 + a.cos() * RING, g.round.1 + a.sin() * RING);
+            g.goal = (g.round.0 + a.cos() * wide, g.round.1 + a.sin() * wide);
             if dry(g.goal) {
                 return true;
             }

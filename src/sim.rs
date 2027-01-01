@@ -5560,6 +5560,11 @@ impl World {
             decided = self.to_bait(&mut c, dt, &mut frac);
         }
 
+        // ---------------- the player has come too near a Triceratops or a Stegosaurus (spy.rs)
+        if !decided && self.spy.is_some() {
+            decided = self.warns_him_off(&mut c, dt, &mut frac);
+        }
+
         // ---------------- personal space: tempers rise when crowded without reason
         let pt1 = crate::clock::Instant::lap();
         self.prof[3] += (pt1 - pt0).as_secs_f64();
@@ -7172,7 +7177,9 @@ impl World {
         if fleeing {
             c.chase_t += dt;
         }
-        if d > c.vision().max(500.0) * 1.1 || (fleeing && c.chase_t > 12.0 + 2.0 * c.stat(AGG)) {
+        let (lost, his) = (c.vision().max(500.0) * 1.1, self.is_spy(o.id));
+        let gone = if his { self.has_done_with_him(c, &o, lost) } else { d > lost };
+        if gone || (fleeing && c.chase_t > (12.0 + 2.0 * c.stat(AGG)) * if his { spy::FURY } else { 1.0 }) {
             let msg = format!("{} lost {}", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
             self.push_log(msg, (200, 200, 200));
             end(self, c);
@@ -9520,6 +9527,9 @@ impl World {
                 if c.charge_t > 0.0 {
                     cond *= self.charge_burst(c);
                 }
+            }
+            if c.state == State::Vendetta && self.spy.is_some() {
+                cond *= self.rush_at_him(&c);
             }
             if c.fracture_t > 0.0 {
                 cond *= 0.62; // original fractureTimer slowdown
