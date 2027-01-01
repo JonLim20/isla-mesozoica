@@ -208,6 +208,30 @@ const BOLD: f32 = 6.0;
 const GIVES_ROOM: f32 = 95.0;
 const TOO_CLOSE: f32 = 50.0;
 const TURNS_ON_HIM: f32 = 0.03;
+/// Triceratops and Stegosaurus (Jon, 1 Jan 2027: "more standoffish and willing to go hostile if you come too close"; the figures are
+/// mine). A grown one doesn't draw off from a man: within `WARNS` of its skin it turns to him, stands and threatens; its patience runs out
+/// in so many seconds, less for each point of Aggression, `HURRIES` times as fast within `CROWDS`, and then it charges. Patience comes
+/// back at half that pace once he has gone. With a young one of its kind within `YOUNG` it minds him from further off.
+const WARNS: f32 = 150.0;
+const CROWDS: f32 = 60.0;
+const PATIENCE: (f32, f32) = (9.0, 0.7);
+const HURRIES: f32 = 4.0;
+const YOUNG: (f32, f32) = (250.0, 1.35);
+const THREATENS: f32 = 4.0;
+/// Its charge begins as a rush, faster than he walks and slower than he sprints, and it lets him be once he is this far away.
+const RUSH: (f32, f32) = (1.6, 3.0);
+const SEEN_OFF: f32 = 380.0;
+/// An animal in a fury at him keeps it up so much longer, and follows him so much further while it has him in sight (Jon, 1 Jan 2027).
+pub(super) const FURY: f32 = 1.6;
+
+/// One that minds how near he is: how much of its patience is gone (0 to 1), since when it charges him, and when it last threatened.
+#[derive(Clone, Copy)]
+struct Minds {
+    id: u32,
+    gone: f32,
+    charge: Option<f32>,
+    threat: f32,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::sim) enum Hit {
@@ -479,6 +503,9 @@ pub struct Spy {
     /// Each T. rex that has just roared at him, and when (see `rex_roars`).
     #[serde(skip)]
     roared: Vec<(u32, f32)>,
+    /// The Triceratops and Stegosaurus he has come too near.
+    #[serde(skip)]
+    minds: Vec<Minds>,
     /// He has a hunter that is after him in sight.
     pub aware: bool,
     /// Herds that have got used to him: seconds each has spent near him in peace.
@@ -1031,6 +1058,7 @@ impl World {
             strikes: Vec::new(),
             jolted: None,
             roared: Vec::new(),
+            minds: Vec::new(),
             aware: false,
             used_to: HashMap::new(),
             stride: 0.0,
@@ -1296,7 +1324,7 @@ impl World {
     pub(super) fn shies_from_spy(&self, c: &Creature) -> Option<(f32, f32, f32)> {
         let s = self.spy.as_ref().filter(|_| self.decoy.is_none())?;
         let small = c.def().base_radius <= SCARED_PREY;
-        if c.id == s.id || c.is_carn() || s.end.is_some() || (!small && c.stat(AGG) >= BOLD) {
+        if c.id == s.id || c.is_carn() || s.end.is_some() || (!small && c.stat(AGG) >= BOLD) || Self::stands_off(c) {
             return None;
         }
         if let Some(f) = s.kit.fires.iter().find(|f| small && f.left > 0.0 && dist(f.x, f.y, c.x, c.y) < kit::FIRE_KEEPS_OFF && !self.wall_between(c.x, c.y, f.x, f.y)) {
@@ -1305,6 +1333,103 @@ impl World {
         let d = dist(c.x, c.y, s.x, s.y);
         let far = if small { SHY } else { SHY_BIG + c.radius() } * s.seen_still() * (1.0 - 0.65 * Self::at_ease_with(s, c));
         (d < far && self.view_of(c, self.get(s.id)?) > 0.0).then_some((s.x, s.y, d))
+    }
+
+    /// A grown Triceratops or Stegosaurus: it warns him off rather than draw off itself.
+    fn stands_off(c: &Creature) -> bool {
+        matches!(c.sp, TRIC | STEG) && c.growth() >= 0.7
+    }
+
+    /// One step of such an animal when he is too near: it faces him and threatens, and charges when its patience is gone. True if that
+    /// is what it is about.
+    pub(super) fn warns_him_off(&mut self, c: &mut Creature, dt: f32, frac: &mut f32) -> bool {
+        if !Self::stands_off(c) || self.decoy.is_some() {
+            return false;
+        }
+        let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return false };
+        let (now, old) = (self.time, s.minds.iter().find(|m| m.id == c.id).copied());
+        let d = dist(c.x, c.y, s.x, s.y);
+        if old.is_none() && d > WARNS * YOUNG.1 + c.radius() {
+            return false;
+        }
+        let Some(me) = self.get(s.id).copied() else { return false };
+        let busy = matches!(c.state, State::Sleeping | State::Duelling | State::Fleeing | State::Courting) || c.injury_speed() < 0.5;
+        let (shows, calm) = (s.seen_still(), Self::at_ease_with(s, c));
+        let hidden = s.kit.asleep || s.kit.up.is_some();
+        let young = !hidden && self.creature_grid.any(c.x, c.y, YOUNG.0, |j| {
+            let q = &self.creatures[j];
+            q.alive && q.sp == c.sp && q.growth() < 0.5 && dist(q.x, q.y, c.x, c.y) < YOUNG.0
+        });
+        let k = shows * if young { YOUNG.1 } else { 1.0 };
+        let off = d - c.radius();
+        let near = !busy && !hidden && off < WARNS * k && self.view_of(c, &me) > 0.0 && !self.wall_between(c.x, c.y, me.x, me.y);
+        let mut m = old.unwrap_or(Minds { id: c.id, gone: 0.0, charge: None, threat: f32::MIN });
+        m.charge = None;
+        let lasts = (PATIENCE.0 - PATIENCE.1 * c.stat(AGG)).max(2.0) * (1.0 + calm);
+        if near {
+            m.gone += dt / lasts * if off < CROWDS * k { HURRIES } else { 1.0 };
+        } else {
+            m.gone -= dt / lasts * 0.5;
+        }
+        let first = near && m.threat == f32::MIN;
+        let threatens = near && now - m.threat > THREATENS;
+        let charges = near && m.gone >= 1.0;
+        if threatens || charges {
+            m.threat = now;
+        }
+        if charges {
+            (m.gone, m.charge) = (0.5, Some(now));
+        }
+        let s = self.spy.as_mut().unwrap();
+        s.minds.retain(|q| q.id != c.id);
+        if near || m.gone > 0.0 {
+            s.minds.push(m);
+        }
+        if !near {
+            if c.state == State::Defending && old.is_some() {
+                c.state = State::Wandering;
+            }
+            return false;
+        }
+        c.heading = (me.y - c.y).atan2(me.x - c.x);
+        if charges {
+            self.startled(c);
+            self.enrage(c, &me);
+            // (`enrage` has forgotten that it is only seeing him off)
+            self.spy.as_mut().unwrap().minds.push(m);
+            self.spy.as_mut().unwrap().note(format!("The {} charges!", c.def().name));
+            *frac = 1.0;
+            return true;
+        }
+        if first {
+            self.spy.as_mut().unwrap().note(format!("The {} warns you off. Back away.", c.def().name));
+        }
+        if threatens {
+            self.fx_as(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 3.5, Some(heard::THREAT));
+        }
+        (c.state, c.fx, c.fy, c.tx, c.ty) = (State::Defending, me.x, me.y, c.x, c.y);
+        *frac = 0.0;
+        true
+    }
+
+    /// Since when it charges him only for coming too near.
+    fn sees_him_off(&self, c: &Creature) -> Option<f32> {
+        self.spy.as_ref().filter(|s| c.irate_at == Some(s.id))?.minds.iter().find(|m| m.id == c.id)?.charge
+    }
+
+    /// The rush its charge begins with.
+    pub(super) fn rush_at_him(&self, c: &Creature) -> f32 {
+        self.sees_him_off(c).map_or(1.0, |t| if self.time - t < RUSH.1 { RUSH.0 } else { 1.0 })
+    }
+
+    /// Whether an animal in a fury at the player lets him go now: one that only saw him off once he is far enough, and any other
+    /// by `lost`, the rule for all furies, unless it still has him in sight and hasn't come `FURY` times as far.
+    pub(super) fn has_done_with_him(&self, c: &Creature, him: &Creature, lost: f32) -> bool {
+        let d = dist(c.x, c.y, him.x, him.y);
+        if self.sees_him_off(c).is_some() {
+            return d > SEEN_OFF;
+        }
+        d > lost && (d > lost * FURY || !self.can_see(c, him, lost * FURY))
     }
 
     /// What animals he comes too close to make of it: fed little hunters slip away, and now and then a bold one turns on him.
@@ -1317,7 +1442,7 @@ impl World {
         for j in near {
             let q = self.creatures[j as usize];
             let busy = matches!(q.state, State::Sleeping | State::Vendetta | State::Duelling | State::Fleeing | State::Courting | State::Hunting | State::Stalking | State::Sneaking);
-            if !q.alive || q.id == me.id || busy || self.keeps_its_nerve(&q) || matches!(q.sp, TROO | DSUC) || q.target_id == Some(me.id) || q.committed_to == Some(me.id) || self.view_of(&q, &me) <= 0.0 || self.wall_between(q.x, q.y, me.x, me.y) {
+            if !q.alive || q.id == me.id || busy || self.keeps_its_nerve(&q) || matches!(q.sp, TROO | DSUC) || Self::stands_off(&q) || q.target_id == Some(me.id) || q.committed_to == Some(me.id) || self.view_of(&q, &me) <= 0.0 || self.wall_between(q.x, q.y, me.x, me.y) {
                 continue;
             }
             let d = dist(q.x, q.y, me.x, me.y);
@@ -2120,6 +2245,9 @@ impl World {
 
     /// It goes for the spy, to the death.
     pub(super) fn enrage(&mut self, q: &mut Creature, c: &Creature) {
+        if let Some(s) = self.spy.as_mut() {
+            s.minds.retain(|m| m.id != q.id);
+        }
         q.state = State::Vendetta;
         q.irate_at = Some(c.id);
         q.irate = 10.0;

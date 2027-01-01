@@ -96,7 +96,8 @@ const WAKES: (f32, f32) = (55.0, 24.0);
 const NAPS_AT: f32 = 0.5 * HOUR;
 const NAP: (f32, f32) = (0.4 * HOUR, HOUR);
 const BETWEEN: (f32, f32) = (45.0, 130.0);
-const QUIET: f32 = 150.0;
+/// (150 until 1 Jan 2027.)
+const QUIET: f32 = 330.0;
 const SOONER: f32 = 100.0;
 /// For the music: a fight goes on for so long after its last sight of him while it only draws off, and so long after a blow on his door or
 /// a grenade near him.
@@ -157,10 +158,12 @@ const DEINO_KNOWS: f32 = DAY_SECONDS * 0.25;
 const HUNGRY: f32 = 45.0;
 const STARVED: f32 = 12.0;
 /// For this long after its last word of him, hunger alone doesn't take it off his track*. (25 until 27 Dec 2026, when one that had just been
-/// told of him opened his door, grew hungry and left.)
-const OVER_FOOD: f32 = 120.0;
+/// told of him opened his door, grew hungry and left; 120 until 1 Jan 2027, when Jon asked for more persistent hunters: one that had found his
+/// steps 27 s old was eating within two minutes and asleep within three, 35 m from him.)
+const OVER_FOOD: f32 = 300.0;
 /// News this old no longer hurries it.
-const FRESH: f32 = 90.0;
+/// (90 until 1 Jan 2027.)
+const FRESH: f32 = 150.0;
 /// They keep this far apart while they look for him*. When one comes upon him the other closes in*, for as long as that is no older than
 /// this; if the one loses him so has the other*, and they part again.
 pub const APART: f32 = 3500.0;

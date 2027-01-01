@@ -339,6 +339,9 @@ impl World {
         base.at_the_hour(10.0);
         let mut rng = Rng::new(seed as u64 * 13 + 5);
         let (mut n, mut found, mut near, mut kept, mut soft, mut steps, mut long) = (0, 0, 0.0, 0.0, 0, 0, 0.0);
+        let on = |v: &str| std::env::var(v).as_deref() == Ok("on");
+        // (ISLA_COLD=on: after 20 s on the trail he and his prints are gone, and what it does about it is watched for so long)
+        let (needs, cold, mut idle, mut rests) = (on("ISLA_NEEDS"), on("ISLA_COLD"), 0.0, Vec::new());
         while n < tries {
             let mut p = || (rng.range(1500.0, WORLD_W - 1500.0), rng.range(1500.0, WORLD_H - 1500.0));
             let (a, b) = (p(), p());
@@ -352,14 +355,16 @@ impl World {
             let id = w.one_hunter(0.0, 3500.0);
             w.hunter(id).pause = 1e6;
             let (mut k, mut t, mut out, mut trail, mut close, mut first) = (0, 0.0, 0.0, 0.0, 1e9f32, None);
-            while t < 340.0 {
+            let mut rest = None;
+            while t < if cold { 660.0 } else { 340.0 } {
                 let s = w.spy.as_ref().unwrap();
                 let (x, y) = (s.x, s.y);
                 while k + 1 < way.len() && dist(way[k].0, way[k].1, x, y) < 70.0 {
                     k += 1;
                 }
                 // (round what stands in his way, as anyone would)
-                let me = Creature { tx: way[k].0, ty: way[k].1, ..*w.get(s.id).unwrap() };
+                let Some(me) = w.get(s.id) else { break };
+                let me = Creature { tx: way[k].0, ty: way[k].1, ..*me };
                 let q = w.way_round(&me).unwrap_or(way[k]);
                 w.weather = Weather::Mild;
                 w.tick(Orders { go: (q.0 - x, q.1 - y), look: Some(q), ..Default::default() });
@@ -374,9 +379,24 @@ impl World {
                     w.put_killer(id, (p.0 + 25.0, p.1 + 25.0));
                     let k = w.hunter(id);
                     (k.pause, k.hunger, k.cam_t, k.lead) = (0.0, 100.0, f32::MAX, None);
+                    // (ISLA_NEEDS=on: it is peckish and short of sleep, as they mostly are)
+                    if needs {
+                        (k.hunger, k.owed) = (50.0, 1.2 * DAY_SECONDS / 24.0);
+                    }
                 }
                 if t >= 40.0 {
                     out += STEP;
+                    if matches!(w.hunter(id).plan, Plan::Feed | Plan::Prey(_) | Plan::Sleep) {
+                        idle += STEP;
+                        rest = rest.or(Some(out));
+                    }
+                    if cold && out >= 20.0 {
+                        if out < 20.0 + STEP {
+                            w.set_down(b.0, b.1);
+                        }
+                        w.hunt.as_mut().unwrap().prints.clear();
+                        continue;
+                    }
                     let c = *w.get(id).unwrap();
                     let s = w.spy.as_ref().unwrap();
                     close = close.min(dist(c.x, c.y, s.x, s.y));
@@ -392,10 +412,12 @@ impl World {
                 steps += 1;
                 soft += matches!(w.terrain.biome_at(q.0, q.1), Biome::Coast | Biome::River) as i32;
             }
+            rests.push(rest.map_or(-1, |r: f32| r as i32));
             near += close;
             kept += trail;
             long += out;
         }
+        println!("eating, hunting or asleep for {:.0} s of a try, first after {rests:?} s (-1: never)", idle / n as f32);
         println!("TRAIL {seed} {} {n} {found} {:.0} {:.0} {:.0} {soft} {steps}", if base.many_prints { "many" } else { "few" }, near / n as f32, kept, long);
     }
 

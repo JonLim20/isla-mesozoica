@@ -2284,7 +2284,7 @@ impl World {
                 w.terrain.is_land(q.0, q.1) && w.terrain.depth_at(q.0, q.1) <= 0.0 && !w.indoors(q.0, q.1)
             })
         }).unwrap_or((x0, y0));
-        let (mut backed, mut turned) = (0, 0);
+        let (mut backed, mut turned, mut stood) = (0, 0, 0);
         for sp in [DRYO, PARA, STEG, TRIC, VELO] {
             let (mut off, mut mad) = (0, 0);
             for i in 0..40 {
@@ -2307,10 +2307,10 @@ impl World {
                 off += w2.get(id).map_or(false, |c| dist(c.x, c.y, x, y) > 90.0 + r) as u32;
             }
             said.push(format!("{} {off} drew off, {mad} turned on him", SPECIES[sp].name));
-            backed += off;
-            turned += mad;
+            // (the two that stand their ground are to turn on him, the others to draw off: Jon, 1 Jan 2027)
+            if matches!(sp, TRIC | STEG) { stood += mad } else { (backed, turned) = (backed + off, turned + mad) }
         }
-        check("standoffish", backed >= 80 && turned <= 40, format!("of 40 each, 10 s close by: {}", said.join("; ")));
+        check("standoffish", backed >= 80 && turned <= 24 && stood >= 72, format!("of 40 each, 10 s close by: {}", said.join("; ")));
         // a nest taken apart
         let den = w.colonies.iter().position(|q| q.count > 0.0).unwrap();
         let q = w.colonies[den];
@@ -3049,6 +3049,56 @@ impl World {
         let s = w.spy.as_ref().unwrap();
         let towns = w.nav.as_ref().unwrap().ruins.settlements.len();
         check("rounds lying about", (8..60).contains(&s.ammo.iter().filter(|a| w.nav.as_ref().unwrap().room_at(a.x, a.y).is_none()).count()) && s.ammo.iter().all(|a| w.terrain.is_land(a.x, a.y)), format!("{} finds round {towns} settlements and the lone shacks", s.ammo.len()));
+        // a Triceratops or a Stegosaurus he comes too near warns him off, and charges if he stays (Jon, 1 Jan 2027)
+        for sp in [TRIC, STEG] {
+            for (what, off, agg, young, stays) in [("far off", 190.0, 5.5, false, 20.0), ("passing by", 110.0, 5.5, false, 1.5), ("near", 110.0, 5.5, false, 20.0), ("crowding it", 40.0, 5.5, false, 20.0), ("a placid one", 110.0, 2.0, false, 20.0), ("a fierce one", 110.0, 9.0, false, 20.0), ("with young", 160.0, 5.5, true, 20.0)] {
+                let mut w = World::alone(seed);
+                w.at_the_hour(10.0);
+                let him = w.me().id;
+                let (x, y) = (w.me().x, w.me().y);
+                let (ux, uy) = (0..24).map(|k| (k as f32 * 0.2618).sin_cos()).find(|u| (0..12).all(|i| [-1.0, 1.0].iter().all(|e| { let q = (x + e * u.0 * i as f32 * 60.0, y + e * u.1 * i as f32 * 60.0); w.terrain.is_land(q.0, q.1) && w.terrain.depth_at(q.0, q.1) < 0.1 && !w.view_blocked(x, y, q.0, q.1, 10.0) }))).unwrap_or((1.0, 0.0));
+                let mut c = w.new_creature(sp, x, y, 1.0, true, false);
+                c.age = c.def().growth_s() * 1.3;
+                c.stats = [5.5; 6];
+                c.stats[AGG] = agg;
+                (c.hunger, c.thirst, c.fatigue, c.health) = (90.0, 90.0, 0.0, c.max_health());
+                (c.x, c.y) = (x + ux * (off + c.radius()), y + uy * (off + c.radius()));
+                let (id, at) = (c.id, (c.x, c.y));
+                w.creatures.push(c);
+                if young {
+                    let mut k = w.new_creature(sp, at.0 + ux * 60.0, at.1 + uy * 60.0, 0.3, true, false);
+                    (k.born, k.age) = (true, k.def().growth_s() * 0.2);
+                    (k.hunger, k.thirst) = (90.0, 90.0);
+                    w.creatures.push(k);
+                }
+                w.rebuild_index();
+                let (mut warned, mut charged, mut hurt, mut ends, mut t) = (None, None, 0.0, None, 0.0);
+                let health = w.me().health;
+                while t < if charged.is_some() && ends.is_none() { 40.0 } else { stays + 1.0 } {
+                    // (he stays so long, or until it comes at him, and then walks straight away from it, running at first)
+                    let away = t >= stays || charged.is_some();
+                    let run = charged.map_or(false, |a: f32| t - a < 4.0);
+                    w.tick(if away { Orders { go: (-ux, -uy), sprint: run, ..none } } else { none });
+                    t += STEP;
+                    let Some(q) = w.get(id).copied() else { break };
+                    if !away && charged.is_none() && warned.is_none() {
+                        // (it is held where it was put: what it does of its own accord meanwhile isn't asked here)
+                        let j = w.index[&id];
+                        (w.creatures[j].x, w.creatures[j].y) = at;
+                    }
+                    if q.state == State::Defending && warned.is_none() { warned = Some(t) }
+                    if q.state == State::Vendetta && q.irate_at == Some(him) && charged.is_none() { charged = Some(t) }
+                    if charged.is_some() && q.state != State::Vendetta && ends.is_none() { ends = Some(t) }
+                    hurt = health - w.me().health;
+                }
+                let ok = match what {
+                    "far off" => warned.is_none() && charged.is_none(),
+                    "passing by" => warned.is_some() && charged.is_none(),
+                    _ => warned.is_some() && charged.is_some() && charged > warned && ends.is_some(),
+                };
+                check("warned off", ok, format!("{} {what} ({off} off): warns at {warned:.1?} s, charges at {charged:.1?}, lets him be at {ends:.1?}; running and then walking away he loses {hurt:.0} health", SPECIES[sp].name));
+            }
+        }
         // unseen from behind, and by what lies in cover less than by what stands
         let mut w = World::alone(seed);
         let (x, y) = { let s = w.spy.as_ref().unwrap(); (s.x, s.y) };

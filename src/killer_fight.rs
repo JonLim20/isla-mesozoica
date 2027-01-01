@@ -183,7 +183,8 @@ const MENDS: f32 = 0.5;
 const A_MEAL: f32 = 4.0;
 /// It eats for a wound's sake only if it has had no news of him for so long, and no more than this share of the places where he may be
 /// are within so far of it. And so long after its last meal.
-const NO_HURRY: f32 = 60.0;
+/// (60 until 1 Jan 2027.)
+const NO_HURRY: f32 = 180.0;
 const CLOSE_BY: f32 = 1300.0;
 const MAYBE_CLOSE: f32 = 0.12;
 const BETWEEN_MEALS: f32 = 45.0;
