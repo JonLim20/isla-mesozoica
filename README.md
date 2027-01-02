@@ -145,7 +145,7 @@ Rules and numbers: see MECHANICS.md.
 
 The same game runs in a web page (it is also hosted as a Claude artifact). Build it with `./build_web.sh`,
 which writes `web/isla.wasm` beside `web/index.html` and `web/mq_js_bundle.js` (macroquad's loader, MIT), and
-all the music in `web/music`, which the page fetches when it is wanted: the menu's at the start, the rest when a mission begins (serve that folder too).
+all the music in `web/music`, which the page fetches when it is wanted: the loading screen's and the menu's at the start, the rest when a mission begins (serve that folder too).
 The page has to be served over http (e.g. `python3 -m http.server -d web 8000`); opening the file directly
 won't load the game.
 
@@ -163,7 +163,7 @@ What differs in the browser:
 - The page draws the splash while an island is made (a pixel-art island rising from the sea, from Start and
   Reset island until the first game frame is drawn). The game blocks the page while it makes the island, so the
   splash moves by CSS transform and opacity only, which browsers keep running. It fits any screen, upright or
-  sideways. The desktop version shows a line of text instead.
+  sideways. The desktop version shows a line of text instead. Both play the loading screen's music until the island is there.
 - Once the game has started, the browser asks before leaving or reloading the page (a real F5 when the game
   doesn't have the keyboard, Ctrl+R, pull-to-refresh), since that would lose the island.
 - The forecast (G) runs a slice at a time between frames, since browsers give the game no threads. For the

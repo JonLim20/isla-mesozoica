@@ -2156,6 +2156,8 @@ extern "C" {
 const SPLASH_OFF: i32 = 0;
 const SPLASH_ISLAND: i32 = 1;
 const SPLASH_SOUNDS: i32 = 2;
+/// As SPLASH_ISLAND, without its music: the sound is off.
+const SPLASH_QUIET: i32 = 3;
 
 fn splash(stage: i32) {
     #[cfg(target_arch = "wasm32")]
@@ -2166,8 +2168,11 @@ fn splash(stage: i32) {
     let _ = stage;
 }
 
-async fn loading_frame() {
-    splash(SPLASH_ISLAND);
+async fn loading_frame(sound: Option<&mut audio::Audio>) {
+    splash(if sound.as_ref().map_or(false, |au| au.muted) { SPLASH_QUIET } else { SPLASH_ISLAND });
+    if let Some(au) = sound {
+        au.raise();
+    }
     // (a few frames, so the browser has the page's splash moving before the island is made)
     for _ in 0..4 {
         clear_background(Color::from_rgba(14, 38, 66, 255));
@@ -2187,7 +2192,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
         winwin::send_to_back(TITLE, prev as _);
     }
     let _ = prev;
-    loading_frame().await;
+    loading_frame(None).await;
+    let raising = if mode == Mode::Play { audio::Raising::begin().await } else { None };
     if mode == Mode::Bench {
         bench().await;
         return;
@@ -2223,7 +2229,8 @@ async fn run(mode: Mode, out: String, prev: isize) {
     // sounds only when someone is playing (never for pictures or tests)
     splash(SPLASH_SOUNDS);
     let mut sound = if mode == Mode::Play { Some(audio::Audio::load().await) } else { None };
-    if let Some(au) = &sound {
+    if let Some(au) = &mut sound {
+        au.raised(raising);
         game.world.push_log(format!("Sound ready: {} voices, footfalls and island sounds (X turns sound off)", au.loaded), (200, 220, 255));
     }
     let mut drag = DragState { down_at: None, last: Vec2::ZERO, dragging: false, pinch: None };
@@ -2787,7 +2794,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 spy_ui::Next::Room => f.open_room(&mut game),
                 spy_ui::Next::NewIsland { land } => {
                     show_mouse(true);
-                    loading_frame().await;
+                    loading_frame(sound.as_mut()).await;
                     let phone = game.view.phone;
                     let (hunters, prints) = (game.world.killers_wanted, game.world.many_prints);
                     game = Game::new((game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761));
@@ -2878,7 +2885,7 @@ async fn run(mode: Mode, out: String, prev: isize) {
         }
         if new_island {
             new_island = false;
-            loading_frame().await;
+            loading_frame(sound.as_mut()).await;
             let seed = (game.t * 1000.0) as u32 ^ game.world.terrain.seed.wrapping_mul(2654435761);
             // the interface stays as the person has set it
             let (phone, phone_list, ui_hidden) = (game.view.phone, game.view.phone_list, game.view.ui_hidden);

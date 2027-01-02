@@ -139,8 +139,9 @@ const Splash = (() => {
     }
     for (const w of el.querySelectorAll('.waves')) w.style.backgroundImage = 'url(' + wave.toDataURL() + ')';
   })();
-  function show(text) {
+  function show(text, music) {
     clearTimeout(hiding);
+    if (music) Ears.raise();   // (from a click; already playing, it just goes on)
     msg.textContent = text;
     el.classList.remove('off'); el.classList.add('on');   // from display:none, so the rise starts afresh
   }
@@ -148,13 +149,14 @@ const Splash = (() => {
     if (!el.classList.contains('on')) return;
     el.classList.add('off');
     hiding = setTimeout(() => el.classList.remove('on', 'off'), 550);
+    Ears.lower();
   }
   return { show, hide };
 })();
 const RAISING = 'Raising Isla Mesozoica from the sea';
-// the game calls this: 1 = making an island, 2 = getting the sounds ready, 0 = playing
+// the game calls this: 1 = making an island, 2 = getting the sounds ready, 3 = making an island with the sound off, 0 = playing
 miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function (o) {
-  o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING); };
+  o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING, stage === 1); };
 }});
 // every sound of the game (src/spatial.rs): each playing sound has its own volume and lag for either ear, a tone for up or down the screen, its high pitches
 // taken off with distance, and a share of a common echo; all of them can change while it plays
@@ -279,7 +281,34 @@ const Ears = (() => {
     playing.delete(id);
     if (p.source.buffer) p.source.stop(); else p.source.onended();
   }
-  return { start, add, far, fetch: fetchIt, ready, play, set, stop };
+  // the loading screen's music, round and round while the island rises (the fade at the end of each round is in the file). The page plays it
+  // itself and has it decoded before Start is there to be pressed: while the game makes an island nothing else can be begun
+  let rising = null, wanted = false, tune = null;
+  const ahead = fetch('music/music_loading.mp3').then(r => { if (!r.ok) throw new Error('music_loading.mp3: ' + r.status); return r.arrayBuffer(); })
+    .then(b => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100).decodeAudioData(b))
+    .then(b => { tune = b; if (wanted) raise(); }).catch(e => console.warn(e));
+  function raise() {
+    wanted = true;
+    start();
+    if (rising || !tune) return;
+    const source = ctx.createBufferSource(), gain = ctx.createGain();
+    source.buffer = tune; source.loop = true;
+    gain.gain.value = 0.8;   // (as MUSIC in src/audio.rs)
+    source.connect(gain); gain.connect(ctx.destination);
+    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.start();
+    rising = { source, gain };
+  }
+  function lower() {   // (in a second and a half, as the game's other themes)
+    wanted = false;
+    if (!rising) return;
+    const t = ctx.currentTime, { source, gain } = rising;
+    gain.gain.setValueAtTime(0.8, t);
+    gain.gain.linearRampToValueAtTime(0, t + 1.5);
+    source.stop(t + 1.6);
+    rising = null;
+  }
+  return { start, ahead, raise, lower, add, far, fetch: fetchIt, ready, play, set, stop };
 })();
 miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (o) {
   o.env.isla_ears_add = (ptr, len) => Ears.add(wasm_memory.buffer.slice(ptr, ptr + len));
@@ -545,6 +574,8 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     return;
   }
   await saveReady;
+  // (the music is long there by now; should it not be, the game doesn't wait for it)
+  await Promise.race([Ears.ahead, new Promise(res => setTimeout(res, 1500))]);
   PlayTracker.init();
   // the click starts the game, which lets the browser play sound and gives the canvas the keyboard
   bar.style.display = 'none'; status.textContent = ''; play.style.display = 'inline-block';
@@ -558,7 +589,7 @@ miniquad_add_plugin({ name: 'isla_save', version: 1, register_plugin: function (
     window.addEventListener('contextmenu', (e) => e.preventDefault(), true);
     window.addEventListener('mousedown', (e) => { if (e.button !== 0) e.preventDefault(); }, true);
     window.addEventListener('auxclick', (e) => e.preventDefault(), true);
-    Splash.show(RAISING);
+    Splash.show(RAISING, true);
     // two frames first, so the splash is up and moving before the game takes over the page
     requestAnimationFrame(() => requestAnimationFrame(() => load(URL.createObjectURL(bytes))));
     // F5 inside the game asks before making a new island; a real page reload (F5 when the game
