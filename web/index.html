@@ -139,9 +139,9 @@ const Splash = (() => {
     }
     for (const w of el.querySelectorAll('.waves')) w.style.backgroundImage = 'url(' + wave.toDataURL() + ')';
   })();
-  function show(text, music) {
+  function show(text, music, quiet) {
     clearTimeout(hiding);
-    if (music) Ears.raise();   // (from a click; already playing, it just goes on)
+    if (music) Ears.raise(quiet);   // (from a click; already playing, it just goes on)
     msg.textContent = text;
     el.classList.remove('off'); el.classList.add('on');   // from display:none, so the rise starts afresh
   }
@@ -149,14 +149,13 @@ const Splash = (() => {
     if (!el.classList.contains('on')) return;
     el.classList.add('off');
     hiding = setTimeout(() => el.classList.remove('on', 'off'), 550);
-    Ears.lower();
   }
   return { show, hide };
 })();
 const RAISING = 'Raising Isla Mesozoica from the sea';
 // the game calls this: 1 = making an island, 2 = getting the sounds ready, 3 = making an island with the sound off, 0 = playing
 miniquad_add_plugin({ name: 'isla_splash', version: 1, register_plugin: function (o) {
-  o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING, stage === 1); };
+  o.env.isla_splash = stage => { if (stage === 0) Splash.hide(); else Splash.show(stage === 2 ? 'Waking the dinosaurs' : RAISING, stage !== 2, stage === 3); };
 }});
 // every sound of the game (src/spatial.rs): each playing sound has its own volume and lag for either ear, a tone for up or down the screen, its high pitches
 // taken off with distance, and a share of a common echo; all of them can change while it plays
@@ -283,38 +282,25 @@ const Ears = (() => {
   }
   // the loading screen's music, round and round while the island rises (the fade at the end of each round is in the file). The page plays it
   // itself and has it decoded before Start is there to be pressed: while the game makes an island nothing else can be begun
-  let rising = null, wanted = false, tune = null;
+  let rising = 0, tune = 0;
   const ahead = fetch('music/music_loading.mp3').then(r => { if (!r.ok) throw new Error('music_loading.mp3: ' + r.status); return r.arrayBuffer(); })
     .then(b => new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100).decodeAudioData(b))
-    .then(b => { tune = b; if (wanted) raise(); }).catch(e => console.warn(e));
-  function raise() {
-    wanted = true;
+    .then(b => { const id = next++; clips.set(id, b); tune = id; }).catch(e => console.warn(e));
+  function raise(quiet) {
     start();
-    if (rising || !tune) return;
-    const source = ctx.createBufferSource(), gain = ctx.createGain();
-    source.buffer = tune; source.loop = true;
-    gain.gain.value = 0.8;   // (as MUSIC in src/audio.rs)
-    source.connect(gain); gain.connect(ctx.destination);
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
-    source.start();
-    rising = { source, gain };
+    const v = quiet ? 0 : 0.8;   // (as MUSIC in src/audio.rs)
+    if (!rising && tune) rising = play(tune, v, v, 20000, 0, 0, 1000, 0, true);
   }
-  function lower() {   // (in a second and a half, as the game's other themes)
-    wanted = false;
-    if (!rising) return;
-    const t = ctx.currentTime, { source, gain } = rising;
-    gain.gain.setValueAtTime(0.8, t);
-    gain.gain.linearRampToValueAtTime(0, t + 1.5);
-    source.stop(t + 1.6);
-    rising = null;
-  }
-  return { start, ahead, raise, lower, add, far, fetch: fetchIt, ready, play, set, stop };
+  // the game takes it over from here: it goes on in the menu, or fades out
+  function risen() { const id = rising; rising = 0; return id; }
+  return { start, ahead, raise, risen, add, far, fetch: fetchIt, ready, play, set, stop };
 })();
 miniquad_add_plugin({ name: 'isla_ears', version: 1, register_plugin: function (o) {
   o.env.isla_ears_add = (ptr, len) => Ears.add(wasm_memory.buffer.slice(ptr, ptr + len));
   o.env.isla_ears_far = (ptr, len, secs) => Ears.far(UTF8ToString(ptr, len), secs);
   o.env.isla_ears_fetch = (clip) => { Ears.fetch(clip); };
   o.env.isla_ears_stop = Ears.stop;
+  o.env.isla_ears_rising = Ears.risen;
   o.env.isla_ears_ready = Ears.ready;
   o.env.isla_ears_play = (clip, l, r, cutoff, wet, lag, pivot, shelf, looped) => Ears.play(clip, l, r, cutoff, wet, lag, pivot, shelf, looped !== 0);
   o.env.isla_ears_set = Ears.set;

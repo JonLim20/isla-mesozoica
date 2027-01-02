@@ -245,19 +245,24 @@ const FETCHING: f32 = if cfg!(target_arch = "wasm32") { 20.0 } else { TAIL };
 const VICTORY: &str = "music_victory";
 const VICTORY_SLOT: u32 = 8;
 
-/// Plays while an island is raised from the sea, round and round*. (In the browser the page plays it: the game is busy then. See
-/// `Ears.raise` in web/index.html.)
+/// Plays while an island is raised from the sea, round and round*, and on through the menu if that comes next. (In the browser the page
+/// begins it, as the game is busy then, and the game takes it over: `Ears.raise` in web/index.html.)
 const LOADING: &str = "music_loading";
 
 /// The music of the loading screen before the other sounds are there.
 pub struct Raising(Playing);
 
 impl Raising {
-    /// Begin it at once: of all the sounds only this one is made ready for it. None in the browser, where the page has begun it already.
+    /// Begin it at once: of all the sounds only this one is made ready for it. (In the browser the page has begun it already.)
     pub async fn begin() -> Option<Raising> {
-        if cfg!(target_arch = "wasm32") {
-            return None;
-        }
+        #[cfg(target_arch = "wasm32")]
+        return engine::rising().map(Raising);
+        #[cfg(not(target_arch = "wasm32"))]
+        Raising::first().await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn first() -> Option<Raising> {
         let k = FILES.iter().position(|f| f.0 == LOADING)?;
         let clip = engine::load(&FILES[k..k + 1]).await.pop()??;
         Some(Raising(engine::play(&clip, &Heard::PLAIN, MUSIC, true, false)))
@@ -485,16 +490,22 @@ impl Audio {
             p.update(&Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN }, 0.0);
         }
         self.amb_vol = [0.0; AMB_COUNT];
-        if !cfg!(target_arch = "wasm32") && !self.muted {
-            if let Some(s) = self.take(LOADING) {
-                self.raised(Some(Raising(engine::play(&s, &Heard::PLAIN, MUSIC, true, false))));
-            }
-        }
+        // (silently with the sound off, so that it is there when that is turned on in the menu)
+        #[cfg(target_arch = "wasm32")]
+        let music = engine::rising();
+        #[cfg(not(target_arch = "wasm32"))]
+        let music = self.take(LOADING).map(|s| engine::play(&s, &Heard::PLAIN, if self.muted { 0.0 } else { MUSIC }, true, false));
+        self.raised(music.map(Raising));
     }
 
-    /// The island is there: the music of the loading screen fades out from the next frame on, as a theme whose screen has been left.
+    /// The music of the loading screen goes on as the menu's. If it isn't the menu that follows, it fades out from the first frame on.
     pub fn raised(&mut self, music: Option<Raising>) {
-        self.themes.extend(music.map(|m| Theme { playing: m.0, menu: false, loud: 1.0, left: true, end: f32::MAX }));
+        self.themes.extend(music.map(|m| Theme { playing: m.0, menu: true, loud: 1.0, left: false, end: f32::MAX }));
+    }
+
+    /// Whether the menu has its music already: the loading screen's.
+    pub fn menu_has_music(&self) -> bool {
+        self.themes.iter().any(|q| q.menu && !q.left)
     }
 
     /// One of a sound's takes.

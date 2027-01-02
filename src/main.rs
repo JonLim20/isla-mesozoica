@@ -2170,7 +2170,7 @@ extern "C" {
 const SPLASH_OFF: i32 = 0;
 const SPLASH_ISLAND: i32 = 1;
 const SPLASH_SOUNDS: i32 = 2;
-/// As SPLASH_ISLAND, without its music: the sound is off.
+/// As SPLASH_ISLAND, its music silent: the sound is off.
 const SPLASH_QUIET: i32 = 3;
 
 fn splash(stage: i32) {
