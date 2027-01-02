@@ -1,0 +1,136 @@
+[
+ {
+  "say": "Agent, I am Dr Yang. No one will tell me why you're being sent to the island, but I suppose that's not important. What matters is, I spent years there researching the dinosaurs. I'm the only ecologist still employed by the Syndicate. If you listen to my advice, you just might make it back in one piece."
+ },
+ {
+  "say": "When you land, remember your training and get to cover. Find some bushes away from prowling wildlife, or climb a tree. Check your map and your surroundings to get your bearings."
+ },
+ {
+  "pic": "run",
+  "title": "Moving",
+  "text": "[W] [A] [S] [D] to walk. You look where the mouse points, and the mouse wheel zooms. Hold [Shift] to sprint for about 10 seconds. Running can be heard twice as far off as walking."
+ },
+ {
+  "pic": "smoke",
+  "title": "Dodging and smoke",
+  "text": "[Space] rolls you clear. Hold a direction to choose which way. If your smoke bomb is ready, it goes off where you stood: nothing can see through the cloud, and every animal in it is stunned for 2 seconds.\nThe device was designed for long corporate infiltration missions, and fabricates a new bomb every 4 hours. Until then you can still roll, without smoke. The cloud sign above your health shows when it is ready."
+ },
+ {
+  "pic": "low",
+  "title": "Staying hidden",
+  "text": "[C] to crouch, [Z] to lie down. Lower is slower, but you are harder to see and to hear. Keep still and you are harder to see again, and thick bushes halve how far off you are spotted.\nThe signs above your health tell you how you are doing: the eye shows how far off you can be seen, and the bars how far off you can be heard."
+ },
+ {
+  "pic": "warn",
+  "title": "When a dinosaur warns you",
+  "text": "Big, short-tempered animals face you and call when you come too close. Back away at once. A Triceratops or a Stegosaurus charges when its patience runs out. Others may rush at you and stop short first: that is your last warning. They are touchier near their young.\nSmall plant-eaters keep their distance, and get used to you if you leave them in peace."
+ },
+ {
+  "pic": "hunted",
+  "title": "When something hunts you",
+  "text": "A hungry hunter gives no warning. Ripples beside you mean something is moving where you aren't looking. A red arc means a blow is on its way: press [Space] to roll clear.\nSome animals hold a grudge, and follow your footprints and your scent. You will hardly outwalk one over open grass: cross water to break the trail. Blood and raw meat draw hunters too. Swim for 10 seconds to wash the smell off."
+ },
+ {
+  "pic": "tree",
+  "title": "Climbing trees",
+  "text": "Stand by a big tree, look at it and press [E]. You see much further from the top, and only a Brachiosaurus can reach you there. The climb costs you some food and water. Hunters may wait below, or pretend to leave and hide nearby. Move to climb down."
+ },
+ {
+  "pic": "glass",
+  "title": "Binoculars",
+  "text": "[{glasses}] takes them in hand. Hold [Right click] to look through them: you see more than twice as far, but only in a narrow cone. They work even better from a treetop."
+ },
+ {
+  "pic": "map",
+  "title": "Your map",
+  "text": "[M] opens it. The red squares are settlements. Click to mark a place. The map never shows where you are, so compare it with the rivers, coast and hills around you. On a clear night, stand still in the open and press [T] to find yourself by the stars.\nThe island doesn't wait while you read the map."
+ },
+ {
+  "ask": "What resistance will I encounter down there?",
+  "inside": [
+   {
+    "say": "Only an entire island of dinosaurs, nineteen species ranging from the size of a turkey to a 3 story building, all locked in an endless cycle of life, death, and struggle. You won't be on top of the foodchain, but you won't be at the bottom either:"
+   },
+   {
+    "say": "Mission control gave me your loadout. The Tyrant semi auto rifle fires a large calibre bullet, and is reliable and accurate. It may not be enough to kill larger creatures outright, but a single shot will likely make them rethink their life choices."
+   },
+   {
+    "pic": "rifle",
+    "title": "Rifle: quick shots",
+    "text": "[{rifle}] takes it in hand. [Left click] fires, [R] reloads. It holds 30 rounds. You shoot straighter crouched or lying down, and worse on the move.\nGunfire scares small animals away, but big hunters come to see what it was. Don't stay where you fired."
+   },
+   {
+    "pic": "rifle-aim",
+    "title": "Rifle: the aimed shot",
+    "text": "Hold [Right click] on your target for 2 seconds. When the ring turns green, let go to fire. If it hits, it does three times the damage and always leaves an injury.\nLet go too soon and nothing is fired. Sprinting, rolling or being hurt spoils your aim."
+   },
+   {
+    "say": "Your sidearm is not standard issue. A rich tourist left it behind, back when our portal had enough juice to bring civilians from our timeline. It is some kind of custom big game revolver, equipped with fancy stabilisers and internal magnetic accelerators. It hits hard enough to maim anything you're firing at, but its range is limited."
+   },
+   {
+    "pic": "revolver",
+    "title": "Revolver: single shots",
+    "text": "[{revolver}] takes it in hand. [Left click] fires, [R] reloads. It holds 5 rounds, and each does far more damage than a rifle round. Let your target come close: it reaches less than half as far as the rifle."
+   },
+   {
+    "pic": "fan",
+    "title": "Revolver: empty the gun",
+    "text": "Hold [Right click] for about a second and you fire every round at once. Many go wide, but those that hit are often critical, and a burst of 3 or more leaves every animal close by standing dazed for a moment, giants included.\nUse it when something big is on top of you, then run. Let go too soon and nothing is fired."
+   }
+  ]
+ },
+ {
+  "ask": "I'm going to be there a while. How the hell am I going to get by on two ration packs and a couple of bandages?",
+  "inside": [
+   {
+    "say": "That is... unfortunate. You haven't been issued enough supplies for a sustained mission. I get the sense The Supervisor doesn't like you very much. We will have to make it work. TerrariCo left in a hurry when the Empire interfered, so you'll be able to scavenge ammunition and medical supplies from their buildings. If you run out of food use violence to get what you need to survive. Don't eat the berries out there, they will do terrible things to your innards."
+   },
+   {
+    "pic": "find",
+    "title": "Picking up supplies",
+    "text": "Walk past things to pick them up. No key is needed, as long as you have room. Ammunition and the odd bandage lie on the floors of buildings, and ammunition in the streets too.\nSticks lie under trees, flint by boulders, and River Reeds along the rivers. [Tab] opens the list of things to make: 3 River Reeds make a bandage. [{bandage}] puts one on."
+   },
+   {
+    "pic": "bow",
+    "title": "The bow: a silent weapon",
+    "text": "[Tab] and choose Bow: 6 sticks and 2 River Reeds. Each arrow takes 1 stick and 1 flint. [{bow}] takes it in hand, [Left click] shoots, and holding [Right click] for 2 seconds gives an aimed shot, as with the rifle.\nIt makes no bang, so you can hunt small dinosaurs for food without calling in the big ones. It is a deterrent too: a Velociraptor, or anything smaller, usually runs once an arrow or two has hurt it. An arrow that lands nearby also draws off hunters that have lost sight of you. Big hunters it only angers. You can often pick your arrows up again."
+   },
+   {
+    "pic": "cut",
+    "title": "Harvesting meat",
+    "text": "Stand still beside a carcass and press [Middle click] or [V] to cut meat with your machete. It doesn't matter who killed it, but its killer may still be near. Hunters can smell raw meat on you, so cook it soon."
+   },
+   {
+    "pic": "cook",
+    "title": "Cooking",
+    "text": "A fire takes 3 sticks and 3 flint: [Tab] and choose Fire. Stand by it and press [E]. In 10 seconds it cooks your meat and boils your water. [{food}] eats, [{water}] drinks.\nFill your flask at a river or lake with [E], and boil the water before you drink it, or it may make you ill. [F] puts the fire out."
+   },
+   {
+    "pic": "window",
+    "title": "Cook indoors, with a window open",
+    "text": "A fire in the open is seen from far away, most of all at night, and rain puts it out. Cook inside a building. But open a window first: face it and press [E]. Smoke fills a closed room and will suffocate you.\nAn open window lets the smell of your cooking out, so shut it again when you are done."
+   }
+  ]
+ },
+ {
+  "ask": "What is this device for?",
+  "inside": [
+   {
+    "say": "Huh. We don't issue those very often. Turn it on to detect a nearby Cretacium radiation signal, often emitted by quantum-temporal device components. I assume your mission is to recover research materials from the ruins from our former competitor. No don't tell me, I don't want to know."
+   },
+   {
+    "pic": "signal",
+    "title": "Following the signal",
+    "text": "[{scanner}] takes the scanner in hand. Far from a data shard it shows only roughly which way to go. Nearer, the bars fill and it pings louder and faster with every step in the right direction. If they fall, turn round."
+   },
+   {
+    "pic": "shard",
+    "title": "Finding the shard",
+    "text": "Each shard is inside a building. Go in and scan each room with [Left click]. The shard shows once you have scanned the room it is in. Stand by it and press [E] to take it, and the scanner picks up the next.\nWith all five, use the scanner once more to call for extraction. Press [{revolver}] as well to hold scanner and revolver together: [Q] then scans, and [Left click] shoots."
+   }
+  ]
+ },
+ {
+  "say": "Good luck out there, and don't die. I hope you're not there for the reason I think you are."
+ }
+]

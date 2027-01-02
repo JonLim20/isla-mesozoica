@@ -25,6 +25,8 @@ pub use betray_ui::draw_tale;
 pub mod ending;
 #[path = "spy_mail.rs"]
 mod mail;
+#[path = "spy_pad.rs"]
+mod pad;
 #[path = "poacher_ui.rs"]
 mod poacher_ui;
 use poach_ui::{HIS_BAR, HIS_BAR_SLOT, POACHER_SLOT};
@@ -466,6 +468,8 @@ fn over(r: Rect) -> bool {
 enum Stage {
     Menu,
     Talk,
+    /// Dr Yang's info pad, before he lands.
+    Pad,
     Play,
     Over,
     /// The end screen of the last run, opened again.
@@ -548,6 +552,8 @@ pub struct Front {
     pub track: crate::track::Tracker,
     /// Transmissions that come in, to read (src/spy_mail.rs).
     mail: mail::Mail,
+    /// Dr Yang's info pad (src/spy_pad.rs).
+    pad: pad::Pad,
     /// His run as the end screen tells it, and that screen.
     journey: ending::Journey,
     end: ending::Page,
@@ -579,6 +585,8 @@ pub struct Front {
     signing: bool,
     /// Something is being said in the Poacher's Tale.
     talk: Option<betray_ui::Talk>,
+    /// (For the pictures in the info pad: where the view is, what he does, and where the sights are.)
+    posed: Option<Shot>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -606,7 +614,7 @@ impl Front {
     pub fn new(phone: bool) -> Front {
         let script = Script::load();
         ending::look_for_last();
-        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, pointed: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false, talk: None }
+        Front { stage: Stage::Menu, line: script.start.clone(), script, said: 0.0, used: Vec::new(), paused: false, map: false, marks: Vec::new(), t: 0.0, keys: false, keys_t: 0.0, phone: phone || touch_only(), live: true, seen: Vec::new(), craft: false, sextant: None, bar: load_bar(), lifted: None, e_t: None, pointed: None, f_t: None, l_t: None, lowered: false, gave_up: ("", 1e9), recordings: serde_json::from_str(include_str!("../assets/shard_recordings.json")).expect("the recordings"), played: (0, 1e9), screamed: 0, waiting: read_slot(SPY_SLOT).is_some(), kept: 0.0, ask: None, calling: None, word: ("", 0.0), tips: Tips::new(true), track: crate::track::Tracker::new(), mail: mail::Mail::new(), pad: pad::Pad::new(), posed: None, journey: Default::default(), end: Default::default(), report: None, from_island: false, themed: false, heard: Vec::new(), heard_on: read_slot(HEARD_SLOT).is_none(), used_n: [(0, 0.0); 7], room: None, pack: load_pack(), foes: read_slot(FOES_SLOT).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(), poacher: read_slot(WHO_SLOT).map_or(false, |b| b == b"poacher"), v_t: None, stronger: read_slot(PULSES_SLOT).map_or(true, |b| b != b"off"), packing: false, tale: None, waits: read_slot(POACHER_SLOT).is_some(), signing: false, talk: None }
     }
 
     fn go(&mut self, to: Stage) {
@@ -733,6 +741,7 @@ impl Front {
     fn settle(&mut self, game: &mut Game) {
         self.paused = false;
         self.calling = None;
+        self.pad.open = false;
         self.map = false;
         self.craft = false;
         self.sextant = None;
@@ -897,6 +906,7 @@ impl Front {
         let next = match self.stage {
             Stage::Menu => self.menu_frame(game),
             Stage::Talk => self.talk_frame(game, dt),
+            Stage::Pad => self.pad_frame(game, dt),
             Stage::Play => self.play_frame(game, dt),
             Stage::Over => self.over_frame(game, dt),
             Stage::Last => self.last_frame(game),
@@ -915,7 +925,7 @@ impl Front {
             game.world.room_tells(&mut r.quiet, dt);
             self.room = Some(r);
         }
-        let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), map: self.map, craft: self.craft, stars: self.sextant.is_some() };
+        let screens = track::Screens { paused: self.stopped() && at == track::At::Play, reading: self.mail.reading(), pad: self.pad.open && at == track::At::Play, map: self.map, craft: self.craft, stars: self.sextant.is_some() };
         let tips = std::mem::take(&mut self.tips.news);
         self.track.music = sound.as_ref().and_then(|a| a.hunt_music());
         let mouse = self.room.map(|_| { let m = mouse_position(); game.cam.to_world(m.0, m.1).into() });
@@ -1309,7 +1319,7 @@ impl Front {
         let mut to = None;
         if line.end || choices.is_empty() {
             let r = Rect::new(sw * 0.5 - 130.0, ly, 260.0, 42.0);
-            self.button(r, "Begin the mission", GOLD);
+            self.button(r, "Open your info pad", GOLD);
             if on || (self.click() && over(r)) {
                 return self.start(game);
             }
@@ -1349,7 +1359,14 @@ impl Front {
 
     fn start(&mut self, game: &mut Game) -> Next {
         game.cues.push("ui_click");
-        self.land(game);
+        // (the Spy has something to read first; his own toolbar, for the keys it names)
+        if self.has_pad() {
+            self.bar = load_bar();
+            self.pad.afresh();
+            self.go(Stage::Pad);
+        } else {
+            self.land(game);
+        }
         Next::Stay
     }
 
@@ -1478,12 +1495,14 @@ impl Front {
     // ---------------------------------------------------------------- on the island
 
     fn play_frame(&mut self, game: &mut Game, dt: f32) -> Next {
-        if self.calling.is_some() {
-            // (its own keys only)
+        if self.calling.is_some() || self.pad.open {
+            // (their own keys only)
         } else if self.mail.reading() {
             if self.key(KeyCode::Escape) || self.key(KeyCode::I) {
                 self.close_mail(game);
             }
+        } else if self.key(KeyCode::H) && self.has_pad() && self.talk.is_none() && game.world.spy.as_ref().map_or(false, |s| s.end.is_none()) {
+            self.open_pad(game);
         } else if self.key(KeyCode::I) && self.mail.any() {
             self.open_mail(game);
         } else if self.key(KeyCode::Escape) && (self.map || self.craft || self.sextant.is_some()) {
@@ -1523,7 +1542,7 @@ impl Front {
                 }
             }
         }
-        if self.key(KeyCode::K) && !self.mail.reading() && self.calling.is_none() {
+        if self.key(KeyCode::K) && !self.mail.reading() && !self.pad.open && self.calling.is_none() {
             self.keys = !self.keys;
             self.keys_t = -1e9;
         }
@@ -1541,7 +1560,10 @@ impl Front {
         }
         let was = game.world.spy.as_ref().map_or((0.0, 0, 0), |s| (s.aimed, s.shots, s.kit.arrows));
         let posed = POSED.with(|p| p.borrow().first().map(|s| (s.x, s.y)));
-        if !self.stopped() && posed.is_none() {
+        if let Some(o) = self.posed.as_ref().and_then(|p| p.does) {
+            orders = o;
+        }
+        if !self.stopped() && posed.is_none() && self.posed.as_ref().map_or(true, |p| p.does.is_some()) {
             self.step(game, &orders, dt);
             self.comes_down(game, dt);
         }
@@ -1562,6 +1584,9 @@ impl Front {
             self.gave_up = (why, 0.0);
         }
         self.look(game, dt);
+        if let Some((p, me)) = self.posed.as_ref().zip(game.world.spy.as_ref()) {
+            (game.cam.x, game.cam.y, game.cam.zoom) = (me.x + p.view.0, me.y + p.view.1, p.zoom);
+        }
         if posed.is_some() {
             // (a sheet of poses: from right above)
             (game.cam.x, game.cam.y) = game.world.spy.as_ref().map_or((0.0, 0.0), |s| (s.x, s.y));
@@ -1626,6 +1651,13 @@ impl Front {
             self.mail_page(game);
             return Next::Stay;
         }
+        if self.pad.open {
+            if self.pad_page(game, dt, if self.paused { "Back  [Esc]" } else { "Close and resume  [Esc]" }) {
+                self.pad.open = false;
+                game.cues.push("ui_close");
+            }
+            return Next::Stay;
+        }
         if let Some(t) = self.calling {
             self.calling = Some(t + dt);
             self.ask_extract(game, t);
@@ -1673,7 +1705,7 @@ impl Front {
 
     /// The game stands still: paused, while he reads a transmission, or while he is asked whether to call for the lift.
     fn stopped(&self) -> bool {
-        self.paused || self.mail.reading() || self.calling.is_some() || self.talk.is_some()
+        self.paused || self.mail.reading() || self.pad.open || self.calling.is_some() || self.talk.is_some()
     }
 
     /// Changing weapon, or opening a screen, while the right button is down lowers the gun: nothing is fired, and the new
@@ -2154,6 +2186,9 @@ impl Front {
                 "WASD  move        Mouse  look", "Shift  sprint", "Space  dodge, with smoke if ready", "C  crouch         Z  lie down", "Left click  use, fire", "Right click  aim, look far", "  rifle, bow: hold 2 s, let go", "  revolver: hold, fan all", "Middle click or V  machete", "R  reload         1-8 tools", "1 and 4  revolver and scanner", "  together; again: put away", "Q  scan, radio", "E  use, open     hold E  brace door", "F  take apart, put out", "Tab  make things  M  map",
                 "L  headlamp   hold L  wind it", "B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
+            if self.has_pad() {
+                help.push("H  Dr Yang's guide (pauses)");
+            }
             if his {
                 for l in &mut help {
                     *l = match *l {
@@ -2185,8 +2220,9 @@ impl Front {
             self.keys_now(w, s, if game.wire.is_some() { top } else { if self.room.is_some() { 200.0 } else { 54.0 } }, y - ph - 8.0);
         }
         // the sights
-        if self.live && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
-            let (mx, my) = mouse_position();
+        let posed = self.posed.as_ref().and_then(|p| p.sights).map(|q| game.cam.to_screen(q.0, q.1));
+        if (self.live || posed.is_some()) && !self.stopped() && s.end.is_none() && !self.craft && self.sextant.is_none() && !s.kit.asleep {
+            let (mx, my) = posed.map_or(mouse_position(), |p| (p.x, p.y));
             let reach = s.gun().map(|g| GUNS[g].range).or((s.tool == Tool::Bow).then_some(kit::BOW_RANGE));
             let far = reach.map_or(false, |r| {
                 let p = game.cam.to_world(mx, my);
@@ -2285,6 +2321,8 @@ impl Front {
             }
             keys.insert(1, ("Q", "Throw meat to the mouse", k.raw + k.rations > 0 && near));
             keys.insert(2, ("G", "Set a snare", g > 0 && near));
+        } else if self.has_pad() {
+            keys.push(("H", "Dr Yang's guide (pauses)", false));
         }
         // (only once there is something to read)
         if self.mail.any() {
@@ -2842,8 +2880,16 @@ impl Front {
             self.word = (if self.heard_on { "Faint marks show unseen animals heard above or below you." } else { "Sounds are not marked: by ear alone." }, game.t);
             game.cues.push("ui_click");
         }
-        if self.mail.any() {
+        if self.has_pad() {
             let r = Rect::new(r.x, r.y + 54.0, 250.0, 44.0);
+            self.button(r, "Dr Yang's guide  [H]", GOLD);
+            if over(r) && self.click() {
+                self.open_pad(game);
+                return Next::Stay;
+            }
+        }
+        if self.mail.any() {
+            let r = Rect::new(r.x, r.y + if self.has_pad() { 108.0 } else { 54.0 }, 250.0, 44.0);
             let n = self.mail.unread();
             self.button(r, &if n > 0 { format!("Transmissions: {n} new") } else { "Transmissions  [I]".into() }, if n > 0 { CYAN } else { GOLD });
             if over(r) && self.click() {
@@ -2959,7 +3005,7 @@ impl Front {
     }
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, fall (ISLA_SECS seconds into his parachute jump), play, aim, room, scan, prone, prone-revolver, prone-bow, prone-scanner, prone-both, both (these with ISLA_FACE quarter turns from the right, the bow drawn with ISLA_AIMS=1), dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead (with ISLA_FRAME=20 before the end screen covers him), won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead (with ISLA_FRAME=20 before the end screen covers him), won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), pad (Dr Yang's info pad; pad-pause over the game; ISLA_ASK, ISLA_DOWN), shot-<name> (a scene for a picture in it), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -3014,6 +3060,11 @@ impl Front {
                 }
                 return f;
             }
+            "pad" => {
+                f.go(Stage::Pad);
+                f.stage_pad();
+                return f;
+            }
             "talk" | "choice" => {
                 f.go(Stage::Talk);
                 f.said = 1e6;
@@ -3035,6 +3086,16 @@ impl Front {
             f.tale = Some(6);
         }
         f.land(game);
+        // (the scenes that tools/pad_shots.py takes for the info pad; ISLA_PLACE=<n> sets them elsewhere)
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(q) = what.strip_prefix("shot-") {
+            FALL.set(None);
+            f.keys = false;
+            f.tips.switch();
+            let place = std::env::var("ISLA_PLACE").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+            f.posed = Some(game.world.stage_shot(q, place));
+            return f;
+        }
         if what.starts_with("egg") {
             game.world.stage_poacher(what);
         }
@@ -3121,6 +3182,10 @@ impl Front {
             f.heard = vec![(-0.75, 0.2, false), (1.3, 0.2, true), (-1.9, 0.2, true)];
         }
         f.paused = what == "pause" || what == "mail-pause";
+        if what == "pad-pause" {
+            f.stage_pad();
+            f.pad.open = true;
+        }
         if what.starts_with("mail") {
             f.stage_mail(if f.paused { "mail" } else { what }, &game.world);
         }
