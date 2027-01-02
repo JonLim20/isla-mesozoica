@@ -41,6 +41,10 @@ pub mod commando;
 // a hunter under his tree
 #[path = "spy_tree.rs"]
 pub mod tree;
+/// Scenes for the pictures in the info pad.
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "spy_shots.rs"]
+mod shots;
 use kit::{Craft, Kit};
 
 /// How long after one roar a T. rex that charges at him gives the next*, and how far off it is heard. (The recordings last 3.)
@@ -380,6 +384,15 @@ pub struct Orders {
     pub wind: bool,
     pub bag: bool,
     pub craft: Option<Craft>,
+}
+
+/// A scene for a picture (spy_shots.rs): how far the middle of the view is from him and how close it is, where the sights are, and what he goes on
+/// doing (nothing: the island stands still).
+pub struct Shot {
+    pub view: (f32, f32),
+    pub zoom: f32,
+    pub sights: Option<(f32, f32)>,
+    pub does: Option<Orders>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

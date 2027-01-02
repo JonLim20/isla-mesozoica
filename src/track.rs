@@ -36,6 +36,8 @@ pub struct Screens {
     pub paused: bool,
     /// A transmission is open (the game is paused for it).
     pub reading: bool,
+    /// Dr Yang's info pad is (the same).
+    pub pad: bool,
     pub map: bool,
     pub craft: bool,
     pub stars: bool,
@@ -265,7 +267,7 @@ impl Recorder {
         for k in &f.keys {
             self.put(t, "key", json!({ "k": k }));
         }
-        for (name, was, is) in [("pause", last.screens.paused, f.screens.paused), ("transmission", last.screens.reading, f.screens.reading), ("map", last.screens.map, f.screens.map), ("craft", last.screens.craft, f.screens.craft), ("stars", last.screens.stars, f.screens.stars)] {
+        for (name, was, is) in [("pause", last.screens.paused, f.screens.paused), ("transmission", last.screens.reading, f.screens.reading), ("info pad", last.screens.pad, f.screens.pad), ("map", last.screens.map, f.screens.map), ("craft", last.screens.craft, f.screens.craft), ("stars", last.screens.stars, f.screens.stars)] {
             if was != is {
                 self.put(t, "screen", json!({ "what": name, "on": is }));
             }
@@ -610,7 +612,7 @@ impl Tracker {
             2 => self.word = ("The file wasn't saved.", 8.0),
             _ => {}
         }
-        if screens.reading {
+        if screens.reading || screens.pad {
             return; // (its page has the whole screen)
         }
         let sw = screen_width();
