@@ -560,7 +560,7 @@ const ART: (f32, f32) = (864.0, 1152.0);
 
 /// The painting, to be drawn this wide: read when their page is first opened, and kept by halves as well, or its fine lines would break up in
 /// a small window.
-fn painting(wide: f32) -> Texture2D {
+pub(super) fn painting(wide: f32) -> Texture2D {
     thread_local!(static ART_BY_HALVES: std::cell::OnceCell<Vec<Texture2D>> = const { std::cell::OnceCell::new() });
     ART_BY_HALVES.with(|p| {
         let all = p.get_or_init(|| {

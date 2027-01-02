@@ -741,7 +741,7 @@ impl Front {
     fn settle(&mut self, game: &mut Game) {
         self.paused = false;
         self.calling = None;
-        self.pad.open = false;
+        self.pad.begin(pad::Pad::due(&game.world));
         self.map = false;
         self.craft = false;
         self.sextant = None;
@@ -1601,7 +1601,12 @@ impl Front {
         }
         // (a transmission waits until nothing else wants his eyes)
         let quiet = !self.stopped() && !in_air && game.wire.is_none() && self.played.1 > RECORDING_SHOWS && !self.map && !self.craft && self.sextant.is_none() && game.world.hunter_seen().is_none() && game.world.spy.as_ref().map_or(false, |s| s.bleeding <= 0.0 && !s.kit.asleep);
-        if !self.stopped() && self.mail.watch(&game.world, &self.tips, &self.bar, quiet, dt) {
+        if self.has_pad() && !self.stopped() && self.pad.watch(&game.world, quiet, dt) {
+            game.cues.push("radio_call");
+        }
+        // (one thing at a time)
+        let quiet_mail = quiet && !self.pad.card_up();
+        if !self.stopped() && self.mail.watch(&game.world, &self.tips, &self.bar, quiet_mail, dt) {
             game.cues.push("radio_call");
         }
         let over_now = game.world.spy.as_ref().map_or(true, |s| s.end.is_some());
@@ -1633,7 +1638,7 @@ impl Front {
             }
             self.sight_stars(game);
             if !self.stopped() && !over_now {
-                let below = self.draw_mail_card(quiet);
+                let below = self.draw_mail_card(quiet_mail).max(self.draw_pad_card(quiet));
                 self.draw_tip(game, if game.wire.is_some() { below.max(WIRE_TOP + crate::killer_ui::WIRE_HIGH) } else { below });
                 self.cry_smoke(game);
             }
@@ -2187,7 +2192,7 @@ impl Front {
                 "L  headlamp   hold L  wind it", "B  sleep", "T  find yourself by the stars", "P  pause, toolbar, save", "Enter  skip a tip", "K  hide this list X  sound",
             ];
             if self.has_pad() {
-                help.push("H  Dr Yang's guide (pauses)");
+                help.push("H  Dr Yang's pad (pauses)");
             }
             if his {
                 for l in &mut help {
@@ -2322,7 +2327,9 @@ impl Front {
             keys.insert(1, ("Q", "Throw meat to the mouse", k.raw + k.rations > 0 && near));
             keys.insert(2, ("G", "Set a snare", g > 0 && near));
         } else if self.has_pad() {
-            keys.push(("H", "Dr Yang's guide (pauses)", false));
+            let new = self.pad.unread();
+            let row = ("H", if new { "Dr Yang's message (pauses)" } else { "Dr Yang's info pad (pauses)" }, new);
+            keys.insert(if new { 0 } else { keys.len() }, row);
         }
         // (only once there is something to read)
         if self.mail.any() {
@@ -2882,7 +2889,7 @@ impl Front {
         }
         if self.has_pad() {
             let r = Rect::new(r.x, r.y + 54.0, 250.0, 44.0);
-            self.button(r, "Dr Yang's guide  [H]", GOLD);
+            self.button(r, if self.pad.unread() { "Info pad: 1 new  [H]" } else { "Info pad  [H]" }, if self.pad.unread() { CYAN } else { GOLD });
             if over(r) && self.click() {
                 self.open_pad(game);
                 return Next::Stay;
@@ -3005,7 +3012,7 @@ impl Front {
     }
 
     /// Sets a scene for `--screenshot` (ISLA_SPY): menu, menu-phone, talk, choice, land, fall (ISLA_SECS seconds into his parachute jump), play, aim, room, scan, prone, prone-revolver, prone-bow, prone-scanner, prone-both, both (these with ISLA_FACE quarter turns from the right, the bow drawn with ISLA_AIMS=1), dodge, giant, map,
-    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead (with ISLA_FRAME=20 before the end screen covers him), won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), pad (Dr Yang's info pad; pad-pause over the game; ISLA_ASK, ISLA_DOWN), shot-<name> (a scene for a picture in it), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
+    /// smoke, window, dock, portal, portal-behind, wade, extract, shards, pause, dead (with ISLA_FRAME=20 before the end screen covers him), won (ISLA_PAGE=lives for the animals he killed, hurt for those he hurt), camp, craft, sextant, fixes, heli, tree, siege (ISLA_SECS seconds into it), door, asleep, stirred, mail (mail-read, mail-list, mail-pause; made-up transmissions), pad (Dr Yang's info pad; pad-pause over the game, pad-message his message about the hunter killers, pad-card the word that it has come; ISLA_ASK, ISLA_DOWN), shot-<name> (a scene for a picture in it), first-shard (what he feels about it), warning (Mission Control's word of the hunter killers), hunter-dead (and of the death of one), scream (the word that comes with the scream over his radio at a shard) or roar (one roaring out of sight, ISLA_WAY degrees from east); or tip- and the name of a lesson (src/spy_tips.rs).
     pub fn stage(what: &str, game: &mut Game) -> Front {
         let mut f = Front::new(what == "menu-phone");
         f.heard_on = true;
@@ -3062,7 +3069,7 @@ impl Front {
             }
             "pad" => {
                 f.go(Stage::Pad);
-                f.stage_pad();
+                f.stage_pad(what);
                 return f;
             }
             "talk" | "choice" => {
@@ -3182,9 +3189,8 @@ impl Front {
             f.heard = vec![(-0.75, 0.2, false), (1.3, 0.2, true), (-1.9, 0.2, true)];
         }
         f.paused = what == "pause" || what == "mail-pause";
-        if what == "pad-pause" {
-            f.stage_pad();
-            f.pad.open = true;
+        if what.starts_with("pad-") {
+            f.stage_pad(what);
         }
         if what.starts_with("mail") {
             f.stage_mail(if f.paused { "mail" } else { what }, &game.world);

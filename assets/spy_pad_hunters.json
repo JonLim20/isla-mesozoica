@@ -1,0 +1,17 @@
+[
+ {
+  "say": "What have you done? Two hunter-killer warriors of the Gondwanan Empire just teleported in and are headed right for you. We haven't seen them here since the treaty was signed. Why would they... oh God, are you trying to steal parts to repair the portal device? That paints a target on all our heads. I have begged the Supervisor to get you out of there, but he is insisting you complete the mission. I don't get paid enough to argue with him. Here's what you need to know to survive. If you get caught, we are all dead."
+ },
+ {
+  "say": "Hunter-killers are fanatical soldiers brimming with weapons and rage. They are sent to foreign lands across time and space to punish humans perceived to have wronged the Empire. They are descendents of the raptor species we call \"Deinonychus\", and would never harm them. In fact they revere them, and have developed a device to communicate with them. I would stay away from deinonychus for the rest of your mission, lest they work together to take you down."
+ },
+ {
+  "say": "Move quickly, listen for their calls, stay out of sight. Stay off soft ground so they can't track your footprints, use guns only when absolutely necessary. They can't track you in the water, or on concrete and roads. Rain washes away your footprints. If you bed down for the night, don't leave signs outside that you were ever here. Here's an archival photo of one in combat."
+ },
+ {
+  "photo": "hunter"
+ },
+ {
+  "say": "Needless to say, avoid fighting one unless you absolutely have to. Once you get the final shard, radio us, and we will get transport to you ASAP."
+ }
+]
