@@ -425,6 +425,8 @@ pub mod engine {
         fn isla_ears_far(ptr: *const u8, len: u32, secs: f32) -> u32;
         fn isla_ears_fetch(clip: u32);
         fn isla_ears_stop(playing: u32);
+        /// The loading screen's music, which the page has begun: what is playing, or 0.
+        fn isla_ears_rising() -> u32;
         /// Seconds it lasts, 0 while it is being decoded, -1 if it can't be.
         fn isla_ears_ready(clip: u32) -> f32;
         fn isla_ears_play(clip: u32, left: f32, right: f32, cutoff: f32, echo: f32, side: f32, pivot: f32, shelf: f32, looped: i32) -> u32;
@@ -492,6 +494,12 @@ pub mod engine {
         pub fn stop(self) {
             unsafe { isla_ears_stop(self.id) };
         }
+    }
+
+    /// Take over the loading screen's music from the page. (Its values are given anew with the first `update`.)
+    pub fn rising() -> Option<Playing> {
+        let id = unsafe { isla_ears_rising() };
+        (id > 0).then(|| Playing { id, set: [-1.0; 7], lasts: 0.0 })
     }
 
     /// Have it at hand: music is only fetched once it may be wanted.

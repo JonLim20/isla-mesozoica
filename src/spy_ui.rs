@@ -937,7 +937,7 @@ impl Front {
             au.at_end = self.stage == Stage::Over;
             au.trying = self.room.filter(|_| self.stage == Stage::Play).and_then(|r| r.music);
             au.at_menu = self.stage == Stage::Menu || (self.stage == Stage::Last && !self.from_island && next == Next::Stay);
-            if au.at_menu && !self.themed {
+            if au.at_menu && !self.themed && !au.menu_has_music() {
                 game.cues.push("music_menu");
             }
             self.themed = au.at_menu;
