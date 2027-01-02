@@ -248,6 +248,13 @@ impl Hit {
             Hit::Blade => "machete",
         }
     }
+    fn by(self) -> By {
+        match self {
+            Hit::Bullet => By::Bullet,
+            Hit::Arrow => By::Arrow,
+            Hit::Blade => By::Blade,
+        }
+    }
 }
 
 /// How easily an animal is shaken (as its panic goes in `update_creature`).
@@ -2114,7 +2121,7 @@ impl World {
         }
         s.struck.push(blow);
         self.hear(heard::HURT, q.x, q.y, q.sp);
-        let ev = if crit { self.crit_injury(&mut q) } else { injure(&mut self.rng, &mut q, 12.0, dmg) };
+        let ev = if crit { self.crit_injury(&mut q, how.by()) } else { injure(&mut self.rng, &mut q, 12.0, dmg, how.by()) };
         if ev == Some("broke a leg") {
             s.cue_at("bone_break", 0.8, q.x, q.y, 1200.0);
         }
@@ -2224,21 +2231,25 @@ impl World {
     }
 
     /// The injury a critical hit is sure to leave.
-    pub(super) fn crit_injury(&mut self, q: &mut Creature) -> Option<&'static str> {
+    pub(super) fn crit_injury(&mut self, q: &mut Creature, by: By) -> Option<&'static str> {
         q.bleed_t = q.bleed_t.max(14.0);
         let luck = self.rng.range(0.0, 1.0);
         let [minor, serious, leg] = CRIT_HURTS;
         if luck < minor {
             q.wound_minor = q.wound_minor.max(self.rng.range(40.0, 90.0));
+            q.harm.minor = by;
             None
         } else if luck >= minor + serious + leg && q.eyes_lost < 2 {
             q.eyes_lost += 1;
+            q.harm.eye = by;
             Some(if q.eyes_lost == 2 { "was blinded" } else { "lost an eye" })
         } else if luck >= minor + serious && q.broken_leg <= 0.0 {
             q.broken_leg = self.rng.range(400.0, 900.0);
+            q.harm.leg = by;
             Some("broke a leg")
         } else {
             q.wound_serious = q.wound_serious.max(self.rng.range(150.0, 300.0));
+            q.harm.serious = by;
             None
         }
     }

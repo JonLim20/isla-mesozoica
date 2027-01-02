@@ -504,5 +504,7 @@
 {"name": "wooden buildings", "group": "wildfires", "value": "shack, barn, boat shed, net store burn 150 s and stay standing; the rest keep fire out", "estimated": true},
 {"name": "regrowth on ash", "group": "wildfires", "value": "1.6x for 2 days", "estimated": true},
 {"name": "meat for the taking", "group": "food", "value": "(rule: Jon, 28 Dec 2026) a meat- or egg-eater below 92 hunger eats from a body near by, until 98; it goes 0.35 of its sight for it at 92, up to 1.5 at 60", "estimated": true},
-{"name": "first gulp of a kill", "group": "food", "value": "+30 hunger, filling it no further than 75 (was 100); the rest it eats from the body", "estimated": true}
+{"name": "first gulp of a kill", "group": "food", "value": "+30 hunger, filling it no further than 75 (was 100); the rest it eats from the body", "estimated": true},
+{"name": "word of a fire", "group": "wildfires", "value": "(rule: Jon, 2 Jan 2027) in The Living Island a notice while anything burns: where, lit by lightning or not, burnt and dead so far; then 14 s of what it came to", "estimated": true},
+{"name": "cause of injuries", "group": "injuries", "value": "(rule: Jon, 2 Jan 2027) each injury notes what did it, shown on the animal's card", "estimated": false}
 ]}

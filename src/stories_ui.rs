@@ -37,8 +37,8 @@ fn slip(view: &View) -> Option<Slip> {
     let btn = if view.phone { 34.0 } else { 24.0 };
     let mut lines = wrap(&n.text, letters(w - 24.0 - if view.phone { btn } else { 0.0 }, 16));
     lines.truncate(5);
-    // (nudges can be turned off right here; the dawn notice stays)
-    let quiet = n.go != Go::Stories;
+    // (nudges can be turned off right here; the dawn notice stays, and word of a fire)
+    let quiet = !matches!(n.go, Go::Stories | Go::Fire);
     let h = 32.0 + lines.len() as f32 * 18.0 + if quiet { btn + 10.0 } else { 26.0 };
     let (x, y) = if view.phone {
         // under the buttons at the top right
@@ -77,7 +77,7 @@ pub fn draw_notice(view: &View) {
         text(l, r.x + 14.0, r.y + 42.0 + k as f32 * 18.0, 16.0, CREAM);
     }
     let hint = match n.go {
-        Go::Animal(..) => "Tap to go there",
+        Go::Animal(..) | Go::Fire => "Tap to go there",
         Go::Life(_) => "Tap for its story",
         Go::Stories => "Tap to read them",
     };

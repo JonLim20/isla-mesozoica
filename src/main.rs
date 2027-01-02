@@ -429,6 +429,8 @@ fn island_bytes(meta: &SaveMeta, world: &World) -> Result<Vec<u8>, String> {
     put(&mut out, bincode::serialize(&world.nav.as_ref().and_then(|n| n.ruins.portal)))?;
     // and its fires after that
     put(&mut out, bincode::serialize(&world.fires_out()))?;
+    // and what gave the animals their injuries after those
+    put(&mut out, bincode::serialize(&world.harms_out()))?;
     Ok(out)
 }
 
@@ -451,6 +453,7 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     let mut tail = std::io::Cursor::new(rest);
     let mut tempers = (Vec::new(), Vec::new());
     let mut fires = None;
+    let mut harms = Vec::new();
     if let Ok(h) = bincode::deserialize_from::<_, history::History>(&mut tail) {
         world.history = h;
         // then the rain ponds (saves from before them have none)
@@ -475,6 +478,8 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
                         let portal = bincode::deserialize_from(&mut tail).unwrap_or_default();
                         // (and its fires: none on an island from before 28 Dec 2026)
                         fires = bincode::deserialize_from(&mut tail).ok();
+                        // (and what hurt whom: not known on one from before 2 Jan 2027)
+                        harms = bincode::deserialize_from(&mut tail).unwrap_or_default();
                         if let Some(mut r) = ruins {
                             (r.piers, r.planes, r.portal) = (piers, planes, portal);
                             world.build(r);
@@ -490,6 +495,7 @@ fn island_from(bytes: &[u8]) -> Result<(SaveMeta, World), String> {
     if let Some(f) = fires {
         world.fires_in(f);
     }
+    world.harms_in(harms);
     Ok((meta, world))
 }
 
@@ -546,6 +552,9 @@ struct Teller {
     crossed: f32,
     looked: f32,
     met: Vec<(u32, f32)>,
+    /// The last fire told of, and the last told to be out (when each began).
+    fire: Option<f32>,
+    fire_out: Option<f32>,
 }
 
 impl Game {
@@ -638,6 +647,28 @@ impl Game {
         let w = &self.world;
         let st = &w.stories;
         let show = |head: String, text: String, go: Go, stay: f32| Some(Notice { head, text, go, at: now, stay });
+        // a wildfire (Jon, 2 Jan 2027): told of at once, whether nudges are on or off, and until it is out, unless it is closed
+        let burning = self.view.notice.as_ref().map_or(false, |n| n.go == Go::Fire);
+        if let Some(news) = w.fire_news() {
+            let since = Some(w.wild.now.since);
+            if self.teller.fire != since {
+                self.teller.fire = since;
+                self.view.notice = show("Wildfire!".into(), news, Go::Fire, f32::MAX);
+                self.cues.push("story_danger");
+                return;
+            }
+            if let Some(n) = self.view.notice.as_mut().filter(|_| burning) {
+                n.text = news;
+                return;
+            }
+        } else if let Some(l) = w.wild.last.as_ref().filter(|l| self.teller.fire == Some(l.since) && self.teller.fire_out != Some(l.since)) {
+            self.teller.fire_out = Some(l.since);
+            let words = l.words();
+            self.view.notice = show("The wildfire is out".into(), format!("In all {words}."), Go::Fire, 14.0);
+            return;
+        } else if burning {
+            return;
+        }
         // dawn: what happened in the night (after a skip, of the last night only)
         if let Some(d) = st.dawns.front().filter(|d| d.day != self.teller.dawn) {
             let first = self.teller.dawn == 0 && d.day != w.day();
@@ -1366,6 +1397,13 @@ impl Game {
                 }
             }
             Some(Go::Life(id)) => self.open_life(id),
+            Some(Go::Fire) => {
+                let w = &self.world;
+                if let Some((x, y)) = w.fire_front(false).or_else(|| w.fire_front(true)).or_else(|| w.wild.lit.first().map(|l| (l.0, l.1))) {
+                    (self.cam.x, self.cam.y) = (x, y);
+                    (self.view.selected, self.view.follow) = (None, false);
+                }
+            }
             Some(Go::Stories) => {
                 self.view.window = Window::Stories;
                 self.view.page = 0.0;
@@ -2292,8 +2330,17 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.view.selected = None;
         }
         // ISLA_HURT=1 lays out five species in seven states of hurt (for checking how injuries look); ISLA_HURT=all hurts
-        // every animal where it is instead, for any other picture, and all1 to all6 all in the same way
-        if let Ok(v) = std::env::var("ISLA_HURT") {
+        // every animal where it is instead, for any other picture, and all1 to all6 all in the same way; ISLA_HURT=card lets the
+        // island go on for 10 minutes and opens the card of the animal hurt in the most ways (ISLA_UI=phone-stats: on a phone)
+        if std::env::var("ISLA_HURT").as_deref() == Ok("card") {
+            for _ in 0..12000 {
+                game.world.step(0.05);
+            }
+            if let Some(id) = game.world.creatures.iter().max_by_key(|c| (c.injury_lines().len(), c.id)).map(|c| c.id) {
+                game.select(id);
+            }
+            game.paused = true;
+        } else if let Ok(v) = std::env::var("ISLA_HURT") {
             render::hurt::stage(&mut game.world, &v);
             if !v.starts_with("all") {
                 game.cam.x = game.world.stage_x;
@@ -2671,7 +2718,14 @@ async fn run(mode: Mode, out: String, prev: isize) {
                 (game.cam.x, game.cam.y, game.cam.zoom, game.cam.target_zoom) = (x, y, num(1, 0.6), num(1, 0.6));
             }
             game.paused = true;
-            game.view.ui_all_hidden = true;
+            // (with `ui`, the notice of it too, and the card of an animal it has burnt)
+            if w.contains(&"ui") {
+                game.paused = false;
+                game.tell();
+                game.paused = true;
+                game.view.selected = game.world.creatures.iter().filter(|c| c.burn > 0.0).max_by(|a, b| a.burn.total_cmp(&b.burn)).map(|c| c.id);
+            }
+            game.view.ui_all_hidden = !w.contains(&"ui");
             game.view.ui_hint_at = -100.0;
         }
     }

@@ -1359,7 +1359,7 @@ impl World {
             return;
         }
         self.hear(heard::HURT, q.x, q.y, q.sp);
-        injure(&mut self.rng, &mut q, c.radius(), dmg);
+        injure(&mut self.rng, &mut q, c.radius(), dmg, By::Killer);
         (q.fx, q.fy) = (c.x, c.y);
         q.heed = Heed::None;
         q.lure = Lure::None;
@@ -2189,7 +2189,7 @@ impl World {
             q.cause = how.cause();
             s.kills += 1;
         } else if dmg > 50.0 {
-            injure(&mut self.rng, &mut q, 6.0, dmg);
+            injure(&mut self.rng, &mut q, 6.0, dmg, how.by());
         }
         self.creatures[j] = q;
         if self.muster.ids.contains(&s.id) {

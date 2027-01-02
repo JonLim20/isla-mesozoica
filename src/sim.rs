@@ -28,8 +28,11 @@ use cries::{Cry, Heed};
 pub mod stories;
 #[path = "lives.rs"]
 pub mod lives;
+#[path = "harm.rs"]
+pub mod harm;
 #[path = "wildfire.rs"]
 pub mod wildfire;
+use harm::By;
 #[path = "indoors_test.rs"]
 mod indoors_test;
 #[path = "spy.rs"]
@@ -547,6 +550,9 @@ pub struct Creature {
     /// How badly it is burnt, 0 to 1 (wildfire.rs).
     #[serde(skip)]
     pub burn: f32,
+    /// What gave it each of its injuries (harm.rs; saved after the island, not here).
+    #[serde(skip)]
+    pub harm: harm::Harm,
     /// Fractured by an Ankylosaurus tail club (original fractureTimer 14 s, speed x0.62).
     pub fracture_t: f32,
     /// Out beyond its group's leash and making its way back (set on crossing the leash, cleared only once
@@ -826,8 +832,9 @@ pub const DANGER_DESPERATE: f32 = 25.0;
 
 /// Roll for injuries from a hit of `dmg` by an attacker of body radius `attacker_r`. Every hit leaves a
 /// wound (serious when it takes 18%+ of max health, or by chance). Heavier attackers break legs far
-/// more often; eyes and limbs are rarely lost. Returns a description of anything lasting.
-pub fn injure(rng: &mut Rng, v: &mut Creature, attacker_r: f32, dmg: f32) -> Option<&'static str> {
+/// more often; eyes and limbs are rarely lost. Returns a description of anything lasting. `by` is what did it,
+/// and only written down (harm.rs).
+pub fn injure(rng: &mut Rng, v: &mut Creature, attacker_r: f32, dmg: f32, by: By) -> Option<&'static str> {
     if !v.alive || v.health <= 0.0 || dmg <= 0.0 {
         return None;
     }
@@ -848,22 +855,27 @@ pub fn injure(rng: &mut Rng, v: &mut Creature, attacker_r: f32, dmg: f32) -> Opt
     if sev > 0.12 || rng.chance((sev * 3.0 + 0.08).min(0.9)) {
         // (harsh but shorter-lived than before: 150-300 s, was 300-600)
         v.wound_serious = v.wound_serious.max(rng.range(150.0, 300.0));
+        v.harm.serious = by;
         v.bleed_t = v.bleed_t.max(rng.range(6.0, 12.0));
     } else {
         v.wound_minor = v.wound_minor.max(rng.range(40.0, 90.0));
+        v.harm.minor = by;
         v.bleed_t = v.bleed_t.max(rng.range(2.0, 4.0));
     }
     let mut ev = None;
     if v.broken_leg <= 0.0 && rng.chance((0.015 + 0.06 * sev) * ratio.min(4.0)) {
         v.broken_leg = rng.range(400.0, 900.0);
+        v.harm.leg = by;
         ev = Some("broke a leg");
     }
     if v.eyes_lost < 2 && rng.chance(0.012 * (sev * 2.0).min(1.5)) {
         v.eyes_lost += 1;
+        v.harm.eye = by;
         ev = Some(if v.eyes_lost == 2 { "was blinded" } else { "lost an eye" });
     }
     if !v.lost_limb && rng.chance(0.004 * ratio.min(5.0) * (sev * 3.0).min(1.5)) {
         v.lost_limb = true;
+        v.harm.limb = by;
         ev = Some("lost a limb");
     }
     ev
@@ -1059,34 +1071,6 @@ impl Creature {
             _ => {}
         }
         m
-    }
-    /// Plain-words list of current injuries.
-    pub fn injury_text(&self) -> String {
-        let mut v: Vec<String> = Vec::new();
-        if self.wound_minor > 0.0 {
-            v.push(format!("minor wound ({:.0}s)", self.wound_minor));
-        }
-        if self.wound_serious > 0.0 {
-            v.push(format!("serious wound ({:.0}s)", self.wound_serious));
-        }
-        if self.broken_leg > 0.0 {
-            v.push(format!("broken leg ({:.0}s)", self.broken_leg));
-        }
-        if self.lame {
-            v.push("permanent limp".into());
-        }
-        if self.lost_limb {
-            v.push("lost a limb".into());
-        }
-        if self.burn > 0.0 {
-            v.push(format!("{} ({:.0}%)", if self.burn > wildfire::BURN_FESTERS { "bad burns" } else { "burns" }, self.burn * 100.0));
-        }
-        match self.eyes_lost {
-            1 => v.push("lost an eye".into()),
-            2 => v.push("blind".into()),
-            _ => {}
-        }
-        v.join(", ")
     }
     /// "Dryosaurus x4, Oviraptor x1"
     pub fn kill_list(&self) -> String {
@@ -2796,6 +2780,7 @@ impl World {
             courted_t: 0.0,
             bleed_t: 0.0,
             burn: 0.0,
+            harm: harm::Harm::default(),
             fracture_t: 0.0,
             straggling: false,
             with_mate: false,
@@ -5310,7 +5295,7 @@ impl World {
                                     q.target_id = None;
                                     q.committed_to = None;
                                 }
-                                let ev = injure(&mut self.rng, q, c.radius(), dmg);
+                                let ev = injure(&mut self.rng, q, c.radius(), dmg, By::Mob(c.sp as u8));
                                 // the wound may bleed, but not enough on its own to kill
                                 q.bleed_t = q.bleed_t.min(((q.health - q.max_health() * 0.12) / 2.4).max(0.0));
                                 // being driven off by prey teaches caution (sometimes too much)
@@ -5443,7 +5428,7 @@ impl World {
                                             q.cause = "killed by its prey";
                                             None
                                         } else {
-                                            injure(&mut self.rng, q, attacker_r, dmg)
+                                            injure(&mut self.rng, q, attacker_r, dmg, By::Defender(c.sp as u8))
                                         };
                                         // a smaller plant-eater's blows can't kill, and neither can the bleeding
                                         // they leave (it stops before 12% health, as for mobbing)
@@ -7029,7 +7014,7 @@ impl World {
                 p.cause = "a rival T. rex";
                 None
             } else {
-                injure(&mut self.rng, p, attacker_r, dmg)
+                injure(&mut self.rng, p, attacker_r, dmg, By::Rival(c.sp as u8))
             };
             // the bitten rival may stop weighing it up and fight to the death
             if !killed && provoke(&mut self.rng, p, c) {
@@ -7265,7 +7250,7 @@ impl World {
             self.stays_to_eat(c, o.sp);
             return true;
         }
-        let ev = injure(&mut self.rng, p, c.radius(), dmg);
+        let ev = injure(&mut self.rng, p, c.radius(), dmg, By::Fight(c.sp as u8));
         if let Some(ev) = ev {
             let msg = format!("{} {} fighting {}", self.name_of(o.id, o.sp), ev, self.name_of(c.id, c.sp));
             self.push_log(msg, (230, 170, 120));
@@ -7501,7 +7486,7 @@ impl World {
             p.hurt_t = 0.4;
             // a heavy shove can still do lasting harm (a big body can break a small one's leg)
             // most shoves only bruise; about one in four leaves a real wound, and it never bleeds to death
-            let ev = if self.rng.chance(0.25) { injure(&mut self.rng, p, c.radius(), dmg) } else { None };
+            let ev = if self.rng.chance(0.25) { injure(&mut self.rng, p, c.radius(), dmg, By::Shove(c.sp as u8)) } else { None };
             p.bleed_t = p.bleed_t.min(((p.health - p.max_health() * 0.12) / 2.4).max(0.0));
             let mut phobic = false;
             // it may turn on the shover and fight it to the death; otherwise
@@ -9029,6 +9014,7 @@ impl World {
                 } else if prey.sp == ANKY && prey.growth() > 0.68 {
                     counter = 105.0 * (0.6 + 0.08 * prey.stat(STR)); // original 48, now much harder
                     c.fracture_t = 22.0;
+                    c.harm.crack = By::Quarry(prey.sp as u8);
                     self.fx(Fx::Shove, c.x, c.y, prey.sp, prey.heading, radius);
                 } else if prey.sp == TRIC && prey.growth() > 0.7 && (!in_pack || self.rng.chance(0.5)) {
                     // (wave 2) a grown Triceratops swings round onto its horns
@@ -9040,6 +9026,7 @@ impl World {
                     counter = 90.0 * (0.6 + 0.08 * prey.stat(STR));
                     c.bleed_t = c.bleed_t.max(8.0);
                     c.fracture_t = c.fracture_t.max(8.0);
+                    c.harm.crack = By::Quarry(prey.sp as u8);
                     self.fx(Fx::Shove, c.x, c.y, prey.sp, prey.heading, radius);
                 } else if prey.sp == BRACH && prey.growth() > 0.8 && (!in_pack || self.rng.chance(0.35)) {
                     // (a giant's swinging tail and stamping can't catch every member of a pack)
@@ -9068,7 +9055,7 @@ impl World {
                     c.hurt_t = 0.4;
                     self.hear(heard::BLOW, c.x, c.y, prey.sp);
                     self.hear(heard::HURT, c.x, c.y, c.sp);
-                    if let Some(ev) = injure(&mut self.rng, c, prey.radius(), counter) {
+                    if let Some(ev) = injure(&mut self.rng, c, prey.radius(), counter, By::Quarry(prey.sp as u8)) {
                         let msg = format!("{} {} fighting a {}", self.name_of(c.id, c.sp), ev, SPECIES[prey.sp].name);
                         self.push_log(msg, (230, 170, 120));
                     }
@@ -9122,7 +9109,7 @@ impl World {
                 let mut new_phobia = false;
                 let mut turned = false;
                 if !killed {
-                    lasting = injure(&mut self.rng, p, attacker_r, dmg);
+                    lasting = injure(&mut self.rng, p, attacker_r, dmg, By::Hunter(c.sp as u8));
                     // the bitten animal may turn on the hunter and fight it to the death; if not,
                     // surviving an attack teaches prey to fear this kind of hunter
                     turned = provoke(&mut self.rng, p, c);
