@@ -2658,6 +2658,10 @@ It is only what the player hears: the animals' own hearing is untouched.
   at random, and it goes round and round until the screen is left. The next victory has the other, also after the game was closed in between
   (which played last is kept beside the save: `isla_victory_theme.txt`, in the browser `victory-theme`). The defeat plays once.
 - **The menu's theme** (Jon, 27 Dec 2026), 3 minutes, plays once each time the menu is come to and isn't repeated. It goes on under the last run's end screen, opened from there.
+- **The loading screen's music** (Jon, 2 Jan 2027): 1:03 to 2:25 of a track of his, then it fades out in 3 s* and begins again, for as long as it takes to raise the island
+  (`music_loading.mp3`, 85 s, the fade is in the file). It begins as the island starts to rise, at the start and for every new island, and fades out in 1.5 s* once the island
+  is there. Whatever else was playing falls silent for it; with the sound off (X) it stays silent too. The browser's page plays it (`Ears.raise` in `web/index.html`), decoded before Start can
+  be pressed, as the game is busy while it makes an island; on the desktop it goes with the line of text (`Raising` in `src/audio.rs`).
 - The themes play at 0.8 with the island at 35% under them, and fade out in 1.5 s when their screen is left. In the browser they are fetched from `web/music` and decoded only when
   they play. Two earlier victory themes wait in `assets/sounds/unused` for a use: `music_extracted.mp3` and `music_triumph_voices.mp3` (its voices nearly alone from 0:40 to 0:50).
 - `--spatial-demo out.wav` writes a T. rex calling from 0 to 4000 away, left, middle, right, and behind a wall, and prints the levels;
