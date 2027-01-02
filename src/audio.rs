@@ -245,6 +245,25 @@ const FETCHING: f32 = if cfg!(target_arch = "wasm32") { 20.0 } else { TAIL };
 const VICTORY: &str = "music_victory";
 const VICTORY_SLOT: u32 = 8;
 
+/// Plays while an island is raised from the sea, round and round*. (In the browser the page plays it: the game is busy then. See
+/// `Ears.raise` in web/index.html.)
+const LOADING: &str = "music_loading";
+
+/// The music of the loading screen before the other sounds are there.
+pub struct Raising(Playing);
+
+impl Raising {
+    /// Begin it at once: of all the sounds only this one is made ready for it. None in the browser, where the page has begun it already.
+    pub async fn begin() -> Option<Raising> {
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        let k = FILES.iter().position(|f| f.0 == LOADING)?;
+        let clip = engine::load(&FILES[k..k + 1]).await.pop()??;
+        Some(Raising(engine::play(&clip, &Heard::PLAIN, MUSIC, true, false)))
+    }
+}
+
 /// Which of the two plays, from 0: the other than last time, or with nothing kept, whichever `chance` (0-1) falls on.
 fn next_victory(last: Option<&[u8]>, chance: f64) -> usize {
     match last {
@@ -457,6 +476,27 @@ impl Audio {
         self.themes.push(Theme { playing, menu: name == "music_menu", loud: 1.0, left: false, end });
     }
 
+    /// A new island is on its way: what plays falls silent for the music of the loading screen, which fades out once there are frames again.
+    pub fn raise(&mut self) {
+        for p in std::mem::take(&mut self.themes).into_iter().map(|q| q.playing).chain(std::mem::take(&mut self.tunes).into_iter().map(|q| q.playing)) {
+            p.stop();
+        }
+        for p in self.ambient.iter_mut().flatten().chain(self.going_on.values_mut()) {
+            p.update(&Heard { gain: 0.0, echo: 0.0, ..Heard::PLAIN }, 0.0);
+        }
+        self.amb_vol = [0.0; AMB_COUNT];
+        if !cfg!(target_arch = "wasm32") && !self.muted {
+            if let Some(s) = self.take(LOADING) {
+                self.raised(Some(Raising(engine::play(&s, &Heard::PLAIN, MUSIC, true, false))));
+            }
+        }
+    }
+
+    /// The island is there: the music of the loading screen fades out from the next frame on, as a theme whose screen has been left.
+    pub fn raised(&mut self, music: Option<Raising>) {
+        self.themes.extend(music.map(|m| Theme { playing: m.0, menu: false, loud: 1.0, left: true, end: f32::MAX }));
+    }
+
     /// One of a sound's takes.
     fn take(&mut self, name: &str) -> Option<Rc<Clip>> {
         let r = self.roll();
@@ -560,7 +600,7 @@ impl Audio {
     pub fn hunt_sounds(&mut self, world: &World, dt: f32, live: bool) {
         if world.spy.is_some() && !self.fetched {
             self.fetched = true;
-            self.bank.iter().filter(|b| b.0.starts_with("music_")).flat_map(|b| b.1).for_each(|c| engine::fetch(c));
+            self.bank.iter().filter(|b| b.0.starts_with("music_") && *b.0 != LOADING).flat_map(|b| b.1).for_each(|c| engine::fetch(c));
         }
         let want = if self.at_end { None } else { self.score.follow(world, if live { dt } else { 0.0 }, dt, self.played.is_some()) };
         let want = self.trying.filter(|_| world.spy.is_some() && !self.at_end).map(|k| crate::killer_music::TO_TRY[k].1).or(want);
@@ -1090,7 +1130,7 @@ fn wanted() -> Vec<String> {
     v.extend(BODIES.iter().flat_map(|b| GROUNDS.iter().map(move |g| footfall(b, g))));
     v.extend(AMBIENCE.iter().map(|a| format!("amb_{a}_loop")));
     let rest = "thunder river_lunge shove fall_small fall_large egg_hatch eat_meat_small eat_meat_large eat_plants_small eat_plants_large eat_fish eat_egg drink_small drink_large event_arrival event_extinct ui_select ui_pause ui_resume ui_save skip_to_day skip_to_night story_nudge story_danger story_birth story_dawn story_crossing story_life_end buoy_bell";
-    let spy = "radio_hunters_two killer_death killer_retreat killer_yell killer_thunder radio_scream music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_theme ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_lost music_menu music_victory parachute_fall_loop parachute_land parachute_open pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
+    let spy = "radio_hunters_two killer_death killer_retreat killer_yell killer_thunder radio_scream music_hunter_end music_hunter_fight_loop music_hunter_seen_loop music_hunter_theme ammo_pickup bandage bone_break bite_miss boat_horn boat_leave bullet_hit_armour bullet_hit_flesh bullet_hit_ground bullet_hit_wall craft_item gun_echo_indoor gun_echo_open gun_empty locator_on locator_ping map_mark music_loading music_lost music_menu music_victory parachute_fall_loop parachute_land parachute_open pickup_warning radio_arrived radio_call radio_confirm_dock radio_leaving radio_missed radio_too_early revolver_close revolver_fire revolver_open rifle_fire rifle_ready rifle_reload scan_empty scan_found scan_room shard_pickup shard_hum_loop spy_death spy_dodge spy_hurt spy_step_concrete spy_step_grass spy_step_leaves spy_step_mud spy_step_paving spy_step_rock spy_step_sand spy_step_water spy_step_wood spy_tired arrow_hit arrow_land_ground arrow_land_wall barricade_build_loop battery_low battery_swap binoculars boil_loop bow_fire cook_loop crank_loop dismantle_loop door_break door_close door_hit_large door_hit_small door_open door_scratch fire_light fire_loop fire_out flare_loop flask_fill grapple_throw headlamp_off headlamp_on heli_far_loop heli_leave heli_near_loop locator_lock machete_butcher machete_hit machete_swing nest_dismantle pickup_herb pickup_stone pickup_twig radio_confirm_hill reinforce_loop rock_throw sextant_adjust sleep_start sleep_wake smoke_burst smoke_cloud_loop sniff spy_climb spy_climb_strain spy_drink spy_eat brush_large brush_small spy_heartbeat_loop spy_treetop_loop stunned_large stunned_small trex_roar shard_chirp ui_click ui_close ui_error ui_open weapon_switch";
     v.extend(spy.split(' ').map(String::from));
     v.extend(rest.split(' ').map(String::from));
     v.sort();
