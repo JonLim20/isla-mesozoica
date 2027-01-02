@@ -94,7 +94,7 @@ everything works, with test results) and `docs/SOUND_PLAN.md` (sound design from
    their art and code.
 3. **Sounds.** Jon's generated sounds are in (24 Dec 2026; "Jon's own sounds" in MECHANICS.md). Clips without a use yet wait in `assets/sounds/unused` for
    life stories, small game and music. The stand-ins are gone: new sounds can be made with `tools/elevenlabs_sounds.py` (needs an ElevenLabs key).
-   Dr Yang's info pad (2 Jan 2027, `src/spy_pad.rs`) is the tutorial: after the dialogue, and with H.
+   Dr Yang's info pad (2 Jan 2027, `src/spy_pad.rs`) is the tutorial: after the dialogue, and with H. His message about the hunter killers joins it with the first shard.
    Transmissions to read (I; the game pauses) are built but none are written: the words go in `assets/transmissions.json`, in the form of `assets/transmissions_example.json`; how, in `src/spy_mail.rs`.
    The five shard recordings need his script first: the words go in `assets/shard_recordings.json`, the sounds in `assets/sounds` as `shard_recording_1.mp3` to `_5`.
 4. **Phone performance check** before release, with 650-950 animals.
