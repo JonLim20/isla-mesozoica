@@ -126,6 +126,7 @@ pub fn learn_blow(v: &mut Creature, a: &Creature) {
 /// remembered in full until her young is grown; after that she is a companion like any other.
 pub fn fade_ties(c: &mut Creature) {
     let slow = if c.stat(INT) >= 7.0 { 0.5 } else { 1.0 };
+    let sour = if c.vindictive() { grudge::REMEMBERS } else { 1.0 };
     let grown = c.growth() >= 1.0;
     for b in c.ties.iter_mut().filter(|b| b.tie != Tie::None) {
         b.days = b.days.saturating_add(1);
@@ -136,7 +137,11 @@ pub fn fade_ties(c: &mut Creature) {
             }
             continue;
         }
-        b.s -= slow * if b.tie == Tie::Companion { 2.0 } else { 1.0 };
+        b.s -= slow * match b.tie {
+            Tie::Companion => 2.0,
+            Tie::Rival | Tie::Quarry | Tie::Attacker => sour,
+            _ => 1.0,
+        };
         if b.s <= 0.0 {
             *b = Bond::default();
         }
@@ -288,6 +293,10 @@ impl World {
             _ => {}
         }
         let busy = matches!(c.state, State::Grazing | State::Drinking | State::Feeding | State::Fishing);
+        // the neighbour it is making up its mind about
+        if c.mind.stage != wary::Stage::None && (!busy || glance(2.4, 1.3)) {
+            return at(Some(c.mind.of));
+        }
         // a hunter in view holds its eye (an animal eating or drinking looks up at it now and then)
         if let Some(h) = self.sight_of(c).and_then(|s| s.hunters.as_ref()).and_then(|h| h.iter().min_by(|a, b| dist(c.x, c.y, a.x, a.y).partial_cmp(&dist(c.x, c.y, b.x, b.y)).unwrap())) {
             if !busy || glance(4.0, 1.4) {
@@ -397,6 +406,9 @@ impl World {
             let what = World::lure_name(c.lure);
             return if dist(c.x, c.y, c.curio.0, c.curio.1) <= 80.0 + c.radius() { format!("Curious: taking a look at {}", what) } else { format!("Curious: off to look at {}", what) };
         }
+        if let Some(s) = self.minds_what(c) {
+            return s;
+        }
         match c.state {
             State::Vendetta => foe(c.irate_at).map_or("Fighting for its life".into(), |f| format!("Past caring about its wounds: fighting {}", f)),
             State::Fleeing => {
@@ -460,6 +472,8 @@ impl World {
             State::Searching => "Lost sight of its prey: checking where it last saw it".into(),
             State::TrackingBlood => "Following fresh blood".into(),
             State::TrackingHerd => "Following the scent of a herd".into(),
+            State::Eyeing | State::Warning => "Keeping an eye on a neighbour".into(),
+            State::Avenging => "It has a score to settle".into(),
             State::Irate => foe(c.irate_at).map_or("Too crowded for its liking".into(), |f| format!("Has had enough of {}", f)),
             State::Duelling => foe(c.irate_at).map_or("Fighting for its ground".into(), |f| format!("Fighting {} for its ground", f)),
             State::SeekingWater => {

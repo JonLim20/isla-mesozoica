@@ -38,6 +38,13 @@ pub(in crate::sim) const SHORE: f32 = 450.0;
 const WAITS: u32 = 1000;
 /// A pack animal goes no further than this from its pack.
 const LEASH: f32 = 2200.0;
+/// (Since 2 Jan 2027, Jon: "improve the tracking": it goes straight to his freshest print in reach instead of print by print, casts
+/// about in a third ring, and where the prints give out it has wind of him from this near, and further when the wind comes from him.)
+const WINDS_HIM: (f32, f32) = (110.0, 130.0);
+/// It smells where he trod this near, further with the wind from there, for so many seconds (not in water).
+const NOSE: (f32, f32, f32) = (55.0, 45.0, 60.0);
+/// How much faster than a hunter killer it follows.
+const HOTFOOT: f32 = 1.25;
 /// It minds a mightier animal, awake, within so far.
 const MINDS: f32 = 300.0;
 /// One that caught up with him and has had no eye for him for so long has let him go.
@@ -279,9 +286,21 @@ impl World {
         let saw = h.sights.iter().find(|s| s.id == g.id).map_or(g.since - 20.0, |s| s.t - JUST_BEFORE);
         let fresh = |p: &&Print| if g.n == 0 { p.t > saw } else { p.n > g.n };
         let next = h.prints.iter().filter(fresh).filter(|p| dist(p.x, p.y, c.x, c.y) < across(p) && !self.wall_between(p.x, p.y, c.x, c.y));
-        let next = if g.n == 0 { next.max_by_key(|p| p.n) } else { next.min_by_key(|p| p.n) };
+        // (a Deinosuchus takes print by print, so that it stops where the trail leaves the shore)
+        let next = if g.n == 0 || c.sp != DSUC { next.max_by_key(|p| p.n) } else { next.min_by_key(|p| p.n) };
         if let Some(p) = next {
             (g.n, g.a, g.cast, g.goal, g.round) = (p.n, p.a, 0, (p.x, p.y), (p.x, p.y));
+            return true;
+        }
+        // where there is no print it still smells where he trod, if that was not long ago and is close by
+        let upwind = |p: &Print| ((c.x - p.x) * self.wind_now.0 + (c.y - p.y) * self.wind_now.1) / dist(p.x, p.y, c.x, c.y).max(1.0);
+        let smells = |p: &&Print| fresh(p) && self.time - p.t < NOSE.2 && dist(p.x, p.y, c.x, c.y) < NOSE.0 + NOSE.1 * upwind(p).max(0.0) && !self.wall_between(p.x, p.y, c.x, c.y);
+        if let Some(p) = h.steps.iter().filter(smells).max_by_key(|p| p.n).filter(|_| c.sp != DSUC) {
+            (g.n, g.a, g.cast, g.goal, g.round) = (p.n, p.a, 0, (p.x, p.y), (p.x, p.y));
+            return true;
+        }
+        if let Some(at) = self.has_wind_of_him(c).filter(|_| c.sp != DSUC) {
+            g.goal = at;
             return true;
         }
         if g.round == (0.0, 0.0) {
@@ -290,20 +309,28 @@ impl World {
         let dry = |to: (f32, f32)| self.terrain.is_land(to.0, to.1) && if c.sp == DSUC { self.in_its_reach(c, to.0, to.1) } else { self.terrain.depth_at(to.0, to.1) < 0.4 };
         // (a road takes no prints, nor does water: it doesn't go on over those blindly, but looks for where he came off them)
         if g.cast >= CASTS || self.road_near(c.x, c.y, 60.0).is_some() {
-            return self.rings_round(g, dry);
+            return self.rings_round(g, if c.sp == DSUC { 2 } else { 3 }, dry);
         }
         let side = if g.cast % 2 == 0 { 1.0 } else { -1.0 } * if g.cast == 0 { 1.0 } else { 2.0 };
         let to = (c.x + g.a.cos() * CAST.0 - g.a.sin() * CAST.1 * side, c.y + g.a.sin() * CAST.0 + g.a.cos() * CAST.1 * side);
         g.cast += 1;
         g.goal = to;
-        dry(to) || self.rings_round(g, dry)
+        dry(to) || self.rings_round(g, if c.sp == DSUC { 2 } else { 3 }, dry)
+    }
+
+    /// Where he is, if its nose tells it: not through walls, nor in the water, nor up a tree, nor over smoke.
+    fn has_wind_of_him(&self, c: &Creature) -> Option<(f32, f32)> {
+        let s = self.spy.as_ref().filter(|s| s.end.is_none() && !s.swimming && s.kit.up.is_none() && s.kit.clouds.is_empty())?;
+        let d = dist(s.x, s.y, c.x, c.y);
+        let from = ((c.x - s.x) * self.wind_now.0 + (c.y - s.y) * self.wind_now.1) / d.max(1.0);
+        (d < WINDS_HIM.0 + WINDS_HIM.1 * from.max(0.0) && !self.wall_between(s.x, s.y, c.x, c.y)).then_some((s.x, s.y))
     }
 
     /// The next leg of the ring round the last print: ahead first, then to one side and the other, and behind last. False after the last.
-    fn rings_round(&self, g: &mut Grudge, dry: impl Fn((f32, f32)) -> bool) -> bool {
+    fn rings_round(&self, g: &mut Grudge, rings: u32, dry: impl Fn((f32, f32)) -> bool) -> bool {
         g.cast = g.cast.max(CASTS);
-        while g.cast < CASTS + 2 * RINGS {
-            let (k, wide) = ((g.cast - CASTS) % RINGS, if g.cast < CASTS + RINGS { RING } else { 2.0 * RING });
+        while g.cast < CASTS + rings * RINGS {
+            let (k, wide) = ((g.cast - CASTS) % RINGS, RING * (1 + (g.cast - CASTS) / RINGS) as f32);
             g.cast += 1;
             let a = g.a + ((k + 1) / 2) as f32 * std::f32::consts::TAU / RINGS as f32 * if k % 2 == 0 { 1.0 } else { -1.0 };
             g.goal = (g.round.0 + a.cos() * wide, g.round.1 + a.sin() * wide);
@@ -350,7 +377,7 @@ impl World {
         }
         c.state = State::Investigating;
         // (nose to the ground: no faster than a hunter killer on a trail)
-        *frac = if dist(c.x, c.y, c.tx, c.ty) < 12.0 { 0.0 } else { (TRAILING / (c.def().max_speed * c.speed_mult()).max(1.0)).min(0.65) };
+        *frac = if dist(c.x, c.y, c.tx, c.ty) < 12.0 { 0.0 } else { (TRAILING * if c.sp == DSUC { 1.0 } else { HOTFOOT } / (c.def().max_speed * c.speed_mult()).max(1.0)).min(0.65) };
         true
     }
 
