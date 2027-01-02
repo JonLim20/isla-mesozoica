@@ -71,6 +71,7 @@ pub fn write(w: &World, s: &Spy, marks: &[(f32, f32)], journey: &spy_ui::ending:
     part(o, "dens", &w.dens_out())?;
     part(o, "stories", &w.stories)?;
     part(o, "fires", &w.fires_out())?;
+    part(o, "harms", &w.harms_out())?;
     if let Some(m) = w.manhunt_out() {
         part(o, "manhunt", &m)?;
     }
@@ -137,6 +138,7 @@ pub fn read(b: &[u8]) -> Option<Run> {
     if let Some(f) = p.get("fires") {
         w.fires_in(f);
     }
+    w.harms_in(p.get("harms").unwrap_or_default());
     let mut journey: spy_ui::ending::Journey = p.get("journey").unwrap_or_default();
     journey.hurt = p.get("hurt").unwrap_or_default();
     journey.spite = p.get("spite").unwrap_or_default();

@@ -131,6 +131,9 @@ sleep count briefly exceeded its size.
   Rare and permanent: losing an eye (x0.65 sight; both: blind, x0.15 sight, x0.6 attack) and losing a
   limb (x0.6 speed, x0.8 attack). Sleep and rest heal wounds twice as fast. Wounds from shoves and
   mobbing can bleed but never bleed an animal to death.
+  **How it came by them** (Jon, 2 Jan 2027; `src/harm.rs`): each wound, broken leg, limp, lost eye or limb and burn notes what did it, and
+  the animal's card has a line for each cause: "Serious wound (240s), broken leg (512s): bitten by a Utahraptor hunting it". A new wound
+  of the same kind takes over from the old one. Kept in saves; injuries in older saves say "cause not recorded". It only watches.
 - **Bleeding and blood trails.** Bleeding costs 2.4 health/s and drips blood every 0.35 s on the move
   (1.2 s standing). Drops dry and fade over 90 s (2.5x faster in the monsoon). A hungry carnivore that
   smells fresh blood (within sight x (1 + 0.08 x Alertness), under 60 s old) follows the trail.
@@ -3144,6 +3147,9 @@ Code: `src/wildfire.rs` (rules), `src/wildfire_art.rs` (placeholder flames), `sr
 - **How one starts.** In The Spy's Tale, hold F at a burning campfire for 2 s* (a tap still puts it out); not in rain, indoors, or where nothing within 130 will burn. By lightning: each rain has a 15% chance to be a storm*. A storm gathers for
   an hour (75 s) before its rain, the sky darkening. In that hour and in the hour after the rain* lightning strikes land at random, 0.53 times an hour, and lights what is dry enough; strikes during the rain light nothing. About 0.9 storms a day, and a lightning fire about once in 10 days, or 5 hours of play* (`--fire-test storms`: 5.4 hours over 40 days on each of islands 7 to 14, from 3.9 to 6.7).
   In The Living Island, 0 (zero) brings a dry spell and a fire at the pointer, for trying it out. Campfires never spread by themselves.
+- **Word of it** (Jon, 2 Jan 2027). In The Living Island a notice, "Wildfire!", comes up as soon as anything burns, even with nudges off: where on the
+  island, whether lightning lit it, and what has burnt and died so far. It stays until the fire is out (then a last one sums it up for 14 s) or is closed; a tap goes to the
+  flames. Nudges and the dawn notice wait for it. While skipping ahead nothing is shown; a fire still burning afterwards is.
 - **How big it gets is never rolled for.** It spreads over 50-unit cells: grass 17 units a second, highlands 9, coast 7, jungle 5, times dryness, wind (to e^1.25 downwind, e^-1.75 upwind at full strength), slope, and how much is left to eat there (grazed land burns at a quarter). Ground wetness goes to 1 in rain (60 s), 0.35 in mild
   weather (200 s) and 0 in dry (130 s). Greener patches, fixed for each island, burn only when it is drier still. Rivers, lakes, roads, floors and ground burnt within 0.6 days stop it; embers cross 120 to 340 units in a hard dry wind.
 - **What it burns.** Plants and leaves (they come back 1.6x as fast for 2 days), nests, small game in the open (80%; burrows are safe), a fifth of the meat of bodies. Footprints and blood on the ground* where the flames reach.

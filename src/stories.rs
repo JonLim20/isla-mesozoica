@@ -330,7 +330,7 @@ fn times(n: usize) -> String {
 }
 
 /// "an Oviraptor", "a Dryosaurus"; words that start with a vowel sound here all start with a vowel but U.
-fn a_an(s: &str) -> String {
+pub fn a_an(s: &str) -> String {
     format!("{} {}", if s.starts_with(['A', 'E', 'I', 'O', 'a', 'e', 'i', 'o']) { "an" } else { "a" }, s)
 }
 

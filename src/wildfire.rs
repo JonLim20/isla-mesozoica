@@ -95,6 +95,7 @@ pub struct Blaze {
 #[derive(Clone, Default, Debug)]
 pub struct Tally {
     pub since: f32,
+    pub until: f32,
     pub cells: u32,
     pub deaths: [u16; NSP],
     pub burnt: u32,
@@ -140,6 +141,8 @@ pub struct Wildfire {
     pub flash: Option<(f32, f32, f32)>,
     /// Where and when each fire that burns, or burnt along with it, was lit: hunter killers see that from anywhere. (Not saved.)
     pub lit: Vec<(f32, f32, f32)>,
+    /// When lightning last lit a fire where nothing burnt yet. (Not saved.)
+    struck: Option<f32>,
     pub storm: Storm,
     /// The share of rains that are storms, and the strikes in the hour before and after one.
     pub stormy: f32,
@@ -151,6 +154,21 @@ pub struct Wildfire {
     pub fires: (u32, u32, u32),
     pub now: Tally,
     pub last: Option<Tally>,
+}
+
+impl Tally {
+    pub fn hectares(&self) -> f32 {
+        self.cells as f32 * (CELL_SIZE / 30.0).powi(2) / 10_000.0
+    }
+    pub fn dead(&self) -> u32 {
+        self.deaths.iter().map(|&d| d as u32).sum()
+    }
+    /// "3.2 hectares burnt, 2 animals dead".
+    pub fn words(&self) -> String {
+        let (h, dead) = (self.hectares(), self.dead());
+        let burnt = if h < 0.1 { "less than 0.1 hectares".into() } else { format!("{h:.1} hectares") };
+        format!("{burnt} burnt, {}", match dead { 0 => "no animals dead".into(), 1 => "1 animal dead".into(), n => format!("{n} animals dead") })
+    }
 }
 
 impl Wildfire {
@@ -171,6 +189,7 @@ impl Wildfire {
             t: 0.0,
             flash: None,
             lit: Vec::new(),
+            struck: None,
             storm: Storm::None,
             stormy: set("ISLA_STORMS").and_then(|v| v.parse().ok()).unwrap_or(STORMS),
             strikes_an_hour: set("ISLA_LIGHTNING").and_then(|v| v.parse().ok()).unwrap_or(STRIKES),
@@ -461,6 +480,29 @@ impl World {
         true
     }
 
+    /// What the person watching is told while a fire burns (Jon, 2 Jan 2027): where it is, whether lightning lit it, and what it
+    /// has done so far. None while nothing burns.
+    pub fn fire_news(&self) -> Option<String> {
+        let w = &self.wild;
+        if w.quiet() {
+            return None;
+        }
+        let lit = w.lit.first().copied();
+        let (x, y) = lit.map(|l| (l.0, l.1)).or_else(|| w.burning.first().map(|q| Wildfire::mid(q.cell))).or_else(|| self.fire_front(true))?;
+        let bolt = lit.map_or(false, |l| w.struck == Some(l.2));
+        Some(format!("{} {}. So far {}.", if bolt { "Lightning has set the brush alight" } else { "The brush is burning" }, self.whereabouts(x, y), w.now.words()))
+    }
+
+    /// Which part of the island a place is in: "in the north-west of the island".
+    fn whereabouts(&self, x: f32, y: f32) -> String {
+        let (dx, dy) = ((x - WORLD_W * 0.5) / WORLD_W, (y - WORLD_H * 0.5) / WORLD_H);
+        if dx.hypot(dy) < 0.12 {
+            return "in the middle of the island".into();
+        }
+        let k = (dy.atan2(dx) / std::f32::consts::FRAC_PI_4).round().rem_euclid(8.0) as usize % 8;
+        format!("in the {} of the island", BEACH_NAMES[k])
+    }
+
     fn measure_fire(&mut self) {
         let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for q in &self.wild.burning {
@@ -512,6 +554,9 @@ impl World {
                 self.wild.flash = Some((x, y, self.time));
                 if next != Storm::Rains {
                     let caught = self.start_fire(x, y, 40.0);
+                    if caught && self.wild.lit.len() == 1 {
+                        self.wild.struck = Some(self.time);
+                    }
                     self.wild.strikes.0 += 1;
                     self.wild.strikes.1 += caught as u32;
                     self.push_log(if caught { "Lightning has set the brush alight" } else { "Lightning strikes, and nothing catches" }.to_string(), (240, 220, 140));
@@ -538,10 +583,9 @@ impl World {
             self.sear();
         }
         if self.wild.quiet() {
-            let t = self.wild.now.clone();
-            let hectares = t.cells as f32 * (CELL_SIZE / 30.0).powi(2) / 10_000.0;
-            let dead: u32 = t.deaths.iter().map(|&d| d as u32).sum();
-            self.push_log(format!("The fire is out: {hectares:.1} hectares burnt, {dead} animals dead"), (200, 180, 160));
+            let t = Tally { until: self.time, ..self.wild.now.clone() };
+            let dead = t.dead();
+            self.push_log(format!("The fire is out: {}", t.words()), (200, 180, 160));
             if self.probe_on {
                 println!("WILDFIRE {} for {:.0} s: {} cells, {} dead, {} burnt, {} houses", self.season().name(), self.time - t.since, t.cells, dead, t.burnt, t.houses);
             }

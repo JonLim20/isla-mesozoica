@@ -187,9 +187,9 @@ animals can use" in MECHANICS.md. Options:
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
 - `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
 - Hunters and egg-eaters eat from any body near by unless they are full, their own kills included. `ISLA_CARRION=off` is how they fed before 28 Dec 2026.
-- Wildfires (see MECHANICS.md): 0 (zero) in The Living Island brings a dry spell and a fire at the pointer; in The Spy's Tale hold F at a campfire. `ISLA_FIRES=off` leaves out fires and storms,
+- Wildfires (see MECHANICS.md): lightning starts one now and then, and a notice in The Living Island tells of it while it burns; 0 (zero) there brings a dry spell and a fire at the pointer; in The Spy's Tale hold F at a campfire. `ISLA_FIRES=off` leaves out fires and storms,
   `ISLA_STORMS=<0-1>` sets the share of rains that are storms and `ISLA_LIGHTNING=<n>` the strikes in the hour before and after one. `--fire-test held|real|when|storms` measures them, `--spy-test fire` checks the rules,
-  and `ISLA_FIRE=<secs>,<zoom>[,night][,house]` with `--screenshot` shows a fire that has burnt so long.
+  and `ISLA_FIRE=<secs>,<zoom>[,night][,house][,ui]` with `--screenshot` shows a fire that has burnt so long.
 - `ISLA_BUILDINGS=off` makes islands without them; `ISLA_WINDOWS=off` leaves out the windows; `ISLA_AIRPORT=off` lays the settlements out
   as they were before 25 Dec 2026 (no airport, 5 to 8 villages): use it for maps of play recordings made before then.
 - `ISLA_SEED=<n> ISLA_RUINS=<view> xvfb-run -a ./target/release/isla_mesozoica --screenshot out.png` draws them. Views:

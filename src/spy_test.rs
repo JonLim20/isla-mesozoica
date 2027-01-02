@@ -3001,7 +3001,7 @@ impl World {
         for _ in 0..4000 {
             let mut q = q0;
             (q.wound_minor, q.wound_serious, q.broken_leg, q.eyes_lost) = (0.0, 0.0, 0.0, 0);
-            w.crit_injury(&mut q);
+            w.crit_injury(&mut q, By::Bullet);
             n[if q.eyes_lost > 0 { 3 } else if q.broken_leg > 0.0 { 2 } else if q.wound_serious > 0.0 { 1 } else { 0 }] += 1;
         }
         check("critical injuries", (2900..3100).contains(&n[0]) && n[3] > 100 && n[2] > 180, format!("of 4000: {} minor, {} serious, {} broken legs, {} lost eyes", n[0], n[1], n[2], n[3]));

@@ -462,8 +462,10 @@ impl World {
             }
             s.dazed.push((q.id, SNARED));
             q.wound_minor = q.wound_minor.max(self.rng.range(40.0, 90.0));
+            q.harm.minor = By::Snare;
             if !self.is_killer(q.id) && q.broken_leg <= 0.0 && self.rng.chance(LEG) {
                 q.broken_leg = self.rng.range(400.0, 900.0);
+                q.harm.leg = By::Snare;
                 s.cue_at("bone_break", 0.8, t.x, t.y, 700.0);
             }
             self.creatures[j] = q;

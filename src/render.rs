@@ -364,6 +364,8 @@ pub enum Go {
     Animal(u32, f32, f32),
     Life(u32),
     Stories,
+    /// The wildfire, wherever its flames are by then.
+    Fire,
 }
 
 /// The storyteller's quiet notice.
@@ -3015,10 +3017,8 @@ fn draw_phone_stats(world: &World, view: &mut View, click: Option<Vec2>, bottom:
     }
     let tag_lines = wrap_px(&tags, w - 24.0, 14);
     let mut extra: Vec<(String, Color)> = Vec::new();
-    let inj = c.injury_text();
-    if !inj.is_empty() {
-        extra.extend(wrap_px(&format!("Injuries: {}", inj), w - 24.0, 14).into_iter().take(2).map(|l| (l, warn)));
-    }
+    // (how it came by them too: Jon, 2 Jan 2027)
+    extra.extend(c.injury_lines().iter().flat_map(|l| wrap_px(l, w - 24.0, 14)).take(6).map(|l| (l, warn)));
     let k = c.total_kills();
     if k > 0 {
         extra.extend(wrap_px(&format!("Kills {}: {}", k, c.kill_list()), w - 24.0, 14).into_iter().take(1).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
@@ -3333,10 +3333,8 @@ fn draw_hud_panels(world: &World, art: &Art, cam: &Cam, view: &mut View, speed_l
             }
             extra.extend(wrap_px(&s, PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, Color::new(1.0, 0.75, 0.6, 1.0))));
         }
-        let inj = c.injury_text();
-        if !inj.is_empty() {
-            extra.extend(wrap_px(&format!("Injuries: {}", inj), PANEL_W - 24.0, 14).into_iter().take(2).map(|l| (l, warn)));
-        }
+        // (how it came by them too: Jon, 2 Jan 2027)
+        extra.extend(c.injury_lines().iter().flat_map(|l| wrap_px(l, PANEL_W - 24.0, 14)).take(6).map(|l| (l, warn)));
         let fear = c.phobia_text();
         if !fear.is_empty() {
             extra.push((format!("Phobia of {}", fear), Color::new(0.9, 0.7, 1.0, 1.0)));
