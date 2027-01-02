@@ -218,6 +218,10 @@ const PATIENCE: (f32, f32) = (9.0, 0.7);
 const HURRIES: f32 = 4.0;
 const YOUNG: (f32, f32) = (250.0, 1.35);
 const THREATENS: f32 = 4.0;
+/// Others warn him off from this touchy on (wary.rs), from `WARNS` and less far the more peaceful they are, with half as much patience
+/// again; and before the real charge comes a mock one, so many seconds long at most, that pulls up this near him.
+const BRISTLES: f32 = 0.55;
+const MOCK: (f32, f32) = (1.3, 34.0);
 /// Its charge begins as a rush, faster than he walks and slower than he sprints, and it lets him be once he is this far away.
 const RUSH: (f32, f32) = (1.6, 3.0);
 const SEEN_OFF: f32 = 380.0;
@@ -231,6 +235,8 @@ struct Minds {
     gone: f32,
     charge: Option<f32>,
     threat: f32,
+    /// When it made its mock charge.
+    mock: Option<f32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1322,7 +1328,7 @@ impl World {
     }
 
     /// How well this animal's herd has come to know him, 0 to 1.
-    fn at_ease_with(s: &Spy, c: &Creature) -> f32 {
+    pub(super) fn at_ease_with(s: &Spy, c: &Creature) -> f32 {
         (c.group.and_then(|g| s.used_to.get(&g)).copied().unwrap_or(0.0) / 45.0).min(1.0)
     }
 
@@ -1342,9 +1348,16 @@ impl World {
         (d < far && self.view_of(c, self.get(s.id)?) > 0.0).then_some((s.x, s.y, d))
     }
 
-    /// A grown Triceratops or Stegosaurus: it warns him off rather than draw off itself.
-    fn stands_off(c: &Creature) -> bool {
-        matches!(c.sp, TRIC | STEG) && c.growth() >= 0.7
+    /// A grown Triceratops or Stegosaurus: it warns him off rather than draw off itself. So does any other animal of some size that is
+    /// touchy enough by nature and by its kind (wary.rs; Jon, 2 Jan 2027).
+    pub(super) fn stands_off(c: &Creature) -> bool {
+        c.growth() >= 0.7 && (Self::horned(c) || Self::bristles(c))
+    }
+    fn horned(c: &Creature) -> bool {
+        matches!(c.sp, TRIC | STEG)
+    }
+    fn bristles(c: &Creature) -> bool {
+        !wary::off() && !aquatic(c.sp) && !matches!(c.sp, TROO | BRACH) && c.def().base_radius >= SPECIES[PACH].base_radius.min(SPECIES[UTAH].base_radius) && c.touchy() >= BRISTLES
     }
 
     /// One step of such an animal when he is too near: it faces him and threatens, and charges when its patience is gone. True if that
@@ -1354,6 +1367,11 @@ impl World {
             return false;
         }
         let Some(s) = self.spy.as_ref().filter(|s| s.end.is_none()) else { return false };
+        // (a hunter with an appetite, or with business of its own, doesn't warn: it hunts, or goes its way)
+        let horned = Self::horned(c);
+        if !horned && (c.target_id.is_some() || c.committed_to.is_some() || c.hound.foe.is_some() || (c.is_carn() && (c.hunger < 60.0 || self.tracks_him(c)))) {
+            return false;
+        }
         let (now, old) = (self.time, s.minds.iter().find(|m| m.id == c.id).copied());
         let d = dist(c.x, c.y, s.x, s.y);
         if old.is_none() && d > WARNS * YOUNG.1 + c.radius() {
@@ -1367,12 +1385,12 @@ impl World {
             let q = &self.creatures[j];
             q.alive && q.sp == c.sp && q.growth() < 0.5 && dist(q.x, q.y, c.x, c.y) < YOUNG.0
         });
-        let k = shows * if young { YOUNG.1 } else { 1.0 };
+        let k = shows * if young { YOUNG.1 } else { 1.0 } * if horned { 1.0 } else { 0.5 + 0.5 * c.touchy() };
         let off = d - c.radius();
         let near = !busy && !hidden && off < WARNS * k && self.view_of(c, &me) > 0.0 && !self.wall_between(c.x, c.y, me.x, me.y);
-        let mut m = old.unwrap_or(Minds { id: c.id, gone: 0.0, charge: None, threat: f32::MIN });
+        let mut m = old.unwrap_or(Minds { id: c.id, gone: 0.0, charge: None, threat: f32::MIN, mock: None });
         m.charge = None;
-        let lasts = (PATIENCE.0 - PATIENCE.1 * c.stat(AGG)).max(2.0) * (1.0 + calm);
+        let lasts = (PATIENCE.0 - PATIENCE.1 * c.stat(AGG)).max(2.0) * (1.0 + calm) * if horned { 1.0 } else { 1.5 };
         if near {
             m.gone += dt / lasts * if off < CROWDS * k { HURRIES } else { 1.0 };
         } else {
@@ -1380,6 +1398,11 @@ impl World {
         }
         let first = near && m.threat == f32::MIN;
         let threatens = near && now - m.threat > THREATENS;
+        // (the first time it only makes as if to)
+        let mocks = near && !horned && m.gone >= 1.0 && m.mock.is_none();
+        if mocks {
+            (m.gone, m.mock, m.threat) = (0.35, Some(now), now);
+        }
         let charges = near && m.gone >= 1.0;
         if threatens || charges {
             m.threat = now;
@@ -1408,10 +1431,21 @@ impl World {
             *frac = 1.0;
             return true;
         }
+        if let Some(t) = m.mock.filter(|t| now - t < MOCK.0) {
+            if mocks {
+                self.fx_as(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 3.5, Some(heard::THREAT));
+                self.spy.as_mut().unwrap().note(format!("The {} makes a mock charge. Get away from it.", c.def().name));
+            }
+            if off > MOCK.1 && t <= now {
+                (c.state, c.fx, c.fy, c.tx, c.ty) = (State::Defending, me.x, me.y, me.x, me.y);
+                *frac = 1.0;
+                return true;
+            }
+        }
         if first {
             self.spy.as_mut().unwrap().note(format!("The {} warns you off. Back away.", c.def().name));
         }
-        if threatens {
+        if threatens && !self.holds_its_tongue(c, None) {
             self.fx_as(Fx::Roar, c.x, c.y, c.sp, c.heading, c.radius() * 3.5, Some(heard::THREAT));
         }
         (c.state, c.fx, c.fy, c.tx, c.ty) = (State::Defending, me.x, me.y, c.x, c.y);

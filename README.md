@@ -185,6 +185,8 @@ animals can use" in MECHANICS.md. Options:
 
 - `ISLA_CRIES=off` keeps the animals from crying out in distress (for comparisons); `ISLA_CRY=1`, `mother` or `hunter` with `--screenshot`
   shows a cry, a mother answering one or a hunter following one. See "Distress cries" in MECHANICS.md.
+- Animals eye, warn and bluff neighbours that come too near, and some follow an enemy's trail in a rage; The Living Island tells you of a grudge ("Wary of each other" in
+  MECHANICS.md). `ISLA_WARY=off` and `ISLA_GRUDGE=off` leave these out (for comparisons); `ISLA_WARY=warn` or `grudge` with `--screenshot` shows one; `--spy-test standoff` checks who warns the player.
 - `ISLA_DODGE=off` stops animals dodging blows (for comparisons); `ISLA_DODGE=1` with `--screenshot` shows a Deinonychus dodging one.
 - Hunters and egg-eaters eat from any body near by unless they are full, their own kills included. `ISLA_CARRION=off` is how they fed before 28 Dec 2026.
 - Wildfires (see MECHANICS.md): lightning starts one now and then, and a notice in The Living Island tells of it while it burns; 0 (zero) there brings a dry spell and a fire at the pointer; in The Spy's Tale hold F at a campfire. `ISLA_FIRES=off` leaves out fires and storms,

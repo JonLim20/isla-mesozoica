@@ -506,5 +506,13 @@
 {"name": "meat for the taking", "group": "food", "value": "(rule: Jon, 28 Dec 2026) a meat- or egg-eater below 92 hunger eats from a body near by, until 98; it goes 0.35 of its sight for it at 92, up to 1.5 at 60", "estimated": true},
 {"name": "first gulp of a kill", "group": "food", "value": "+30 hunger, filling it no further than 75 (was 100); the rest it eats from the body", "estimated": true},
 {"name": "word of a fire", "group": "wildfires", "value": "(rule: Jon, 2 Jan 2027) in The Living Island a notice while anything burns: where, lit by lightning or not, burnt and dead so far; then 14 s of what it came to", "estimated": true},
-{"name": "cause of injuries", "group": "injuries", "value": "(rule: Jon, 2 Jan 2027) each injury notes what did it, shown on the animal's card", "estimated": false}
+{"name": "cause of injuries", "group": "injuries", "value": "(rule: Jon, 2 Jan 2027) each injury notes what did it, shown on the animal's card", "estimated": false},
+{"name": "wary of neighbours", "group": "behaviour", "value": "(rule: Jon, 2 Jan 2027) eyes a neighbour 1-2.5 s, warns it every 3.5 s for 3-9 s (touchiness 0.45+), mock charge (0.55+); settled for 40-110 s", "estimated": true},
+{"name": "touchiness", "group": "behaviour", "value": "half kind (temperament / 0.7), half Aggression ((A - 1) / 9), x (1 - 0.2 x sociability lean)", "estimated": true},
+{"name": "weight difference ignored", "group": "behaviour", "value": "interest fades from 12 to 45 times the weight; 300 times for the player", "estimated": true},
+{"name": "comes near all the same", "group": "behaviour", "value": "(rule: Jon, 2 Jan 2027) hunger and thirst (up to x2.6), panic over 35, Intelligence under 4.5, sure of winning (twice as mighty, fight cost under 0.25)", "estimated": true},
+{"name": "voices draw hunters", "group": "behaviour", "value": "(rule: Jon, 2 Jan 2027) plant- and egg-eaters' calls: 0.6 x the reach and 0.35 x the chance of a distress cry; Intelligence 7+ stays silent with another feared hunter in sight", "estimated": true},
+{"name": "vindictive", "group": "behaviour", "value": "(rule: Jon, 2 Jan 2027) 1 in 3 of those with Aggression 6+; forgets enemies at a quarter of the pace; follows an enemy's trail up to 420 s, smells it within 170 (+130 upwind), marks last 300 s", "estimated": true},
+{"name": "tracking the player", "group": "behaviour", "value": "(rule: Jon, 2 Jan 2027) freshest print first; smells his steps of the last 60 s within 55 (+45 upwind), himself within 110 (+130); pace x1.25; 3 rings", "estimated": true},
+{"name": "other animals warn the player", "group": "behaviour", "value": "touchiness 0.55+, Pachycephalosaurus size and up, hunters only at hunger 60+: warning, mock charge, charge", "estimated": true}
 ]}

@@ -2522,6 +2522,8 @@ Each has its own sound from Jon's set: `story_nudge` (`story_danger` for deaths,
 Saved after the buildings, where older versions ignore them. An island saved before there were stories starts them when it is loaded.
 
 ### Distress cries (Jon, 24 Dec 2026; values estimated)
+Since 2 Jan 2027 ordinary calls of plant- and egg-eaters draw hunters too, less often: see "Wary of each other, and grudges".
+
 `src/cries.rs`. An animal in trouble cries out, and whoever hears it makes what it will of it. Nobody knows more than it could hear.
 
 **Who cries**
@@ -2747,6 +2749,7 @@ home" means: that is left open on purpose.
   3 shots or more, every animal within 260 with no wall in between, giants included, stands dazed for 0.8 s*.
 - **The noise** of a shot scares plant- and egg-eaters up to Parasaurolophus and hunters up to Velociraptor (950 for the revolver, 1150 for the rifle), draws bigger hunters
   from 2300 / 2800, and may enrage a big plant-eater within 420 that can see him*. Walls muffle it.
+- **Other touchy animals** warn him too since 2 Jan 2027: see "Wary of each other, and grudges".
 - **Triceratops and Stegosaurus** (that they are more standoffish and go hostile if he comes too close is Jon's*, 1 Jan 2027; the numbers are not; `warns_him_off` in `src/spy.rs`): a grown one doesn't draw off from him. Within 150 (5 m)
   of its skin it turns to him, stands and threatens every 4 s, and the screen says that it warns him off. Its patience lasts 9 - 0.7 x Aggression s (at least 2; up to twice that once its herd knows him), goes 4 times as fast within 60 (2 m), and comes back at half the pace
   when he has gone. Then it charges: for 3 s at 1.6 times its top speed (67 and 54; he walks at 45 and sprints at 79), and it lets him be once he is 380 away. Within 250 of a young one of its kind the distances are 1.35 times as far. Keeping still and low shortens them. Asleep, or with a wall between, it does nothing.
@@ -3131,6 +3134,38 @@ V/T/Y/U: resource, scent, herd and territory overlays. X: sound on/off. F6: save
 Q: Night light panel (how dark the night is drawn).
 I: hide or show the whole interface. O: choose which parts of the interface to show.
 F7: recolonisation from the sea on or off (wave 1; off makes extinctions final).
+
+### Wary of each other, and grudges (Jon, 2 Jan 2027; the rules marked * are Jon's, every number is estimated)
+Code: `src/wary.rs`, `src/grudge.rs`, and parts of `src/cries.rs`, `src/spite.rs` and `src/spy.rs`. In every mode*. No dice of the island are thrown for it, except for whether a hunter goes to a call.
+
+**Neighbours.** An animal looks about every half second or so. One that comes upon a neighbour (not of its herd, its mate or its young) *eyes* it for 1 to 2.5 s. If the neighbour is too near it then:
+- **warns it***: turns to it and threatens every 3.5 s, for 3 to 9 s (touchier animals lose patience sooner). Only animals of touchiness 0.45 or more do, and no more than two of a herd at once.
+- **makes a mock charge*** if the other still won't go and it is touchy enough (0.55): a rush that pulls up short. After that the old shoves and fights apply (`personal_space`).
+- or puts up with it. Having made up its mind about a neighbour or its whole herd, it leaves the matter alone for 40 to 110 s, so that it gets on with its feeding.
+
+**Touchiness** (0 to 1) is half the kind's temperament* and half the individual's Aggression*, up to a fifth less for a sociable animal. At Aggression 5.5: T. rex 0.74, Baryonyx 0.69, Ankylosaurus 0.64, Triceratops 0.61; Parasaurolophus 0.38, Dryosaurus 0.35, Psittacosaurus 0.32. A touchier animal also minds from further off, by its territory and up to 260 from skin to skin, and one at its nest 1.4 times as far.
+
+**Weight***: between 12 and 45 times the other's weight the interest fades to none, so a Brachiosaurus and a Velociraptor take no notice of each other. Only animals over 300 times the player's weight (Brachiosaurus) take no notice of him.
+
+**The one that is warned** moves off for 2 to 4 s if the other's side x (0.6 + 0.6 x touchiness) is more than its own side x (0.65 + 0.06 x Aggression), x1.35 for a mock charge; a bold one answers back. What makes it come near or stay all the same*:
+- **hunger or thirst***: up to 2.6 times as stubborn when starving. An animal that is eating, drinking or in need never stops for a neighbour; it only looks and calls.
+- **a muddled head***: in a panic (over 35) or with Intelligence under 4.5 it may take no notice of a warning, or walk right up to the other. In a panic it also minds idle hunters up to 40% less.
+- **being sure of winning***: twice as mighty and with little to lose (`fight_cost` under 0.25), it may walk up and make the other move.
+
+**Voices and hunters.** Every ordinary call, threat and alarm of a plant- or egg-eater can draw a hungry hunter*, as a distress cry does but over 0.6 of the distance and 0.35 as often. One of Intelligence 7 or more makes no sound while it can see a hunter it fears, other than the one it is calling at*; it then warns neighbours by its bearing alone.
+
+**The player.** Besides Triceratops and Stegosaurus (unchanged), any grown animal the size of a Pachycephalosaurus or more with touchiness 0.55 or more warns him off, then makes a mock charge, then a real one. It has half as much patience again as those two. Hunters do so only when they aren't hungry (60 or more); a hungry one hunts him without warning. Before, such an animal now and then turned on him without one.
+
+**Grudges***. Any animal minds an old enemy from up to half as far again and loses patience with it sooner. About one in three of those born with Aggression 6 or more, plant-eaters too, is *vindictive*: it forgets an enemy four times as slowly. When an enemy has hurt it, got the better of it or got away from it, it goes into a rage and follows the trail, if it thinks it can win.
+- A trail has a mark every 40 units and lasts 300 s; none in water. The animal goes to the freshest mark it can smell (within 170, and up to 130 further with the wind from there), casts about in two rings where it gives out, and fights when it sees its enemy.
+- It gives up after 7 minutes, under 25 food or water or 45% health, when the other is too mighty, when 2,200 from its herd, or when the trail is lost; and then starts no other for 400 s.
+- **The Living Island tells of it***: a notice says who has a grudge against whom and why, at most one in 30 s; a tap goes there. Its card, sign and life story show it too.
+
+**Tracking the player** (`src/spite.rs`; "improve the tracking"*). A spiteful animal goes straight to the freshest print, smells where he trod in the last 60 s within 55 (100 with the wind from there; not in water), has wind of him within 110 (240), walks a quarter faster, and casts about in three rings instead of two. A Deinosuchus tracks as before.
+`--spy-test hunters`, `ISLA_PART=28` (he has 15 s on it and walks on over grass): it caught up with him in 65 of 68 pursuits, before in 22 of 68. With 30 s on it, 2 of 12 (1 of 12 before).
+
+**Checks**: `cargo test wary::`; `--spy-test standoff` (who warns the player, makes mock charges and charges). `--soak` prints a `WARY` line. `ISLA_WARY=off` and `ISLA_GRUDGE=off` leave the two out; `ISLA_WARY=warn` or `grudge` with `--screenshot` shows one.
+**Tried** on 8 islands for 3 days each, against the same seeds without it. No species was lost in either. Mean numbers of most stayed within a tenth; the larger shifts were Parasaurolophus 86 to 71 (paired t -2.1), Troodon 24 to 21 (-1.8) and Protoceratops 51 to 61 (+2.0). Among 19 species one or two such shifts are expected by chance, so 8 islands can't say if they are real; the Parasaurolophus is worth watching. Causes of death stayed alike (predation 8,811 against 8,632, starvation 289 against 310, wounds 1,052 against 942). An island sees about 9,500 looks, 4,300 warnings, 220 mock charges, 1,800 that give way, 200 that come on out of hunger or thirst and 8 grudges a day; some 42,000 ordinary calls in 3 days drew a hunter about 170 times. Not played by a person.
 
 ### Meat for the taking (Jon, 28 Dec 2026; numbers estimated)
 Code: `src/carrion.rs`. `ISLA_CARRION=off` is how they fed before, exactly. Jon saw hunters ignoring bodies, such as a T. rex leaving a Deinonychus it had killed in anger. Three things caused it: a hunter looked at a body only when hungry enough

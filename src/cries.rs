@@ -30,6 +30,11 @@ const HUNTER_HUNGER: f32 = 75.0;
 /// A youngster this far from its mother, with no grown one of its kind within `COMPANY`, is lost.
 const LOST: f32 = 400.0;
 const COMPANY: f32 = 300.0;
+/// An ordinary call carries this share of a distress cry's reach, and is this much as likely to tempt a hunter.
+const LOUD: f32 = 0.6;
+const TEMPTS: f32 = 0.35;
+/// From this Intelligence on an animal holds its tongue while a hunter it has reason to fear, other than the one it is calling at, is about.
+const DISCREET: f32 = 7.0;
 
 /// Why an animal cries out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +42,8 @@ pub enum Woe {
     Wounded,
     Trapped,
     Lost,
+    /// No woe at all: a plant- or egg-eater's ordinary call, threat or alarm (Jon, 2 Jan 2027: those draw hungry hunters too).
+    Loud,
 }
 
 /// Why an animal goes to a cry.
@@ -70,7 +77,10 @@ pub struct Cry {
 /// Counts for the soak report.
 #[derive(Clone, Copy, Default)]
 pub struct CryTally {
-    pub given: [u32; 3],
+    pub given: [u32; 4],
+    /// Hunters that set out for an ordinary voice, and calls a clever animal kept to itself.
+    pub overheard: u32,
+    pub hushed: u32,
     /// Mothers that set out, that got there, and hunters they drove off their young.
     pub mothers: u32,
     pub reunited: u32,
@@ -91,8 +101,8 @@ pub struct CryTally {
 impl CryTally {
     pub fn report(&self) -> String {
         format!(
-            "distress cries: {} wounded, {} trapped, {} lost young; animals made nervous {}; mothers set out {}, reached their young {}, drove a hunter off it {}; hunters set out {} and packs {}, lone ones found nothing {}, went for prey there {}, found meat {}, took it from another {}",
-            self.given[0], self.given[1], self.given[2], self.uneased, self.mothers, self.reunited, self.rescued, self.hunters, self.packs, self.came, self.joined, self.meals, self.stolen
+            "distress cries: {} wounded, {} trapped, {} lost young (and {} ordinary calls, which drew a hunter {} times; {} kept back with a hunter near); animals made nervous {}; mothers set out {}, reached their young {}, drove a hunter off it {}; hunters set out {} and packs {}, lone ones found nothing {}, went for prey there {}, found meat {}, took it from another {}",
+            self.given[0], self.given[1], self.given[2], self.given[3], self.overheard, self.hushed, self.uneased, self.mothers, self.reunited, self.rescued, self.hunters, self.packs, self.came, self.joined, self.meals, self.stolen
         )
     }
 }
@@ -192,6 +202,34 @@ impl World {
         self.cries.push(cry);
     }
 
+    /// The voice of a plant- or egg-eater at (x, y), to be overheard at the end of the step.
+    pub(super) fn overheard(&mut self, x: f32, y: f32, sp: usize) {
+        if SPECIES[sp].diet == Diet::Carn || silenced() || wary::off() {
+            return;
+        }
+        let who = {
+            let mut near = Vec::new();
+            self.creature_grid.query(x, y, 60.0, &mut near);
+            near.iter().map(|&j| &self.creatures[j as usize]).filter(|c| c.alive && c.sp == sp).min_by(|a, b| dist(a.x, a.y, x, y).total_cmp(&dist(b.x, b.y, x, y))).map(|c| c.id)
+        };
+        if who.map_or(true, |id| self.is_spy(id)) {
+            return;
+        }
+        self.probe.cries.given[Woe::Loud as usize] += 1;
+        self.cries.push(Cry { x, y, sp, reach: reach(SPECIES[sp].base_radius) * LOUD, why: Woe::Loud, who, mother: None, by: None });
+    }
+
+    /// Whether `c` had better keep its mouth shut: a clever plant- or egg-eater that knows of a hunter to fear close by, not counting
+    /// `at`, the one it would be calling at.
+    pub(super) fn holds_its_tongue(&mut self, c: &Creature, at: Option<u32>) -> bool {
+        if c.is_carn() || c.stat(INT) < DISCREET || wary::off() {
+            return false;
+        }
+        let knows = self.sight_of(c).and_then(|s| s.hunters.as_ref()).map_or(false, |h| h.iter().any(|h| Some(h.id) != at && self.get(h.id).map_or(false, |o| self.fears(c, o))));
+        self.probe.cries.hushed += knows as u32;
+        knows
+    }
+
     /// At the end of a step, everyone within earshot of its cries makes up its mind about them.
     pub(super) fn answer_cries(&mut self) {
         let mut near = Vec::new();
@@ -203,7 +241,7 @@ impl World {
             let mut packs: Vec<u32> = Vec::new();
             for &j in &near {
                 let c = self.creatures[j as usize];
-                if !c.alive || Some(c.id) == cry.who || Some(c.id) == cry.by {
+                if !c.alive || Some(c.id) == cry.who || Some(c.id) == cry.by || (cry.why == Woe::Loud && !c.is_carn()) {
                     continue;
                 }
                 let d = dist(c.x, c.y, cry.x, cry.y);
@@ -361,11 +399,12 @@ impl World {
             return;
         }
         if new {
-            let p = (0.2 + 0.04 * c.stat(INT)) * (1.4 - c.hunger / HUNTER_HUNGER) * (1.2 - 0.6 * d / cry.reach).max(0.2);
+            let p = (0.2 + 0.04 * c.stat(INT)) * (1.4 - c.hunger / HUNTER_HUNGER) * (1.2 - 0.6 * d / cry.reach).max(0.2) * if cry.why == Woe::Loud { TEMPTS } else { 1.0 };
             if !self.rng.chance(p) || !self.can_get_to(&c, cry.x, cry.y) {
                 return;
             }
         }
+        self.probe.cries.overheard += (new && cry.why == Woe::Loud) as u32;
         if let Some(gi) = pack {
             let g = &mut self.groups[gi];
             if g.hunt_target.is_none() && !packs.contains(&g.id) {

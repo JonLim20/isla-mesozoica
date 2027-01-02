@@ -91,6 +91,8 @@ pub enum Kind {
     RageOver,
     /// It killed him.
     RageKilled,
+    /// It set out on the trail of its enemy `who` (grudge.rs).
+    Grudge,
 }
 
 /// Why a spiteful animal let the spy go.
@@ -291,7 +293,7 @@ fn weight(k: Kind) -> f32 {
         Kind::Grown | Kind::Elder | Kind::Young | Kind::DroveOff | Kind::LegMended => 35.0,
         Kind::NearStarved | Kind::NearThirst | Kind::LostYoung | Kind::EggStolen => 25.0,
         Kind::RageKilled => 95.0,
-        Kind::Rage | Kind::RageMet | Kind::RageOver => 65.0,
+        Kind::Rage | Kind::RageMet | Kind::RageOver | Kind::Grudge => 65.0,
         Kind::Clutch | Kind::Friend | Kind::Vendetta | Kind::Fears | Kind::Outran => 15.0,
     }
 }
@@ -512,6 +514,11 @@ impl Stories {
             _ => LET_GO.iter().position(|w| *w == why).unwrap_or(6),
         };
         self.note(id, Moment::new(kind).count(n, 0), if kind == Kind::RageKilled { 95.0 } else { 45.0 });
+    }
+
+    /// `id` has set out on the trail of its enemy.
+    pub(super) fn grudge(&mut self, id: u32, o: &Creature) {
+        self.note(id, Moment::new(Kind::Grudge).with(o.id, o.sp), 40.0);
     }
 
     pub(super) fn turned(&mut self, id: u32, foe: u32, foe_sp: usize) {
@@ -929,6 +936,7 @@ impl World {
                 "robbed" => format!("never had {his} revenge: something else had killed the spy"),
                 _ => "gave up on the spy".into(),
             },
+            Kind::Grudge => format!("bore a grudge against {}, and set out in a rage along the trail", who()),
             Kind::RageKilled => format!("caught and killed the spy, and {his} rage was spent"),
             Kind::Died | Kind::Extinct => {
                 let by = (m.who != NOBODY).then(|| match m.who {
@@ -1220,7 +1228,7 @@ impl World {
             Kind::KilledRival | Kind::BeatRival | Kind::LostGround | Kind::Vendetta => format!("A fight for {}", name),
             Kind::FirstKill | Kind::BigKill | Kind::KillCount => format!("A hunt by {}", name),
             Kind::LostMother | Kind::LostMate | Kind::LostFriend | Kind::LostYoung | Kind::EggStolen => format!("A loss for {}", name),
-            Kind::Rage | Kind::RageMet | Kind::RageOver | Kind::RageKilled => format!("The rage of {}", name),
+            Kind::Rage | Kind::RageMet | Kind::RageOver | Kind::RageKilled | Kind::Grudge => format!("The rage of {}", name),
             Kind::Young | Kind::Clutch => format!("New life for {}", name),
             _ => name.clone(),
         };

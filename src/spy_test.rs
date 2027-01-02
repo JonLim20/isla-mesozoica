@@ -342,6 +342,7 @@ impl World {
             }
             "guns" => w.guns_test(std::env::var("ISLA_PART").ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             "rules" => World::rules_test(seed),
+            "standoff" => World::standoff_test(seed),
             "kit" => World::kit_test(seed),
             "poacher" => World::poacher_test(seed),
             "eggs" => World::eggs_test(seed),
@@ -2494,6 +2495,53 @@ impl World {
             }
             println!("  {} at {}: {:?}", GUNS[g].name, SPECIES[sp].name, tally);
         }
+    }
+
+    /// Animals other than Triceratops and Stegosaurus that he comes too near (Jon, 2 Jan 2027): the touchy ones warn him, make a mock
+    /// charge and then a real one; the peaceful don't, and a hungry hunter hunts him without warning.
+    fn standoff_test(seed: u32) {
+        let none = Orders::default();
+        let mut bad = 0;
+        for (sp, agg, hunger, stays, want) in [(ANKY, 7.0, 90.0, 25.0, 3), (TREX, 7.0, 90.0, 25.0, 3), (CARN, 8.0, 90.0, 25.0, 3), (ANKY, 7.0, 90.0, 3.0, 1), (PARA, 2.0, 90.0, 25.0, 0), (BRACH, 9.0, 90.0, 12.0, 0), (TREX, 7.0, 25.0, 6.0, 9)] {
+            let mut w = World::alone(seed);
+            w.at_the_hour(10.0);
+            let (him, x, y) = (w.me().id, w.me().x, w.me().y);
+            let (ux, uy) = (0..24).map(|k| (k as f32 * 0.2618).sin_cos()).find(|u| (0..12).all(|i| [-1.0, 1.0].iter().all(|e| { let q = (x + e * u.0 * i as f32 * 60.0, y + e * u.1 * i as f32 * 60.0); w.terrain.is_land(q.0, q.1) && w.terrain.depth_at(q.0, q.1) < 0.1 && !w.view_blocked(x, y, q.0, q.1, 10.0) }))).unwrap_or((1.0, 0.0));
+            let mut c = w.new_creature(sp, x, y, 1.0, true, false);
+            c.age = c.def().growth_s() * 1.3;
+            c.stats = [5.5; 6];
+            c.stats[AGG] = agg;
+            (c.hunger, c.thirst, c.fatigue, c.sleep_need, c.health) = (hunger, 90.0, 0.0, 0.0, c.max_health());
+            (c.x, c.y) = (x + ux * (80.0 + c.radius()), y + uy * (80.0 + c.radius()));
+            let (id, at) = (c.id, (c.x, c.y));
+            w.creatures.push(c);
+            w.rebuild_index();
+            let (mut warned, mut mocked, mut charged, mut hunts, mut t) = (None, None, None, None, 0.0);
+            while t < stays + 8.0 && charged.is_none() {
+                w.tick(if t < stays { none } else { Orders { go: (-ux, -uy), sprint: true, ..none } });
+                t += STEP;
+                let j = match w.index.get(&id) { Some(&j) => j, None => break };
+                let q = w.creatures[j];
+                let said = |what: &str| w.spy.as_ref().unwrap().notes.iter().any(|n| n.0.contains(what));
+                if said("warns you off") { warned = warned.or(Some(t)) }
+                if said("mock charge") { mocked = mocked.or(Some(t)) }
+                if q.target_id == Some(him) { hunts = hunts.or(Some(t)) }
+                if q.state == State::Vendetta { charged = Some(t) }
+                if mocked.is_none() && hunts.is_none() && charged.is_none() {
+                    // (held where it was put until then)
+                    (w.creatures[j].x, w.creatures[j].y) = at;
+                }
+            }
+            let ok = match want {
+                3 => warned.is_some() && mocked > warned && charged > mocked && hunts.is_none(),
+                1 => warned.is_some() && mocked.is_none() && charged.is_none(),
+                0 => warned.is_none() && mocked.is_none() && charged.is_none(),
+                _ => hunts.is_some() && warned.is_none(),
+            };
+            bad += !ok as u32;
+            println!("{} {} (Aggression {agg}, hunger {hunger}), he stays {stays} s: warns at {warned:.1?}, mock charge at {mocked:.1?}, charges at {charged:.1?}, hunts him at {hunts:.1?}; {:.0} health left", if ok { "ok  " } else { "FAIL" }, SPECIES[sp].name, w.me().health);
+        }
+        println!("{}", if bad == 0 { "ALL RULES HOLD".to_string() } else { format!("{bad} FAILED") });
     }
 
     fn rules_test(seed: u32) {

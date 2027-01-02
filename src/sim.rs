@@ -15,6 +15,10 @@ use bonds::{learn, learn_blow, Tie, Ties};
 #[path = "temper.rs"]
 pub mod temper;
 use temper::{inherit_temper, random_temper, Lure, Temper, CUR, NRV, SOC};
+#[path = "wary.rs"]
+pub mod wary;
+#[path = "grudge.rs"]
+pub mod grudge;
 #[path = "sleep.rs"]
 pub mod sleep;
 #[path = "indoors.rs"]
@@ -445,6 +449,11 @@ pub enum State {
     Investigating,
     /// A mother running to her young one's cry.
     Answering,
+    /// Looking a neighbour over, and threatening it (wary.rs).
+    Eyeing,
+    Warning,
+    /// On the trail of an old enemy (grudge.rs).
+    Avenging,
 }
 
 impl State {
@@ -491,6 +500,9 @@ impl State {
             State::Besieging => "Roaring at prey it can't reach",
             State::Investigating => "Following a cry",
             State::Answering => "Answering its young",
+            State::Eyeing => "Eyeing a neighbour",
+            State::Warning => "Warning a neighbour off",
+            State::Avenging => "Following an old enemy",
         }
     }
 }
@@ -720,6 +732,11 @@ pub struct Creature {
     /// It has followed a blood trail to its end: until when it leaves blood alone.
     #[serde(skip)]
     pub trail_done: f32,
+    /// What it makes of its neighbours, and the enemy it is after (wary.rs, grudge.rs).
+    #[serde(skip)]
+    pub mind: wary::Mind,
+    #[serde(skip)]
+    pub hound: grudge::Hound,
 }
 
 /// A rain pond (asked for by the person): a shallow pool that now and then fills in a hollow somewhere
@@ -1943,6 +1960,7 @@ pub struct Probe {
     /// (temperament) outings to look at something, those that found good feeding, and how each fared.
     pub outings: u32,
     pub finds: u32,
+    pub wary: wary::Tally,
     pub temper: temper::TemperTable,
     pub vendetta_won: [u32; NSP],
     pub vendetta_lost: [u32; NSP],
@@ -2072,6 +2090,11 @@ pub struct World {
     /// Where the living of each kind stand in `creatures`, as of this step's start (`rebuild_index`).
     #[serde(skip)]
     pub of_kind: [Vec<u32>; NSP],
+    /// The trails of animals somebody has a grudge against, and who set out lately (grudge.rs).
+    #[serde(skip)]
+    pub trails: Vec<grudge::Trail>,
+    #[serde(skip)]
+    pub rages: Vec<grudge::Rage>,
     /// Fires in the brush (see wildfire.rs; saved apart, by `fires_out`).
     #[serde(skip, default = "no_fire")]
     pub wild: wildfire::Wildfire,
@@ -2254,6 +2277,8 @@ impl World {
             probe_on: false,
             herd_lag: IdMap::default(),
             sight: Vec::new(),
+            trails: Vec::new(),
+            rages: Vec::new(),
             wild: wildfire::Wildfire::new(seed),
             pools: Vec::new(),
             counts: [0; NSP],
@@ -2408,6 +2433,10 @@ impl World {
 
     /// `fx` with a voice of its own.
     pub fn fx_as(&mut self, kind: Fx, x: f32, y: f32, sp: usize, angle: f32, r: f32, voice: Option<usize>) {
+        // (a hungry hunter may hear it too: cries.rs)
+        if matches!(kind, Fx::Alarm | Fx::Call | Fx::Roar) {
+            self.overheard(x, y, sp);
+        }
         if self.quiet || self.effects.len() > 700 {
             return;
         }
@@ -2833,6 +2862,8 @@ impl World {
             casting: false,
             retreat: (0.0, 0.0, 0.0),
             trail_done: 0.0,
+            mind: Default::default(),
+            hound: Default::default(),
             heed_t: 0.0,
             dry: (-1.0, -1.0),
             dry_t: 0.0,
@@ -3503,6 +3534,7 @@ impl World {
         }
         self.update_colonies(dt);
         self.wildfire_step(dt);
+        self.trails_step();
         // Weather state machine (original stepSimulation L1421-1435)
         self.weather_timer -= dt;
         if self.weather_timer <= 0.0 {
@@ -5226,7 +5258,7 @@ impl World {
                     if let Some(g) = c.group {
                         self.alerts.push((g, tx, ty, pid));
                     }
-                    if c.vocal_cd <= 0.0 {
+                    if c.vocal_cd <= 0.0 && !self.holds_its_tongue(&c, pid) {
                         c.vocal_cd = 4.0;
                         if nerve == Nerve::Flee {
                             self.fx(Fx::Alarm, c.x, c.y, c.sp, 0.0, radius * 4.0);
@@ -5479,6 +5511,14 @@ impl World {
                 // (an animal already squaring up to an intruder sees that through rather than flicking
                 // between confronting it and backing away)
                 if !defender && c.heed != Heed::Young && !(c.state == State::Irate && c.irate >= 5.0) {
+                    // (the others should know: wary.rs)
+                    if c.state != State::Wary && c.vocal_cd <= 0.0 && !wary::off() {
+                        c.vocal_cd = 8.0;
+                        let at = self.sight_of(&c).and_then(|s| s.hunters.as_ref()).and_then(|h| h.iter().find(|h| dist(h.x, h.y, wx, wy) < 80.0)).map(|h| h.id);
+                        if !self.holds_its_tongue(&c, at) {
+                            self.fx(Fx::Alarm, c.x, c.y, c.sp, 0.0, radius * 2.5);
+                        }
+                    }
                     c.state = State::Wary;
                     c.fx = wx;
                     c.fy = wy;
@@ -5553,10 +5593,12 @@ impl World {
         // ---------------- personal space: tempers rise when crowded without reason
         let pt1 = crate::clock::Instant::lap();
         self.prof[3] += (pt1 - pt0).as_secs_f64();
-        if !decided {
-            decided = self.personal_space(&mut c, i, dt, &mut frac);
-        } else {
+        // (first its old enemy, then a look at the neighbours and a warning: grudge.rs, wary.rs)
+        if decided {
+            c.mind.drop_it();
             c.irate = (c.irate - dt * 0.3).max(0.0);
+        } else {
+            decided = self.after_its_foe(&mut c, dt, &mut frac) || self.minds_company(&mut c, dt, &mut frac) || self.personal_space(&mut c, i, dt, &mut frac);
         }
 
         // ---------------- sleep (sleep.rs)
@@ -5910,7 +5952,9 @@ impl World {
                     frac = 0.7;
                     if c.vocal_cd <= 0.0 {
                         c.vocal_cd = 9.0;
-                        self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 260.0);
+                        if !self.holds_its_tongue(&c, None) {
+                            self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, 260.0);
+                        }
                     }
                 }
                 decided = true;
@@ -6101,7 +6145,9 @@ impl World {
                 };
                 if lone.is_some() && c.vocal_cd <= 0.0 && self.rng.chance(0.2 * dt) {
                     c.vocal_cd = 6.0;
-                    self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, c.radius() * 3.0);
+                    if !self.holds_its_tongue(&c, None) {
+                        self.fx(Fx::Call, c.x, c.y, c.sp, 0.0, c.radius() * 3.0);
+                    }
                 }
                 match gstate {
                     GroupState::Migrating => {
@@ -6541,7 +6587,7 @@ impl World {
                 if danger.map_or(true, |t| d < t.2) {
                     danger = Some((o.x, o.y, d, Some(o.id)));
                 }
-            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * (1.0 + 0.5 * c.dread(o.id)) * (1.0 - 0.3 * c.lean(NRV)) * if c.lure != Lure::None { 0.6 } else { 1.0 } * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) && c.pause_t <= 0.0 { 0.6 } else { 1.0 } {
+            } else if d < vision * (0.3 + 0.03 * o.fear()) * (1.2 - 0.04 * c.stat(AGG)) * (0.75 + 0.07 * c.stat(INT)) * if o.hunger > 75.0 { 0.5 } else { 1.0 } * if c.is_phobic(o.sp) { 1.8 } else { 1.0 } * (1.0 + 0.5 * c.dread(o.id)) * (1.0 - 0.3 * c.lean(NRV)) * if c.lure != Lure::None { 0.6 } else { 1.0 } * if c.state == State::Wary { 1.35 } else { 1.0 } * if c.sp == TROO { 1.7 } else { 1.0 } * if wary::off() { 1.0 } else { 1.0 - 0.4 * ((c.panic - 50.0) / 50.0).clamp(0.0, 1.0) } * if matches!(c.state, State::Drinking | State::SeekingWater | State::Feeding | State::Grazing) && c.pause_t <= 0.0 { 0.6 } else { 1.0 } {
                 // (once wary it stays wary a little further out, so it doesn't flick in and out at the edge)
                 if wary.map_or(true, |t| d < t.2) {
                     wary = Some((o.x, o.y, d));
@@ -7168,6 +7214,7 @@ impl World {
             let msg = format!("{} lost {}", self.name_of(c.id, c.sp), self.name_of(o.id, o.sp));
             self.push_log(msg, (200, 200, 200));
             end(self, c);
+            self.wont_let_go(c, &o);
             return false;
         }
         c.fx = o.x;
@@ -8760,6 +8807,9 @@ impl World {
                 c.target_id = None;
                 c.committed_to = None;
                 c.hunt_rest = 8.0;
+                if committed {
+                    self.wont_let_go(c, &prey);
+                }
                 if let Some(gi) = group {
                     if self.groups[gi].hunt_target == Some(tid) {
                         self.groups[gi].hunt_target = None;

@@ -555,6 +555,9 @@ struct Teller {
     /// The last fire told of, and the last told to be out (when each began).
     fire: Option<f32>,
     fire_out: Option<f32>,
+    /// Grudges told of: the time of the last, on the island's clock, and of its notice.
+    rage: f32,
+    raged: f32,
 }
 
 impl Game {
@@ -694,6 +697,16 @@ impl Game {
         if st.hush {
             self.teller.told = w.time;
             return;
+        }
+        // somebody has set out after an enemy (Jon, 2 Jan 2027): at most one in half a minute
+        if now - self.teller.raged > 30.0 || self.teller.raged == 0.0 {
+            let fresh = w.rages.iter().rev().take_while(|r| r.t > self.teller.rage && w.time - r.t < 45.0);
+            if let Some((r, (text, x, y))) = fresh.filter_map(|r| Some((*r, w.rage_news(r)?))).next() {
+                self.view.notice = show("A grudge".into(), text, Go::Animal(r.id, x, y), 16.0);
+                (self.teller.rage, self.teller.raged) = (r.t, now);
+                self.cues.push("story_danger");
+                return;
+            }
         }
         // elsewhere on the island: the strongest tale since the last look, at most one in a minute and a half
         let gap = now - self.teller.nudged;
@@ -2007,6 +2020,7 @@ fn soak_inner(days: f32) {
     // temperament: how animals of each fared, and what those alive now are like against the founders' 5.5
     {
         use sim::temper::TEMPER_NAMES;
+        println!("WARY {:?}", w.probe.wary);
         println!("TEMPER outings to look at something {}, of which found good feeding {}", w.probe.outings, w.probe.finds);
         for (hunt, who) in ["plant- and egg-eaters", "hunters"].iter().enumerate() {
             for k in 0..3 {
@@ -2328,6 +2342,26 @@ async fn run(mode: Mode, out: String, prev: isize) {
             game.cam.zoom = 2.6;
             game.cam.target_zoom = 2.6;
             game.view.selected = None;
+        }
+        // ISLA_WARY=grudge lets the island go on until somebody is on the trail of an enemy, and shows it with its notice;
+        // ISLA_WARY=warn until somebody near the middle of the land warns a neighbour off
+        if let Some(what) = std::env::var("ISLA_WARY").ok().filter(|v| v == "grudge" || v == "warn") {
+            for _ in 0..40000 {
+                game.world.step(0.05);
+                let w = &game.world;
+                let found = if what == "grudge" {
+                    w.rages.iter().rev().take(3).map(|r| r.id).find(|&id| w.get(id).map_or(false, |c| c.state == sim::State::Avenging))
+                } else {
+                    w.creatures.iter().find(|c| c.state == sim::State::Warning && c.mind.called < 0.4 && c.mind.stage == sim::wary::Stage::Warns && c.radius() > 15.0).map(|c| c.id)
+                };
+                if let Some(id) = found {
+                    game.select(id);
+                    game.teller.dawn = game.world.stories.dawns.front().map_or(0, |d| d.day);
+                    game.tell();
+                    break;
+                }
+            }
+            (game.cam.zoom, game.cam.target_zoom, game.paused) = (1.6, 1.6, true);
         }
         // ISLA_HURT=1 lays out five species in seven states of hurt (for checking how injuries look); ISLA_HURT=all hurts
         // every animal where it is instead, for any other picture, and all1 to all6 all in the same way; ISLA_HURT=card lets the
